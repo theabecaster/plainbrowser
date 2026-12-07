@@ -320,6 +320,29 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A friend's name everywhere (owner feedback 2026-12-07, "show the persons name always"):
+    /// the list, the chat's header, and its Info with the name large and the username under it.
+    func testCapture9FriendName() throws {
+        let app = launch(scenario: "standard", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
+        pause(1.5)
+        shot("friend-name-list")
+        let ana = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Ana Reyes'"))
+        XCTAssertTrue(ana.firstMatch.waitFor(timeout: 10), "Ana's chat is listed by her name")
+        onScreen(ana).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10))
+        pause(1.5)
+        shot("friend-name-header")
+        onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
+        // The header reads as one element: the name, then the username.
+        let header = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Ana Reyes' AND label CONTAINS '@ana'")).firstMatch
+        XCTAssertTrue(header.waitFor(timeout: 8), "Info names the person, the username under the name")
+        pause(1)
+        shot("friend-name-info")
+        app.terminate()
+    }
+
     /// A friend's key change: a verified friend's (the list's mark, the DM's card and waiting
     /// composer, Accept and the settled line with what waited, the same change in a group), and
     /// an unverified friend's, taken by itself with the quiet notice.

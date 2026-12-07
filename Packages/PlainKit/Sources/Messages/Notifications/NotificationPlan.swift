@@ -29,9 +29,9 @@ public enum NotificationChoices {
     /// server sends the same words, so a build without kind `r` shows them too.
     public static let requestGenericBody = "New friend request"
     /// A request row's text: who asks, never what they wrote. A name when this device knows one,
-    /// else the handle.
+    /// else the handle (the one rule, `ShownName.given`).
     public static func requestBody(name: String?, handle: String) -> String {
-        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return "\(name) wants to add you" }
+        if let name = ShownName.given(name) { return "\(name) wants to add you" }
         return "@\(handle) wants to add you"
     }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,

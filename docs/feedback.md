@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
+  (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
+  they accept or we both accept and in the profile show the persons name always". The person who
+  asked never sent their name: names travel end-to-end encrypted with a message or an accept,
+  and Add sends no message. Now both sides send their name and photo when the request is
+  accepted (and group members when they join), the name shows in the list, the chat header,
+  Send in Plain, notifications and Info (large, with the username under it), and a stranger still
+  sees only the username until they accept. See decisions.md, "Friends get each other's name when
+  a request is accepted".
 - **Friend requests get a notification (2026-12-07):** built on branch `request-push`, ships
   with Messages once merged (server and app). Owner: "yes build the request notification". A
   request now gets one quiet notification, "Ana wants to add you" ("@ana wants to add you" when

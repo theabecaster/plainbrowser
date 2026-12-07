@@ -164,7 +164,7 @@ extension MessagesEngine {
         await publishAll()
         emit(.messagesChanged(conversationID: conversation.uuidString))
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, 0)
-        await sendProfileIfNeeded(conversation)
+        await sendProfileIfNeeded(conversation, withMessage: true)
         await publishUnsent()
         kickTransfers()
         return true

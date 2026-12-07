@@ -325,7 +325,7 @@ extension MessagesEngine {
             }
             emit(.messagesChanged(conversationID: conversationID))
         }
-        await sendProfileIfNeeded(conversation)
+        await sendProfileIfNeeded(conversation, withMessage: true)
         await publishUnsent()
         wakeOutbox()
         return true

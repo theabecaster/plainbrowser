@@ -69,7 +69,7 @@ struct AddFriendsView: View {
     }
 
     static func shownName(_ person: NearbySession.Person) -> String {
-        person.name.isEmpty ? "@" + person.handle : person.name
+        AddFriendsWording.name(person.name, handle: person.handle)
     }
 
     // MARK: Search

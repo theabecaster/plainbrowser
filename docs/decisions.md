@@ -11088,6 +11088,45 @@ results (specs and ids in `docs/app-store-submission.md`, "Header and search res
 - **Rendered, not drawn by hand:** `scripts/store-creative.swift` (SunArt's stops and the brand
   colors, ±1 level of dither against banding), so a new capture or headline regenerates them.
 
+
+## Friends get each other's name when a request is accepted (owner, 2026-12-07, friend-names)
+
+Owner: "when I add some one by user name I should get their name once they accept or we both
+accept and in the profile show the persons name always".
+
+- **Cause.** Names travel only in `profile` bodies (protocol §9), and a device sent its profile to
+  a DM only when it wrote there (`send`, media) or when it accepted. Add sends no message, so the
+  person who asked never sent theirs: after Ben accepted Ana's Add, Ana showed "Ben Ortiz" and
+  Ben showed "ana" until Ana wrote something. Group members had the same gap: someone put in a
+  group showed others only by handle until they wrote.
+- **Both sides send on accept.** The accepter's phone sends its profile with the accept, as
+  before; the asker's phones send theirs on the `request_accepted` row (api §8), again even where
+  a message request carried it (a request deleted unread voids it, and a restarted request would
+  otherwise never hear the name). Every phone of the asking account gets that row and sends once
+  (a `profile` is idempotent, the newest wins; the photo goes under the ref already sent while the
+  server keeps it, and an upload already done for the conversation is not repeated). Add also
+  sends it at once where the other side had already accepted this account (they asked first).
+- **A DM adopted from the server is checked too.** `createDM` reads the other member's state
+  whether it made the DM or found it there (another phone of the account made it), so an Add on
+  a second phone marks the unanswered request as sent and holds the name like the first phone.
+- **Groups.** A phone that joins a group someone else made, as a member (not a request), sends its
+  profile there; a group request sends it at Accept, as before.
+- **Before the answer: the handle only, except with a message.** A DM this account asked for and
+  the other side has not answered (`outgoing_request`) hears this account's name only with a
+  message (a message request says who wrote, as before, "Messages: profile photos"); a bare Add, a
+  rename, or a new phone of theirs tells a stranger nothing until they accept, and what changed
+  meanwhile goes on the accept. The recipient never sends its name before it accepts (its DM is a
+  request, never `active`). A DM a server lists as accepted before its first message (api §8,
+  before 2026-12-07) is not treated as joined, so that path cannot tell an asker the name either.
+- **One rule for the name.** `ShownName` (MessagesCore) stays the only rule: the name the person
+  set, else their handle. Add Friends' "@username" fallback now asks `ShownName.given`, so every
+  screen agrees on who has a name. Info shows the name large (the Passport's serif title) with
+  "@username" under it; with no name the username is the title already, so it is not said twice
+  (`ChatPerson.handleLine`, also for group members). A name that arrives crossfades in place.
+- **Tests:** `FriendNamesTests` (fake server with requests at create): names both ways after
+  accept, the asker sees the handle until then, renames after accept, a name set while waiting is
+  held until the accept, a message request still carries the name, group members get each
+  other's names. `LiveRoundTripTests/anAcceptedAddShowsNamesBothWays` on the dev server.
 ## Friend-request notifications (owner, 2026-12-07, request-push lane)
 
 Owner, answering the lead's proposal: "yes build the request notification". Until now requests

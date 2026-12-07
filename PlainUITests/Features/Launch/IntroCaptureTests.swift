@@ -1,0 +1,219 @@
+import XCTest
+
+/// Walks the intro slowly for screen recordings and design review, attaching a screenshot of each
+/// step. Runs only when `PLAIN_CAPTURE=1` reaches the runner (see CaptureTests).
+@MainActor
+final class IntroCaptureTests: XCTestCase {
+    /// Every screen (the Duo's inner one shows only while open), named by size when there are two.
+    private func shot(_ name: String, _ app: XCUIApplication) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = name + suffix
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: Double) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    func testCaptureIntro() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainAlternateIcons", "on"]
+        // The music runs (output at zero), as it does for a real user: the captures show the intro
+        // with it, and with the music's glyph.
+        app.launchArguments += ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
+        // `TEST_RUNNER_PLAIN_CAPTURE_AI` adds the Browse for Me step in that state (`available`).
+        if let ai = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_AI"] { app.launchArguments += ["-PlainAIAvailability", ai] }
+        app.launch()
+        pause(0.5)
+        shot("0-splash", app)
+        let next = app.buttons["introNext"]
+        XCTAssertTrue(next.waitFor(timeout: 5))
+        pause(1.6)
+        shot("1-promise", app)
+        // The music glyph Off, then On again (its two looks).
+        let music = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        if music.exists {
+            music.tap()
+            pause(0.6)
+            shot("1b-promise-music-off", app)
+            music.tap()
+            pause(0.4)
+        }
+        next.tap()
+        pause(2.2)
+        shot("2-inside", app)
+        next.tap()
+        pause(2.0)
+        shot("3-icon", app)
+        app.buttons["introIcon.Coral"].tap()
+        pause(1.0)
+        if app.alerts.firstMatch.exists { app.alerts.firstMatch.buttons.firstMatch.tap() }
+        pause(1.0)
+        shot("3b-icon-picked", app)
+        app.buttons["introIcon.Dawn"].tap()
+        pause(1.0)
+        if app.alerts.firstMatch.exists { app.alerts.firstMatch.buttons.firstMatch.tap() }
+        next.tap()
+        pause(0.9)
+        shot("4-blocking-cluttered", app)
+        pause(2.0)
+        shot("5-blocking-clean", app)
+        app.switches["introBlockingToggle"].switches.firstMatch.tap()
+        pause(1.5)
+        shot("6-blocking-off", app)
+        app.switches["introBlockingToggle"].switches.firstMatch.tap()
+        pause(1.5)
+        next.tap()
+        // Browse for Me where Apple Intelligence can run (`PLAIN_CAPTURE_AI`, below), played out.
+        if app.otherElements["intro.browseForMe"].waitFor(timeout: 2) {
+            pause(5.0)
+            shot("6b-browse", app)
+            next.tap()
+        }
+        pause(2.0)
+        shot("7-default", app)
+        app.buttons["introNotNow"].tap()
+        pause(0.35)
+        shot("8-dissolve", app)
+        pause(1.5)
+        shot("9-search", app)
+    }
+
+    /// Settings > About > Intro Music: the music's credits as rows (never captured before).
+    func testCaptureAboutCredits() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
+        openSettings(app)
+        let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
+        // The last row: the list makes it only once scrolled to.
+        XCTAssertTrue(app.buttons["settings.import"].waitFor(timeout: 3))
+        for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(about.waitFor(timeout: 3))
+        about.tap()
+        let credits = app.buttons["Intro Music"]
+        XCTAssertTrue(credits.waitFor(timeout: 3), "no Intro Music in About")
+        credits.tap()
+        pause(1.0)
+        shot("11-about-credits", app)
+        app.swipeUp(velocity: .slow)
+        pause(0.8)
+        shot("11b-about-credits-end", app)
+    }
+
+    /// The music's one glyph beside Skip, on and off, for the device matrix.
+    func testCaptureMusicGlyph() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        // The silent soundtrack and the haptic companion with a recorder in place of the Taptic
+        // Engine: the glyph shows as on a real phone.
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
+        app.launch()
+        let next = app.buttons["introNext"]
+        XCTAssertTrue(next.waitFor(timeout: 8))
+        pause(1.8)
+        shot("h1-promise-on", app)
+        let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        if glyph.exists {
+            glyph.tap()
+            pause(0.6)
+            shot("h2-promise-off", app)
+        }
+        next.tap()
+        pause(2.2)
+        shot("h3-inside", app)
+    }
+
+    /// The Browse for Me step in one availability state, for the device matrix:
+    /// `TEST_RUNNER_PLAIN_CAPTURE_AI` is the `-PlainAIAvailability` value (default `available`),
+    /// `PLAIN_CAPTURE_TAG` names the shots.
+    func testCaptureBrowseForMe() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let state = environment["PLAIN_CAPTURE_AI"] ?? "available"
+        let tag = environment["PLAIN_CAPTURE_TAG"] ?? "shot"
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAIAvailability", state, "-PlainAlternateIcons", "on"]
+        app.launch()
+        let next = app.buttons["introNext"]
+        XCTAssertTrue(next.waitFor(timeout: 5))
+        for _ in 0..<4 {
+            pause(0.9)
+            next.tap()
+        }
+        pause(0.4)
+        shot("ai-\(tag)-a-playing", app)
+        pause(4.0)
+        shot("ai-\(tag)-b-played", app)
+        if app.buttons["introTurnOnAI"].exists {
+            app.buttons["introTurnOnAI"].tap()
+            _ = app.wait(for: .runningBackground, timeout: 10)
+            pause(1.0)
+            app.activate()
+            pause(1.5)
+            shot("ai-\(tag)-c-returned", app)
+        } else if app.descendants(matching: .any)["introAIGettingReady"].exists {
+            pause(3.0)
+            shot("ai-\(tag)-c-ready", app)
+        }
+    }
+
+    /// The start screen with the default-browser card (forced on), its card in the switcher, the
+    /// start screen once the card is closed, and the private start screen.
+    func testCaptureEmptyTabCard() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        let field = app.textFields["searchField"]
+        if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
+        XCTAssertTrue(app.buttons["defaultBrowserCardButton"].waitFor(timeout: 5))
+        pause(1.2)
+        shot("start-card-1", app)
+        // A New Tab, so there is a tab to show as a card (no tab, no switcher).
+        app.typeKey("t", modifierFlags: .command)
+        pause(1.0)
+        if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
+        pause(1.0)
+        guard app.buttons["tabs"].firstMatch.waitFor(timeout: 3) else { return }
+        app.buttons["tabs"].firstMatch.tap()
+        pause(1.5)
+        shot("start-card-2-switcher", app)
+        let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        if card.exists { card.tap() }
+        pause(1.2)
+        app.buttons["defaultBrowserCardClose"].tap()
+        pause(1.2)
+        shot("start-card-3-closed", app)
+        let privateTab = app.buttons["start.privateTab"]
+        if privateTab.waitFor(timeout: 2) {
+            privateTab.tap()
+            pause(0.8)
+            if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
+            pause(1.2)
+            shot("start-card-4-private", app)
+        }
+    }
+}
+
+/// Settings, from the bar's More menu (the search field closed first).
+@MainActor
+private func openSettings(_ app: XCUIApplication) {
+    let field = app.textFields["searchField"]
+    if field.exists && field.hasKeyboardFocus { app.closeSearchSheet() }
+    XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
+    app.buttons["more"].tap()
+    let settings = app.buttons["menu.settings"]
+    XCTAssertTrue(settings.waitFor(timeout: 3))
+    settings.tap()
+}

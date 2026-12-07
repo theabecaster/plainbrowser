@@ -23,7 +23,7 @@ final class StoreReadinessUITests: XCTestCase {
         app.launchArguments += ["-PlainPassport", "offer"]
         app.launch()
         let terms = app.descendants(matching: .any)["passportTerms"].firstMatch
-        XCTAssertTrue(terms.waitForExistence(timeout: 10), "no terms line under the sign-in buttons")
+        XCTAssertTrue(terms.waitFor(timeout: 10), "no terms line under the sign-in buttons")
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.exists)
         XCTAssertTrue(terms.label.contains("By continuing, you agree to the Terms of Use and Privacy Policy."), terms.label)
         XCTAssertTrue(app.links["Terms of Use"].exists, "the terms are not a link")
@@ -36,19 +36,19 @@ final class StoreReadinessUITests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.waitFor(timeout: 8))
         if field.hasKeyboardFocus { app.closeSearchSheet() }
-        XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
         app.buttons["more"].tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
-        XCTAssertTrue(app.buttons["settings.import"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["settings.import"].waitFor(timeout: 3))
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
         about.tap()
         for id in ["aboutPrivacy", "aboutTerms", "aboutSupport"] {
-            XCTAssertTrue(app.descendants(matching: .any)[id].firstMatch.waitForExistence(timeout: 3), "no \(id) in About")
+            XCTAssertTrue(app.descendants(matching: .any)[id].firstMatch.waitFor(timeout: 3), "no \(id) in About")
         }
         shot("store-about-links")
     }

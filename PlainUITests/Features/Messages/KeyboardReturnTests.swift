@@ -16,15 +16,15 @@ final class KeyboardReturnTests: XCTestCase {
     func testEmailReturn() throws {
         let app = launchPassport("email")
         let field = app.textFields["passportEmailField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(field.waitFor(timeout: 15))
         waitForFocus(field)
         field.typeText("ana@\n")
-        XCTAssertTrue(app.staticTexts["passportEmailLine"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3), "the keyboard stays up on an address that can't be one")
+        XCTAssertTrue(app.staticTexts["passportEmailLine"].waitFor(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 3), "the keyboard stays up on an address that can't be one")
         XCTAssertFalse(app.textFields["passportCodeField"].exists, "no code went")
         waitForFocus(field)
         field.typeText("example.com\n")
-        XCTAssertTrue(app.textFields["passportCodeField"].waitForExistence(timeout: 10), "Return sends the code")
+        XCTAssertTrue(app.textFields["passportCodeField"].waitFor(timeout: 10), "Return sends the code")
     }
 
     /// Profile: Return on the name goes to the username; on a taken username it keeps the
@@ -33,12 +33,12 @@ final class KeyboardReturnTests: XCTestCase {
         let app = launchPassport("handle-taken")
         let name = app.textFields["passportNameField"]
         let handle = app.textFields["passportHandleField"]
-        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        XCTAssertTrue(name.waitFor(timeout: 15))
         name.tap()
         name.typeText("\n")
         XCTAssertTrue(waitForFocus(handle), "Return on the name moves to the username")
         // Taken ("ana"): the line says so, and Return keeps the keyboard.
-        XCTAssertTrue(app.staticTexts["That username isn't available. Try another."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["That username isn't available. Try another."].waitFor(timeout: 10))
         handle.typeText("\n")
         pause(1)
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up on a taken username")
@@ -52,10 +52,10 @@ final class KeyboardReturnTests: XCTestCase {
     func testAddFriendReturn() throws {
         let app = launchPassport("add")
         let field = app.textFields["addFriends.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(field.waitFor(timeout: 15))
         field.tap()
         field.typeText("ab\n")
-        XCTAssertTrue(app.staticTexts["addFriends.problem"].waitForExistence(timeout: 5), "the rule shows")
+        XCTAssertTrue(app.staticTexts["addFriends.problem"].waitFor(timeout: 5), "the rule shows")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up")
     }
 
@@ -65,22 +65,22 @@ final class KeyboardReturnTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         if app.keyboards.firstMatch.exists {
             app.closeSearchSheet()
             pause(1)
         }
         let new = app.buttons.matching(identifier: "messages.new")
-        XCTAssertTrue(new.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(new.firstMatch.waitFor(timeout: 10))
         (new.allElementsBoundByIndex.first { $0.isHittable } ?? new.firstMatch).tap()
         let newGroup = app.buttons["messages.people.newGroup"].firstMatch
-        XCTAssertTrue(newGroup.waitForExistence(timeout: 8))
+        XCTAssertTrue(newGroup.waitFor(timeout: 8))
         newGroup.tap()
         let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
-        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(people.firstMatch.waitFor(timeout: 5))
         people.element(boundBy: 0).tap()
         let name = app.textFields["messages.people.groupName"].firstMatch
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertTrue(name.waitFor(timeout: 5))
         name.tap()
         name.typeText("Run club 2\n")
         pause(1)
@@ -91,7 +91,7 @@ final class KeyboardReturnTests: XCTestCase {
         waitForFocus(name)
         name.typeText("\n")
         XCTAssertTrue(waitForGone(name, timeout: 10), "two people: Return creates the group")
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10), "and it opens")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "and it opens")
     }
 
     /// The chat composer: the on-screen Return makes a new line; a hardware Return sends and
@@ -105,7 +105,7 @@ final class KeyboardReturnTests: XCTestCase {
         let ana = app.descendants(matching: .any)
             .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Ana'"))
             .firstMatch
-        XCTAssertTrue(ana.waitForExistence(timeout: 30))
+        XCTAssertTrue(ana.waitFor(timeout: 30))
         // On a wide window the start page's search can hold the keyboard over the pane.
         if app.keyboards.firstMatch.exists {
             app.closeSearchSheet()
@@ -113,7 +113,7 @@ final class KeyboardReturnTests: XCTestCase {
         }
         ana.tap()
         let field = app.textViews["chat.composer.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitFor(timeout: 10))
         field.tap()
         field.typeText("One\nTwo")
         XCTAssertEqual(field.value as? String, "One\nTwo", "the on-screen Return makes a new line")
@@ -123,7 +123,7 @@ final class KeyboardReturnTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "One\nTwo\nThree", "Shift-Return makes a new line")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Three")).firstMatch
-        XCTAssertTrue(sent.waitForExistence(timeout: 5), "a hardware Return sends")
+        XCTAssertTrue(sent.waitFor(timeout: 5), "a hardware Return sends")
         XCTAssertNotEqual(field.value as? String, "One\nTwo\nThree", "the field is empty after the send")
     }
 
@@ -136,13 +136,13 @@ final class KeyboardReturnTests: XCTestCase {
         app.launchArguments += ["-PlainTestComments", "replying", "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30", "-PlainTestCommentsOpen"]
         app.launch()
         let address = app.textFields["searchField"]
-        XCTAssertTrue(address.waitForExistence(timeout: 20))
+        XCTAssertTrue(address.waitFor(timeout: 20))
         address.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.descendants(matching: .any)["siteCommentsSheet"].firstMatch.waitForExistence(timeout: 30), "the thread opens")
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["siteCommentsSheet"].firstMatch.waitFor(timeout: 30), "the thread opens")
         // The reply opens with the composer's field focused: the element with the keyboard.
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer has the keyboard")
+        XCTAssertTrue(field.waitFor(timeout: 10), "the composer has the keyboard")
         field.typeText("One\nTwo")
         XCTAssertEqual(field.value as? String, "One\nTwo", "the on-screen Return makes a new line")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.return.rawValue, modifierFlags: .shift)
@@ -151,7 +151,7 @@ final class KeyboardReturnTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "One\nTwo\nThree", "Shift-Return makes a new line")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         let posted = NSPredicate(format: "value != %@", "One\nTwo\nThree")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: posted, object: field)], timeout: 5), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: posted, object: field)], timeout: 5), .completed,
                        "a hardware Return posts")
     }
 
@@ -164,7 +164,7 @@ final class KeyboardReturnTests: XCTestCase {
         app.launchArguments += ["-PlainDesign", "safety:report", "-PlainDesignDelay", "1"]
         app.launch()
         let sheet = app.descendants(matching: .any)["reportSheet"].firstMatch
-        XCTAssertTrue(sheet.waitForExistence(timeout: 20))
+        XCTAssertTrue(sheet.waitFor(timeout: 20))
         pause(1)
         // The list makes the note's row only once it scrolls near (the accessibility sizes).
         let note = app.descendants(matching: .any)["report.note"].firstMatch
@@ -205,12 +205,12 @@ final class KeyboardReturnTests: XCTestCase {
     @discardableResult
     private func waitForFocus(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: focused, object: element)], timeout: timeout) == .completed
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: focused, object: element)], timeout: timeout) == .completed
     }
 
     private func waitForGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
         let gone = NSPredicate(format: "exists == false")
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: element)], timeout: timeout) == .completed
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: element)], timeout: timeout) == .completed
     }
 
     private func pause(_ seconds: TimeInterval) {

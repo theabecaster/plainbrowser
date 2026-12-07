@@ -28,34 +28,34 @@ final class CardsArchiveTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
     /// Picks `item` from the tabs button's menu (a long press).
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let inMenu = NSPredicate(
             format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
         )
         let action = app.buttons.matching(inMenu).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu")
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
     }
 
     /// Page A's "Go to B" link, opened in the background: a tab that is never shown.
     private func openBInBackground(_ app: XCUIApplication) {
         let link = app.webViews.links["Go to B"]
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertTrue(link.waitFor(timeout: 5))
         let item = app.buttons["linkMenu.openInBackground"]
         // The synthesized long press misses now and then (IframeLinkMenuTests): one more try.
         for _ in 0..<2 {
             link.press(forDuration: 1.2)
-            if item.waitForExistence(timeout: 6) { break }
+            if item.waitFor(timeout: 6) { break }
         }
         XCTAssertTrue(item.exists, "the link menu offers Open in Background")
         item.tap()
@@ -65,13 +65,13 @@ final class CardsArchiveTests: XCTestCase {
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 3))
+        XCTAssertTrue(tabs.waitFor(timeout: 3))
         let gallery = app.scrollViews["tabGallery"]
         // On a wide screen the bar may rest collapsed into its band after a launch: the first tap
         // brings it back, the second reaches Tabs.
         for _ in 0..<2 {
             tabs.tap()
-            if gallery.waitForExistence(timeout: 3) { break }
+            if gallery.waitFor(timeout: 3) { break }
         }
         XCTAssertTrue(gallery.exists, "the switcher opened")
         return gallery
@@ -152,10 +152,10 @@ final class CardsArchiveTests: XCTestCase {
         app.terminate()
 
         app = try launch(["-PlainTestStore"])
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         _ = openGallery(app)
         let unseen = card(app, "Plain Test B")
-        XCTAssertTrue(unseen.waitForExistence(timeout: 3), "the background tab came back as a card with its title")
+        XCTAssertTrue(unseen.waitFor(timeout: 3), "the background tab came back as a card with its title")
         // Pictures decode off the main thread: give the card a moment to settle.
         Thread.sleep(forTimeInterval: 1)
         keep("relaunch-unseen-card")
@@ -184,34 +184,37 @@ final class CardsArchiveTests: XCTestCase {
         // close on a swipe down, and the simulator's typed Escape never reaches a focused field.
         let grabber = app.buttons["search.close"], cancel = app.buttons["search.cancel"]
         let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
-        if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3) == .completed {
+        if fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3) == .completed {
             (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
         }
         let field = app.textFields["searchField"]
-        XCTAssertTrue(XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+        XCTAssertTrue(fastWait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }, object: nil)], timeout: 3) == .completed,
                       "the fresh search closed")
-        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
         // The pass runs once the settings are in.
         Thread.sleep(forTimeInterval: 2)
         _ = openGallery(app)
         let notice = app.otherElements["archiveNotice"]
-        XCTAssertTrue(notice.waitForExistence(timeout: 3), "the switcher says the pass archived tabs")
+        XCTAssertTrue(notice.waitFor(timeout: 3), "the switcher says the pass archived tabs")
         XCTAssertTrue(app.staticTexts["2 tabs archived"].exists, "it counts the two idle tabs")
         keep("archive-notice")
         let show = app.buttons["archiveNotice.show"]
         XCTAssertTrue(show.isHittable)
         show.tap()
         let sheet = app.otherElements["archiveSheet"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 4), "Show opens Archived Tabs")
-        XCTAssertEqual(sheet.buttons.matching(identifier: "archiveRow").count, 2)
+        XCTAssertTrue(sheet.waitFor(timeout: 4), "Show opens Archived Tabs")
+        // The sheet shows before its rows: they load from the database in the view's task.
+        let rows = sheet.buttons.matching(identifier: "archiveRow")
+        let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: rows)
+        XCTAssertEqual(fastWait(for: [two], timeout: 4), .completed, "two archived rows, found \(rows.count)")
         keep("archive-from-notice")
         sheet.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 4))
 
         // Leave the switcher and open it again: said once.
         let galleryDone = app.buttons["galleryDone"]
-        if galleryDone.waitForExistence(timeout: 2) { galleryDone.tap() }
+        if galleryDone.waitFor(timeout: 2) { galleryDone.tap() }
         XCTAssertTrue(app.scrollViews["tabGallery"].waitForNonExistence(timeout: 4))
         _ = openGallery(app)
         Thread.sleep(forTimeInterval: 1)

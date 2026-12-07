@@ -19,7 +19,7 @@ final class NotificationsAskCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", "print", "-PlainSystemAccess", "notifications=notAsked"]
         app.launch()
         let turnOn = app.buttons["passportNotificationsTurnOn"].firstMatch
-        XCTAssertTrue(turnOn.waitForExistence(timeout: 20), "the card follows the print")
+        XCTAssertTrue(turnOn.waitFor(timeout: 20), "the card follows the print")
         pause(1.5)
         shot("notifications-sheet-card")
         app.buttons["passportNotificationsNotNow"].firstMatch.tap()
@@ -49,7 +49,7 @@ final class NotificationsAskCaptureTests: XCTestCase {
         ]
         app.launch()
         let turnOn = app.buttons["introNotificationsTurnOn"].firstMatch
-        XCTAssertTrue(turnOn.waitForExistence(timeout: 30), "the card follows the intro's print")
+        XCTAssertTrue(turnOn.waitFor(timeout: 30), "the card follows the intro's print")
         pause(1.5)
         shot("notifications-intro-card")
         app.terminate()
@@ -63,7 +63,7 @@ final class NotificationsAskCaptureTests: XCTestCase {
         ]
         app.launch()
         let field = app.textViews["chat.composer.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "the conversation opens")
+        XCTAssertTrue(field.waitFor(timeout: 30), "the conversation opens")
         field.tap()
         pause(1)
         // The Duo's inner screen shows the conversation in the side pane: a second tap focuses it.
@@ -74,7 +74,7 @@ final class NotificationsAskCaptureTests: XCTestCase {
         field.typeText("See you at 8")
         app.buttons["chat.composer.send"].firstMatch.tap()
         let line = app.descendants(matching: .any)["chat.notifications"].firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: 10), "the line shows after the send left")
+        XCTAssertTrue(line.waitFor(timeout: 10), "the line shows after the send left")
         // Keyboard down: the line as it sits over the composer (the history's interactive
         // dismiss, dragged down through the keys).
         let window = app.windows.firstMatch

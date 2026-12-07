@@ -20,12 +20,12 @@ final class ProfilePhotoCaptureTests: XCTestCase {
         pause(4)
         shot("photo-profile")
         let menu = app.buttons["profilePhotoMenu"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 8), "the profile offers a photo")
+        XCTAssertTrue(menu.waitFor(timeout: 8), "the profile offers a photo")
         menu.tap()
         pause(1)
         shot("photo-menu")
         let choose = app.buttons["profileChoosePhoto"].firstMatch
-        if choose.waitForExistence(timeout: 4) {
+        if choose.waitFor(timeout: 4) {
             choose.tap()
             // The system's picker, out of process.
             pause(5)
@@ -39,7 +39,7 @@ final class ProfilePhotoCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", "profile-crop", "-PlainFixturePhotos"]
         app.launch()
         let crop = app.buttons["photoCropChoose"].firstMatch
-        XCTAssertTrue(crop.waitForExistence(timeout: 12), "the crop circle shows")
+        XCTAssertTrue(crop.waitFor(timeout: 12), "the crop circle shows")
         pause(1.5)
         shot("photo-crop")
         app.windows.firstMatch.pinch(withScale: 2, velocity: 2)
@@ -71,7 +71,7 @@ final class ProfilePhotoCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", open, "-PlainFixturePhotos"]
             app.launch()
             let cancel = app.buttons["search.cancel"].firstMatch
-            if cancel.waitForExistence(timeout: 3), cancel.isHittable { cancel.tap() }
+            if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
             pause(4)
             shot("photo-messages-\(open.replacingOccurrences(of: ":", with: "-"))")
             app.terminate()
@@ -86,7 +86,7 @@ final class ProfilePhotoCaptureTests: XCTestCase {
         app.launch()
         for i in 0..<14 { shot(String(format: "photo-frames-open-%02d", i)) }
         let choose = app.buttons["photoCropChoose"].firstMatch
-        XCTAssertTrue(choose.waitForExistence(timeout: 12))
+        XCTAssertTrue(choose.waitFor(timeout: 12))
         pause(1)
         choose.tap()
         for i in 0..<12 { shot(String(format: "photo-frames-choose-%02d", i)) }

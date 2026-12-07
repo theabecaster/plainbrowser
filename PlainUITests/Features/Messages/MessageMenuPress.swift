@@ -43,7 +43,7 @@ extension XCUIApplication {
             }
             tried.append(pick.frame)
             pick.coordinate(withNormalizedOffset: .zero).withOffset(offset(pick)).press(forDuration: 1.0)
-            if descendants(matching: .any)[item].firstMatch.waitForExistence(timeout: 4) { return true }
+            if descendants(matching: .any)[item].firstMatch.waitFor(timeout: 4) { return true }
             // A menu without the item (Edit is only on recent messages) closes first.
             if descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.'")).firstMatch.exists {
                 // On the dimmed history at the leading edge: own messages' menus open at the
@@ -74,6 +74,6 @@ extension XCUIApplication {
         let back = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             abs(row.frame.minX - list.frame.minX) < 2
         }, object: nil)
-        _ = XCTWaiter().wait(for: [back], timeout: 3)
+        _ = fastWait(for: [back], timeout: 3)
     }
 }

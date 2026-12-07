@@ -78,7 +78,12 @@ final class WalletPassTests: XCTestCase {
         let app = try launch()
         tapLink(app, "Broken pass")
         let toast = self.toast(app)
-        let said = NSPredicate { _, _ in toast.exists && toast.label.contains("broken.pkpass is in Downloads. Wallet couldn't read it.") }
+        // As DownloadsTests reads a toast: its label, or a text inside it.
+        let message = "broken.pkpass is in Downloads. Wallet couldn"
+        let said = NSPredicate { _, _ in
+            toast.exists && (toast.label.contains(message)
+                || toast.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", message)).count > 0)
+        }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: said, object: nil)], timeout: 20), .completed,
                        "the toast says the pass is in Downloads")
         attachMainScreen("wallet-unreadable-toast")

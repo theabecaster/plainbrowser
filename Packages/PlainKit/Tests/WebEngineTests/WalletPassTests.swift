@@ -93,8 +93,9 @@ struct WalletPassTests {
         #expect(harness.host.walletOffers[0].count == 1)
         try await waitUntil("download end") { !harness.host.endedDownloads.isEmpty }
         #expect(harness.host.endedDownloads[0].state == .inWallet)
-        // The page stays where it was, with no error, and nothing is kept.
-        #expect(tab.url == harness.server.url("/page"))
+        // The page stays where it was, with no error, and nothing is kept. The address goes back
+        // when WebKit reports the stopped navigation, which may come after the sheet.
+        try await waitUntil("the page's address") { tab.url == harness.server.url("/page") }
         #expect(tab.loadError == nil)
         #expect(harness.pool.downloads.downloads.isEmpty)
         #expect(Self.files(in: harness).isEmpty)
@@ -182,7 +183,7 @@ struct WalletPassTests {
         #expect(!download.isWalletPass)
         #expect(file.lastPathComponent == "ticket.pkpass")
         #expect(harness.pool.downloads.downloads.contains { $0 === download })
-        #expect(tab.url == harness.server.url("/page"))
+        try await waitUntil("the page's address") { tab.url == harness.server.url("/page") }
     }
 
     /// The sheet can't be shown (the window is going): the pass is saved instead.

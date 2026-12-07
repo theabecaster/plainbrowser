@@ -337,7 +337,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         Task {
             if item.isWalletPass {
                 if await offerToWallet(await WalletPassReader.contents(of: staging), from: item) {
+                    // Deleted before the end, which ends the background task: a pass (a private
+                    // one too) never stays on disk.
                     await Self.delete(staging.deletingLastPathComponent())
+                    end(item, .inWallet)
                     return
                 }
             }
@@ -362,7 +365,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     // MARK: Wallet passes
 
     /// Reads `data` as passes (off the main thread) and shows the Add to Wallet sheet. True when
-    /// the sheet is up and the download ended; false when the passes can't be read (or there are
+    /// the sheet is up (the caller ends the download as `.inWallet`); false when the passes can't be read (or there are
     /// no bytes: too big to be a pass) or shown: the row is back in Downloads, marked so its toast
     /// says Wallet couldn't take it, and the caller saves the file.
     private func offerToWallet(_ data: Data?, from item: Download) async -> Bool {
@@ -374,7 +377,6 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             }
             if shown {
                 downloads.removeAll { $0 === item }
-                end(item, .inWallet)
                 return true
             }
         }
@@ -384,8 +386,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         return false
     }
 
+    /// After an unreadable pass was saved. Not after a failure: the tab is what Retry needs.
     private func closeBlankPopup(of item: Download) {
-        guard item.isUnreadablePass, let tab = item.tab, let pool = item.pool else { return }
+        guard item.isUnreadablePass, item.fileURL != nil, let tab = item.tab, let pool = item.pool else { return }
         closeBlankPopup(tab, in: pool)
     }
 
@@ -440,7 +443,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 if item.isWalletPass
                     || (WalletPassRules.isPass(mimeType: result["type"] as? String, filename: item.filename, url: nil)
                         && item.pool?.host != nil && walletPasses.canAddPasses()) {
-                    if await offerToWallet(data, from: item) { return }
+                    if await offerToWallet(data, from: item) {
+                        end(item, .inWallet)
+                        return
+                    }
                 }
                 guard let destination = await reserveDestination(for: item.filename) else {
                     throw URLError(.cannotCreateFile)

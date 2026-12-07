@@ -140,7 +140,9 @@ extension BrowserViewController {
             guard let url = HostCorrection.url(typed.url, withHost: host) else { return updatePageState() }
             engineUI.typedVisitTabs.insert(tab.id)
             tab.load(url)
-            showCorrectionNote(String(localized: "Went to \(host) instead."), in: tab)
+            showCorrectionNote(
+                String(localized: "Went to \(host) instead."), shorter: String(localized: "Went to \(host)"), in: tab
+            )
         case .suggest(let hosts):
             let urls = hosts.compactMap { HostCorrection.url(typed.url, withHost: $0) }
             engineUI.corrections.pages[tab.id] = DidYouMeanPage(typed: typed, suggestions: urls)
@@ -149,7 +151,10 @@ extension BrowserViewController {
             guard let url = data.searchEngine.resultsURL(for: typed.text) else { return updatePageState() }
             engineUI.typedVisitTabs.insert(tab.id)
             tab.load(url)
-            showCorrectionNote(String(localized: "Can't find \(triedHost). Searched instead."), in: tab)
+            showCorrectionNote(
+                String(localized: "Can't find \(triedHost). Searched instead."),
+                shorter: String(localized: "Searched instead."), in: tab
+            )
         case .showError:
             updatePageState()
         }
@@ -157,11 +162,13 @@ extension BrowserViewController {
 
     /// The quiet note over the bar that says what Plain did instead (a toast: gone by itself, or
     /// at once with any other). Only for the tab on screen.
-    private func showCorrectionNote(_ message: String, in tab: Tab) {
+    /// `shorter` where the message would take more than two lines (the narrowest phones): never
+    /// cut (`ShellToast.show(_:orShorter:)`).
+    private func showCorrectionNote(_ message: String, shorter: String, in tab: Tab) {
         guard tab === currentTab else { return }
         showToastWhenFree { [weak self, weak tab] in
             guard let self, let tab, tab === self.currentTab else { return }
-            tabsUI.toast.show(message)
+            tabsUI.toast.show(message, orShorter: shorter)
         }
     }
 

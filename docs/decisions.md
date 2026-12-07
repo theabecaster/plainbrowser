@@ -10811,7 +10811,10 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   button: Back is the way out, and the typo has no page to go back to). Chrome and Safari correct
   the same way. The brief's "Went to developer.apple.com, not developer.apple.clm." was cut to
   "not d…" in the toast's two lines on an iPhone 17 (capture): the pill already shows the new
-  address, so the note names only where Plain went.
+  address, so the note names only where Plain went. A toast is never cut (lead, 2026-12-07: the
+  SE cut even that to "… in…"): where a message would take more than two lines, the toast shows
+  its shorter form (`ShellToast.show(_:orShorter:)`): "Went to developer.apple.com", and for the
+  search "Searched instead." Either wraps as far as it needs; VoiceOver reads the whole message.
 - **Otherwise: the "Did you mean" page** (`DidYouMeanView`, over the page like the error page):
   paper, "Plain can't find “developer.apple.co”." in the ink's secondary step, "Did you mean" in New
   York (title 2, semibold, as the sheets' titles), up to three sites as large rows on a paper card

@@ -190,8 +190,10 @@ struct Pair {
 
     static let base = URL(string: "https://fake.invalid")!
 
-    static func make(activate: Bool = true, shared: MessagesSharedFiles? = nil) async throws -> Pair {
+    /// `requests`: the server's 2026-12-07 rule, a new DM is a request for Ben until he accepts.
+    static func make(activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false) async throws -> Pair {
         let server = FakeServer()
+        if requests { await server.setDMRequestsAtCreate(true) }
         let sleeps = Sleeps()
         let clock = TestClock()
         // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.

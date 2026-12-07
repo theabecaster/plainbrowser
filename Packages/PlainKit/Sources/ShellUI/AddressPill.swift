@@ -357,7 +357,7 @@ final class AddressPill: UIView {
             } else {
                 // Even the symbol and the whole host do not fit: the symbol stays and the host is
                 // cut at its head ("⚠ …walk.example"), keeping the end that names the site.
-                wanted = Self.headFitted(compact, keeping: Self.warningPrefixLength(compact), room: room, font: hostLabel.font)
+                wanted = Self.headFitted(compact, keeping: Self.leadPrefixLength(compact), room: room, font: hostLabel.font)
             }
             leadFit = (full, room, hostLabel.font, wanted)
         }
@@ -460,18 +460,37 @@ final class AddressPill: UIView {
     static func headFitted(_ text: NSAttributedString, keeping keep: Int, room: CGFloat, font: UIFont?) -> NSAttributedString {
         guard width(of: text, font: font) > room else { return text }
         let string = text.string as NSString
-        var start = keep
-        var best: NSAttributedString?
-        while start < string.length {
-            start = NSMaxRange(string.rangeOfComposedCharacterSequence(at: start))
-            guard start < string.length else { break }
+        // Where a cut may start: after each whole character of the host but its last.
+        var starts: [Int] = []
+        var index = keep
+        while index < string.length {
+            index = NSMaxRange(string.rangeOfComposedCharacterSequence(at: index))
+            if index < string.length { starts.append(index) }
+        }
+        guard !starts.isEmpty else { return text }
+        func cut(_ start: Int) -> NSAttributedString {
             let rest = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: start, length: string.length - start)))
             rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
             if keep > 0 { rest.insert(text.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
-            best = rest
-            if width(of: rest, font: font) <= room { return rest }
+            return rest
         }
-        return best ?? text
+        // Narrower as the cut starts later: the earliest start that fits, by halving (a few
+        // measurements per fit, not one per character).
+        var low = 0, high = starts.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if width(of: cut(starts[mid]), font: font) <= room { high = mid } else { low = mid + 1 }
+        }
+        return cut(starts[low])
+    }
+
+    /// The length of a short lead's start that is never cut: everything up to and including the
+    /// lead's symbol and the space after it ("⚠ ", or "✋ Private ⚠ " on a private page).
+    static func leadPrefixLength(_ compact: NSAttributedString) -> Int {
+        let string = compact.string as NSString
+        let symbol = string.range(of: "\u{FFFC}", options: .backwards)
+        guard symbol.location != NSNotFound else { return 0 }
+        return min(string.length, NSMaxRange(symbol) + 1)
     }
 
     /// The last lead fit (`fitHostText`): the full text, the room, and the answer.

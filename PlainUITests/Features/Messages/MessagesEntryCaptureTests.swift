@@ -87,6 +87,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
         pause(2)
         shot("entry-glyph-opened")
         let pane = app.descendants(matching: .any)["sidePane"].firstMatch
+        // A phone's full-screen Messages takes the bar with it (its Done goes back).
+        guard glyph.exists else { return }
         // Selected while Messages is on screen; a second tap goes back to the page.
         XCTAssertTrue(glyph.isSelected, "the button is selected while Messages is on screen")
         if pane.exists {

@@ -96,7 +96,7 @@ public final class AddFriendsModel {
     static let nearbyOffKey = "plain.addFriends.nearbyOff"
 
     public init(
-        service: any PassportService, home: PassportHomeModel, nearby: NearbySession?, defaults: UserDefaults = .standard,
+        service: any PassportService, home: PassportHomeModel, nearby: NearbySession?, defaults: UserDefaults = TestIsolation.defaults,
         isOnline: (@Sendable () -> Bool)? = nil
     ) {
         self.service = service

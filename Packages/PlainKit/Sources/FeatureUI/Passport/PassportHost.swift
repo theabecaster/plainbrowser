@@ -323,7 +323,7 @@ public final class PassportHost {
         // live scene with people around.
         if name.hasPrefix("nearby-") || name.hasPrefix("add") || name.hasPrefix("find") {
             nearby = Self.debugNearby(name == "add-live" ? "nearby-found" : name.hasPrefix("nearby-") ? name : "nearby-ask")
-            UserDefaults.standard.removeObject(forKey: AddFriendsModel.nearbyOffKey)
+            TestIsolation.defaults.removeObject(forKey: AddFriendsModel.nearbyOffKey)
         }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).

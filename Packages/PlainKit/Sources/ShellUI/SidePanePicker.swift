@@ -13,7 +13,7 @@ import UIKit
 /// it, and drew its thumb around the glyph alone. Here every frame comes from
 /// `SidePanePickerLayout`: the selected segment grows to hold its glyph and word, the others keep
 /// their glyph, the word is left out (never squeezed) when the room is short, and a change of
-/// section moves the pill and the segments on one spring (`Motion.segmentChange`) while the old
+/// section moves the pill and the segments on one spring (`Motion.selection`) while the old
 /// word fades and the new one arrives. A tap mid-flight retargets from where everything is.
 final class SidePanePicker: UIControl {
     let sections: [SidePaneSection]
@@ -154,10 +154,10 @@ final class SidePanePicker: UIControl {
             segment.label.alpha = shown
         }
         // The leaving word goes first and fast, so it is never seen cut by its shrinking segment.
-        UIView.animate(withDuration: Motion.segmentLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animate(withDuration: Motion.selectionLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.applyLabels(layout, arriving: false)
         }
-        UIView.animate(Motion.segmentChange, changes: {
+        UIView.animate(Motion.selection, changes: {
             self.apply(layout, labels: false)
         }, completion: {
             signposter.endInterval(Signposts.sidePanePicker, interval)
@@ -167,7 +167,7 @@ final class SidePanePicker: UIControl {
         })
         // The arriving word fades in once the pill is most of the way to it.
         UIView.animate(
-            withDuration: Motion.segmentLabelIn, delay: Motion.segmentLabelInDelay,
+            withDuration: Motion.selectionLabelIn, delay: Motion.selectionLabelInDelay,
             options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
         ) {
             self.applyLabels(layout, arriving: true)

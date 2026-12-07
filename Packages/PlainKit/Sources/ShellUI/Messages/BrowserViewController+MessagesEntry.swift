@@ -130,7 +130,7 @@ extension BrowserViewController {
         let fromPane = (view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1) * CGFloat(FixedChoices.messagesPageArrivalTravel)
         page.alpha = CGFloat(FixedChoices.messagesPageArrivalDim)
         if !Motion.prefersCrossfade { page.transform = CGAffineTransform(translationX: fromPane, y: 0) }
-        UIView.animate(Motion.pageArrival) {
+        UIView.animate(Motion.surfaceArrive) {
             page.alpha = 1
             page.transform = .identity
         }

@@ -96,6 +96,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     // MARK: Places and people
 
     case messages = "bubble.left.and.bubble.right"
+    /// Messages on screen: the pill's glyph while the pane or the surface shows it.
+    case messagesShown = "bubble.left.and.bubble.right.fill"
     case siteComments = "text.bubble"
     case passport = "person.crop.circle"
     case addFriend = "person.badge.plus"

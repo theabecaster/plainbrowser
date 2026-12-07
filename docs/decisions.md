@@ -10489,7 +10489,7 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
   Narrow or at the whole width, steps the pane down to Narrow on the divider's own spring
   (`SidePaneDividerController.move(to:)`, so the saved width follows and the user's resize is the
   undo). Already Narrow (or a split's single rest), the page arrives: it comes out from under the
-  pane, 28 pt and from 60 % opacity, on `Motion.pageArrival` (0.38 s, no bounce; Reduce Motion:
+  pane, 28 pt and from 60 % opacity, on `Motion.surfaceArrive` (was `pageArrival`; 0.38 s, no bounce; Reduce Motion:
   the fade alone). Signpost `messages.linkBeside` ("narrowed", "arrival").
 - **Not chosen:** closing the pane (the thread is what the user came from), or a toast saying a
   tab opened (motion says it).
@@ -10509,7 +10509,7 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
   even padding; the others keep the glyph in a 44 pt segment. The word shows only where it fits
   whole; otherwise it is left out, and at the narrowest the glyphs share the room equally,
   about 37 pt each, never narrower than the glyph (the system's control packs the same way). A change runs one spring
-  (`Motion.segmentChange`, 0.32 s, no bounce) for the pill's slide and resize and every segment's
+  (`Motion.selection`, was `segmentChange`; 0.32 s, no bounce) for the pill's slide and resize and every segment's
   width and glyph position; the old word fades in 0.06 s, the new one fades in 0.18 s from 0.1 s in,
   once the pill is most of the way there (riding the spring, it showed on the track ahead of the
   pill); segments clip, so a word is cut by its shrinking segment, never narrowed. A tap

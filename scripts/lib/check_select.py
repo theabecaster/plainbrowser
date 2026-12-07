@@ -29,7 +29,7 @@ UI_MODULES = {"ShellUI", "FeatureUI", "TabGalleryUI", "DesignSystem", "WidgetUI"
 NO_TESTS = ["docs/**", "*.md", "**/*.md", "LICENSE*", "scripts/**", "tools/**", ".github/**", "perf/**",
             "ci_scripts/**", ".gitignore", "**/.gitignore", "Brand/tools/**", f"{UI_DIR}/features.json",
             f"{UI_DIR}/quarantine.txt", f"{UI_DIR}/Smoke.xctestplan", f"{UI_DIR}/Perf.xctestplan",
-            f"{UI_DIR}/PerfTests.swift", ".claude/**", "AGENTS.md", "CLAUDE.md"]
+            f"{UI_DIR}/Perf/PerfTests.swift", ".claude/**", "AGENTS.md", "CLAUDE.md"]
 # Files under these paths change what the app does: the simulator perf A/B applies (docs/testing.md).
 APP_SOURCES = [f"{PKG}/Sources/**", "Plain/**", "PlainWidgets/**", "project.yml", f"{PKG}/Package.swift"]
 

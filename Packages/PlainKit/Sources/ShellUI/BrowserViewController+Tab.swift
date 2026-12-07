@@ -741,7 +741,8 @@ extension BrowserViewController {
     /// cover over this one, so nothing snaps.
     func endModeCrossfade(_ cover: UIView) {
         let signposter = Signposts.signposter
-        let state = signposter.beginInterval(Signposts.privateModeSwitch, "\(showsPrivateMode ? "in" : "out")")
+        let toPrivate = showsPrivateMode
+        let state = signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out")")
         UIView.animate(
             withDuration: Motion.modeChangeDuration, delay: 0,
             options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState],

@@ -10144,8 +10144,10 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   sits at the list's middle on the Duo's inner screen), so the row stayed swiped, its frame read
   150 pt to the leading side, and XCUITest's `swipeRight` from that frame began 5 pt inside the
   pane: on the divider's 44 pt strip, whose drag toward the edge closes the pane. The tests now
-  put actions away with a tap on the row's own content and wait for the row to be back in place
-  before the next swipe (`putRowActionsAway`; capture 1 asserts it). Decision on the Codex minor (the pane's own swipe does
+  put actions away with a tap on the row's own content, placed from the list's own corner (an
+  offset from the app's corner missed the screen in landscape), and wait for the row to be back in
+  place before the next swipe (`putRowActionsAway`; capture 1 asserts it). Past that step capture 1
+  also needed Info's list scrolled on itself (a swipe on the app went sideways in landscape). Decision on the Codex minor (the pane's own swipe does
   nothing on a row): kept. On iPadOS a list row's sideways swipe is the row's (Mail, Messages),
   and a column closes from its divider, grabbed anywhere along it. Plain's seam strip runs the
   pane's whole height, rows included, so a drag from the row's leading edge toward the edge still
@@ -10171,10 +10173,19 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
 - **The keyboard steps aside for a message's menu**, as in Messages: a press on a message while
   typing puts the keyboard down for the menu and brings it back when the menu closes, unless the
   action takes the field (Reply, Edit), opens something over the conversation, or leaves it
-  (Open, Open on). Test: `MessageMenuKeyboardTests`.
-- **People Nearby's capture on the Duo's inner sheet**: a test fault. A whole `swipeDown` passed
-  the row to the Passport's top, so the collapse tap never came (or, unguarded, failed). The row
-  is now brought back by short drags and tapped for certain, and the test checks it collapsed.
+  (Open, Open on). On the Duo's inner screen the field no longer read as first responder once
+  the menu showed, so the step is decided by the focus at the press; the return tries a few
+  times while the menu's window may still hold the focus. Test: `MessageMenuKeyboardTests` (it
+  fails without the change: "the keyboard goes down for the menu").
+- **People Nearby's capture on the Duo's inner sheet**: a test fault. Asking whether the row was
+  hittable while it had no frame yet failed the test ("Activation point invalid"), and a whole
+  `swipeDown` passed the row to the Passport's top, so the collapse tap never came. The test reads
+  the row's frame first, brings it back by short drags (down when it is out of the list's tree),
+  taps it for certain and checks it collapsed.
+- **New Group's capture** swiped a people row that could be out of the list's tree (iPhone SE):
+  it swipes a row in view, else the sheet's middle.
+- **Sign-in's code step keeps the address** it went to over the code where both and all under them
+  fit (the iPhone SE); elsewhere the code goes to the top.
 - **The Edit shot has a message that offers Edit**: Run club's last message is the user's and ten
   minutes old in the made-up data (`MessagesFixtures`), and `testKeyboard5Chat` takes Edit there.
 - **Test faults from the ui-polish lane's last commits**: the intro's Not Now test waited for Not

@@ -371,7 +371,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
             actions.append(UIAction(title: MessagesWording.camera, image: UIImage(glyph: .camera)) { [weak self] _ in self?.onAttach(.camera) })
         }
-        actions.append(UIAction(title: MessagesWording.files, image: UIImage(systemName: "folder")) { [weak self] _ in self?.onAttach(.files) })
+        actions.append(UIAction(title: MessagesWording.files, image: UIImage(glyph: .files)) { [weak self] _ in self?.onAttach(.files) })
         for action in actions { action.accessibilityIdentifier = "chat.attach.\(action.title.lowercased())" }
         return UIMenu(children: actions)
     }
@@ -776,7 +776,7 @@ private final class ComposerContextRow: UIView {
         text.axis = .vertical
         text.spacing = 1
         var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "xmark.circle.fill")
+        configuration.image = UIImage(glyph: .dismiss)
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
         configuration.baseForegroundColor = Palette.inkSecondary
         configuration.contentInsets = .zero
@@ -854,7 +854,7 @@ final class ComposerCardRow: UIView {
         text.spacing = 2
         text.alignment = .leading
         var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "xmark.circle.fill")
+        configuration.image = UIImage(glyph: .dismiss)
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
         configuration.baseForegroundColor = Palette.inkSecondary
         configuration.contentInsets = .zero

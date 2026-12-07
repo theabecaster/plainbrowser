@@ -42,6 +42,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Private browsing (action / state / leave) | `privateBrowsing`, `privateMark`, `leavePrivate` | `hand.raised`, `hand.raised.fill`, `hand.raised.slash` |
 | Reply / replying (the composer's line) | `reply` | `arrowshape.turn.up.left` (`.fill` on the line) |
 | Copy, Copy Link, Share | `copy`, `copyLink`, `share` | `doc.on.doc`, `link`, `square.and.arrow.up` |
+| Save, Files | `save`, `files` | `square.and.arrow.down`, `folder` |
 | Open in a tab | `open` | `arrow.up.forward.app` |
 | Edit, Delete, Unsend | `edit`, `delete`, `unsend` | `pencil`, `trash`, `arrow.uturn.backward.circle` |
 | Try again, reload a part | `retry` | `arrow.clockwise` |
@@ -62,7 +63,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Messages, Site Comments, Passport | `messages`, `siteComments`, `passport` | `bubble.left.and.bubble.right`, `text.bubble`, `person.crop.circle` |
 | Add a Friend, Requests, Group | `addFriend`, `requests`, `group` | `person.badge.plus`, `person.crop.circle.badge.questionmark`, `person.2.fill` |
 | People Nearby, looking | `nearby`, `looking` | `person.wave.2`, `dot.radiowaves.left.and.right` |
-| Photo, Camera, Play | `photo`, `camera`, `play` | `photo`, `camera`, `play.fill` |
+| Photo, Camera, Play, Back to a stack | `photo`, `camera`, `play`, `stack` | `photo`, `camera`, `play.fill`, `rectangle.stack` |
 
 Rules:
 

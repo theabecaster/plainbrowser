@@ -102,10 +102,9 @@ final class ChatProgressRing: UIView {
         track.strokeColor = UIColor.white.withAlphaComponent(0.3).cgColor
         arc.strokeColor = UIColor.white.cgColor
         arc.strokeEnd = 0
-        glyph.image = UIImage(systemName: "xmark")
+        glyph.image = UIImage(glyph: .close)
         glyph.tintColor = .white
         glyph.contentMode = .center
-        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)
         glyph.isHidden = true
         addSubview(glyph)
         isUserInteractionEnabled = false
@@ -128,6 +127,8 @@ final class ChatProgressRing: UIView {
             shape.path = path
         }
         glyph.frame = bounds
+        // A plate's share of the ring's inside (docs/ui-motion.md §2.2).
+        glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(max(0, bounds.width - 10))).configuration
     }
 
     /// `nil` or 0: still starting (a short arc turns). Animates the arc forward only.
@@ -297,7 +298,7 @@ final class ChatMediaView: UIView {
     private var cards: [ChatMediaTile] = []
     private let ring = ChatProgressRing()
     private let collapseButton = UIView()
-    private let collapseGlyph = UIImageView(image: UIImage(systemName: "rectangle.stack"))
+    private let collapseGlyph = UIImageView(image: UIImage(glyph: .stack))
     private let countBadge = PaddedLabel()
     // A file's card.
     private let fileIcon = UIView()
@@ -319,7 +320,7 @@ final class ChatMediaView: UIView {
         collapseButton.layer.cornerRadius = 15
         collapseGlyph.tintColor = .white
         collapseGlyph.contentMode = .center
-        collapseGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        collapseGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: 30).configuration
         collapseButton.addSubview(collapseGlyph)
         countBadge.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .systemFont(ofSize: 11, weight: .semibold), maximumPointSize: 16)
         countBadge.textColor = .white
@@ -567,9 +568,11 @@ final class ChatMediaView: UIView {
             }
             return
         }
-        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+        // Thrown aside on `quick`, a spring that keeps going from where it is if another swipe
+        // comes (it was a 0.16 s ease: docs/ui-motion.md §3).
+        Motion.animate(Motion.quick) {
             top.transform = CGAffineTransform(translationX: away, y: 6).rotated(by: CGFloat(direction) * 0.2)
-        } completion: { _ in
+        } completion: {
             self.stackTop = next
             onChange(next)
             self.showStack(message, layout: layout, pictures: pictures, animated: true)
@@ -598,7 +601,7 @@ final class ChatMediaView: UIView {
         fileGlyph.tintColor = own ? MessagesDesign.ownText : .white
         fileGlyph.frame = fileIcon.bounds
         fileGlyph.image = UIImage(systemName: Self.symbol(for: file))
-        fileGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: layout.fileIcon.width * 0.45, weight: .semibold)
+        fileGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(layout.fileIcon.width)).configuration
         fileName.frame = layout.fileName
         fileName.font = fonts.cardAuthor
         fileName.textColor = own ? fonts.ownText : fonts.theirText

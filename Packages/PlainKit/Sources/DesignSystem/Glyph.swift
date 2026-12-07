@@ -40,6 +40,10 @@ public enum Glyph: String, CaseIterable, Sendable {
     case copy = "doc.on.doc"
     case copyLink = "link"
     case share = "square.and.arrow.up"
+    /// Save to Photos or Files (the media viewer's Save).
+    case save = "square.and.arrow.down"
+    /// Files: attach from or open in the Files app.
+    case files = "folder"
     /// Open in a tab (History, Archive, Reading List, Favorites, a message's card).
     case open = "arrow.up.forward.app"
     case edit = "pencil"
@@ -121,6 +125,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// Looking for people nearby (animated only while looking).
     case looking = "dot.radiowaves.left.and.right"
     case photo = "photo"
+    /// A grid of photos folding back into its stack.
+    case stack = "rectangle.stack"
     case camera = "camera"
     case play = "play.fill"
 }

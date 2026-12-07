@@ -1,7 +1,8 @@
 # Add Friends: redesign (2026-12-07)
 
-Status: design proposal, phase 1, branch `add-friends-ux`. No app code changed yet. Waiting for
-the owner's go.
+Status: approved by the owner on 2026-12-07 and built on branch `add-friends-ux` (phase 2), with
+his three choices: Add stays in place; "Username" on screen; the Passport's picture trailing in
+the Messages header. Decisions: `docs/decisions.md`, "Add Friends".
 
 The owner, after testing the TestFlight build on 2026-12-07: "the adding friends is a bit
 cumbersome right now. needs to be reviewed properly and designed more user friendly and intuitive

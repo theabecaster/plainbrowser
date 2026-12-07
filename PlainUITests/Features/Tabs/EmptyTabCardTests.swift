@@ -278,6 +278,24 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertLessThan(after, 6, "closed, the empty tab's card is drawn without it (difference \(after))")
     }
 
+    /// A web link from another app retires the default-browser card: iOS sends those only to the
+    /// default browser (TestFlight, 2026-12-07: the card showed where Plain already was it).
+    /// `XCUIApplication.open` hands Plain the link as a cold launch, the in-memory store starting
+    /// over, so the card's first showing is the proof it would be there without the link.
+    func testAWebLinkFromAnotherAppRetiresTheDefaultBrowserCard() throws {
+        let app = try launch(["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"])
+        app.go(to: server.address("/a"), heading: "Page A")
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
+        let offer = app.buttons["defaultBrowserCardButton"]
+        XCTAssertTrue(offer.waitFor(timeout: 3), "the card shows on a new tab before any link")
+        app.open(URL(string: "http://" + server.address("/b"))!)
+        app.waitForPage("Page B", timeout: 15)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
+        XCTAssertTrue(app.buttons["emptyTabAction"].waitFor(timeout: 3), "Search in the card's place")
+        XCTAssertFalse(offer.exists, "the link retired the card")
+    }
+
     /// The middle of a card's picture, without its ring and title.
     private func inset(_ image: UIImage) -> UIImage {
         guard let cg = image.cgImage else { return image }

@@ -115,6 +115,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// Looking for people nearby (animated only while looking).
     case looking = "dot.radiowaves.left.and.right"
     case photo = "photo"
+    /// A grid of photos folding back into its stack.
+    case stack = "rectangle.stack"
     case camera = "camera"
     case play = "play.fill"
 }

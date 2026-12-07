@@ -475,6 +475,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     private let zoom = UIScrollView()
     private let imageView = UIImageView()
     private let playButton = UIButton(type: .system)
+    /// The viewer's play disc: its glyph a plate's share of it.
+    private static let playSide: CGFloat = 72
     private var player: AVPlayerViewController?
     private weak var host: UIViewController?
     private var item: MediaViewerItem?
@@ -497,7 +499,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         zoom.addSubview(imageView)
         var play = UIButton.Configuration.filled()
         play.image = UIImage(glyph: .play)
-        play.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 26, weight: .semibold)
+        play.preferredSymbolConfigurationForImage = GlyphSize.plate(diameter: Self.playSide).configuration
         play.baseBackgroundColor = UIColor.black.withAlphaComponent(0.45)
         play.baseForegroundColor = .white
         play.cornerStyle = .capsule
@@ -562,7 +564,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
             imageView.frame = MediaViewerController.fit(aspect: item?.media.aspect ?? 1, in: zoom.bounds)
             zoom.contentSize = zoom.bounds.size
         }
-        playButton.bounds = CGRect(x: 0, y: 0, width: 72, height: 72)
+        playButton.bounds = CGRect(x: 0, y: 0, width: Self.playSide, height: Self.playSide)
         playButton.center = CGPoint(x: content.bounds.midX, y: content.bounds.midY)
         player?.view.frame = content.bounds
     }

@@ -384,6 +384,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         let swap = titleSwaps
         let item = items[page]
         swappingTo = page
+        // Save and Share act on the page the title is turning to (`shown`) from now on.
+        saveButton.isEnabled = item.media.file != nil
+        shareButton.isEnabled = item.media.file != nil
         let labels = [titleLabel, detailLabel]
         UIView.animate(withDuration: Motion.selectionLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             for label in labels { label.alpha = 0 }
@@ -405,7 +408,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         // Settled elsewhere (a rotation, a swipe back): a swap under way ends here.
         titleSwaps += 1
         swappingTo = nil
-        for label in [titleLabel, detailLabel] where label.alpha != 1 { label.alpha = 1 }
+        for label in [titleLabel, detailLabel] {
+            label.layer.removeAllAnimations()
+            label.alpha = 1
+        }
         updateTitle(for: item)
     }
 

@@ -632,11 +632,11 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE outbox SET last_error = ? WHERE id = ? AND client_id = ? AND state = 6", arguments: [Self.uploadHeld, outbox, client.bytes])
             try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
         }
-        if accepted {
-            // After this upload's task has ended (`uploadTasks`), so the next look starts it again.
-            Task { await self.kickTransfers() }
-            return
-        }
+        // One more look once this upload's task has ended (`uploadTasks`): the accept may have
+        // come, or a release may run while the lists below are published, and a look that finds
+        // this task still listed skips the message. A held message is not due, so the look is free.
+        defer { Task { await self.kickTransfers() } }
+        if accepted { return }
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()
         emit(.messagesChanged(conversationID: conversation.uuidString))

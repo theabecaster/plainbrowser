@@ -1090,6 +1090,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             sections.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesDiscard)
                     self.model.discard(message.id, in: self.conversationID)
                 },
             ]))
@@ -1770,6 +1771,7 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
         retry.accessibilityIdentifier = "chat.failed.retry"
         let delete = UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
             guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesDiscard)
             self.model.discard(message.id, in: self.conversationID)
         }
         delete.accessibilityIdentifier = "chat.failed.delete"

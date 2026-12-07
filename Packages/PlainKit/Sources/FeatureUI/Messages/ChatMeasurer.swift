@@ -272,7 +272,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
 
     /// The room the footer's clock takes before its words.
     static func footerGlyphSide(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.footer.lineHeight) }
-    static let footerGlyphGap: CGFloat = 3
+    static let footerGlyphGap = CGFloat(FixedChoices.messagesFooterGlyphGap)
     /// The time at the row's trailing edge, pulled into view with the timestamps.
     var time: String?
     /// A key change row's parts (`ChatKeyChangeCell`).

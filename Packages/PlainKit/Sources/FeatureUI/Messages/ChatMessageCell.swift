@@ -372,13 +372,18 @@ final class ChatMessageCell: UICollectionViewCell {
             footerGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: fonts.footer, scale: .small)
             // Before the words, on the side they start from; alone, at the bubble's edge.
             let side = ChatRowLayout.footerGlyphSide(fonts)
-            let text = placed(frame)
+            let whole = placed(frame)
             let gap = layout.footerText == nil ? 0 : ChatRowLayout.footerGlyphGap
-            // Words that wrap (large text) fill the line: the clock keeps its room at its start.
-            let words = min(ceil(footerLabel.attributedText?.size().width ?? 0), text.width - side - gap)
             let trailing = footerLabel.textAlignment == .right
-            let x = trailing ? text.maxX - (layout.footerText == nil ? 0 : words + gap) - side : text.minX + (layout.footerText == nil ? 0 : words + gap)
-            footerGlyph.frame = CGRect(x: x, y: text.minY + (ceil(fonts.footer.lineHeight) - side) / 2, width: side, height: side)
+            // The words get the footer less the clock's room, so lines that wrap (a long name,
+            // large text) never run under it.
+            var text = whole
+            text.size.width -= side + gap
+            if trailing { text.origin.x += side + gap }
+            footerLabel.frame = text
+            let words = layout.footerText == nil ? 0 : min(ceil(footerLabel.attributedText?.size().width ?? 0), text.width)
+            let x = trailing ? text.maxX - words - gap - side : text.minX + words + gap
+            footerGlyph.frame = CGRect(x: x, y: whole.minY + (ceil(fonts.footer.lineHeight) - side) / 2, width: side, height: side)
             footerGlyph.isHidden = false
         } else {
             footerGlyph.isHidden = true

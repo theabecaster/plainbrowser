@@ -17,9 +17,12 @@ actor FakeServer: MessagesTransport {
         var commit: [String: Any]
         var members: [ID16]
         var seq: UInt64 = 1
-        /// Members whose DM is a request (api §8, with `dmRequestsAtCreate`), until they accept.
-        var requested: Set<ID16> = []
-        var creator: ID16?
+        /// Requests (api §8): a member added to a group by someone it has not accepted, or the
+        /// other member of a new DM (with `dmRequestsAtCreate`), and who asked; until it accepts.
+        var requests: [ID16: ID16] = [:]
+        /// Each member's role, from the head commit.
+        var admins: Set<ID16> = []
+        var isGroup = false
     }
 
     /// The server's 2026-12-07 rule (api §8): a new DM is a request for the other member from its
@@ -31,6 +34,17 @@ actor FakeServer: MessagesTransport {
     private var byID: [ID16: String] = [:]
     private var sessions: [String: (name: String, device: ID16?)] = [:]
     private var conversations: [ID16: Conversation] = [:]
+    /// `accepted(a, b)` as "a>b" (api §8). A DM's two members accept each other, unless
+    /// `dmRequestsAtCreate`. A group add by someone not accepted makes the member's state a request.
+    private var accepted: Set<String> = []
+    private func hasAccepted(_ a: ID16, _ b: ID16) -> Bool { accepted.contains("\(a.uuidString)>\(b.uuidString)") }
+    private func accept(_ a: ID16, _ b: ID16) { accepted.insert("\(a.uuidString)>\(b.uuidString)") }
+    /// The requests a group create or add starts: added members that have not accepted the actor.
+    private func groupRequests(_ commit: Commit, added: [ID16]) -> [ID16: ID16] {
+        var out = [ID16: ID16]()
+        for m in added where m != commit.actorAccount && !hasAccepted(m, commit.actorAccount) { out[m] = commit.actorAccount }
+        return out
+    }
     private var queues: [ID16: [[String: Any]]] = [:]
     private var heads: [ID16: UInt64] = [:]
     private var streams: [ID16: [UUID: AsyncThrowingStream<Data, any Error>.Continuation]] = [:]
@@ -756,6 +770,11 @@ actor FakeServer: MessagesTransport {
                         let before = existing.members
                         existing.seq += 1
                         existing.members = commit.commit.members.map(\.account)
+                        existing.admins = Set(commit.commit.members.filter { $0.role == .admin }.map(\.account))
+                        existing.requests = existing.requests.filter { existing.members.contains($0.key) }
+                        if commit.commit.op == .add {
+                            existing.requests.merge(groupRequests(commit.commit, added: existing.members.filter { !before.contains($0) })) { a, _ in a }
+                        }
                         conversations[id] = existing
                         let row: [String: Any] = ["seq": existing.seq, "commit": body["commit"]!, "sig": body["sig"]!]
                         extraCommits[id, default: []].append((existing.seq, commit.commit.newVersion, row))
@@ -775,9 +794,19 @@ actor FakeServer: MessagesTransport {
                 }
                 let members = commit.commit.members.map(\.account)
                 var created = Conversation(commit: ["seq": 1, "commit": body["commit"]!, "sig": body["sig"]!], members: members)
-                if dmRequestsAtCreate, commit.commit.kind == .dm {
-                    created.creator = me.id
-                    created.requested = Set(members.filter { $0 != me.id })
+                created.admins = Set(commit.commit.members.filter { $0.role == .admin }.map(\.account))
+                if commit.commit.kind == .group {
+                    created.isGroup = true
+                    created.requests = groupRequests(commit.commit, added: members)
+                } else if dmRequestsAtCreate {
+                    // Creating it accepts the other member, who is asked unless it accepted the
+                    // creator before (a group's Accept, say).
+                    for m in members where m != me.id {
+                        accept(me.id, m)
+                        if !hasAccepted(m, me.id) { created.requests[m] = me.id }
+                    }
+                } else {
+                    for a in members { for b in members where a != b { accept(a, b) } }
                 }
                 conversations[id] = created
                 for member in members {
@@ -798,21 +827,38 @@ actor FakeServer: MessagesTransport {
                 return (200, ["membership_version": (extraCommits[id]?.last?.version ?? 1), "commits": all])
             }
             if method == "GET", tail.isEmpty {
+                // A DM's members are both admins, as the server's create commit makes them.
                 return (200, [
-                    "id": id.uuidString, "kind": "dm", "membership_version": extraCommits[id]?.last?.version ?? 1, "last_seq": conversation.seq,
+                    "id": id.uuidString, "kind": conversation.isGroup ? "group" : "dm", "membership_version": extraCommits[id]?.last?.version ?? 1,
+                    "last_seq": conversation.seq,
                     "muted_until": NSNull(),
-                    "generation": conversation.requested.isEmpty ? NSNull() : 1 as Any,
+                    "generation": conversation.isGroup || conversation.requests.isEmpty ? NSNull() : 1 as Any,
                     "members": conversation.members.map {
-                        ["account_id": $0.uuidString, "role": "admin", "state": conversation.requested.contains($0) ? "request" : "accepted"]
+                        [
+                            "account_id": $0.uuidString, "role": conversation.admins.contains($0) || !conversation.isGroup ? "admin" : "member",
+                            "state": conversation.requests[$0] == nil ? "accepted" : "request",
+                        ]
                     },
                 ])
             }
-            if method == "POST", tail == "accept", conversation.requested.contains(me.id) {
-                conversations[id]?.requested.remove(me.id)
-                if let creator = conversation.creator, let name = byID[creator], let a = accounts[name] {
-                    for device in a.devices.keys.sorted() {
+            if method == "POST", tail == "accept" {
+                // Ends this account's request: it accepts the account that asked, which hears of it
+                // in a DM; its own other devices hear of it either way (api §8).
+                guard conversation.members.contains(me.id) else { return error(404, "not_found") }
+                if let by = conversation.requests[me.id] {
+                    accept(me.id, by)
+                    conversations[id]?.requests[me.id] = nil
+                    if !conversation.isGroup, let name = byID[by], let a = accounts[name] {
+                        for device in a.devices.keys.sorted() {
+                            enqueue([
+                                "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
+                            ], to: device)
+                        }
+                    }
+                    for device in me.devices.keys.sorted() where device != session.device {
                         enqueue([
-                            "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
+                            "kind": "conversation_state", "at": nowMs(), "conversation_id": id.uuidString, "state": "accepted",
+                            "generation": conversation.isGroup ? NSNull() : 1 as Any, "muted_until": NSNull(),
                         ], to: device)
                     }
                 }

@@ -135,6 +135,12 @@ struct TestDevice: Sendable {
         }
     }
 
+    /// What people wrote, without this device's own lines: a group's notices ("Ana created the
+    /// group", a rename, an add) are lines like a key change row, not messages.
+    func said(in conversation: String) async -> [String] {
+        await texts(in: conversation).filter { !$0.hasPrefix("<notice:") }
+    }
+
     func item(_ text: String, in conversation: String) async -> MessageItem? {
         await engine.messages(conversationID: conversation, limit: 200).items.first { $0.text == text }
     }

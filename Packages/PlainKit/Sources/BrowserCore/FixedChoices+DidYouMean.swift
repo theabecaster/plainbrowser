@@ -50,6 +50,22 @@ extension FixedChoices {
     /// (`bbc`, `cnn`) is another real name as often as a typo.
     public static let correctionMinimumLength = 4
 
+    /// Generic endings of the public internet that a typed name may be corrected under or searched
+    /// for (with every two-letter country ending). A name under any other ending may be a private
+    /// network's own (`build.team`), so it keeps the error page: a search can't find it, and its
+    /// name would go to the engine.
+    public static let publicEndings: Set<String> = [
+        "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name", "pro", "app", "dev",
+        "page", "xyz", "online", "site", "store", "shop", "tech", "blog", "news", "cloud", "design",
+        "art", "games", "media", "live", "life", "world", "today", "space", "website", "agency",
+        "studio", "digital", "email", "social", "club", "fun", "wiki", "link", "one", "top", "nyc",
+        "london", "berlin", "paris", "tokyo", "travel", "museum", "aero", "coop", "jobs", "mobi",
+        "tel", "asia", "cat", "post", "google", "apple", "amazon", "microsoft", "gay", "bank",
+        "insurance", "health", "law", "music", "film", "photo", "photography", "codes", "software",
+        "systems", "network", "education", "academy", "school", "university", "church", "city",
+        "community", "company", "group", "inc", "llc", "ltd", "solutions", "services", "support",
+    ]
+
     /// Endings for names on the person's own network (a printer, a NAS, a Tailscale machine) or
     /// reserved for tests. A name like these that can't be found is never corrected or sent to the
     /// search engine: it is private, and a search can't find it either. The error page says so.

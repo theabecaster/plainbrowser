@@ -825,7 +825,7 @@ extension BrowserViewController {
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again")
                 guard let tab else { return }
                 self?.engineUI.retry.begin(tab.id, address: retry, failures: tab.loadFailures)
-                if let retry { tab.load(retry) } else { tab.reload() }
+                self?.reloadFailedPage(tab, address: retry)
             }
             let access = session.pool.systemAccess
             // A name that can't be found while the device has no network: the network is why.

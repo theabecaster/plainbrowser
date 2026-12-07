@@ -57,18 +57,26 @@ public enum HostCorrection {
     // MARK: Which addresses
 
     /// Whether `url`'s host is one Plain may correct or search for: a web address with a dotted
-    /// ASCII name, no port, not an IP address, `localhost` or a private name
-    /// (`FixedChoices.privateNameEndings`). Anything else keeps the error page.
+    /// ASCII name under a public ending (`isPublicEnding`), no port, no user or password, not a
+    /// private name (`FixedChoices.privateNameEndings`). Anything else keeps the error page: an
+    /// intranet name under an ending of its own (`build.team`) must never reach the search engine,
+    /// and a password never goes into a search or to another host.
     public static func isPublicName(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              url.port == nil, let host = normalizedHost(url)
+              url.port == nil, url.user == nil, url.password == nil, let host = normalizedHost(url)
         else { return false }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, labels.allSatisfy({ isLabel($0) }) else { return false }
-        // An IPv4 address: every label digits.
-        if labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) { return false }
-        guard let last = labels.last, last.contains(where: \.isLetter) else { return false }
+        guard labels.count >= 2, labels.allSatisfy({ isLabel($0) }), let last = labels.last,
+              isPublicEnding(String(last))
+        else { return false }
         return !FixedChoices.privateNameEndings.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    /// An ending the public internet uses: a country's two letters, one of the common generic
+    /// ones (`FixedChoices.publicEndings`), or a known mistyping of one (`.clm`, `.co`).
+    static func isPublicEnding(_ ending: String) -> Bool {
+        (ending.count == 2 && ending.allSatisfy(\.isLetter)) || FixedChoices.publicEndings.contains(ending)
+            || FixedChoices.mistypedEndings[ending] != nil || FixedChoices.maybeMistypedEndings[ending] != nil
     }
 
     /// The host, lowercased, without a trailing dot. Nil when there is none or it is not ASCII
@@ -107,14 +115,16 @@ public enum HostCorrection {
         // The name before the ending: one key from a short one (`bbc.com`) is too many other names.
         let name = bare.split(separator: ".", omittingEmptySubsequences: false).dropLast().joined(separator: ".")
         if name.count >= FixedChoices.correctionMinimumLength {
-            // Visited sites first: the person's own.
+            // Visited sites first: the person's own. Compared without `www.`, but the candidate is
+            // the host exactly as visited, never one made from it (`www.customer.com` visited is
+            // no reason to open `customer.com`).
             var visited: [String] = []
             for site in known {
-                let site = splitWWW(site.lowercased()).bare
-                if isOneEdit(bare, site) { visited.append(site) }
+                let site = site.lowercased()
+                if site != host, isOneEdit(bare, splitWWW(site).bare) { visited.append(site) }
             }
             for site in visited.sorted() {
-                add(Candidate(host: prefix + site, confidence: .go, reason: .visited))
+                add(Candidate(host: site, confidence: .go, reason: .visited))
             }
             for site in FixedChoices.wellKnownSites {
                 guard let fixed = wellKnownFix(bare, site: site) else { continue }

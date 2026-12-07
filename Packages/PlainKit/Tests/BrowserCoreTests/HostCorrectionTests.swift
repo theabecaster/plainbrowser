@@ -55,8 +55,12 @@ import Testing
         #expect(HostCorrection.candidates(for: "githb.com", known: known).first
             == C(host: "github.com", confidence: .go, reason: .visited))
         #expect(HostCorrection.candidates(for: "news.ycombniator.com", known: known).first?.host == "news.ycombinator.com")
-        // The `www.` typed stays; the one stored doesn't count.
         #expect(HostCorrection.candidates(for: "www.githbu.com", known: ["www.github.com"]).first?.host == "www.github.com")
+        // Compared without `www.`, but the site opened is the host exactly as visited, never one
+        // made from it: `www.customer.com` visited is no reason to open `customer.com`.
+        let customer = HostCorrection.candidates(for: "custmer.com", known: ["www.customer.com"])
+        #expect(customer.first == C(host: "www.customer.com", confidence: .go, reason: .visited))
+        #expect(!customer.contains { $0.host == "customer.com" })
         // Two keys away is someone else's site.
         #expect(HostCorrection.candidates(for: "gthb.com", known: known).isEmpty)
     }
@@ -142,6 +146,13 @@ import Testing
         #expect(!HostCorrection.isPublicName(url("http://intranet")))
         #expect(!HostCorrection.isPublicName(url("about:blank")))
         #expect(!HostCorrection.isPublicName(url("ftp://example.com")))
+        // An ending of a private network's own: never searched.
+        #expect(!HostCorrection.isPublicName(url("http://build.team/")))
+        #expect(!HostCorrection.isPublicName(url("http://build.team1/")))
+        // A password never goes into a search or to another host.
+        #expect(!HostCorrection.isPublicName(url("https://alice:secret@unresolvable-host.com/")))
+        #expect(HostCorrection.isPublicName(url("https://plaintest-zqxv.com")))
+        #expect(HostCorrection.isPublicName(url("https://example.co.uk")))
     }
 
     @Test func oneEdit() {

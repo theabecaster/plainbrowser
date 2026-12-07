@@ -82,8 +82,12 @@ extension BrowserViewController {
     /// found, the check starts. Called once per failure, before the page state updates.
     private func loadDidFail(in tab: Tab) {
         let corrections = engineUI.corrections
+        // A check for an earlier failure is for a load that is gone.
+        corrections.checks.removeValue(forKey: tab.id)?.cancel()
+        // Only the typed address's own load: the failed address is the one typed (a redirect or
+        // a page's own navigation that replaced it is another address).
         guard let typed = corrections.typed.removeValue(forKey: tab.id), let error = tab.loadError,
-              let tried = error.url, Self.sameHost(tried, typed.url)
+              let tried = error.url, Self.sameAddress(tried, typed.url)
         else { return }
         // Offline: the offline page, as for any page; back online it loads again.
         let access = session.pool.systemAccess
@@ -98,6 +102,7 @@ extension BrowserViewController {
         let interval = signposter.beginInterval(Signposts.addressCorrection)
         // History stays out of a private tab: only the ending rules and the well-known sites.
         let isPrivate = tab.isPrivate, profile = tab.profileID, data = self.data
+        let failure = tab.loadFailures
         corrections.checks[tab.id] = Task { [weak self, weak tab] in
             let known = isPrivate ? [] : await data.knownHosts(profile: profile)
             let outcome = await Task.detached(priority: .userInitiated) {
@@ -113,14 +118,20 @@ extension BrowserViewController {
             }
             self.engineUI.corrections.checks[tab.id] = nil
             signposter.endInterval(Signposts.addressCorrection, interval, "\(outcome.signpostName, privacy: .public)")
-            self.apply(outcome, typed: typed, in: tab)
+            self.apply(outcome, typed: typed, failure: failure, in: tab)
         }
     }
 
     /// Opens the corrected site, shows the page or searches.
-    private func apply(_ outcome: HostCorrection.Outcome, typed: TypedAddress, in tab: Tab) {
-        // The page under the check moved on (a new load, Stop and Back): nothing to fix.
-        guard let error = tab.loadError, !tab.isLoading, let tried = error.url, Self.sameHost(tried, typed.url) else {
+    private func apply(_ outcome: HostCorrection.Outcome, typed: TypedAddress, failure: Int, in tab: Tab) {
+        // Still the same failed load: no newer load started or failed meanwhile.
+        guard let error = tab.loadError, !tab.isLoading, tab.loadFailures == failure, error.failure == .notFound,
+              let tried = error.url, Self.sameAddress(tried, typed.url)
+        else { return updatePageState() }
+        // The network went while Plain checked: the lookups failed for that, not for the names.
+        // The offline page, and the typed address loads again once back online.
+        guard session.pool.systemAccess.isOnline else {
+            engineUI.corrections.offline = (tab.id, typed)
             return updatePageState()
         }
         let triedHost = HostCorrection.normalizedHost(typed.url) ?? ""
@@ -166,7 +177,7 @@ extension BrowserViewController {
             hideDidYouMean()
             return true
         }
-        guard let page = corrections.pages[tab.id], let tried = error.url, Self.sameHost(tried, page.typed.url) else {
+        guard let page = corrections.pages[tab.id], let tried = error.url, Self.sameAddress(tried, page.typed.url) else {
             hideDidYouMean()
             return false
         }
@@ -223,23 +234,39 @@ extension BrowserViewController {
     /// The device is online again: the page that failed for want of the network loads again,
     /// once, if it is still the one on screen and still failed.
     public func poolDidReconnect(_ pool: WebViewPool) {
-        guard let offline = engineUI.corrections.offline else { return }
-        engineUI.corrections.offline = nil
-        let typed = offline.typed
-        guard let tab = currentTab, tab.id == offline.tab, let error = tab.loadError, !tab.isLoading,
-              [.offline, .notFound].contains(error.failure), !isShowingGallery
+        guard let tab = currentTab, engineUI.corrections.offline?.tab == tab.id, let error = tab.loadError,
+              !tab.isLoading, [.offline, .notFound].contains(error.failure), !isShowingGallery
         else { return }
         Signposts.signposter.emitEvent(Signposts.reconnectRetry)
-        let url = error.url ?? tab.url
-        if let typed, let url, Self.sameHost(url, typed.url) {
-            noteAddressLoad(url, typed: typed.text, in: tab)
+        reloadFailedPage(tab, address: error.url ?? tab.url)
+    }
+
+    /// Loads a failed page again (Try Again, back online, cellular data back on): an address that
+    /// was typed stays typed, so it is still corrected if its site can't be found. The one way
+    /// every retry goes, so a retry never loses that, and the offline note is used once.
+    func reloadFailedPage(_ tab: Tab, address: URL?) {
+        let offline = engineUI.corrections.offline
+        engineUI.corrections.offline = nil
+        if let address, offline?.tab == tab.id, let typed = offline?.typed, Self.sameAddress(address, typed.url) {
+            noteAddressLoad(address, typed: typed.text, in: tab)
         }
-        if let url { tab.load(url) } else { tab.reload() }
+        if let address { tab.load(address) } else { tab.reload() }
     }
 
     /// The page failed while the device is offline: notes it, so it loads again once back online.
     func noteOfflineFailure(of tab: Tab) {
         if engineUI.corrections.offline?.tab != tab.id { engineUI.corrections.offline = (tab.id, nil) }
+    }
+
+    /// The same address, as WebKit reports a failed one: the host in any case, the path with or
+    /// without its last slash, the same query.
+    static func sameAddress(_ a: URL, _ b: URL) -> Bool {
+        guard sameHost(a, b) else { return false }
+        func path(_ url: URL) -> String {
+            let path = url.path(percentEncoded: true)
+            return path.hasSuffix("/") ? String(path.dropLast()) : path
+        }
+        return path(a) == path(b) && a.query(percentEncoded: true) == b.query(percentEncoded: true)
     }
 
     static func sameHost(_ a: URL, _ b: URL) -> Bool {

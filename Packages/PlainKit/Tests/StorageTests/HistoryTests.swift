@@ -86,14 +86,17 @@ struct SteppedMigration {
         #expect(try await database.recentVisits(limit: 1).count == 1)
     }
 
-    @Test func knownHostsAreHistoryAndFavoritesWithoutWWW() async throws {
+    @Test func knownHostsAreTheHostsOfHistoryAndFavorites() async throws {
         let database = try AppDatabase.inMemory()
         try await database.record(visit("https://www.github.com/apple/swift", "Swift"))
         try await database.record(visit("https://developer.apple.com/documentation", at: 60))
         try await database.record(visit("http://localhost:8080/", at: 120))
-        _ = try await database.addFavorite(url: URL(string: "https://www.Example.org/")!, title: "Example")
+        // The searchable address decodes `%2F`; the host is read from the URL, not from it.
+        try await database.record(visit("https://lookalike.com%2F@actual.com/", at: 180))
+        _ = try await database.addFavorite(url: URL(string: "https://Example.org/")!, title: "Example")
 
-        #expect(try await database.knownHosts() == ["github.com", "developer.apple.com", "localhost", "example.org"])
+        #expect(try await database.knownHosts()
+            == ["www.github.com", "developer.apple.com", "localhost", "actual.com", "example.org"])
         // Bounded by frecency: the favorites still come with it.
         #expect(try await database.knownHosts(limit: 0) == ["example.org"])
     }

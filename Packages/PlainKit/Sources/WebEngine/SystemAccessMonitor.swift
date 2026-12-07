@@ -140,8 +140,12 @@ public final class SystemAccessMonitor {
         let before = networkBlock
         let wasOnline = isOnline
         network = snapshot
-        if networkBlock != before { onChange([.cellular]) }
-        if !wasOnline, isOnline { onReconnect() }
+        // Exactly one retry: a change of a cellular switch reloads the blocked page itself.
+        if networkBlock != before {
+            onChange([.cellular])
+        } else if !wasOnline, isOnline {
+            onReconnect()
+        }
     }
 
     /// A fresh answer the engine read on its own (Save Image reads Photos before it saves).

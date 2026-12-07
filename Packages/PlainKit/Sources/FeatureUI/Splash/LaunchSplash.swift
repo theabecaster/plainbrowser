@@ -311,7 +311,11 @@ public final class LaunchSplash {
         guard !ended, window == nil, let scene else { return }
         let signposter = Signposts.signposter
         let build = signposter.beginInterval(Signposts.launchSplashBuild, "show")
-        defer { signposter.endInterval(Signposts.launchSplashBuild, build) }
+        let began = CACurrentMediaTime()
+        defer {
+            signposter.endInterval(Signposts.launchSplashBuild, build)
+            mainCost.append(("show", CACurrentMediaTime() - began))
+        }
         // Only if the pictures are drawn by now (they are started as the scene connects and take a
         // few milliseconds; the browser's build since then takes many times that). The first
         // frame never waits for them: a launch that outran them goes on with no splash.
@@ -412,7 +416,9 @@ public final class LaunchSplash {
         if plan.haptics {
             let signposter = Signposts.signposter
             let made = signposter.beginInterval(Signposts.launchSplashBuild, "haptics")
+            let began = CACurrentMediaTime()
             haptics = HapticCuePlayer.make()
+            mainCost.append(("haptics", CACurrentMediaTime() - began))
             signposter.endInterval(Signposts.launchSplashBuild, made)
         }
         // The corner folds first, when the dive would have started, and the dive starts once it
@@ -515,6 +521,8 @@ public final class LaunchSplash {
             return
         }
         foldChoosing = false
+        let began = CACurrentMediaTime()
+        defer { mainCost.append(("fold", CACurrentMediaTime() - began)) }
         foldInterval = Signposts.signposter.beginInterval(Signposts.launchSplashFold)
         if let made, made.folds, CACurrentMediaTime() < foldStart - FixedChoices.splashRendererLead / 2 {
             Self.log.debug("splash: the fold on the GPU")
@@ -626,6 +634,12 @@ public final class LaunchSplash {
     /// Who drew the fold ("fold gpu", "fold ca") or that its pictures missed the first frame
     /// ("fold missed"), for the report; nil before the fold is chosen and under Reduce Motion.
     private var foldNote: String?
+    /// The main thread's time in the splash's own steps (its first frame, the haptic player, the
+    /// fold's choice and Core Animation's fold), for the report.
+    private var mainCost: [(String, CFTimeInterval)] = []
+    private var mainNote: String? {
+        mainCost.isEmpty ? nil : "main " + mainCost.map { "\($0.0) " + String(format: "%.2f", $0.1 * 1000) }.joined(separator: ", ") + " ms"
+    }
 
     // MARK: Ending
 
@@ -703,7 +717,7 @@ public final class LaunchSplash {
         marker.isAccessibilityElement = true
         marker.accessibilityIdentifier = Self.reportIdentifier
         marker.accessibilityLabel = "Launch splash"
-        marker.accessibilityValue = [ending.rawValue, foldNote, frames].compactMap(\.self).joined(separator: "; ")
+        marker.accessibilityValue = [ending.rawValue, foldNote, mainNote, frames].compactMap(\.self).joined(separator: "; ")
         host.addSubview(marker)
     }
 

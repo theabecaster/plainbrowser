@@ -10774,9 +10774,11 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
 
 - **Only when needed.** Only an address the person typed or pasted in the address bar
   (`TypedAddress`, set by `load(_:kind:typed:)`: Return on an address, the copied-link row), only
-  when that load itself fails with `notFound` on the same host. Never a link, a redirect to
-  another host, a page's own request (those never set `loadError`), a picked suggestion (history
-  already knew it) or a search. A load that ends well drops the mark.
+  when that load itself fails with `notFound` at the address typed (same host, path and query).
+  Never a link, a redirect, a page's own navigation that replaced it, a subresource (those never
+  set `loadError`), a picked suggestion (history already knew it) or a search. A load that ends
+  well drops the mark; the check's answer is used only if the tab's failure count is unchanged
+  and the network is still up (else the offline page, and a retry once back online).
 - **Offline: the offline page, then a retry.** When the network path is unsatisfied
   (`SystemAccessMonitor.isOnline`, the path monitor Plain already runs) nothing is guessed: the
   page says "You're offline." (also for a `notFound` that arrives offline, where the network is
@@ -10788,9 +10790,10 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   on macOS). Candidates, best first: the ending fixed (`FixedChoices.mistypedEndings`: `.clm`,
   `.con`, `.cmo`, `.ocm`, `.comm`, `.ogr`, `.nte` and the like, none of them a real top-level
   domain), a real ending that is often a typo (`.co`, `.cm`, `.om`, `.ne`), a dot left out
-  (`www.applecom`), a host in the profile's history or favorites one edit away (Damerau distance 1;
-  `AppDatabase.knownHosts`: the 3,000 most used pages through the frecency index, plus every
-  favorite), and a big site one edit away (`FixedChoices.wellKnownSites`, by the end of the
+  (`www.applecom`), a host in the profile's history or favorites one edit away (Damerau distance 1,
+  compared without `www.`, but the candidate is the host exactly as visited, never one made from
+  it; `AppDatabase.knownHosts`: the hosts of the 3,000 most used pages through the frecency index,
+  parsed from each stored URL, plus every favorite), and a big site one edit away (`FixedChoices.wellKnownSites`, by the end of the
   host: `developer.aple.com` gives `developer.apple.com`). Names under four letters before the
   ending are not compared. Then each candidate is looked up (`HostLookup`: `getaddrinfo` per name
   on a utility queue, in parallel, 1.5 s at most); one that doesn't resolve is dropped.
@@ -10821,9 +10824,13 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   the search, so a page would be one more tap to the same place; the results page also finds the
   right site when the name is far from it (two or more edits), which no local rule can. The toast
   keeps the person told why the address became a search.
-- **Private and local names keep the error page** (`FixedChoices.privateNameEndings`: `.local`,
-  `.lan`, `.home.arpa`, `.internal`, `ts.net` and the like; IP addresses, `localhost`, an explicit
-  port): a search can't find a printer and would send the name to the engine.
+- **Private and local names keep the error page.** Only a name under a public ending is corrected
+  or searched (`HostCorrection.isPublicName`): a country's two letters, the common generic endings
+  (`FixedChoices.publicEndings`) or a known mistyping of one. Never `FixedChoices.privateNameEndings`
+  (`.local`, `.lan`, `.home.arpa`, `.internal`, `ts.net` and the like), an unknown ending (an
+  intranet's `build.team`), an IP address, `localhost`, an explicit port, or an address with a user
+  or password (it would go into the search, or to another host): a search can't find a printer
+  and would send the name to the engine.
 - **Private tabs** never read history: only the ending rules and the well-known sites. The search
   fallback still searches, as a typed search there would.
 - **Browse for Me: not now.** It loads a results page in a hidden view, then up to five pages,
@@ -10831,6 +10838,14 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   page, only on phones with Apple Intelligence on, and its answer is a summary, not the site.
   The results page already puts the site first for a misspelled name. Revisit only if a
   "find the page you meant" needs the page's content, not its name.
+- **Every retry goes one way** (`reloadFailedPage`: Try Again, back online, cellular data back
+  on), so a typed address stays typed across it, and a reconnect that also changed a cellular
+  switch reloads once (the monitor reports one or the other).
+- **Codex review (code and security, 1 round), taken:** the check tied to the typed load (exact
+  address, failure count) instead of the host; visited hosts exactly as visited and read from the
+  stored URL (the searchable address decodes `%2F`, so `a.com%2F@b.com` read as `a.com`); public
+  endings only, so an intranet's own ending is never searched; no user or password; one retry
+  path; the network checked again before the answer is used.
 - **Main thread.** The history read is the store's own queue, the candidates are made in a
   detached task, the lookups on `HostLookup`'s queue. While the check runs (tens of
   milliseconds typically, 1.5 s at most) the page the load left stays, as during the load, and the

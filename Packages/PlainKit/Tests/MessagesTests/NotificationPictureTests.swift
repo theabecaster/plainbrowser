@@ -144,15 +144,22 @@ import UniformTypeIdentifiers
         let w = try World()
         let p = try await plan(w, BodyEncoder.media([Self.ref()], text: nil))
         let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
-        #expect(processor.stillShows(p))
+        let opened = MessagesSessionFile.read(w.files.session)
+        #expect(processor.stillShows(p, session: opened))
+        // Signed out and in again meanwhile (a new session generation): judged as a new session.
+        try MessagesSessionFile(signedIn: true, generation: 9, accountID: w.me.id, deviceID: w.me.device).write(to: w.files.session)
+        #expect(!processor.stillShows(p, session: opened))
+        try #require(opened).write(to: w.files.session)
+        #expect(processor.stillShows(p, session: opened))
         // The chat went while the picture came: nothing of it shows.
         try w.drop(w.dm)
-        #expect(!processor.stillShows(p))
+        #expect(!processor.stillShows(p, session: opened))
         // Signed out meanwhile.
         let again = try World()
         let q = try await plan(again, BodyEncoder.media([Self.ref()], text: nil))
+        let before = MessagesSessionFile.read(again.files.session)
         try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: again.files.session)
-        #expect(!NotificationProcessor(secrets: again.secrets.view(as: .appExtension), files: again.files, fetch: { _ in nil }).stillShows(q))
+        #expect(!NotificationProcessor(secrets: again.secrets.view(as: .appExtension), files: again.files, fetch: { _ in nil }).stillShows(q, session: before))
     }
 
     @Test func onlyPicturesOfASizePlainSendsAreRead() throws {

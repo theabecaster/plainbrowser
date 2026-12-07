@@ -103,12 +103,13 @@ public struct NotificationProcessor: Sendable {
 }
 
 extension NotificationProcessor {
-    /// The plan still stands after a wait (the picture's fetch): the same account is signed in,
+    /// The plan still stands after a wait (the picture's fetch): the same session as when the push
+    /// was opened (`before`: account, device and generation) is signed in,
     /// the chat is still in its snapshot and its sender is a contact who is not blocked. Read
     /// fresh from the shared files, as `decide` read them.
-    public func stillShows(_ plan: NotificationPlan) -> Bool {
+    public func stillShows(_ plan: NotificationPlan, session before: MessagesSessionFile?) -> Bool {
         guard let conversation = plan.conversation, let sender = plan.sender, let session = MessagesSessionFile.read(files.session),
-              session.signedIn, let snapshot = files.snapshot(secrets: secrets, session: session), snapshot.conversation(conversation) != nil,
+              session.signedIn, let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session), snapshot.conversation(conversation) != nil,
               let contact = snapshot.contact(sender.accountID), !contact.blocked
         else { return false }
         return true

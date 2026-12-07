@@ -13,14 +13,13 @@ public enum NotificationPictureLoad {
     /// The downscaled picture's file, or nil.
     public typealias Load = @Sendable (NotificationPicture) async -> URL?
 
-    public static func live(
-        api: URL, secrets: any SecretStore, folder: URL = FileManager.default.temporaryDirectory.appending(path: "plain-pictures")
-    ) -> Load {
+    /// Where the extension's picture files live while it works.
+    public static let folder = FileManager.default.temporaryDirectory.appending(path: "plain-pictures")
+
+    public static func live(api: URL, secrets: any SecretStore, folder: URL = Self.folder) -> Load {
         let transport = URLSessionTransport()
         let client = QueueRowFetch.clientHeader()
         return { picture in
-            // What a killed extension left (it may be stopped mid-download): gone before anything new.
-            sweep(folder)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             guard let token = try? secrets.read(.session) else { return nil }
             return await load(picture, api: api, token: token, client: client, transport: transport, folder: folder)

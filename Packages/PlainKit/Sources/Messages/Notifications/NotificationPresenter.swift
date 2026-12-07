@@ -16,6 +16,10 @@ public enum NotificationPresenter {
         guard NotificationProcessor.info(userInfo: original.userInfo) != nil else { return original }
         guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
         let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
+        // What a killed extension left behind goes first, whatever this push is.
+        NotificationPictureLoad.sweep(NotificationPictureLoad.folder)
+        // The session the push is judged under; the picture's wait is checked against it.
+        let session = MessagesSessionFile.read(environment.files.session)
         let processor = NotificationProcessor(
             secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets)
         )
@@ -25,7 +29,7 @@ public enum NotificationPresenter {
         )
         return await content(
             for: decision, original: original, files: environment.files,
-            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0) }
+            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
         )
     }
 

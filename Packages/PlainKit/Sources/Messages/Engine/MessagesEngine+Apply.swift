@@ -606,12 +606,18 @@ extension MessagesEngine {
             // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
             // between the copy and its own cleanup still finds the file at the next start; an
             // unlink that failed is tried again (security round 3, 2026-12-07).
-            let copying = !copyingMessages.isEmpty
+            let copying = !copyingMessages.isEmpty || copiesStarting > 0
             var done: [String] = []
             for name in gone where !name.contains("..") {
-                let url = directory.appending(path: name)
-                try? FileManager.default.removeItem(at: url)
-                if !copying, !FileManager.default.fileExists(atPath: url.path) { done.append(name) }
+                // Gone means removed now or not there (ENOENT); any other failure keeps the record.
+                var removed = false
+                do {
+                    try FileManager.default.removeItem(at: directory.appending(path: name))
+                    removed = true
+                } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+                    removed = true
+                } catch {}
+                if removed, !copying { done.append(name) }
             }
             if !done.isEmpty {
                 let removed = done

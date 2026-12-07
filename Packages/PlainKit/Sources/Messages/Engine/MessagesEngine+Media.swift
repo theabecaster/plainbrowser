@@ -78,6 +78,8 @@ extension MessagesEngine {
         let title = isFile ? MediaPreparer.fileName(attachments[0].name ?? attachments[0].file.lastPathComponent)
             : Self.mediaTitle(videos: attachments.filter { $0.kind == .video }.count, total: attachments.count)
         enum Stored { case unknownConversation, exists, new(Int64) }
+        // Counted before the rows exist, until the copy is registered below (security round 3).
+        copiesStarting += 1
         let stored = try? await store.write { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
@@ -125,6 +127,7 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE outbox SET state = 6 WHERE client_id = ?", arguments: [client.bytes])
             return .new(messageID)
         }
+        copiesStarting -= 1
         guard let stored else { return false }
         let messageRow: Int64
         switch stored {

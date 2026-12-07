@@ -24,6 +24,7 @@
       "classes": [
         "LaunchTests",
         "LaunchSplashTests",
+        "StaySignedInTests",
         "PlainTests"
       ]
     },

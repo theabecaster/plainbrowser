@@ -517,27 +517,37 @@ extension BrowserViewController {
             let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
             // Each step's time on the main thread, and how late the pause after it woke (a hang
             // shows there), as `[plain-walk]` lines.
-            func step(_ name: String, _ seconds: Double = 1.8, _ work: () -> Void) async {
-                let start = CACurrentMediaTime()
-                work()
+            func settle(_ name: String, from start: CFTimeInterval, pause seconds: Double = 1.8) async {
                 let ran = CACurrentMediaTime() - start
                 try? await Task.sleep(for: .seconds(seconds))
                 let late = CACurrentMediaTime() - start - ran - seconds
                 logger.log("[plain-walk] \(name, privacy: .public) ran \(Int(ran * 1000)) ms, pause late \(Int(late * 1000)) ms")
             }
             guard let self else { return }
-            await step("enter") { openNewTab(private: true) }
-            await step("close field") { endAddressEditing() }
-            await step("leave from start") { leavePrivate() }
-            await step("close field") { endAddressEditing() }
+            var start = CACurrentMediaTime()
+            openNewTab(private: true)
+            await settle("enter", from: start)
+            start = CACurrentMediaTime()
+            endAddressEditing()
+            await settle("close field", from: start)
+            start = CACurrentMediaTime()
+            leavePrivate()
+            await settle("leave from start", from: start)
+            start = CACurrentMediaTime()
+            endAddressEditing()
+            await settle("close field", from: start)
             guard let page else { return }
-            await step("private page", 3) {
-                let tab = session.tabs.newTab(isPrivate: true)
-                tab.load(page)
-                show(tab)
-            }
-            await step("leave from page") { leavePrivate() }
-            await step("close field") { endAddressEditing() }
+            start = CACurrentMediaTime()
+            let tab = session.tabs.newTab(isPrivate: true)
+            tab.load(page)
+            show(tab)
+            await settle("private page", from: start, pause: 3)
+            start = CACurrentMediaTime()
+            leavePrivate()
+            await settle("leave from page", from: start)
+            start = CACurrentMediaTime()
+            endAddressEditing()
+            await settle("close field", from: start)
         }
     }
 }

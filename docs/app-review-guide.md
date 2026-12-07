@@ -233,6 +233,8 @@ The codes are already generated: `scripts/review-account.sh generate` stored
   - Delete Account by reauth with the code;
   - recreating after deletion;
   - the shared 10-a-day budget of wrong codes across sources, and its lockout log;
+  - concurrent wrong codes can't pass the budget together; `review unlock` clears it;
+  - a code stored while the address was marked doesn't sign in once it isn't;
   - the address's start limits;
   - no email budget is spent;
   - no code or address in the logs.

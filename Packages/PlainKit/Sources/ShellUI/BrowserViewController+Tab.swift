@@ -742,6 +742,9 @@ extension BrowserViewController {
     func endModeCrossfade(_ cover: UIView) {
         let signposter = Signposts.signposter
         let toPrivate = showsPrivateMode
+        #if DEBUG
+        let started = CACurrentMediaTime()
+        #endif
         let state = signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out")")
         UIView.animate(
             withDuration: Motion.modeChangeDuration, delay: 0,
@@ -750,6 +753,11 @@ extension BrowserViewController {
             completion: { _ in
                 cover.removeFromSuperview()
                 signposter.endInterval(Signposts.privateModeSwitch, state)
+                #if DEBUG
+                Logger(subsystem: Signposts.subsystem, category: "measure").log(
+                    "[plain-walk] mode crossfade \(toPrivate ? "in" : "out", privacy: .public) took \(Int((CACurrentMediaTime() - started) * 1000)) ms"
+                )
+                #endif
             }
         )
     }

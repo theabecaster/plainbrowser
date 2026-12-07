@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import os
 import PerfSignposts
 import Storage
 import UIKit
@@ -513,24 +514,30 @@ extension BrowserViewController {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
-            func pause(_ seconds: Double = 1.8) async { try? await Task.sleep(for: .seconds(seconds)) }
+            let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
+            // Each step's time on the main thread, and how late the pause after it woke (a hang
+            // shows there), as `[plain-walk]` lines.
+            func step(_ name: String, _ seconds: Double = 1.8, _ work: () -> Void) async {
+                let start = CACurrentMediaTime()
+                work()
+                let ran = CACurrentMediaTime() - start
+                try? await Task.sleep(for: .seconds(seconds))
+                let late = CACurrentMediaTime() - start - ran - seconds
+                logger.log("[plain-walk] \(name, privacy: .public) ran \(Int(ran * 1000)) ms, pause late \(Int(late * 1000)) ms")
+            }
             guard let self else { return }
-            openNewTab(private: true)
-            await pause()
-            endAddressEditing()
-            await pause()
-            leavePrivate()
-            await pause()
-            endAddressEditing()
-            await pause()
+            await step("enter") { openNewTab(private: true) }
+            await step("close field") { endAddressEditing() }
+            await step("leave from start") { leavePrivate() }
+            await step("close field") { endAddressEditing() }
             guard let page else { return }
-            let tab = session.tabs.newTab(isPrivate: true)
-            tab.load(page)
-            show(tab)
-            await pause(3)
-            leavePrivate()
-            await pause()
-            endAddressEditing()
+            await step("private page", 3) {
+                let tab = session.tabs.newTab(isPrivate: true)
+                tab.load(page)
+                show(tab)
+            }
+            await step("leave from page") { leavePrivate() }
+            await step("close field") { endAddressEditing() }
         }
     }
 }

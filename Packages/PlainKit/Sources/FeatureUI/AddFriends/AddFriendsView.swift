@@ -505,6 +505,22 @@ struct PersonRow: View {
         }) {
             control
         }
+        // The row's change in place (Add to Requested, Accept to Message): its button and line
+        // crossfade, quick, so the row never jumps (docs/ui-motion.md, Motion.quick).
+        .animation(Motion.orCrossfade(Motion.quick), value: stateKey)
+    }
+
+    /// Which control and line show, for the crossfade between them.
+    private var stateKey: String {
+        switch relation {
+        case .none: "none"
+        case .adding: "adding"
+        case .requested: "requested"
+        case .wantsYou: "wantsYou"
+        case .friends: "friends"
+        case .blocked: "blocked"
+        case .failed(let line): "failed:\(line)"
+        }
     }
 
     private var subtitle: String? {
@@ -598,6 +614,9 @@ private struct RequestRow: View {
                     .accessibilityIdentifier("addFriends.requestFailure")
             }
         }
+        // Accept in place: Message replaces the button and the message folds away, as one
+        // content change (docs/ui-motion.md, Motion.content).
+        .animation(Motion.orCrossfade(Motion.content), value: isAccepted)
         .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("addFriends.request")
     }

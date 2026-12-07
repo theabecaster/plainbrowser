@@ -451,7 +451,9 @@ extension MessagesFixtureModel {
                 route,
                 theirs(sam, "", at(0, 8, 3), card: Self.cards[3]),
                 theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: ChatQuote(of: route)),
-                mine("We always do", at(0, 8, 52), .delivered, reactions: [ChatReaction(emoji: "😂", count: 2, isMine: false)]),
+                // The group's last word is the user's and ten minutes old: its menu offers Edit
+                // (own text under 15 minutes), for the Edit shot (`KeyboardCaptureTests`).
+                mine("We always do", at(0, 9, 31), .delivered, reactions: [ChatReaction(emoji: "😂", count: 2, isMine: false)]),
             ],
             pinned: true
         )

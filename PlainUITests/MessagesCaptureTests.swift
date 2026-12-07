@@ -34,12 +34,14 @@ final class MessagesCaptureTests: XCTestCase {
         row.swipeLeft()
         pause(1)
         shot("messages-list-swipe-trailing")
-        list.tap()
+        app.putRowActionsAway(row, in: list, leading: false)
         pause(0.6)
+        XCTAssertLessThan(abs(row.frame.minX - list.frame.minX), 2, "the row is back in place: \(row.frame), list \(list.frame)")
         row.swipeRight()
         pause(1)
+        XCTAssertTrue(list.exists && list.isHittable, "the list stays after the row's swipes")
         shot("messages-list-swipe-leading")
-        list.tap()
+        app.putRowActionsAway(row, in: list, leading: true)
         pause(0.6)
 
         // A pinned conversation: Ana, with cards, a reply, reactions.
@@ -96,7 +98,10 @@ final class MessagesCaptureTests: XCTestCase {
             pause(1)
         }
         for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
-            app.swipeUp()
+            // On the sheet's own list (a swipe on the app went sideways in landscape, on the
+            // Duo's inner screen, and Add People stayed under the fold).
+            let inSheet = app.staticTexts["Members"].firstMatch
+            (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
             pause(0.6)
         }
         XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitForExistence(timeout: 8), "the admin can add people")

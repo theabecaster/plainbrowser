@@ -379,6 +379,10 @@ final class ChatMessageCell: UICollectionViewCell {
         return layout.links.first { NSLocationInRange(character, $0.range) }?.url
     }
 
+    /// The reactions' pill, where the message has one: it overlaps the bubble's foot, so a lifted
+    /// message takes it whole (it was cut by the bubble's outline, design round 2026-12-06).
+    var reactionsView: UIView? { reactions.isHidden ? nil : reactions }
+
     /// The view a menu lifts and a reply swipe is about: the card, else the bubble, else the text.
     var focusView: UIView? {
         guard let layout, case .bubble = layout.row else { return nil }

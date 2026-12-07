@@ -41,7 +41,12 @@ final class NearbyCaptureTests: XCTestCase {
         let surface = passport.exists ? passport : app
         // On screen: hittable and inside the sheet (a row under the inner sheet's foot can still
         // read as hittable).
-        func onScreen() -> Bool { row.isHittable && (!passport.exists || passport.frame.contains(row.frame)) }
+        // The frame first: mid-update the row can have no frame yet, and asking whether it is
+        // hittable then fails the test ("Activation point invalid", the Duo's inner sheet).
+        func onScreen() -> Bool {
+            guard row.exists, !row.frame.isEmpty, !passport.exists || passport.frame.contains(row.frame) else { return false }
+            return row.isHittable
+        }
         var swipes = 0
         while !onScreen(), swipes < 10 {
             surface.swipeUp()
@@ -51,13 +56,26 @@ final class NearbyCaptureTests: XCTestCase {
         pause(scene == "nearby-found" ? 4 : 2.5)
         shot(name)
         if scene == "nearby-found" {
-            // Collapsed: the row alone, the people it found behind it.
-            for _ in 0..<3 where !onScreen() {
-                surface.swipeDown()
+            // Collapsed: the row alone, the people it found behind it. The row is brought back by
+            // short drags, under the header and over the sheet's foot: a whole swipe down went
+            // past it to the Passport's top on the Duo's inner sheet, and the tap never came.
+            let done = app.buttons["Done"].firstMatch
+            let top = { max(passport.exists ? passport.frame.minY : 0, done.exists ? done.frame.maxY : 0) + 8 }
+            let bottom = { (passport.exists ? passport.frame : app.windows.firstMatch.frame).maxY - 8 }
+            for _ in 0..<16 where !(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
+                let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                // Out of the list's tree (scrolled well past, at the largest sizes), the row is
+                // above the people it opened onto: the list goes down to it.
+                let down = !row.exists || row.frame.minY < top()
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: down ? 200 : -120)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
                 pause(0.5)
             }
-            if onScreen() { row.tap() }
+            XCTAssertTrue(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom(),
+                          "\(name): People Nearby back in view to close it: \(row.exists ? row.frame : .null)")
+            row.tap()
             pause(1.5)
+            XCTAssertEqual(row.value as? String, "Collapsed", "\(name): a tap on the row closes it")
             shot("\(name)-collapsed")
         }
         app.terminate()

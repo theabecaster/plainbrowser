@@ -10105,7 +10105,7 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   doesn't fit over the keyboard but the open field and everything under it do
   (`PassportFormFit.tailFits`), the field sits at the top of the room with all under it in view,
   Not Now included, and the controls over it go wholly out of view: the form makes the room for
-  that scroll under itself (`slack(under:)`), since Continue with Apple was left half under the
+  that scroll under itself (a whole room since ui-polish-2), since Continue with Apple was left half under the
   intro's dawn window (Codex design round). Otherwise (the accessibility sizes) the field sits at
   the top with its line and controls, and Not Now steps out of sight while the keyboard is up
   (its room kept, so nothing moves; Skip is the way out meanwhile).
@@ -10120,10 +10120,8 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
 - **A row's swipe in the side pane is the row's.** On the Duo's inner screen a swipe toward the
   edge on a Messages row closed the whole pane instead of showing Pin and Read. The pane's swipe
   now ignores touches on a list's row. This was the "list goes missing" in capture 1 on duo-inner:
-  an app bug, not a test fault. Still open: after a trailing swipe on a row and a tap that puts
-  its actions away, a leading swipe on that row still leaves the pane closed in the simulator,
-  and the pane's swipe handler is not what closes it (a diagnostic run, 2026-12-06). Capture 1
-  on duo-inner keeps failing at that step until it is found.
+  an app bug, not a test fault. The later failure (a trailing swipe, a tap, then a leading swipe
+  still closed the pane) was a test fault, found and closed by the ui-polish-2 lane (below).
 - **Tests:** `KeyboardLayoutTests` (the sheet's top and field, the intro's Not Now),
   `KeyboardReturnTests.testNewGroupNameReturn`, `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane`,
   unit tests `returnOnTheGroupNameCreatesWithTwoPeople`, `infoOpensTallInAShortWindow` and
@@ -10137,6 +10135,61 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   timing. Each value now shows once its own read lands (`readReceiptsLoaded`,
   `notificationsLoaded`), and the Read Receipts switch waits only for its own value. Test:
   `privacyValuesNeverWaitForTheBlockedList`.
+
+## Messages UI polish, round 2 (2026-12-06, ui-polish-2 lane)
+
+- **The side pane closing in capture 1 was the test, and the seam closes over a row on purpose.**
+  A diagnostic (every close path noted on the window) showed the divider closing the pane, not
+  the pane's swipe. The capture's `list.tap()` landed on the swiped row's own Mute (the first row
+  sits at the list's middle on the Duo's inner screen), so the row stayed swiped, its frame read
+  150 pt to the leading side, and XCUITest's `swipeRight` from that frame began 5 pt inside the
+  pane: on the divider's 44 pt strip, whose drag toward the edge closes the pane. The tests now
+  put actions away with a tap on the row's own content, placed from the list's own corner
+  (an offset from the app's corner missed the screen in landscape), and wait for the row to be
+  back in place before the next swipe (`putRowActionsAway`; capture 1 asserts it). Past that step capture 1
+  also needed Info's list scrolled on itself (a swipe on the app went sideways in landscape). Decision on the Codex minor (the pane's own swipe does
+  nothing on a row): kept. On iPadOS a list row's sideways swipe is the row's (Mail, Messages),
+  and a column closes from its divider, grabbed anywhere along it. Plain's seam strip runs the
+  pane's whole height, rows included, so a drag from the row's leading edge toward the edge still
+  closes the pane, as in Mail; the close button and More's Hide Side Pane remain. Tests:
+  `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane` (the capture's order restored); the
+  divider's drag to close is `SidePaneDividerTests`', and the diagnostic run showed the strip
+  taking a drag over a row.
+- **The composer is never wider than the conversation.** Past the menu in capture 1, Send sat at
+  x 979 on the 950 pt inner screen: the composer's width matched the conversation only at
+  priority 750, which a reply's quote or a card's caption on one long line (compression
+  resistance 750) could beat, so the whole composer grew past the side pane's edge. A required
+  cap at the conversation's width keeps it inside; the long line truncates.
+- **Continue with Apple is never half under the header.** A scroll trace (Duo inner, SE at AX3)
+  showed two causes: the room made under the form for the field-at-top scroll came from the
+  field's measured top, which lags a part still arriving (the code), so the scroll stopped short
+  (Apple 11 pt under the Duo's header); and at AX3 the scroll to the field's top landed short of
+  it with the form taller than the room. Fixes: the room under the form is a whole room, so the
+  field always reaches the top; and while a field is open and the form can't all be in view,
+  Continue with Apple steps out of sight (opacity 0, no touches, out of VoiceOver; its room kept
+  so nothing moves), as Not Now does, back with the keyboard down. Where the whole form fits
+  (tall phones, the Duo's email step) it stays in view. The SE's code step, terms line included,
+  scrolls Apple wholly away; the test now types digits and checks again.
+- **The keyboard steps aside for a message's menu**, as in Messages: a press on a message while
+  typing puts the keyboard down for the menu and brings it back when the menu closes, unless the
+  action takes the field (Reply, Edit), opens something over the conversation, or leaves it
+  (Open, Open on). On the Duo's inner screen the field no longer read as first responder once
+  the menu showed, so the step is decided by the focus at the press; the return tries a few
+  times while the menu's window may still hold the focus. Test: `MessageMenuKeyboardTests` (it
+  fails without the change: "the keyboard goes down for the menu").
+- **People Nearby's capture on the Duo's inner sheet**: a test fault. Asking whether the row was
+  hittable while it had no frame yet failed the test ("Activation point invalid"), and a whole
+  `swipeDown` passed the row to the Passport's top, so the collapse tap never came. The test reads
+  the row's frame first, brings it back by short drags (down when it is out of the list's tree),
+  taps it for certain and checks it collapsed.
+- **New Group's capture** swiped a people row that could be out of the list's tree (iPhone SE):
+  it swipes a row in view, else the sheet's middle.
+- **Sign-in's code step keeps the address** it went to over the code where both and all under them
+  fit (the iPhone SE); elsewhere the code goes to the top.
+- **The Edit shot has a message that offers Edit**: Run club's last message is the user's and ten
+  minutes old in the made-up data (`MessagesFixtures`), and `testKeyboard5Chat` takes Edit there.
+- **Test faults from the ui-polish lane's last commits**: the intro's Not Now test waited for Not
+  Now, which is out of the accessibility tree at the accessibility sizes; it waits for the code.
 ## People Nearby: Wi-Fi with Bonjour, not Bluetooth (2026-12-06, nearby-mpc lane)
 
 The owner chose to rebuild the transport without Bluetooth rather than leave People Nearby out

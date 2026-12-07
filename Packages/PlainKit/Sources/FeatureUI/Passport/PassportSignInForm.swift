@@ -69,14 +69,6 @@ private enum PassportFormAnchor: Hashable {
         guard room > 0, height > 0, let top = tops[field] else { return false }
         return height - top + Spacing.m <= room
     }
-
-    /// The room left under the form's end once `field` sits at the top of the room: the form
-    /// makes it below itself, so the controls over the field go wholly out of view, never half
-    /// under the header or the dawn window (design round, 2026-12-06).
-    func slack(under field: PassportFormField) -> CGFloat {
-        guard let top = tops[field] else { return 0 }
-        return max(0, room - (height - top) - Spacing.m)
-    }
 }
 
 /// Where the open field's top is, a margin above it: the scroll's target when the form doesn't
@@ -119,12 +111,17 @@ struct PassportSignInForm: View {
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var fit = PassportFormFit()
-    /// Room under the form so the open field can sit at the top of the room (`slack(under:)`).
+    /// Room under the form so the open field can sit at the top of the room (`keepInView`).
     @State private var slack: CGFloat = 0
     /// Not Now steps out of sight while a field is open and it can't be whole over the keyboard
     /// (the accessibility sizes): it is never half under the keys. Its room stays, so nothing
     /// moves; Skip is the way out meanwhile, and it is back with the keyboard down.
     @State private var hidesNotNow = false
+    /// Continue with Apple steps out of sight while a field is open and the whole form can't be in
+    /// view over the keyboard: the field goes to the top and Apple is never left half under the
+    /// sheet's header or the dawn window, whatever the scroll lands on. Its room stays, so nothing
+    /// moves, and it is back with the keyboard down (ui-polish-2, 2026-12-06).
+    @State private var hidesApple = false
 
     private var phase: PassportFlow.FormPhase { flow.formPhase }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
@@ -272,6 +269,10 @@ struct PassportSignInForm: View {
                 Task { await flow.continueWithApple() }
             }
             .frame(maxWidth: .infinity, minHeight: MessagesButtons.height, maxHeight: MessagesButtons.height)
+            .opacity(hidesApple ? 0 : 1)
+            .allowsHitTesting(!hidesApple)
+            .accessibilityHidden(hidesApple)
+            .animation(Motion.quick, value: hidesApple)
             VStack(spacing: Spacing.s) {
                 emailField
                 if phase == .email, let suggestion = flow.emailSuggestion {
@@ -663,6 +664,7 @@ struct PassportSignInForm: View {
         guard let field, let scroll else {
             if slack != 0 { withAnimation(reveal) { slack = 0 } }
             hidesNotNow = false
+            hidesApple = false
             return
         }
         let own: PassportFormAnchor = switch field {
@@ -682,14 +684,27 @@ struct PassportSignInForm: View {
             // and the controls under it.
             // What follows the field's controls can't all be whole: Not Now steps out of sight.
             hidesNotNow = !fit.fits && !fit.tailFits(from: field)
+            hidesApple = !fit.fits && (field == .email || field == .code)
             if !fit.fits, fit.tailFits(from: field) || fit.controlsFit(from: field, to: own) {
                 // The field at the top of the room, everything under it whole (or at least its
                 // line and controls), and what is over it wholly out of view: never half under the
                 // header or the dawn window.
-                slack = fit.slack(under: field)
+                // The form makes room under itself for that scroll, so the controls over the
+                // field go wholly out of view (design round, 2026-12-06): a whole room's worth,
+                // not the measured remainder, since the field's measured top can lag a part
+                // still arriving (the code's), and a slack cut short stopped the scroll before
+                // the field reached the top (the Duo's inner sheet, ui-polish-2).
+                slack = fit.room
+                // The code keeps the address it went to (and Change) over it when they and all
+                // under them fit: the address is the email field's place in that step.
+                let top: PassportFormField = field == .code && fit.tailFits(from: .email) ? .email : field
                 try? await Task.sleep(for: .milliseconds(30))
                 guard !Task.isCancelled else { return }
-                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: field), anchor: .top) }
+                // A small gap under the header or the dawn window, never the field's border against
+                // it (design round, 2026-12-06): the spacing over a field is at least as much, so
+                // what is over it stays wholly out of view.
+                let inset = UnitPoint(x: 0.5, y: Spacing.s / max(fit.room, 1))
+                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: top), anchor: inset) }
                 return
             }
             slack = 0

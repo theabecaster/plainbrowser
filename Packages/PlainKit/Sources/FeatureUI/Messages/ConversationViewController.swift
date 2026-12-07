@@ -58,6 +58,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var lastBoundsHeight: CGFloat = 0
     private var replyingTo: ChatMessage?
     private var editingMessage: ChatMessage?
+    /// The keyboard was up when a message's menu opened: it went down for the menu, as in
+    /// Messages, and comes back when the menu closes, unless its action left the conversation.
+    private var keyboardBeforeMenu = false
+    /// The composer had the keyboard when the press began: by the time the menu shows, its window
+    /// holds the focus and the field no longer reads as first responder, though the keys stay up.
+    private var focusedAtPress = false
+    /// The menu's action took the user away from the composer (a card opened in the page).
+    private var menuLeftConversation = false
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
@@ -148,6 +156,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.bottomAnchor.constraint(equalTo: composer.topAnchor),
             composer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             composer.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.messagesColumnMaxWidth)),
+            // Never wider than the conversation: a reply's quote or a card's caption on one long
+            // line held its width over the preferred one (a tie at 750), and Send went past the
+            // side pane's edge on the Duo's inner screen (ui-polish-2, 2026-12-06).
+            composer.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor),
             composerWidth,
             composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             jumpButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.m),
@@ -776,11 +788,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let card = message.card {
             actions.append(UIAction(title: MessagesWording.open, image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in
                 guard let self else { return }
+                self.menuLeftConversation = true
                 self.host?.conversation(self, openPost: message)
             })
             if let platform = card.platform {
                 actions.append(UIAction(title: MessagesWording.openOn(platform.displayName), image: UIImage(systemName: "safari")) { [weak self] _ in
                     guard let self else { return }
+                    self.menuLeftConversation = true
                     self.host?.conversation(self, openLink: card.url)
                 })
             }
@@ -844,8 +858,49 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         case .none, .footer: return nil
         default: break
         }
+        focusedAtPress = composer.textView.isFirstResponder
         return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
+        }
+    }
+
+    /// The keyboard steps aside for a message's menu, as in Messages: the menu and the lifted
+    /// message get the screen, never the keys behind the dimming (design round, 2026-12-06).
+    func collectionView(
+        _ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        menuLeftConversation = false
+        guard focusedAtPress || composer.textView.isFirstResponder else { return }
+        focusedAtPress = false
+        keyboardBeforeMenu = true
+        composer.textView.resignFirstResponder()
+        view.window?.endEditing(true)
+    }
+
+    /// The menu closed: the keyboard comes back where it was up before, unless the action took
+    /// the field itself (Reply, Edit), opened something over the conversation or left it.
+    func collectionView(
+        _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        guard keyboardBeforeMenu else { return }
+        keyboardBeforeMenu = false
+        let restore = { [weak self] in
+            // A turn later: an action's own work (a sheet, Reply's focus) has run by then.
+            DispatchQueue.main.async { [weak self] in self?.restoreKeyboardAfterMenu(tries: 3) }
+        }
+        if let animator { animator.addCompletion(restore) } else { restore() }
+    }
+
+    /// The field takes the keyboard back. Should the menu's window still hold the focus at that
+    /// moment, the field can't take it yet: a few short tries, then it stays down.
+    private func restoreKeyboardAfterMenu(tries: Int) {
+        guard !menuLeftConversation, view.window != nil, presentedViewController == nil,
+              composer.textView.isEditable, !composer.textView.isFirstResponder else { return }
+        if composer.textView.becomeFirstResponder() || tries <= 1 { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.restoreKeyboardAfterMenu(tries: tries - 1)
         }
     }
 
@@ -872,7 +927,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The row lifts, cut to the bubble's shape: the text and the quote are the row's own
         // views over the bubble, so the bubble's view alone would lift empty.
         let frame = view.convert(view.bounds, to: cell.contentView)
-        parameters.visiblePath = UIBezierPath(roundedRect: frame, cornerRadius: view.layer.cornerRadius)
+        let path = UIBezierPath(roundedRect: frame, cornerRadius: view.layer.cornerRadius)
+        if let pill = cell.reactionsView {
+            let pillFrame = pill.convert(pill.bounds, to: cell.contentView)
+            path.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
+        }
+        parameters.visiblePath = path
         return UITargetedPreview(view: cell.contentView, parameters: parameters)
     }
 

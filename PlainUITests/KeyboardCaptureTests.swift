@@ -86,32 +86,24 @@ final class KeyboardCaptureTests: XCTestCase {
 
     /// The chat composer: empty, replying, editing, near and over the limit, and a group's name.
     func testKeyboard5Chat() throws {
-        if wanted("kb-chat-empty") || wanted("kb-chat-reply") || wanted("kb-chat-edit") {
+        // Reply on Ana's last own message, Edit on Run club's (the group's last word is the
+        // user's and minutes old, so its menu offers Edit). Each raises the keyboard itself.
+        for (title, action, name) in [("Ana Reyes", "chat.menu.reply", "kb-chat-reply"), ("Run club", "chat.menu.edit", "kb-chat-edit")]
+        where wanted(name) || (name == "kb-chat-reply" && wanted("kb-chat-empty")) {
             let app = launchMessages("standard", open: "list")
-            XCTAssertTrue(open("Ana Reyes", in: app), "Ana's conversation opens")
+            XCTAssertTrue(open(title, in: app), "\(title)'s conversation opens")
             let field = app.textViews["chat.composer.field"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             pause(1)
-            // Reply and edit come from the menu on the last own message, before the keyboard
-            // covers it; each raises the keyboard itself.
-            for (action, name) in [("chat.menu.reply", "kb-chat-reply"), ("chat.menu.edit", "kb-chat-edit")] where wanted(name) {
-                if app.keyboards.firstMatch.exists {
-                    app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown()
-                    pause(1)
-                }
-                let button = app.descendants(matching: .any)[action].firstMatch
-                // Edit is only on a recent message, which the keyboard can keep off screen: its
-                // shot is taken when the menu offers it.
-                if app.openOwnMessageMenu(showing: action, required: action == "chat.menu.reply") {
-                    button.tap()
-                    pause(1.5)
-                    if !app.keyboards.firstMatch.exists { field.tap(); pause(1) }
-                    shot(name, app)
-                }
+            if wanted(name), app.openOwnMessageMenu(showing: action) {
+                app.descendants(matching: .any)[action].firstMatch.tap()
+                pause(1.5)
+                if !app.keyboards.firstMatch.exists { field.tap(); pause(1) }
+                shot(name, app)
+            }
+            if name == "kb-chat-reply", wanted("kb-chat-empty") {
                 let close = app.buttons["chat.composer.context.close"].firstMatch
                 if close.exists, close.isHittable { close.tap(); pause(0.6) }
-            }
-            if wanted("kb-chat-empty") {
                 if !app.keyboards.firstMatch.exists { field.tap() }
                 pause(1.5)
                 shot("kb-chat-empty", app)
@@ -283,7 +275,14 @@ final class KeyboardCaptureTests: XCTestCase {
                 pause(0.6)
             }
             for _ in 0..<4 where !(name.exists && name.isHittable) {
-                app.descendants(matching: .any).matching(identifier: "messages.people.row").firstMatch.swipeDown()
+                // A row in view, else the sheet's middle: after the first swipe the first row can
+                // be out of the list's tree, and a swipe on it failed the test (iPhone SE).
+                let row = people.allElementsBoundByIndex.first { $0.exists && !$0.frame.isEmpty && $0.isHittable }
+                if let row {
+                    row.swipeDown()
+                } else {
+                    app.windowPoint(CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.8)))
+                }
                 pause(0.6)
             }
             if name.waitForExistence(timeout: 5) {

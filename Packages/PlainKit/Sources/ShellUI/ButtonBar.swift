@@ -301,12 +301,15 @@ final class ButtonBar: UIView {
         } else if isSplit {
             guard tabs.superview !== trailingStack else { return }
             stack.removeArrangedSubview(tabs)
-            trailingStack.insertArrangedSubview(tabs, at: 0)
+            // After Messages, before New Tab and More (`trailingKinds`).
+            let after = trailingStack.arrangedSubviews.firstIndex(of: button(.messages)).map { $0 + 1 } ?? 0
+            trailingStack.insertArrangedSubview(tabs, at: after)
         } else {
-            // One stack: Back, Forward, then the trailing kinds in order.
-            guard let index = stack.arrangedSubviews.firstIndex(of: tabs), index != 2 else { return }
+            // One stack: the kinds in their order (Back, Forward, Messages, Tabs, ...).
+            let place = PageButton.allCases.firstIndex(of: .tabs) ?? 2
+            guard let index = stack.arrangedSubviews.firstIndex(of: tabs), index != place else { return }
             stack.removeArrangedSubview(tabs)
-            stack.insertArrangedSubview(tabs, at: min(2, stack.arrangedSubviews.count))
+            stack.insertArrangedSubview(tabs, at: min(place, stack.arrangedSubviews.count))
         }
         updateCapsules()
     }
@@ -322,7 +325,9 @@ final class ButtonBar: UIView {
     func splitReserves(skinny: Bool) -> (leading: CGFloat, trailing: CGFloat) {
         guard skinny else { return (Self.splitLeadingWidth, Self.splitTrailingWidth) }
         let toggleLeading = sidebarToggle == .leading
-        return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * (toggleLeading ? 0 : 1))
+        // Messages by the pill on the trailing side, wherever the app has it.
+        let messages: CGFloat = button(.messages).isUserInteractionEnabled ? 1 : 0
+        return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * ((toggleLeading ? 0 : 1) + messages))
     }
 
     /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves

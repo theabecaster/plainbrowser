@@ -88,6 +88,11 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
     public private(set) var ended: [Data] = []
     public var publishFailure: NearbyFailure?
     public var resolveFailure: NearbyFailure?
+    public var aroundFailure: NearbyFailure?
+    /// Accounts the server sees behind the caller's network address (`around`).
+    public private(set) var sameNetwork: Set<String> = []
+    public private(set) var aroundAsked: [Data] = []
+    public private(set) var meetCodes: [String] = []
     /// Accounts the server leaves out (a block).
     public var hidden: Set<String> = []
     /// Answers with another handle than the card's, as a lying server would.
@@ -104,6 +109,11 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
     }
 
     public func setPublishFailure(_ failure: NearbyFailure?) { publishFailure = failure }
+    public func setAroundFailure(_ failure: NearbyFailure?) { aroundFailure = failure }
+    /// The scripted person with this account is (or is no longer) on the caller's network.
+    public func setSameNetwork(_ accountID: String, _ on: Bool) {
+        if on { sameNetwork.insert(accountID) } else { sameNetwork.remove(accountID) }
+    }
     public func setResolveFailure(_ failure: NearbyFailure?) { resolveFailure = failure }
     public func hide(_ accountID: String) { hidden.insert(accountID) }
     public func setSwapsHandles(_ on: Bool) { swapsHandles = on }
@@ -125,6 +135,19 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
             return NearbyEntry(id: id, accountID: person.accountID, handle: swapsHandles ? "mallory" : person.contents.handle, card: card)
         }
     }
+
+    public func around(id: Data) async throws(NearbyFailure) -> [NearbyEntry] {
+        aroundAsked.append(id)
+        if let aroundFailure { throw aroundFailure }
+        return people.compactMap { person in
+            guard sameNetwork.contains(person.accountID), !hidden.contains(person.accountID),
+                  let card = try? NearbyCard.seal(person.contents, token: person.token)
+            else { return nil }
+            return NearbyEntry(id: NearbyCard.id(person.token), accountID: person.accountID, handle: person.contents.handle, card: card)
+        }
+    }
+
+    public func allowMeetCode(_ code: String) async { meetCodes.append(code) }
 
     public func end(id: Data) async { ended.append(id) }
 }

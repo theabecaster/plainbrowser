@@ -26,12 +26,19 @@ public enum NearbyFailure: Error, Equatable, Sendable {
     case rateLimited(seconds: Int)
     case notSignedIn
     case server
+    /// The server has no such route (an older server during a deploy): not asked again.
+    case unsupported
 }
 
 /// The server's side of People Nearby: publish this phone's token, ask about heard ones, end.
 public protocol NearbyDirectory: Sendable {
     func publish(id: Data, card: Data) async throws(NearbyFailure)
     func resolve(_ ids: [Data]) async throws(NearbyFailure) -> [NearbyEntry]
+    /// Who else is on the view behind this phone's network address (the caller's own live `id`).
+    /// The cards in the answer stay sealed: only a heard token opens one.
+    func around(id: Data) async throws(NearbyFailure) -> [NearbyEntry]
+    /// This phone's meet code for a published id: an Add that carries it shows here live.
+    func allowMeetCode(_ code: String) async
     /// The view closed, or this id was never advertised. Best effort: the token expires by itself.
     func end(id: Data) async
 }
@@ -41,6 +48,9 @@ public protocol NearbyAPI: Sendable {
     var apiBaseURL: URL { get }
     var clientHeader: String { get }
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// An Add from People Nearby that carries this code shows live (a `CodeScan` from People
+    /// Nearby), for `FixedChoices.nearbyCodeLife`.
+    func allowNearbyMeetCode(_ code: String) async
 }
 
 extension MessagesService: NearbyAPI {}
@@ -56,7 +66,18 @@ public struct NearbyServerDirectory: NearbyDirectory {
     }
 
     public func resolve(_ ids: [Data]) async throws(NearbyFailure) -> [NearbyEntry] {
-        let data = try await send("POST", "/v1/nearby/resolve", ["ids": ids.map { Base64URL.encode($0) }])
+        try Self.people(try await send("POST", "/v1/nearby/resolve", ["ids": ids.map { Base64URL.encode($0) }]))
+    }
+
+    public func around(id: Data) async throws(NearbyFailure) -> [NearbyEntry] {
+        try Self.people(try await send("POST", "/v1/nearby/around", ["id": Base64URL.encode(id)]))
+    }
+
+    public func allowMeetCode(_ code: String) async {
+        await api.allowNearbyMeetCode(code)
+    }
+
+    static func people(_ data: Data) throws(NearbyFailure) -> [NearbyEntry] {
         struct Answer: Decodable {
             struct Person: Decodable {
                 var id: String
@@ -113,6 +134,7 @@ public struct NearbyServerDirectory: NearbyDirectory {
         switch (response.statusCode, code) {
         case (401, _): return .notSignedIn
         case (403, "not_allowed"?): return .notOnView
+        case (404, _), (405, _): return .unsupported
         case (409, "exists"?): return .taken
         case (429, _):
             let wait = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60

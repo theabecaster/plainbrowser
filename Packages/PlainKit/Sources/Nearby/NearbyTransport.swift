@@ -23,6 +23,9 @@ public enum NearbyTransportEvent: Equatable, Sendable {
     /// A phone on the nearby view answered just now: its broadcast (a token's 22 characters,
     /// unchecked). It comes again every few seconds while the phone stays in reach.
     case heard(broadcast: String)
+    /// Whether the phone is on a local network (Wi-Fi or wired), where the server can match
+    /// phones behind the same address. Never true on cellular.
+    case localNetwork(Bool)
 }
 
 /// The radio under People Nearby: Wi-Fi with Bonjour on a phone, a script in tests and captures.

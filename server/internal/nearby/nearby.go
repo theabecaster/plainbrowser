@@ -10,8 +10,11 @@ package nearby
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -45,6 +48,15 @@ const (
 	// ResolveLimit is ids resolved an hour per account: a crowded room for
 	// an hour, bounded against walking a list of heard tokens.
 	ResolveLimit = 600
+	// AroundLimit is around asks an hour per account: one every 2 s for the
+	// view's first minute and every 5 s after, open the whole hour, is 750.
+	AroundLimit = 900
+	// AroundFresh is how recently a row must have asked from the network to
+	// be matched: a phone that left the network (or closed the view without
+	// an end reaching the server) stops showing within seconds.
+	AroundFresh = 15 * time.Second
+	// AroundMax is the most people one around answers.
+	AroundMax = 16
 )
 
 var b64 = base64.RawURLEncoding
@@ -54,6 +66,9 @@ type Service struct {
 	Pool  *pgxpool.Pool
 	Clock clock.Clock
 	Auth  *auth.Service
+	// RateKey keys the hash of the caller's network (around): the address
+	// itself is never stored.
+	RateKey []byte
 }
 
 func (s *Service) now() time.Time { return s.Clock.Now() }
@@ -119,8 +134,10 @@ func (s *Service) HandlePublish(w http.ResponseWriter, r *http.Request) error {
 		if tag.RowsAffected() == 0 {
 			return httpx.E(http.StatusConflict, "exists", "id taken")
 		}
-		// One live token per account: an older one stops resolving now.
-		_, err = tx.Exec(ctx, `UPDATE nearby_presence SET ended = true WHERE account_id = $1 AND id <> $2 AND NOT ended`, sess.Account, id)
+		// One live token per account: an older one stops resolving now, and
+		// its network goes with it.
+		_, err = tx.Exec(ctx, `UPDATE nearby_presence SET ended = true, network = NULL, network_at = NULL
+			WHERE account_id = $1 AND id <> $2 AND NOT ended`, sess.Account, id)
 		return err
 	})
 	if err != nil {
@@ -144,7 +161,8 @@ func (s *Service) HandleEnd(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpx.ErrMalformed
 	}
-	if _, err := s.Pool.Exec(ctx, `UPDATE nearby_presence SET ended = true WHERE id = $1 AND account_id = $2 AND NOT ended`, id, sess.Account); err != nil {
+	if _, err := s.Pool.Exec(ctx, `UPDATE nearby_presence SET ended = true, network = NULL, network_at = NULL
+		WHERE id = $1 AND account_id = $2 AND NOT ended`, id, sess.Account); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -238,8 +256,121 @@ func (s *Service) HandleResolve(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// Expire sweeps rows that expired or ended over Keep ago.
+// Network is the stored key of the caller's network: HMAC-SHA256 under the
+// rate key of its IPv4 address, or of its IPv6 address's /64 (a home or
+// office network hands each phone its own IPv6 address inside one /64).
+// An unknown address has no network: it never matches.
+func Network(rateKey []byte, addr netip.Addr) []byte {
+	addr = addr.Unmap().WithZone("")
+	var raw []byte
+	switch {
+	case !addr.IsValid():
+		return nil
+	case addr.Is4():
+		a := addr.As4()
+		raw = a[:]
+	default:
+		a := addr.As16()
+		raw = a[:8]
+	}
+	m := hmac.New(sha256.New, rateKey)
+	m.Write([]byte("plain.nearby.network.v1\x00"))
+	m.Write(raw)
+	return m.Sum(nil)
+}
+
+// HandleAround is POST /v1/nearby/around: {"id"}, the caller's own live
+// id. The caller is on Wi-Fi (the app asks only then) and wants who else is
+// on the view behind the same address: phones on one network share it. The
+// row keeps a keyed hash of the network and when it asked; the answer is
+// the other live rows whose network matches and asked within AroundFresh,
+// never across a block, at most AroundMax, in resolve's shape. The cards
+// stay sealed: only a heard token opens one, so the app shows these by
+// handle. An id that is not the caller's live one is 403 not_allowed.
+func (s *Service) HandleAround(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := httpx.Body(w, r, 1024, &body); err != nil {
+		return err
+	}
+	id, ok := decode(body.ID, IDLen, IDLen)
+	if !ok {
+		return httpx.ErrMalformed
+	}
+	network := Network(s.RateKey, httpx.ClientAddr(r))
+	type person struct {
+		ID      string `json:"id"`
+		Account ids.ID `json:"account_id"`
+		Handle  string `json:"handle"`
+		Card    string `json:"card"`
+	}
+	people := []person{}
+	now := s.now()
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		people = people[:0]
+		if err := guard(ctx, tx, sess.Account); err != nil {
+			return err
+		}
+		if err := ratelimit.Count(ctx, tx, now, sess.Account, "nearby_around", AroundLimit, 1, ratelimit.Hour); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE nearby_presence SET network = $3, network_at = $4
+			WHERE id = $1 AND account_id = $2 AND NOT ended AND expires_at > $4`, id, sess.Account, network, now)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return httpx.E(http.StatusForbidden, "not_allowed", "not on the nearby view")
+		}
+		if network == nil {
+			return nil
+		}
+		rows, err := tx.Query(ctx, `SELECT p.id, p.account_id, h.handle, p.card
+			FROM nearby_presence p
+			JOIN accounts a ON a.id = p.account_id
+			JOIN handles h ON h.account_id = p.account_id AND h.active
+			WHERE p.network = $1 AND p.network_at > $2 AND NOT p.ended AND p.expires_at > $3 AND p.account_id <> $4
+				AND a.state = 'active' AND a.banned_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = $4 AND b.blocked = p.account_id)
+					OR (b.blocker = p.account_id AND b.blocked = $4))
+			ORDER BY p.network_at DESC, p.id
+			LIMIT $5`, network, now.Add(-AroundFresh), now, sess.Account, AroundMax)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, card []byte
+			var p person
+			if err := rows.Scan(&id, &p.Account, &p.Handle, &card); err != nil {
+				return err
+			}
+			p.ID, p.Card = b64.EncodeToString(id), b64.EncodeToString(card)
+			people = append(people, p)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"people": people})
+	return nil
+}
+
+// Expire sweeps rows that expired or ended over Keep ago, and forgets the
+// network of every row that is no longer live.
 func (s *Service) Expire(ctx context.Context) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM nearby_presence WHERE expires_at < $1`, s.now().Add(-Keep))
+	now := s.now()
+	if _, err := s.Pool.Exec(ctx, `UPDATE nearby_presence SET network = NULL, network_at = NULL
+		WHERE network IS NOT NULL AND (ended OR expires_at <= $1)`, now); err != nil {
+		return err
+	}
+	_, err := s.Pool.Exec(ctx, `DELETE FROM nearby_presence WHERE expires_at < $1`, now.Add(-Keep))
 	return err
 }

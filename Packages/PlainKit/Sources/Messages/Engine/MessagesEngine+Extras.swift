@@ -124,6 +124,16 @@ extension MessagesEngine {
     }
 
     func add(_ check: PersonCheck, n: String?) async throws -> String {
+        try await add(check, n: n, nearby: false)
+    }
+
+    func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String {
+        try await add(check, n: meetCode, nearby: true)
+    }
+
+    /// - Parameter nearby: Add from People Nearby: `n` is the person's meet code, sent as `met`
+    ///   like a scanned code's number, so their phone shows the add live.
+    private func add(_ check: PersonCheck, n: String?, nearby: Bool) async throws -> String {
         guard let stagedCheck = staged[check.token], let own, let store else { throw MessagesError.notAllowed }
         let account = stagedCheck.account
         let now = nowMs
@@ -192,9 +202,10 @@ extension MessagesEngine {
             try db.conversationRowID(Identifiers.dmConversationID(own.account, account))
         } ?? nil) == nil
         let conversation = try await createDM(with: account)
-        // `met`: only for a scan that carried `n`, and only where a message bundle is allowed now
-        // (a DM this Add just made, or one the other side accepted): share-profile §5.4.
-        if stagedCheck.scanned, let n, n.utf8.count == 22 {
+        // `met`: only for a scan that carried `n`, or an Add from People Nearby with the person's
+        // meet code, and only where a message bundle is allowed now (a DM this Add just made, or
+        // one the other side accepted): share-profile §5.4.
+        if stagedCheck.scanned || nearby, let n, n.utf8.count == 22 {
             _ = try? await store.write { db in
                 guard let row = try Row.fetchOne(db, sql: "SELECT id, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
                       isNew || (row["outgoing_request"] as Int64) == 0
@@ -227,17 +238,32 @@ extension MessagesEngine {
     private func addScan(_ key: UUID, _ continuation: AsyncStream<CodeScan>.Continuation) { scanContinuations[key] = continuation }
     private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
-    /// A `met` arrived: a live code is consumed once and the code view is told.
+    func allowNearbyMeetCode(_ code: String) async {
+        let now = ContinuousClock.now
+        nearbyCodes.removeAll { $0.n == code || now - $0.issued > .seconds(FixedChoices.nearbyCodeLife) }
+        nearbyCodes.append((code, now))
+        if nearbyCodes.count > FixedChoices.messagesCodesMax { nearbyCodes.removeFirst(nearbyCodes.count - FixedChoices.messagesCodesMax) }
+    }
+
+    /// A `met` arrived: a live code is consumed once and the code view is told; a People Nearby
+    /// meet code stays (others nearby may add this phone too) and People Nearby is told.
     func noteScan(n: String, from account: ID16, conversation: ID16) async {
         let now = ContinuousClock.now
-        guard let index = liveCodes.firstIndex(where: { $0.n == n && now - $0.issued <= .seconds(FixedChoices.messagesCodeLife) }) else { return }
-        liveCodes.remove(at: index)
+        let via: CodeScan.Via
+        if let index = liveCodes.firstIndex(where: { $0.n == n && now - $0.issued <= .seconds(FixedChoices.messagesCodeLife) }) {
+            liveCodes.remove(at: index)
+            via = .code
+        } else if nearbyCodes.contains(where: { $0.n == n && now - $0.issued <= .seconds(FixedChoices.nearbyCodeLife) }) {
+            via = .nearby
+        } else {
+            return
+        }
         let from = await friend(account)
         guard !from.isBlocked, let store else { return }
         let isRequest = (try? await store.read { db in
             try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state = 1", [conversation.uuidString])
         } ?? nil) != nil
-        let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil)
+        let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
         for c in scanContinuations.values { c.yield(scan) }
     }
 

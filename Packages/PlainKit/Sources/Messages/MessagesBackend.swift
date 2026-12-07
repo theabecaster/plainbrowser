@@ -110,6 +110,8 @@ protocol MessagesBackend: Sendable {
     func add(_ check: PersonCheck, n: String?) async throws -> String
     func makeCodeNonce() async -> String
     func scans() -> AsyncStream<CodeScan>
+    func allowNearbyMeetCode(_ code: String) async
+    func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String
 
     // Invites.
     func previewInvite(code: String) async throws -> InvitePreview

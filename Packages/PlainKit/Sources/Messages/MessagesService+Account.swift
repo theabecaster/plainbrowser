@@ -99,12 +99,23 @@ public struct PersonCheck: Hashable, Sendable {
     }
 }
 
-/// "@ana scanned your code." (share-profile §5.4).
+/// "@ana scanned your code." (share-profile §5.4), or "Ana wants to add you" from People Nearby.
 public struct CodeScan: Hashable, Sendable {
+    /// Where the `n` came from: a code this phone showed, or People Nearby (docs/research/nearby.md).
+    public enum Via: Hashable, Sendable { case code, nearby }
+
     public let n: String
     public let from: Friend
     /// The request to accept, when the scanner is not accepted yet.
     public let requestID: String?
+    public let via: Via
+
+    public init(n: String, from: Friend, requestID: String?, via: Via = .code) {
+        self.n = n
+        self.from = from
+        self.requestID = requestID
+        self.via = via
+    }
 }
 
 extension MessagesService {
@@ -206,6 +217,14 @@ extension MessagesService {
     /// Makes a live `n` for a code this device is about to draw (share-profile §5.1): 22
     /// characters, live 10 minutes, at most 4 at once, memory only.
     public func makeCodeNonce() async -> String { await backend.makeCodeNonce() }
+    /// People Nearby: this phone's meet code for its published id (`NearbyCard.meetCode`). An
+    /// Add from someone who found it carries the code, and shows here live (`scans`, `.nearby`).
+    public func allowNearbyMeetCode(_ code: String) async { await backend.allowNearbyMeetCode(code) }
+    /// Add from People Nearby: as `add`, and the person's phone is told live (`met` with their
+    /// meet code). Never verified: a network can be relayed, a code on a screen can't.
+    public func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String {
+        try await backend.addFromNearby(check, meetCode: meetCode)
+    }
 
     /// Someone scanned a code this device showed while its `n` was live. One stream per call.
     public var scans: AsyncStream<CodeScan> { backend.scans() }

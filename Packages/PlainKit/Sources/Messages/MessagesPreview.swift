@@ -424,6 +424,8 @@ actor PreviewBackend: MessagesBackend {
     func makeCodeNonce() -> String { Base64URL.encode(Crypto.random32().prefix(16)) }
 
     nonisolated func scans() -> AsyncStream<CodeScan> { AsyncStream { _ in } }
+    func allowNearbyMeetCode(_ code: String) {}
+    func addFromNearby(_ check: PersonCheck, meetCode: String) throws -> String { try add(check, n: nil) }
 
     func previewInvite(code: String) throws -> InvitePreview {
         let digits = code.filter { $0.isLetter || $0.isNumber }

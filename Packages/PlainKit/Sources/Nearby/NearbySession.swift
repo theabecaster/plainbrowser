@@ -33,17 +33,48 @@ public final class NearbySession {
 
     public enum Failure: Equatable, Sendable { case offline, busy, other }
 
-    /// Someone the server named for a heard token, with their own card's name.
+    /// How a person was found. Both can hold at once.
+    public struct Via: OptionSet, Equatable, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        /// Their phone answered over Wi-Fi (Bonjour): their own card, with their name.
+        public static let radio = Via(rawValue: 1)
+        /// The server saw them on the view behind this phone's network address: the handle only
+        /// (their card opens only with the token their phone broadcasts).
+        public static let network = Via(rawValue: 2)
+    }
+
+    /// Someone on the view near this phone: named by the server, with their own card's name when
+    /// their phone was heard.
     public struct Person: Identifiable, Equatable, Sendable {
         public var id: String { accountID }
         public var accountID: String
         public var handle: String
-        /// Their profile's name, from their card; empty when they have none.
+        /// Their profile's name, from their card; empty when they have none or were matched by
+        /// network only.
         public var name: String
         /// Their key's fingerprint, from their own phone: an Add checks the server's key against it.
         public var k: String?
+        public var via: Via
+        /// What an Add on them carries (`met`'s `n`), so their phone shows the add live
+        /// (`NearbyCard.meetCode`). From their latest published id.
+        public var meetCode: String
         public var firstHeard: TimeInterval
+        /// Last heard over Wi-Fi, or last named by network.
         public var lastHeard: TimeInterval
+        var heardAt: TimeInterval = -.infinity
+        var matchedAt: TimeInterval = -.infinity
+
+        public init(accountID: String, handle: String, name: String, k: String?, via: Via, meetCode: String, firstHeard: TimeInterval, lastHeard: TimeInterval) {
+            self.accountID = accountID
+            self.handle = handle
+            self.name = name
+            self.k = k
+            self.via = via
+            self.meetCode = meetCode
+            self.firstHeard = firstHeard
+            self.lastHeard = lastHeard
+        }
     }
 
     /// Who this phone is, for its card: nil until the account has a handle.
@@ -61,6 +92,14 @@ public final class NearbySession {
     public private(set) var phase = Phase.idle
     /// In the order they were first heard, so rows never jump.
     public private(set) var people: [Person] = []
+    /// Looking for `nearbyQuietAfter` with nobody found: say so, with what to try. Never a
+    /// "Looking…" that runs forever.
+    public private(set) var isQuiet = false
+    /// This phone is on a local network (Wi-Fi or wired): the server also matches people behind
+    /// the same address, which needs no Local Network permission.
+    public private(set) var onLocalNetwork = false
+    /// The local network's key (`NearbyCard.lanKey`), for the server's match.
+    @ObservationIgnored private var lan: String?
 
     @ObservationIgnored let transport: any NearbyTransport
     @ObservationIgnored let directory: any NearbyDirectory
@@ -86,6 +125,14 @@ public final class NearbySession {
     @ObservationIgnored private var holdUntil: TimeInterval = 0
     @ObservationIgnored private var lastPublish: TimeInterval = -.infinity
     @ObservationIgnored private var timer: Task<Void, Never>?
+    /// When the view started looking, or when the list last went empty: the quiet clock.
+    @ObservationIgnored private var emptySince: TimeInterval?
+    @ObservationIgnored private var openedAt: TimeInterval = 0
+    @ObservationIgnored private var aroundInFlight = false
+    @ObservationIgnored private var lastAround: TimeInterval = -.infinity
+    /// False once this server answered that it has no `around` (an older server): not asked again
+    /// this session.
+    @ObservationIgnored private var aroundSupported = true
 
     /// - Parameters:
     ///   - me: this account's card contents, read at each publish.
@@ -157,11 +204,20 @@ public final class NearbySession {
         holdUntil = 0
         lastPublish = -.infinity
         people = []
+        isQuiet = false
+        onLocalNetwork = false
+        lan = nil
+        emptySince = nil
+        aroundInFlight = false
+        lastAround = -.infinity
+        aroundSupported = true
         phase = .idle
     }
 
     private func begin() {
         phase = .starting
+        openedAt = now()
+        emptySince = openedAt
         let mine = generation
         transport.start { [weak self] event in
             guard let self, self.generation == mine else { return }
@@ -238,6 +294,9 @@ public final class NearbySession {
             tokenSince = now()
             lastFailure = nil
             transport.advertise(NearbyCard.broadcast(fresh))
+            // An Add from someone who found this phone carries this code: it shows here live.
+            let directory = directory, code = NearbyCard.meetCode(NearbyCard.id(fresh))
+            Task.detached { await directory.allowMeetCode(code) }
             if phase == .starting || isFailed { phase = phaseForRadio }
         case .failure(let failure):
             // A phone already looking keeps its list and its token until the token's hard end
@@ -275,10 +334,11 @@ public final class NearbySession {
         case .radio(let state):
             radio = state
             if state != .ready {
-                // Everyone is asked about again when the radio is back.
-                people = []
+                // Everyone heard over the radio is asked about again when it is back; people the
+                // server matches by network stay.
                 heard = [:]
                 asked = [:]
+                dropRadio()
             }
             if !isFailed || state != .ready { phase = phaseForRadio }
         case .heard(let broadcast):
@@ -289,9 +349,46 @@ public final class NearbySession {
             if account != nil, t - namedAt > FixedChoices.nearbyNamingLife { account = nil }
             heard[heardToken] = (t, account, namedAt)
             if let account, let index = people.firstIndex(where: { $0.accountID == account }) {
-                people[index].lastHeard = t
+                people[index].heardAt = t
+                people[index].lastHeard = max(people[index].lastHeard, t)
             }
             if account == nil { resolveSoon() }
+        case .localNetwork(let key):
+            // Another network (or none): whoever the server matched on the last one goes.
+            if key != lan { dropNetwork() }
+            lan = key
+            onLocalNetwork = key != nil
+        }
+    }
+
+    /// People known only by radio leave; the rest stay, by network only.
+    private func dropRadio() {
+        people = people.compactMap { person in
+            var person = person
+            person.via.remove(.radio)
+            person.heardAt = -.infinity
+            return person.via.isEmpty ? nil : person
+        }
+        noteCount()
+    }
+
+    private func dropNetwork() {
+        people = people.compactMap { person in
+            var person = person
+            person.via.remove(.network)
+            person.matchedAt = -.infinity
+            return person.via.isEmpty ? nil : person
+        }
+        noteCount()
+    }
+
+    /// The quiet clock: it runs while the list is empty.
+    private func noteCount() {
+        if people.isEmpty {
+            if emptySince == nil { emptySince = now() }
+        } else {
+            emptySince = nil
+            isQuiet = false
         }
     }
 
@@ -301,8 +398,15 @@ public final class NearbySession {
     public func tick() {
         guard phase != .idle, phase != .explaining else { return }
         let t = now()
-        // Forget people and tokens not heard for a while.
-        people.removeAll { t - $0.lastHeard > FixedChoices.nearbyForget }
+        // Forget people and tokens not heard for a while: over the radio after `nearbyForget`,
+        // by network once the server stops naming them.
+        people = people.compactMap { person in
+            var person = person
+            if person.via.contains(.radio), t - person.heardAt > FixedChoices.nearbyForget { person.via.remove(.radio) }
+            if person.via.contains(.network), t - person.matchedAt > FixedChoices.nearbyAroundForget { person.via.remove(.network) }
+            return person.via.isEmpty ? nil : person
+        }
+        noteCount()
         heard = heard.filter { t - $0.value.at <= FixedChoices.nearbyForget }
         asked = asked.filter { t - $0.value < FixedChoices.nearbyUnknownRetry }
         // A token is never advertised past its hard end, even when no fresh one could be
@@ -312,6 +416,7 @@ public final class NearbySession {
             end(NearbyCard.id(current))
             token = nil
             people = []
+            noteCount()
             phase = .failed(Self.failure(lastFailure ?? .offline))
         }
         // Rotate when due; after a failure that can pass (offline, busy), try again by itself
@@ -323,7 +428,12 @@ public final class NearbySession {
                 rotateSoon()
             }
         }
+        // Nobody for a while, while looking (or while the radio is refused but the network
+        // still matches): say so.
+        let searching = token != nil && [.looking, .denied].contains(phase)
+        isQuiet = searching && people.isEmpty && emptySince.map { t - $0 >= FixedChoices.nearbyQuietAfter } == true
         resolveSoon()
+        aroundSoon()
     }
 
     private var isFailedRetryable: Bool {
@@ -382,14 +492,81 @@ public final class NearbySession {
             for (token, entry, card) in opened {
                 guard let seen = heard[token] else { continue }
                 heard[token] = (seen.at, entry.accountID, t)
+                let code = NearbyCard.meetCode(entry.id)
                 if let index = people.firstIndex(where: { $0.accountID == entry.accountID }) {
                     people[index].name = card.name
                     people[index].k = card.k
+                    people[index].via.insert(.radio)
+                    people[index].meetCode = code
+                    people[index].heardAt = max(people[index].heardAt, seen.at)
                     people[index].lastHeard = max(people[index].lastHeard, seen.at)
                 } else {
-                    people.append(Person(accountID: entry.accountID, handle: card.handle, name: card.name, k: card.k, firstHeard: t, lastHeard: seen.at))
+                    var person = Person(
+                        accountID: entry.accountID, handle: card.handle, name: card.name, k: card.k, via: .radio, meetCode: code,
+                        firstHeard: t, lastHeard: seen.at
+                    )
+                    person.heardAt = seen.at
+                    people.append(person)
                 }
             }
+            noteCount()
+        }
+    }
+
+    // MARK: Matched by network
+
+    /// On a local network, asks the server who else is on the view behind this phone's address:
+    /// quickly while the view is new, then slower.
+    private func aroundSoon() {
+        guard let lan, aroundSupported, !aroundInFlight, let token, now() >= holdUntil else { return }
+        let t = now()
+        let every = t - openedAt < FixedChoices.nearbyAroundFastFor ? FixedChoices.nearbyAroundInterval : FixedChoices.nearbyAroundSlowInterval
+        guard t - lastAround >= every else { return }
+        aroundInFlight = true
+        lastAround = t
+        let mine = generation, id = NearbyCard.id(token)
+        Task { await around(id: id, lan: lan, generation: mine) }
+    }
+
+    private func around(id: Data, lan: String, generation mine: Int) async {
+        let answer: Result<[NearbyEntry], NearbyFailure>
+        do {
+            answer = .success(try await directory.around(id: id, lan: lan))
+        } catch {
+            answer = .failure(error)
+        }
+        guard generation == mine else { return }
+        aroundInFlight = false
+        switch answer {
+        case .failure(.unsupported):
+            aroundSupported = false
+        case .failure(.notOnView):
+            // This phone's own token lapsed: the next rotation publishes again.
+            if !publishing { await rotate(generation: mine) }
+        case .failure(.rateLimited(let seconds)):
+            holdUntil = now() + TimeInterval(seconds)
+        case .failure:
+            lastAround = now() + 4
+        case .success(let entries):
+            guard self.lan == lan else { return }
+            let t = now()
+            for entry in entries {
+                let handle = entry.handle.lowercased()
+                guard Self.isHandle(handle) else { continue }
+                let code = NearbyCard.meetCode(entry.id)
+                if let index = people.firstIndex(where: { $0.accountID == entry.accountID }) {
+                    people[index].via.insert(.network)
+                    people[index].matchedAt = t
+                    people[index].lastHeard = max(people[index].lastHeard, t)
+                    // Heard over the radio: its own card's code stays (the same id).
+                    if !people[index].via.contains(.radio) { people[index].meetCode = code }
+                } else {
+                    var person = Person(accountID: entry.accountID, handle: handle, name: "", k: nil, via: .network, meetCode: code, firstHeard: t, lastHeard: t)
+                    person.matchedAt = t
+                    people.append(person)
+                }
+            }
+            noteCount()
         }
     }
 

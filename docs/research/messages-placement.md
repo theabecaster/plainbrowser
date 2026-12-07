@@ -27,8 +27,9 @@ our messaging platform from anywhere in iOS."
 - **Arrivals:** iOS notifications and the app-icon badge while Plain is in the background.
   While Plain is in the foreground, Plain shows no banner and plays no sound. Unread shows
   inside Messages, on the Messages chip as a text caption ("2 new", owner decision 4 in
-  `messages.md` §3), and on the app icon. It never shows on the pill, the bar, the page or any
-  other control.
+  `messages.md` §3), and on the app icon. Superseded 2026-12-07 (below, "Revision 3"): a red
+  dot now shows on the pill's Messages glyph, on More and on the pane's segment, and a count on
+  the start screen's shortcut. Never on the page.
 - **Signed out:** the chip opens the Passport screen, with sign in and sign up on one screen.
   Besides that screen and the optional intro step, nothing in Plain mentions an account.
 - **Discovery:** the always-visible chip and the optional intro step. Updaters see that step
@@ -37,6 +38,26 @@ our messaging platform from anywhere in iOS."
 - **Prompts:** notifications are asked for once, after a send while that conversation is on
   screen. The camera is asked for only on Scan a Code. Plain never asks for contacts or the local
   network.
+
+## Revision 3: easy to find (owner, 2026-12-07)
+
+TestFlight friends found Messages "too hidden". The owner: "feel free to better design the chat
+feature to be more accessible ... but keep any redesign elegant and fitting to our app". He picked
+three entry points on top of the chip and the pane's segment:
+
+1. **The pill's glyph:** `bubble.left.and.bubble.right` inside the resting pill, at the end opposite
+   Reload, for everyone (signed out it opens the Passport); Page Appearance sits beside it. Red dot
+   while anything is unread. Gone with the open field, faded with the collapse (as Reload),
+   selected while Messages is the side pane's section (a tap there hides the pane).
+2. **A start screen shortcut,** "Messages", second under the mark, with the unread count as a red
+   badge.
+3. **A red dot on More** while anything is unread.
+
+The count everywhere is the app icon's (`MessagesService.unreadCount`: muted conversations don't
+raise it), read through Observation once per change (`MessagesUnreadWatch`). A link or card
+opened from a thread beside the page narrows the pane to Narrow, or, already Narrow, brings the
+page out from under it. Rules: `docs/state-rules.md` ("Every bar control", the start screen's
+shortcuts, "Messages: the interface"); `docs/decisions.md`, "Messages, easy to find".
 
 ## 1. The real UI (iPhone 17 and Duo simulators, `messages` at e4469b7)
 

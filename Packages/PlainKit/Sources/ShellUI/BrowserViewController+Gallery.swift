@@ -49,6 +49,8 @@ final class TabsUIState {
     let start = EmptyTabView()
     /// The start screen's shortcuts as last applied, so they are rebuilt only when they change.
     var startShortcuts: [StartShortcut]?
+    /// The unread count the start screen's Messages shortcut shows, as last applied.
+    var startMessagesBadge = MessagesUnread.none
     /// Whether the default-browser card may show on a regular start screen
     /// (`DefaultBrowserPrompts.showsEmptyTabCard()`), read once and again on
     /// `DefaultBrowserPrompts.changed` (closed, retired, or the system's first answer).
@@ -790,6 +792,7 @@ extension BrowserViewController: GalleryHost {
         // the row crossfades rather than jumping to its new centre.
         let importChanged = shortcuts.contains(.importData) != (tabsUI.startShortcuts?.contains(.importData) ?? false)
         tabsUI.startShortcuts = shortcuts
+        tabsUI.startMessagesBadge = MessagesUnreadWatch.unread
         let items = shortcuts.map(startShortcutItem)
         if importChanged, tabsUI.start.window != nil, !tabsUI.start.isHidden {
             Motion.crossfadeMode(tabsUI.start) { [tabsUI] in tabsUI.start.setShortcuts(items) }
@@ -829,6 +832,15 @@ extension BrowserViewController: GalleryHost {
                 accessibilityLabel: String(localized: "Archived Tabs"), symbol: "archivebox"
             ) {
                 [weak self] in self?.showArchive()
+            }
+        case .messages:
+            // Messages beside Private Tab (owner, 2026-12-07), with the unread count as an app
+            // icon's badge; signed out it opens the Passport.
+            EmptyTabView.Shortcut(
+                id: StartShortcutIDs.messages, title: String(localized: "Messages"), symbol: "bubble.left.and.bubble.right",
+                badge: MessagesUnreadWatch.unread.badge, accessibilityValue: MessagesUnreadWatch.unread.spoken
+            ) {
+                [weak self] in self?.messagesEntryTapped(source: "start")
             }
         case .importData:
             EmptyTabView.Shortcut(

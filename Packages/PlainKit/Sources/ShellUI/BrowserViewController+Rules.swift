@@ -25,6 +25,8 @@ extension BrowserViewController {
         state.hasClosed = tabs.canReopenClosedTab
         state.hasArchived = tabs.hasArchivedTabs
         state.offersImport = offersImport
+        state.offersMessages = offersMessages
+        state.isMessagesInPane = isMessagesInPane
         state.usesAssistiveTech = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = isEditingAddress && Self.isSearch(pill.textField.text ?? "")
@@ -173,6 +175,8 @@ extension BrowserViewController {
         let indicator = onPage ? rules.pageAppearanceIndicator : .hidden
         let menu = indicator == .hidden ? nil : currentTab.flatMap { pageAppearanceMenu(for: $0, source: "indicator") }
         pill.setPageAppearance(indicator, isOwn: rules.state.pageAppearanceIsOwn, menu: menu, animated: true)
+        // Messages' glyph in the pill, More's dot, the start screen's count.
+        applyMessagesEntry()
         // The suggestion gives way to the gallery, the reader, Find and the search field.
         if darkPagesUI.suggestion?.isShowing == true || darkPagesUI.pending != nil,
            isShowingGallery || isShowingReader || isFindOpen || isEditingAddress {

@@ -159,10 +159,15 @@ struct SessionCookieTests {
         try await endWebContentProcess(of: tab, in: pool)
 
         // The return: the keeper checks, the pool reloads the page once the cookies are back.
+        let before = setup.server.requests.count
         keeper.check()
         pool.applicationDidBecomeActive()
-        try await waitUntil("reloaded") { tab.title == "sid=abc" && !tab.isLoading && pool.slot(for: tab)?.needsReload == false }
-        #expect(keeper.restores == 1 && keeper.lastCheckFoundLoss)
+        try await waitUntil("reloaded") { setup.server.requests.dropFirst(before).contains { $0.path == "/who" } }
+        let reload = try #require(setup.server.requests.dropFirst(before).first { $0.path == "/who" })
+        #expect(reload.headers["cookie"] == "sid=abc", "the reload went out signed in")
+        try await waitUntil("reloaded page") { tab.title == "sid=abc" && !tab.isLoading }
+        #expect(keeper.restores == 1)
+        #expect(keeper.lastCheckFoundLoss)
         let kept = try await pool.existingWebView(for: tab)?.evaluateJavaScript("sessionStorage.getItem('k') || 'none'") as? String
         #expect(kept == "kept", "the page's sessionStorage came back with it")
         await setup.cleanUp()

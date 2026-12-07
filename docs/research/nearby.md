@@ -254,9 +254,9 @@ with Wi-Fi on but not joined), which leaves only peer-to-peer Wi-Fi.
    opens the conversation.
 4. **Both tap Add.** With a third account C near A: A and C both tap Add on each other; the
    second Add accepts, and both show Message.
-5. **Local Network off.** A: Settings > Plain > Local Network off, come back: "Local Network is
-   off" line becomes "To find more people nearby, allow Local Network." with Open Settings, and B still listed by
-   handle (matched by network). Turn it back on: B gets the name again within a few seconds.
+5. **Local Network off.** A: Settings > Plain > Local Network off, come back: "To find more
+   people nearby, allow Local Network." with Open Settings, and B still listed by handle
+   (matched by network). Turn it back on: B gets the name again within a few seconds.
 6. **Leaving.** B closes People Nearby (or the Passport, or goes to the Home Screen): B leaves
    A's list within ~10 s on one network (~30 s over peer-to-peer Wi-Fi only), and A never shows B
    again until B reopens it. Walk B away on different networks until peer-to-peer Wi-Fi drops:

@@ -21,6 +21,22 @@ public enum NotificationChoices {
     /// `userInfo` members the extension adds for the app (local only; never sent anywhere):
     /// the conversation id, so a tap or a reply needs no lookup.
     public static let conversationKey = "plain.c"
+    /// A friend request's row (docs/decisions.md, "Friend-request notifications"): its own
+    /// category, with no actions (a tap opens Add Friends), and one thread for every request.
+    public static let requestCategory = "req"
+    public static let requestThread = "requests"
+    /// What a request row says when the extension cannot open it, and under hidden previews. The
+    /// server sends the same words, so a build without kind `r` shows them too.
+    public static let requestGenericBody = "New friend request"
+    /// A request row's text: who asks, never what they wrote. A name when this device knows one,
+    /// else the handle (the one rule, `ShownName.given`).
+    public static func requestBody(name: String?, handle: String) -> String {
+        if let name = ShownName.given(name) { return "\(name) wants to add you" }
+        return "@\(handle) wants to add you"
+    }
+    /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
+    /// so the app removes the row once that request is answered.
+    public static let requesterKey = "plain.a"
     /// The NSE's one fetch may take this long before the generic row shows (it has about 30 s in
     /// all; a slow network must not leave the push unshown).
     public static let fetchTimeout: TimeInterval = 8

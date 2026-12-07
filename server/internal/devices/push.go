@@ -58,6 +58,8 @@ func PushRef(secret []byte, conv ids.ID) string {
 func pushKind(class, notify uint8, dm, muted, request, unread bool) (kind string, quiet bool) {
 	switch {
 	case request:
+		// A request's envelopes never push: its one notification is kind r, queued once
+		// when the request starts (pushRequest), and never shows the message.
 		return "", false
 	case class == protocol.ClassControl && notify == protocol.NotifyRetract:
 		return "x", false
@@ -247,6 +249,7 @@ type pushAPS struct {
 type pushP struct {
 	E  string `json:"e,omitempty"`
 	F  *int64 `json:"f,omitempty"`
+	H  string `json:"h,omitempty"`
 	K  string `json:"k"`
 	N  *int64 `json:"n,omitempty"`
 	R  string `json:"r"`
@@ -361,6 +364,10 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 		payload.APS.Sound = "default"
 		n.Payload, err = json.Marshal(payload)
 		return &outgoing{job: j, env: apns.Environment(*environment), n: n}, "", err
+	}
+	if j.Kind == "r" {
+		// A friend request (request_push.go): its own recheck and payload.
+		return s.prepareRequestPush(ctx, tx, j, n, payload, secret, apns.Environment(*environment), now)
 	}
 	conv := *j.Conv
 	// The state the job was made under, again (wire §8).

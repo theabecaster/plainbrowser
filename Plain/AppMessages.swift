@@ -25,9 +25,11 @@ extension AppServices {
         MessagesEntry.service = service
         // A sign-in in this process counts for the update intro at once.
         MessagesUpdateEligibility.probe = .live(service: { service })
-        MessagesPushWiring.install(service: service) { [weak self] conversation in
-            self?.openFromNotification(conversation, service: service)
-        }
+        MessagesPushWiring.install(
+            service: service,
+            open: { [weak self] conversation in self?.openFromNotification(conversation, service: service) },
+            openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) }
+        )
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
         // iOS's notification answer, read now and on each return to Plain: the Turn On card after
         // a sign-up and the conversation's line decide from it.
@@ -114,6 +116,29 @@ extension AppServices {
             // Not signed in (or the session ended): Messages' chip takes the person to the Passport.
             let known = service.account.isReady && service.conversations.contains { $0.id == conversation }
             browser.openMessagesFromNotification(conversationID: known ? conversation : nil)
+        }
+    }
+
+    /// A friend request's tap: Messages, then Add Friends over it, where the requests are
+    /// answered. On a cold launch it waits for the window and the account, as a chat's tap does;
+    /// signed out, Messages' chip takes the person to the Passport.
+    private func openRequestsFromNotification(service: MessagesService) {
+        notificationOpen?.cancel()
+        notificationOpen = Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
+            @MainActor func waiting() -> Bool {
+                guard let browser = self?.frontBrowser, browser.canOpenMessages else { return true }
+                switch service.account {
+                case .loading, .settingUp: return true
+                default: return false
+                }
+            }
+            while waiting(), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
+            guard let browser = self?.frontBrowser else { return }
+            if service.account.isReady { browser.showMessagesRequests() } else { browser.openMessagesFromNotification(conversationID: nil) }
         }
     }
 

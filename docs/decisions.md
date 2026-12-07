@@ -344,6 +344,16 @@ Each entry: what was chosen, and why. Newest last.
   the page. One that became a download after the save was downloaded again by the relaunch
   (docs/feedback.md, 2026-12-06). The save waits and runs when the navigation commits, fails,
   stops or becomes a download. A tab killed mid-navigation comes back on the page it showed.
+- **The page a tab shows is kept while a navigation is provisional** (2026-12-07): the pool reads
+  `interactionState` and the address when a main-frame navigation ends (commit, failure, stop,
+  download) and at each save, and keeps them per slot. WebKit puts the provisional URL into
+  `interactionState` before `didStartProvisionalNavigation`, so the copy cannot be taken when a
+  navigation starts. While one is provisional, every writer (the save on leaving the screen,
+  close with saved state, discard, the private tabs keeper) gets the kept page; the save writes
+  it only when the file does not hold it yet. The tab's record takes `Tab.savedURL`, the page's
+  address until the commit. Cost: one `interactionState` read per navigation on the main thread
+  (UI-process data). Limit: `pushState` entries and scroll since the last save are not in the
+  kept page; they are lost only when the tab is closed, discarded or killed mid-navigation.
 - **Every WebKit reply has a 400 ms timeout** (`fetchData`, `restoreData`, `takeSnapshot`): a
   frozen or killed process may never answer. A memory-warning discard skips the sessionStorage
   fetch so it wakes no suspended process.

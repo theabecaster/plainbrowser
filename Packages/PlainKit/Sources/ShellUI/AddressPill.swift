@@ -479,9 +479,9 @@ final class AddressPill: UIView {
     /// By measured width, as Page Appearance yields on the phone bar: the host's shortest form
     /// (cut at its head, or the warning as its symbol) against the room the glyph and Reload leave.
     private var messagesShouldYield: Bool {
-        guard messagesFace != .hidden, !isEditing, bounds.width > 0,
+        guard messagesFace != .hidden, !isEditing, yieldWidth > 0,
               let text = shortestKept ?? compactText ?? restingText else { return false }
-        let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
+        let room = yieldWidth - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
         return Self.width(of: text, font: hostLabel.font) > room
     }
     /// It shows: placed, and the bar resting (gone by a third of the collapse, with Reload).
@@ -646,8 +646,8 @@ final class AddressPill: UIView {
     private var appearanceShouldYield: Bool {
         // What would show beside the glyph: a warning there is already its symbol (`fitHostText`),
         // so "Not Secure" in words never costs the page its glyph.
-        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = shortestKept ?? compactText ?? restingText, bounds.width > 0 else { return false }
-        let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) - messagesReserve + hostTrailing.constant
+        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = shortestKept ?? compactText ?? restingText, yieldWidth > 0 else { return false }
+        let room = yieldWidth - (Spacing.xxs + Metrics.tapTarget) - messagesReserve + hostTrailing.constant
         return Self.width(of: text, font: hostLabel.font) > room
     }
 
@@ -1325,6 +1325,13 @@ final class AddressPill: UIView {
 
     // MARK: The search sheet's morph
 
+    /// The resting pill's width while the search sheet's morph scales the pill to it: the glyphs
+    /// that yield to the host decide by it, so they are already as they will rest (Messages had
+    /// shown through the morph and gone as it landed, the host jumping into its room).
+    private var morphRestWidth: CGFloat?
+    /// The width the glyphs measure their room against: the resting width during the morph.
+    private var yieldWidth: CGFloat { morphRestWidth ?? bounds.width }
+
     /// The host's width while the pill morphs to a narrower rest: the rest's own room, so the
     /// host is cut as it will rest from the morph's first frame instead of changing at its end.
     private lazy var hostMorphRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
@@ -1342,6 +1349,12 @@ final class AddressPill: UIView {
         let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
+        // The glyphs yield as they will at rest, from the morph's first frame (a quick fade).
+        let restAt = morphing ? restWidth : nil
+        if restAt != morphRestWidth {
+            morphRestWidth = restAt
+            Motion.animate(Motion.quick, changes: { self.updateAppearanceYield() })
+        }
         // The host's room at rest, set once per morph (a layout of the pill only then).
         let room = restWidth.map { max(0, $0 - hostLeading.constant + hostTrailing.constant - messagesReserve) }
         if morphing, let room, room < hostLabel.bounds.width - 0.5 || hostMorphRoom.isActive {

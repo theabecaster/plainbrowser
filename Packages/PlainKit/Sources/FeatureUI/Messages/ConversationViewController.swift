@@ -861,6 +861,40 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return true
             }
         }
+        // Photos and files: what a tap on them does, for VoiceOver.
+        if message.isOwn, message.delivery == .sending, !message.media.isEmpty || message.file != nil {
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.cancelUpload, image: UIImage(systemName: "xmark")) { [weak self] _ in
+                guard let self else { return false }
+                self.model.discard(message.id, in: self.conversationID)
+                return true
+            })
+        }
+        if message.file?.state == .remote || message.media.contains(where: { $0.state == .remote }) {
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.tapToLoad, image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                guard let self else { return false }
+                let index = message.media.firstIndex { $0.state == .remote } ?? 0
+                self.model.load(message.id, item: index, in: self.conversationID)
+                return true
+            })
+        }
+        if message.media.contains(where: { $0.state == .ready }) || message.file?.state == .ready {
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.open, image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
+                guard let self, let cell = self.indexByMessage[message.id].flatMap({ self.collectionView.cellForItem(at: IndexPath(item: $0, section: 0)) as? ChatMessageCell })
+                else { return false }
+                if message.file != nil {
+                    self.tappedMedia(.file, of: message, cell: cell)
+                } else if let index = message.media.firstIndex(where: { $0.state == .ready }) {
+                    self.openViewer(message: message, index: index)
+                }
+                return true
+            })
+        }
+        if message.isEdited, !message.editHistory.isEmpty {
+            out.append(UIAccessibilityCustomAction(name: editsShown.contains(message.id) ? MessagesWording.hideEdits : MessagesWording.earlierVersions(message.editHistory.count)) { [weak self] _ in
+                self?.toggleEdits(of: message)
+                return true
+            })
+        }
         if !message.notDeliveredTo.isEmpty {
             out.append(UIAccessibilityCustomAction(name: MessagesWording.review, image: UIImage(systemName: "person.badge.key")) { [weak self] _ in
                 self?.showPendingKeyChange(of: message.notDeliveredTo)

@@ -153,6 +153,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         // Pages a gap apart: the scroll view is the gap wider than the screen.
         let frame = CGRect(x: 0, y: 0, width: view.bounds.width + pageGap, height: view.bounds.height)
         guard pages.frame != frame else { return }
+        placingPages = true
+        defer { placingPages = false }
         pages.frame = frame
         layout.itemSize = view.bounds.size
         layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: pageGap)
@@ -347,11 +349,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// (it changed only once the paging had stopped, ~0.2 s after the page landed: design review,
     /// 2026-12-07).
     private var titled: Int?
+    /// The pages are being sized and put back on `index` (`viewDidLayoutSubviews`).
+    private var placingPages = false
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // Any scroll of the pages (a finger, or the walk's animated page): the title names the
-        // page most on screen. Layout passes that keep the page leave it as it is.
-        guard scrollView === pages else { return }
+        // Any scroll of the pages once open (a finger, or the walk's animated page): the title
+        // names the page most on screen. Placing the pages (opening, a new size) is not a page turn.
+        guard scrollView === pages, didOpen, !placingPages else { return }
         let width = max(1, pages.bounds.width)
         let nearest = Int((scrollView.contentOffset.x / width).rounded())
         guard nearest != (titled ?? index), items.indices.contains(nearest) else { return }

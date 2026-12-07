@@ -1327,16 +1327,40 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         guard gestureRecognizer === pan else { return true }
         let velocity = pan.velocity(in: collectionView)
-        return abs(velocity.x) > abs(velocity.y) * 1.4
+        guard abs(velocity.x) > abs(velocity.y) * 1.4 else { return false }
+        // Toward the trailing edge it is a reply only on a message (or through a pile of photos);
+        // off one it never begins, and the navigation's full-width swipe takes it back to the list
+        // (iMessage's rule). Toward the leading edge it is the times, anywhere.
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        guard velocity.x * (rtl ? -1 : 1) > 0 else { return true }
+        // Where the finger came down, not where it is now: the pan begins some way into the move.
+        let translation = pan.translation(in: collectionView)
+        let now = pan.location(in: collectionView)
+        let point = CGPoint(x: now.x - translation.x, y: now.y - translation.y)
+        guard let indexPath = collectionView.indexPathForItem(at: point),
+              let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message
+        else { return false }
+        let inCell = collectionView.convert(point, to: cell)
+        if message.media.count > 1, !expandedStacks.contains(message.id), case .media(.item) = cell.part(at: inCell) { return true }
+        return message.kind == .message && message.delivery != .failed && cell.isOnMessage(at: inCell)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         false
     }
 
+    /// On a message the reply goes first: the navigation's full-width swipe back waits for it to
+    /// fail (it fails at once off a message, `gestureRecognizerShouldBegin`).
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === pan && other === navigationController?.interactiveContentPopGestureRecognizer
+    }
+
     /// The leading edge belongs to Back.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === pan { return other is UIScreenEdgePanGestureRecognizer }
+        // The navigation's own edge pop by name too: its class is UIKit's to change.
+        if gestureRecognizer === pan {
+            return other is UIScreenEdgePanGestureRecognizer || other === navigationController?.interactivePopGestureRecognizer
+        }
         // The single tap waits for the double tap only on a message's text (asked per touch).
         if other === doubleTap, gestureRecognizer is UITapGestureRecognizer {
             let point = gestureRecognizer.location(in: collectionView)

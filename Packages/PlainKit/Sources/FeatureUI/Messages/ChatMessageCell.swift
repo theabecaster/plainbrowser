@@ -476,6 +476,21 @@ final class ChatMessageCell: UICollectionViewCell {
         return .none
     }
 
+    /// Whether `point` (in the cell) is on the message itself: its bubble, card, photos or quote,
+    /// not the empty side of its row. A swipe toward the trailing edge there is a reply; anywhere
+    /// else in the conversation it is Back (Messages' rule). Frames only: asked as a swipe begins.
+    func isOnMessage(at point: CGPoint) -> Bool {
+        guard let layout, case .bubble = layout.row else { return false }
+        let inBody = convert(point, to: body)
+        let parts: [UIView?] = [
+            hasCardView ? cardView : nil, hasMediaView ? mediaView : nil, bubbleView, quoteText, quoteAuthor,
+        ]
+        return parts.contains { part in
+            guard let part, !part.isHidden, part.superview === body else { return false }
+            return part.frame.insetBy(dx: -4, dy: -4).contains(inBody)
+        }
+    }
+
     /// The link under a point in the text, found with TextKit at the tap (never while scrolling).
     private func link(at point: CGPoint) -> URL? {
         guard let layout, !layout.links.isEmpty, let text = layout.attributedText else { return nil }

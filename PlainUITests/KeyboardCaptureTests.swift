@@ -275,7 +275,14 @@ final class KeyboardCaptureTests: XCTestCase {
                 pause(0.6)
             }
             for _ in 0..<4 where !(name.exists && name.isHittable) {
-                app.descendants(matching: .any).matching(identifier: "messages.people.row").firstMatch.swipeDown()
+                // A row in view, else the sheet's middle: after the first swipe the first row can
+                // be out of the list's tree, and a swipe on it failed the test (iPhone SE).
+                let row = people.allElementsBoundByIndex.first { $0.exists && !$0.frame.isEmpty && $0.isHittable }
+                if let row {
+                    row.swipeDown()
+                } else {
+                    app.windowPoint(CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.8)))
+                }
                 pause(0.6)
             }
             if name.waitForExistence(timeout: 5) {

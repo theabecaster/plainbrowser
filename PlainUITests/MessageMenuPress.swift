@@ -22,7 +22,7 @@ extension XCUIApplication {
             let jump = descendants(matching: .any)["chat.jump"].firstMatch
             let covered = jump.exists && jump.isHittable ? jump.frame.insetBy(dx: -8, dy: -8) : .null
             let own = descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex
-                .filter { $0.isHittable && history.frame.contains($0.frame) && !tried.contains($0.frame) }
+                .filter { $0.exists && !$0.frame.isEmpty && history.frame.contains($0.frame) && !tried.contains($0.frame) && $0.isHittable }
             // The point in the row: its first line, or a reply's text under its quote.
             func offset(_ row: XCUIElement) -> CGVector {
                 let height = row.frame.height

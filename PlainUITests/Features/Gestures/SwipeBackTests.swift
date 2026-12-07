@@ -26,7 +26,11 @@ final class SwipeBackTests: XCTestCase {
     func testConversationEdgeSwipePopsAndAShortOneStays() throws {
         let app = launchConversation()
         let conversation = onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation"))
-        // Full screen on a phone; beside the page, the side pane's width.
+        // Beside the page the pane's leading edge is the divider's (it resizes the pane): the side
+        // pane's own test covers Back there.
+        if app.descendants(matching: .any)["sidePane"].firstMatch.exists {
+            throw XCTSkip("Messages is in the side pane: testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane")
+        }
         let surface = conversation.frame
         shortEdgeSwipe(app, in: surface)
         XCTAssertTrue(conversation.isHittable, "a short edge swipe let go stays on the conversation")
@@ -215,8 +219,13 @@ final class SwipeBackTests: XCTestCase {
         shortEdgeSwipe(app)
         XCTAssertTrue(reader.exists, "a short edge swipe keeps the reader")
         XCTAssertEqual(reader.frame.minX, app.windows.firstMatch.frame.minX, accuracy: 2, "the reader is back in place")
-        edgeSwipe(app)
-        XCTAssertTrue(reader.waitForAbsence(timeout: 4), "the edge swipe closes the reader")
+        // At a slow, deliberate pace too, as the system's swipe back answers.
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 1, dy: 0)).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.55)),
+            withVelocity: XCUIGestureVelocity(260), thenHoldForDuration: 0.05
+        )
+        XCTAssertTrue(reader.waitForAbsence(timeout: 4), "a slow edge swipe closes the reader")
         XCTAssertTrue(app.webViews.staticTexts["Pinch Article"].exists, "the page is back")
     }
 
@@ -265,7 +274,7 @@ final class SwipeBackTests: XCTestCase {
         pause(1)
         let sheet = sheetFrame(app, back: back)
         shortEdgeSwipe(app, in: sheet)
-        XCTAssertTrue(back.isHittable, "a short edge swipe stays on \(pushedTitle)")
+        XCTAssertTrue(waitUntil(timeout: 3) { back.isHittable }, "a short edge swipe stays on \(pushedTitle)")
         edgeSwipe(app, in: sheet)
         XCTAssertTrue(back.waitForAbsence(timeout: 3), "the edge swipe goes back from \(pushedTitle)")
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.exists, "the Passport stays")

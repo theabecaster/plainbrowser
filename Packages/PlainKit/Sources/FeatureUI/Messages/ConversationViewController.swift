@@ -410,8 +410,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let fonts = fonts
         let now = Date()
         let retrying = Set(retrying.keys), failedAgain = failedAgain
-        // Who a held message waits for: a DM's other person.
-        let acceptName = group ? nil : summary?.title
+        // Who a held message waits for: a DM's other person, by first name (the header has the
+        // whole one), as the notifications line names them.
+        let acceptName = group ? nil : summary.map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
         let window = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows || messages.count <= window {

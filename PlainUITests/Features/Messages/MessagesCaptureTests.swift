@@ -409,7 +409,7 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(title.waitFor(timeout: 10))
         XCTAssertTrue(title.label.contains("Hasn't accepted yet"), "the header says the request waits: \(title.label)")
         let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
-        let held = own.matching(NSPredicate(format: "label CONTAINS %@", "Sends when Gabriela Hernández accepts"))
+        let held = own.matching(NSPredicate(format: "label CONTAINS %@", "Sends when Gabriela accepts"))
         XCTAssertTrue(held.firstMatch.waitFor(timeout: 10), "what waits says so")
         XCTAssertEqual(held.count, 2, "the text and the photo both wait")
         XCTAssertEqual(own.matching(NSPredicate(format: "label CONTAINS %@", "Not sent")).count, 0, "nothing reads as failed")

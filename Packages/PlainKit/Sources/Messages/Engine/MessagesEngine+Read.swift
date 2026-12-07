@@ -20,6 +20,13 @@ extension MessagesEngine {
         }
     }
 
+    /// Undo Send: 2 minutes from the send (`unsendWindowMs`); a message the server never
+    /// confirmed (still going up, or "Not Delivered" though it may have arrived) can be taken back
+    /// for as long as a recipient takes an unsend (`unsendAcceptWindowMs`).
+    nonisolated static func canUnsend(age: UInt64, confirmed: Bool) -> Bool {
+        age <= MessagesRules.unsendWindowMs || (!confirmed && age <= MessagesRules.unsendAcceptWindowMs)
+    }
+
     private nonisolated static func delivery(state: Int64, delivered: Bool, read: Bool, waiting: Bool) -> MessageItem.Delivery {
         switch StoredMessageState(rawValue: state) {
         case .queued: waiting ? .waitingForAccept : .sending
@@ -46,7 +53,7 @@ extension MessagesEngine {
             // Others' Read shows only while this account sends its own (plan §5, M18).
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
-            out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") ?? 0)
+            out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2, 6)") ?? 0)
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -404,7 +411,7 @@ extension MessagesEngine {
                     canEdit: isMe && (kind == .text || ((kind == .media || kind == .file) && !(body ?? "").isEmpty))
                         && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,
-                    canUnsend: isMe && state != .unsent && now - min(now, sentAt) <= MessagesRules.unsendWindowMs
+                    canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 sortKeys.append(r["sort_key"])
             }

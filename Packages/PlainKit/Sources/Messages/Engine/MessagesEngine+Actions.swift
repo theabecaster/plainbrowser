@@ -396,7 +396,7 @@ extension MessagesEngine {
         let outcome = try await store.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
-            guard now - min(now, ref.sentAt) <= MessagesRules.unsendWindowMs else { return .tooLate }
+            guard Self.canUnsend(age: now - min(now, ref.sentAt), confirmed: ref.seq != nil) else { return .tooLate }
             guard let seq = ref.seq else {
                 // A sealed bundle may have reached the server, or be on its way: kept, so the
                 // identical bundle goes again and gets the message's `seq`. That includes one that

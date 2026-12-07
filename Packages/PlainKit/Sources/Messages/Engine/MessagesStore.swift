@@ -259,7 +259,12 @@ enum StoredMessageState: Int64 { case queued = 0, sent = 1, failed = 2, received
 
 enum StoredOutboxKind: Int64 { case message = 0, edit = 1, unsend = 2, reaction = 3, receipt = 4, control = 5 }
 
-enum StoredOutboxState: Int64 { case waiting = 0, ready = 1, sealed = 2, failed = 3, expired = 4, accepted = 5 }
+enum StoredOutboxState: Int64 {
+    case waiting = 0, ready = 1, sealed = 2, failed = 3, expired = 4, accepted = 5
+    /// A photo or file message whose items are still going up (2026-12-07): its body is written,
+    /// and it becomes `ready`, once every one is finalized. Never released by an accept.
+    case uploading = 6
+}
 
 enum StoredContactState: Int64 { case known = 0, accepted = 1, blocked = 2, deleted = 3 }
 

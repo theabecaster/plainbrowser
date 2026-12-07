@@ -116,13 +116,13 @@ extension MessagesEngine {
                     ]
                 )
             }
-            // The body is written once every item is up; until then the item waits (state 0).
+            // The body is written once every item is up; until then the item is `uploading` (6).
             let content = OutboxContent(
                 body: BodyEncoder.text(text.isEmpty ? title : text), envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
                 replyClientID: reply?.client.uuidString, replyAuthor: reply?.author.uuidString
             )
             try Self.enqueue(content, kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
-            try db.execute(sql: "UPDATE outbox SET state = 0 WHERE client_id = ?", arguments: [client.bytes])
+            try db.execute(sql: "UPDATE outbox SET state = 6 WHERE client_id = ?", arguments: [client.bytes])
             return .new(messageID)
         }
         guard let stored else { return false }
@@ -216,9 +216,10 @@ extension MessagesEngine {
             let uploads = try Int64.fetchAll(
                 db,
                 sql: """
-                    SELECT o.message_id FROM outbox o WHERE o.kind = 0 AND o.state = 0 AND o.message_id IS NOT NULL AND (
+                    SELECT o.message_id FROM outbox o WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL AND (
                       EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at <= ?)
                       OR NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
+                        AND EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1)
                     ) ORDER BY o.message_id
                     """,
                 arguments: [now]
@@ -334,7 +335,7 @@ extension MessagesEngine {
         let read = try? await store.read { db -> (items: [UploadItem], client: Data, conversation: String, outboxID: Int64)? in
             guard let m = try Row.fetchOne(
                 db,
-                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND o.state = 0",
+                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND o.state = 6",
                 arguments: [message]
             ) else { return nil }
             let items = try Row.fetchAll(
@@ -402,7 +403,7 @@ extension MessagesEngine {
         }
         let now = nowMs
         _ = try? await store.write { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE id = ? AND client_id = ? AND state = 0", arguments: [read.outboxID, client.bytes]),
+            guard let row = try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE id = ? AND client_id = ? AND state = 6", arguments: [read.outboxID, client.bytes]),
                   var content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
             else { return }
             content.body = body
@@ -569,7 +570,7 @@ extension MessagesEngine {
         let ladder = FixedChoices.messagesTransferRetries
         let attempts = Int(item.attempts) + 1
         if attempts > ladder.count {
-            let outbox = try? await store.read { db in try db.int("SELECT id FROM outbox WHERE message_id = ? AND kind = 0", [message]) }
+            let outbox = try? await store.read { db in try db.int("SELECT id FROM outbox WHERE message_id = ? AND kind = 0 AND state = 6", [message]) }
             if let outbox = outbox ?? nil, let client = ID16(uuidString: messageID) {
                 await failUpload(message: message, outbox: outbox, client: client, conversation: conversation, reason: "upload_no_answer")
             }
@@ -591,7 +592,7 @@ extension MessagesEngine {
         guard let store else { return }
         _ = try? await store.write { db in
             try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
-            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = ? WHERE id = ? AND client_id = ? AND state = 0", arguments: [reason, outbox, client.bytes])
+            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = ? WHERE id = ? AND client_id = ? AND state = 6", arguments: [reason, outbox, client.bytes])
             try db.execute(sql: "UPDATE attachment SET state = 10 WHERE message_id = ? AND state = 11", arguments: [message])
         }
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
@@ -604,7 +605,7 @@ extension MessagesEngine {
         guard try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND direction = 1 AND state IN (10, 11)", [message]) != nil else { return false }
         try db.execute(sql: "UPDATE attachment SET attempts = 0, next_attempt_at = 0, state = 10 WHERE message_id = ? AND state IN (10, 11)", arguments: [message])
         try db.execute(
-            sql: "UPDATE outbox SET state = 0, attempts = 0, last_error = NULL, next_attempt_at = ?, created_at = ? WHERE message_id = ? AND kind = 0 AND state = 3",
+            sql: "UPDATE outbox SET state = 6, attempts = 0, last_error = NULL, next_attempt_at = ?, created_at = ? WHERE message_id = ? AND kind = 0 AND state = 3",
             arguments: [Int64(nowMs), Int64(nowMs), message]
         )
         return true

@@ -115,13 +115,13 @@ extension MessagesEngine {
                           c.server_id, m.client_id AS message_client
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
-                          AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND (e.state IN (1, 2) OR (e.state = 0 AND o.kind = 0)) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
+                          AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0)) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
                         ORDER BY o.id LIMIT 1
                         """,
                     arguments: [Int64(now)]
                 )
-                // A message waiting for its photos' upload (state 0) holds the messages after it, so
-                // the conversation keeps its order; a reaction, edit or unsend goes past it.
+                // A message whose photos are still going up (state 6) holds the messages after it,
+                // so the conversation keeps its order; a reaction, edit or unsend goes past it.
                 // The next wait to wake for: an item due now but behind an earlier one of its
                 // conversation goes when that one is settled, so it is no wake time (else an
                 // earlier item's retry would never be woken for).
@@ -633,7 +633,7 @@ extension MessagesEngine {
 
     func publishUnsent() async {
         guard let store else { return }
-        let count = (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") } ?? 0) ?? 0
+        let count = (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2, 6)") } ?? 0) ?? 0
         emit(.unsentCount(Int(count)))
     }
 

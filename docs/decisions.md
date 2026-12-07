@@ -10394,6 +10394,9 @@ unsent available time frame or however iMessage does this."
   the friend's phone while the sender's phone says they are gone. A modified client could unsend
   its own message for up to a day, as every build could before. The interface reads the same values
   from `FixedChoices.messagesUnsendWindow`/`messagesEditWindow`, which a test keeps equal.
+  One exception: a message the server never confirmed (still going up, or "Not Delivered"
+  though it may have arrived, review N5) can be taken back for the recipient's 24 hours, so a
+  send that may have reached someone is never stuck there.
 - **Captions are editable** (a `media` or `file` message's `text`, protocol §9 `edit`), only where
   one was sent: the edit body cannot clear text, and adding text later is a new message.
 - **Files are a new kind, `file`, not a new `media` type.** An older build refuses a `media` body

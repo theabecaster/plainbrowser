@@ -62,12 +62,12 @@ final class NearbyCaptureTests: XCTestCase {
             let done = app.buttons["Done"].firstMatch
             let top = { max(passport.exists ? passport.frame.minY : 0, done.exists ? done.frame.maxY : 0) + 8 }
             let bottom = { (passport.exists ? passport.frame : app.windows.firstMatch.frame).maxY - 8 }
-            for _ in 0..<8 where !(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
+            for _ in 0..<16 where !(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
                 let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 // Out of the list's tree (scrolled well past, at the largest sizes), the row is
                 // above the people it opened onto: the list goes down to it.
                 let down = !row.exists || row.frame.minY < top()
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: down ? 120 : -120)),
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: down ? 200 : -120)),
                             withVelocity: .slow, thenHoldForDuration: 0.3)
                 pause(0.5)
             }

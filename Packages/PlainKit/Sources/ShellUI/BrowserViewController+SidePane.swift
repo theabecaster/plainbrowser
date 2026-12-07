@@ -343,6 +343,11 @@ extension BrowserViewController {
             return
         }
         Motion.animate(Motion.sidebarSettle(flicked: flicked), changes: changes, completion: done)
+        // The pill's Messages glyph takes its new face as the pane starts to move: it kept the
+        // old one (filled, selected) until the spring had settled, then popped (owner,
+        // 2026-12-07: the show side pane button's transition "stutters").
+        rules = currentRules()
+        applyMessagesEntry()
     }
 
     #if DEBUG

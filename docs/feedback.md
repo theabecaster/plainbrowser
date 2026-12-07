@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **No Messages in the side pane on the Duo (2026-12-07):** fixed on branch `fix-pane-messages`,
+  a TestFlight hotfix. Owner, build 2612070846, inner screen, signed in: "I don't see messages tab
+  at all in the side lane in the iPhone Duo". The pane's picker decided its sections once, when it
+  was built, from whether Messages' service existed. The pane left open comes back with the window
+  at a cold launch, before the service (made after the first frame), so it was built without
+  Messages, and nothing added it later in that run. Now the segment is there wherever the app
+  offers Messages, from the first frame, as the pill's glyph and the start screen's shortcut
+  already were; a pane built without it gains it on the picker's spring when the service arrives,
+  and a Messages section shown before the service fills when it comes. Guarded by
+  `SidePaneMessagesArrivalTests` (ShellUITests) and `SidePaneMessagesLaunchTests` (UI, the cold
+  launch with the pane open). docs/decisions.md, "The side pane offers Messages from the first
+  frame".
 - **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
   branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
   and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps

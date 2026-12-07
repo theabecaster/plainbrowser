@@ -395,12 +395,25 @@ final class InfoFold {
         }
     }
 
-    func measured(_ y: CGFloat) {
-        // The first layout's place: later ones move with the list's scrolling.
-        guard height == nil, y > 0 else { return }
+    private var firstMeasured: CFTimeInterval?
+
+    /// Follows the list's first layouts (rows settle from estimates to their heights over a few
+    /// passes), then holds: once settled, a change is the list scrolling, not the content.
+    func measured(_ windowY: CGFloat) {
+        // From the window to the sheet's own top, both read now, so the sheet's rise cancels out.
+        guard let view = sheet?.presentedViewController.view, let window = view.window else { return }
+        let y = windowY - view.convert(CGPoint.zero, to: window).y
+        guard y > 0 else { return }
+        let now = CACurrentMediaTime()
+        if let firstMeasured, now - firstMeasured > Self.settle { return }
+        if firstMeasured == nil { firstMeasured = now }
+        guard height.map({ abs($0 - y) > 0.5 }) ?? true else { return }
         height = y
         sheet?.animateChanges { sheet?.invalidateDetents() }
     }
+
+    /// How long the first layouts may still move the fold.
+    static let settle: CFTimeInterval = 0.6
 }
 
 /// How tall Info opens: at full height in a short window, where its half held only the avatar,

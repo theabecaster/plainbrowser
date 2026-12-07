@@ -38,11 +38,10 @@ struct ChatInfoView: View {
     var moreActions: () -> [UIMenuElement] = { [] }
     /// Add People's Add Friends row: Add Friends over the picker.
     var onAddFriend: (() -> Void)?
-    /// Where Mute's section ends, from the sheet's top: the sheet opens to there, so its first
-    /// height never cuts a row in half (`InfoSheetHeight.fold`).
+    /// Where Mute's section ends, in the window (a list's rows are hosted apart, so a named
+    /// space does not reach them): the sheet opens to there, so its first height never cuts a
+    /// row in half (`InfoFold`).
     var onFold: ((CGFloat) -> Void)?
-
-    static let sheetSpace = "chat.info.sheet"
 
     @State private var name = ""
     @State private var isAdding = false
@@ -98,13 +97,13 @@ struct ChatInfoView: View {
                 }
                 Section {
                     muteRow(summary)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.sheetSpace)).maxY } action: { y in
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
                             if !summary.isGroup { onFold?(y) }
                         }
                 } footer: {
                     if summary.isGroup {
                         Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary)
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.sheetSpace)).maxY } action: { y in
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
                                 onFold?(y)
                             }
                     }
@@ -210,7 +209,6 @@ struct ChatInfoView: View {
             }
             Button(MessagesWording.cancel, role: .cancel) { removing = nil }
         }
-        .coordinateSpace(.named(Self.sheetSpace))
     }
 
     /// One of safety's menu items as a row: it runs the item itself, so its sheet or its

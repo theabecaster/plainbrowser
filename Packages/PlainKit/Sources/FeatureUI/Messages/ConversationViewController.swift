@@ -243,6 +243,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        header.crossfade(with: transitionCoordinator, appearing: true)
         isInNavigation = true
         updateVisibility()
         reloadDraft()
@@ -253,6 +254,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #if DEBUG
         startMediaWalkIfAsked()
         #endif
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        header.crossfade(with: transitionCoordinator, appearing: false)
     }
 
     override func viewDidDisappear(_ animated: Bool) {

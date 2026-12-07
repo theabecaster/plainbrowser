@@ -71,6 +71,37 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["messages.list"].firstMatch.isHittable, "the conversation stays")
     }
 
+    /// Beside the page (the Duo's inner screen, an iPad): a conversation in the side pane goes
+    /// back to the list with a swipe across it toward the trailing edge, and only from the list
+    /// does that swipe close the pane.
+    func testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane() throws {
+        try skipUnlessAWideWindowIsPossible()
+        let app = launchConversation()
+        let pane = app.descendants(matching: .any)["sidePane"].firstMatch
+        guard pane.waitFor(timeout: 5) else { throw XCTSkip("Messages is full screen in this window, not in the side pane") }
+        let conversation = onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation"))
+        let surface = conversation.frame
+        // Along the header's row, between Back and the title: off any message.
+        let window = app.windows.firstMatch
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let y = onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).frame.midY
+        let across = { (from: CGFloat, to: CGFloat) in
+            origin.withOffset(CGVector(dx: surface.minX + surface.width * from, dy: y)).press(
+                forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: surface.minX + surface.width * to, dy: y)),
+                withVelocity: .default, thenHoldForDuration: 0.05
+            )
+            pause(1)
+        }
+        // The pane's leading edge is the divider's strip (it resizes the pane): Back there is the
+        // full-width swipe, from anywhere off a message.
+        across(0.3, 0.95)
+        XCTAssertTrue(waitForList(app), "a swipe across the pane's conversation goes back to the list")
+        XCTAssertTrue(pane.exists && pane.isHittable, "the pane stays open")
+        // From the list the same swipe closes the pane.
+        across(0.3, 0.95)
+        XCTAssertTrue(pane.waitForAbsence(timeout: 4) || !pane.isHittable, "from the list the swipe closes the pane")
+    }
+
     /// A photo's viewer closes with a swipe down; a short one springs back.
     func testMediaViewerClosesWithASwipeDown() throws {
         let app = XCUIApplication.introSeen()

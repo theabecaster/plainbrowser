@@ -2,8 +2,8 @@
 import XCTest
 
 /// The swipes back slowly, for frame strips (docs/research/gestures-audit.md): a conversation's
-/// edge swipe back to the list, Info's swipe down, and Add Friends' edge swipe back to the
-/// Passport. Each drag is slow and its start and end times are attached (`mark-…`, seconds since
+/// edge swipe back to the list, Info's swipe down, Add Friends' edge swipe back to the Passport,
+/// and Reader slid off its page. Each drag is slow and its start and end times are attached (`mark-…`, seconds since
 /// 1970), so a screen recording made beside the run can be cut to them. Skips itself unless
 /// `PLAIN_CAPTURE=1` reaches the runner.
 @MainActor
@@ -46,6 +46,24 @@ final class SwipeBackCaptureTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch.waitFor(timeout: 25), "Add Friends shows")
         pause(2)
         slowDrag(app, "addfriends", from: CGVector(dx: 0, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5), edge: true)
+        pause(1.5)
+        app.terminate()
+
+        // Reader over an article, slid off by the edge to the page under it.
+        let server = try startTestServer()
+        defer { server.stop() }
+        app = XCUIApplication.introSeen()
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen(timeout: 15))
+        app.go(to: server.address("/pinch-article"), heading: "Pinch Article", timeout: 30)
+        pause(1.5)
+        app.buttons["more"].firstMatch.tap()
+        let showReader = app.buttons["menu.reader"]
+        XCTAssertTrue(showReader.waitFor(timeout: 3), "Show Reader is in the page menu")
+        showReader.tap()
+        XCTAssertTrue(app.webViews["readerView"].waitFor(timeout: 10), "the reader opened")
+        pause(2)
+        slowDrag(app, "reader", from: CGVector(dx: 0, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5), edge: true)
         pause(1.5)
         app.terminate()
     }

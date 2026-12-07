@@ -171,12 +171,14 @@ final class ShareAvatarView: UIView {
 
     /// The ring and the check appear together; the check springs in, as the in-app grid's does.
     func setPicked(_ picked: Bool, animated: Bool) {
+        // Under Reduce Motion only the opacity changes: nothing scales.
+        let still = UIAccessibility.isReduceMotionEnabled
         let change = {
             self.ring.alpha = picked ? 1 : 0
-            self.ring.transform = picked ? .identity : CGAffineTransform(scaleX: 0.92, y: 0.92)
+            self.ring.transform = picked || still ? .identity : CGAffineTransform(scaleX: 0.92, y: 0.92)
             self.check.alpha = picked ? 1 : 0
             self.checkGround.alpha = picked ? 1 : 0
-            self.check.transform = picked ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
+            self.check.transform = picked || still ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
         }
         if animated, !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: change)

@@ -297,6 +297,7 @@ public struct SendPageView: View {
 private struct SendAvatar: View {
     let summary: ChatSummary
     let picked: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let side = ShareGrid.avatarSide
@@ -308,7 +309,7 @@ private struct SendAvatar: View {
                     .strokeBorder(Style.accent, lineWidth: ShareGrid.ringWidth)
                     .padding(-outset)
                     .opacity(picked ? 1 : 0)
-                    .scaleEffect(picked ? 1 : 0.92)
+                    .scaleEffect(picked || reduceMotion ? 1 : 0.92)
             }
             .overlay(alignment: .bottomTrailing) {
                 if picked {
@@ -318,7 +319,7 @@ private struct SendAvatar: View {
                         .foregroundStyle(Color.white, Style.accent)
                         .background(Circle().fill(Color(uiColor: Palette.background)).padding(-2))
                         .offset(x: outset - 2, y: outset - 2)
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
                 }
             }
             .padding(outset)

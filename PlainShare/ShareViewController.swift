@@ -487,13 +487,18 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// Section 0 is the link and the search field; section 1 the conversations.
     static let targetsSection = 1
 
+    /// Whether the note and Send are meant to show (the view may still be animating).
+    private var composerShown = false
+
     /// Shows or hides the note and Send, rising from the bottom.
     private func showComposer(_ show: Bool) {
-        guard composer.isHidden == show else { return }
+        guard composerShown != show else { return }
+        composerShown = show
         if !show, note.isFirstResponder { note.resignFirstResponder() }
         let rise = composer.bounds.height > 0 ? composer.bounds.height : ShareChoices.composerRise
         let animated = viewIfLoaded?.window != nil
-        if show {
+        // A pick during the hide reverses it from where it is (`beginFromCurrentState`).
+        if show, composer.isHidden {
             composer.isHidden = false
             composer.alpha = 0
             composer.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: 0, y: rise)
@@ -503,6 +508,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             self.composer.transform = show || UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: 0, y: rise)
         }
         let done = { (_: Bool) in
+            // A later change of mind owns the composer now.
+            guard self.composerShown == show else { return }
             if !show { self.composer.isHidden = true }
             self.composer.transform = .identity
             self.view.setNeedsLayout()

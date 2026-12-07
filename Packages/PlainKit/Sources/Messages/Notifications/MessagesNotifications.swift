@@ -76,7 +76,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         return n
     }
 
-    private init(
+    /// Internal, not private, for the delegate tests (`NotificationDelegateTests`); the app uses `install`.
+    init(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void
@@ -233,22 +234,58 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     // MARK: UNUserNotificationCenterDelegate
 
+    // Both methods are the completion-handler forms, never `async` ones. The compiler calls an
+    // `async` method's completion handler where the method ends: off the main thread for a
+    // `nonisolated` one, and UIKit's handler for a response raises
+    // (NSInternalInconsistencyException) there. A nonisolated async `didReceive` crashed every tap
+    // on a notification in TestFlight 2612070100 (2026-12-07). A main-actor `async` one does not
+    // compile: the system's objects are not Sendable. So each method reads what it needs where
+    // the system called it, and calls the handler itself, once, on the main actor.
+
     /// While Plain is active nothing is presented: no banner, list row or sound, for every case
     /// (§5 "Presentation override"). The app shows the message itself.
     public nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        []
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        nonisolated(unsafe) let done = completionHandler
+        Task { @MainActor in done([]) }
     }
 
-    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let content = response.notification.request.content
-        guard content.categoryIdentifier == NotificationChoices.category else { return }
-        let direct = content.userInfo[NotificationChoices.conversationKey] as? String
-        let thread = content.threadIdentifier
-        let action = response.actionIdentifier
-        let text = (response as? UNTextInputNotificationResponse)?.userText
-        await handle(action: action, text: text, conversation: direct, thread: thread)
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let received = ReceivedResponse(response)
+        nonisolated(unsafe) let done = completionHandler
+        Task { @MainActor in
+            await self.respond(to: received)
+            done()
+        }
+    }
+
+    /// What a response says, read from the system's objects (which are not Sendable).
+    struct ReceivedResponse: Sendable {
+        let category: String
+        let conversation: String?
+        let thread: String
+        let action: String
+        let text: String?
+
+        init(_ response: UNNotificationResponse) {
+            let content = response.notification.request.content
+            category = content.categoryIdentifier
+            conversation = content.userInfo[NotificationChoices.conversationKey] as? String
+            thread = content.threadIdentifier
+            action = response.actionIdentifier
+            text = (response as? UNTextInputNotificationResponse)?.userText
+        }
+    }
+
+    /// Acts on a response; the caller then tells the system it is done.
+    func respond(to response: ReceivedResponse) async {
+        guard response.category == NotificationChoices.category else { return }
+        await handle(action: response.action, text: response.text, conversation: response.conversation, thread: response.thread)
     }
 
     private func handle(action: String, text: String?, conversation direct: String?, thread: String) async {
@@ -314,7 +351,8 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
     private static var shared: MessagesLaunchReceiver?
     private let start: @MainActor () -> Void
 
-    private init(start: @escaping @MainActor () -> Void) {
+    /// Internal, not private, for the delegate tests (`NotificationDelegateTests`); the app uses `install`.
+    init(start: @escaping @MainActor () -> Void) {
         self.start = start
     }
 
@@ -327,18 +365,27 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
         UNUserNotificationCenter.current().delegate = receiver
     }
 
+    // The completion-handler forms, as `MessagesNotifications`' are: the handler must run on the
+    // main thread.
     public nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        []
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        nonisolated(unsafe) let done = completionHandler
+        Task { @MainActor in done([]) }
     }
 
-    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let notifications = await MainActor.run { () -> MessagesNotifications? in
-            MessagesLaunchReceiver.shared?.start()
-            return MessagesNotifications.current
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let received = MessagesNotifications.ReceivedResponse(response)
+        nonisolated(unsafe) let done = completionHandler
+        Task { @MainActor in
+            self.start()
+            await MessagesNotifications.current?.respond(to: received)
+            done()
         }
-        await notifications?.userNotificationCenter(center, didReceive: response)
     }
 }
 

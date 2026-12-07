@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A tap on a notification crashed Plain (2026-12-07):** fixed on dev, ships in the next
+  release. In TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
+  notification". The notification delegate's methods were `nonisolated async`, so the system's
+  completion handler ran on a background thread, and UIKit raises when it is called off the main
+  thread. Plain now calls the handler itself, on the main thread. `NotificationDelegateTests` (MessagesTests, on the
+  iPhone simulator) calls the real Objective-C delegate methods, as the system does, and fails
+  when a handler runs off the main thread or not exactly once.
 - **A relaunch downloads a finished download again (2026-12-06):** found by the tests, not yet
   fixed; on dev too. Relaunching soon after a download finished downloads the same file again by
   itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right after the

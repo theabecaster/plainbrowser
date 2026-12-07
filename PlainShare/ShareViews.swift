@@ -181,9 +181,9 @@ final class ShareAvatarView: UIView {
             self.check.transform = picked || still ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
         }
         if animated, !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: change)
+            UIView.animate(springDuration: ShareGrid.pickDuration, bounce: ShareGrid.pickBounce, options: [.beginFromCurrentState], animations: change)
         } else if animated {
-            UIView.animate(withDuration: 0.2, animations: change)
+            UIView.animate(withDuration: Motion.crossfadeDuration, animations: change)
         } else {
             change()
         }

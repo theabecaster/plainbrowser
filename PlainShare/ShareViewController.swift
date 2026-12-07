@@ -517,7 +517,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             self.view.setNeedsLayout()
         }
         if animated {
-            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: change, completion: done)
+            UIView.animate(springDuration: ShareGrid.composerDuration, bounce: 0, options: [.beginFromCurrentState], animations: change, completion: done)
         } else {
             change()
             done(true)

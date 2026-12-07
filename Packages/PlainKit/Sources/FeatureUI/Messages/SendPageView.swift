@@ -159,7 +159,7 @@ public struct SendPageView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : .snappy(duration: 0.28), value: picked.isEmpty)
+        .animation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : .spring(duration: ShareGrid.composerDuration, bounce: 0), value: picked.isEmpty)
         .overlay {
             if all.isEmpty {
                 PaperEmptyState(message: MessagesWording.emptyList, systemImage: "bubble.left.and.bubble.right")
@@ -254,7 +254,9 @@ public struct SendPageView: View {
     }
 
     private func toggle(_ id: UUID) {
-        let now = withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { picks.toggle(id) }
+        let now = withAnimation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : .spring(duration: ShareGrid.pickDuration, bounce: ShareGrid.pickBounce)) {
+            picks.toggle(id)
+        }
         Signposts.signposter.emitEvent(Signposts.messagesSharePick, "\(now ? "pick" : "unpick")")
     }
 

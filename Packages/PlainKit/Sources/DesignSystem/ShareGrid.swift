@@ -48,6 +48,15 @@ public enum ShareGrid {
     public static let groupFaceScale: CGFloat = 0.62
     public static let groupFaceRing: CGFloat = 2.5
 
+    /// A pick's ring and check spring in over this long, with this much bounce: quick enough to
+    /// follow taps in a row, with a small settle that reads as "taken". The same in Send in Plain
+    /// (SwiftUI's spring) and the extension (UIKit's), so both feel alike; to move to the motion
+    /// tokens (docs/ui-motion.md) when they land.
+    public static let pickDuration: TimeInterval = 0.3
+    public static let pickBounce: CGFloat = 0.25
+    /// The note and Send rising from the bottom, and going: a firmer spring, no bounce.
+    public static let composerDuration: TimeInterval = 0.3
+
     /// The picked check's side, on the picture's bottom trailing edge.
     public static let checkSide: CGFloat = 22
 

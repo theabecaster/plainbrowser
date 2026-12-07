@@ -93,7 +93,8 @@ final class ShareSheetTests: XCTestCase {
         return (controller, source)
     }
 
-    private func capture(_ name: String) {
+    /// `live`: the screen as it is mid-animation (a frame strip), not after the next commit.
+    private func capture(_ name: String, live: Bool = false) {
         // A capture run (`TEST_RUNNER_PLAIN_CAPTURE=1`) writes to the app's own temporary folder,
         // read back with `simctl get_app_container` (a simulator app cannot always write to the
         // host's /tmp); otherwise the host's /tmp folder, when it exists.
@@ -104,7 +105,7 @@ final class ShareSheetTests: XCTestCase {
         }
         guard let window, FileManager.default.fileExists(atPath: folder) else { return }
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: !live)
         }
         try? image.pngData()?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
         // The matrix (scripts/matrix.sh) collects a run's attachments into its contact sheets.
@@ -449,6 +450,22 @@ final class ShareSheetTests: XCTestCase {
             ("17-ax5", CGSize(width: 402, height: 874), .light, .accessibilityExtraExtraExtraLarge, false),
             ("se-ax5-dark", CGSize(width: 375, height: 667), .dark, .accessibilityExtraExtraExtraLarge, false),
         ]
+        // Frame strips at 30 fps of a pick (the ring and check springing in, the composer rising)
+        // and of Send (the outcome replacing the sheet), for the motion review.
+        let (motion, _) = try await sheet(.ready(Self.crowd), size: CGSize(width: 402, height: 874))
+        try await Task.sleep(for: .milliseconds(400))
+        motion.pick(1)
+        for frame in 0..<15 {
+            capture(String(format: "frames-pick-%02d", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        motion.note.text = "Saturday, 10 am?"
+        motion.send()
+        for frame in 0..<15 {
+            capture(String(format: "frames-send-%02d", frame), live: true)
+            try await Task.sleep(for: .milliseconds(33))
+        }
+        await motion.sendTask?.value
         for (name, size, style, category, regular) in screens {
             let (grid, _) = try await sheet(.ready(Self.crowd), size: size, style: style, category: category)
             if regular { window?.traitOverrides.horizontalSizeClass = .regular }

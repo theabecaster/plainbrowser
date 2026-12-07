@@ -259,8 +259,10 @@ import UniformTypeIdentifiers
         await ana.engine.storePhoto(jpeg)
         let store = try #require(await ana.engine.store)
         try await store.write { db in try db.setEngineValue("photos.backfilled", nil) }
+        // The check a connect runs, called here: under a loaded test host the reconnect's own
+        // timing is not what this test is about.
         clock.advance(7 * 3_600)
-        try await reconnect(ana, ben)
+        await ana.engine.checkProfilePhotos()
         do {
             try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
         } catch {

@@ -199,15 +199,25 @@ final class MessagesEntryCaptureTests: XCTestCase {
         let app = launch("standard", [])
         app.go(to: server.address("/a"), heading: "Page A")
         app.go(to: server.address("/b"), heading: "Page B")
+        app.go(to: server.address("/c"), heading: "Page C")
         let back = app.buttons["back"].firstMatch
         XCTAssertTrue(back.waitFor(timeout: 5))
         back.tap()
-        app.waitForPage("Page A")
+        app.waitForPage("Page B")
         pause(2)
+        // Back and forward both: on a narrow phone, Back alone in the row.
         shot("forward-bar")
         back.press(forDuration: 1.0)
         pause(1.5)
+        // Its long press lists the page forward after the page back.
         shot("forward-back-menu")
+        app.tapOutsideOverlay()
+        pause(1)
+        back.tap()
+        app.waitForPage("Page A")
+        pause(2)
+        // Nowhere back: Forward in Back's place.
+        shot("forward-first")
         app.terminate()
     }
 

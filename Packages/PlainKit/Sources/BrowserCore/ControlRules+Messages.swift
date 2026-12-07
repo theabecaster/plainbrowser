@@ -12,16 +12,18 @@ extension ControlRules {
     /// adds what the rules cannot see: signed in, with someone to send to.
     public var sendInPlain: Bool { shareAndCopy && !state.isPrivate }
 
-    /// The Messages glyph inside the resting pill, at the end opposite Reload (owner, 2026-12-07:
-    /// "a message bubbles glyph ... in the actual address text field opposite of the reload
-    /// button"). For everyone wherever Messages exists, signed in or not (a tap signed out opens
-    /// the Passport), on a page, on the start screen, in private tabs and the reader: a place,
-    /// not a page, as the page sheet's chip. Gone while the field is open (the field takes the
-    /// pill) and while Hide Items picks (the bar stands aside). The bar's collapse fades it with
-    /// Reload, so the compact pill and the slim band stay the host alone. Selected while Messages
-    /// is the side pane's section: a tap there hides the pane, as Safari's sidebar button does.
-    public var pillMessages: PillMessagesFace {
-        guard state.offersMessages, !state.isEditing, !state.isHidingItems else { return .hidden }
+    /// The Messages glyph inside the resting pill, at the end opposite Reload, only while something
+    /// is unread (owner, 2026-12-07, build 2612070846: "only show the message bubble there when
+    /// there's unread messages"). Always there, it read as part of the page; now it is a
+    /// notice that comes and goes. With unread, for everyone wherever Messages exists: on a page,
+    /// on the start screen, in private tabs and the reader (a place, not a page). Gone while the
+    /// field is open (the field takes the pill) and while Hide Items picks (the bar stands aside).
+    /// The bar's collapse fades it with Reload, so the compact pill and the slim band stay the host
+    /// alone. Selected while Messages is the side pane's section: a tap there hides the pane, as
+    /// Safari's sidebar button does. Nothing unread: the start screen's shortcut, More's dot and
+    /// the page sheet's chip are the ways in.
+    public func pillMessages(_ unread: MessagesUnread) -> PillMessagesFace {
+        guard state.offersMessages, unread.showsDot, !state.isEditing, !state.isHidingItems else { return .hidden }
         return state.isMessagesInPane ? .selected : .shown
     }
 

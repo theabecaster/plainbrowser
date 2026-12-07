@@ -42,6 +42,7 @@ extension BrowserViewController {
         state.isFallback = tabs.isFallback(tab.id)
         state.isPrivate = tab.isPrivate
         state.hasPage = !tabs.isEmpty(tab.id)
+        state.hasCommentThread = hasCommentThread(tab)
         if engineUI.crashedTabs.contains(tab.id) {
             state.condition = .crashed
         } else if tab.isAwaitingResubmit {
@@ -175,7 +176,9 @@ extension BrowserViewController {
         let indicator = onPage ? rules.pageAppearanceIndicator : .hidden
         let menu = indicator == .hidden ? nil : currentTab.flatMap { pageAppearanceMenu(for: $0, source: "indicator") }
         pill.setPageAppearance(indicator, isOwn: rules.state.pageAppearanceIsOwn, menu: menu, animated: true)
-        // Messages' glyph in the pill, More's dot, the start screen's count.
+        // Site Comments' glyph in the pill, then Messages' glyph beside it, More's dot and the
+        // start screen's count.
+        pill.setComments(onPage && rules.pillComments)
         applyMessagesEntry()
         // The suggestion gives way to the gallery, the reader, Find and the search field.
         if darkPagesUI.suggestion?.isShowing == true || darkPagesUI.pending != nil,

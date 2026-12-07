@@ -234,6 +234,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Self.debugWindowSize(windowScene, arguments: arguments)
         #endif
         pendingCommands = Self.commands(urls: options.urlContexts.map(\.url), activities: Array(options.userActivities))
+        // A web link that launched Plain: iOS sends those only to the default browser.
+        if !options.urlContexts.isEmpty { DefaultBrowserStatus.recordLinkFromAnotherApp(options.urlContexts.map(\.url)) }
         // A launch for another browser's data: the browser comes up (no intro) and imports it.
         pendingImportToken = options.userActivities.lazy.compactMap(Self.importToken(in:)).first
         // App Intents run in this process; their commands come to the window that connected or
@@ -390,6 +392,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             )
         }
         if let delay = value(after: "-PlainSidebarWalk").flatMap(Double.init) { browser.debugSidebarWalk(after: delay) }
+        browser.debugSlowMotion()
+        if let delay = value(after: "-PlainSidebarToggleAfter").flatMap(Double.init) { browser.debugSidebarToggle(after: delay) }
+        if let delay = value(after: "-PlainMessagesGlyphAfter").flatMap(Double.init) { browser.debugMessagesGlyph(after: delay) }
         browser.debugSidePane(value(after: "-PlainSidePane"), find: value(after: "-PlainFind"))
         browser.debugNewWindow(value(after: "-PlainNewWindow"))
         browser.debugTopWalk(value(after: "-PlainTopWalk"), step: value(after: "-PlainTopWalkStep").flatMap(Double.init))
@@ -472,6 +477,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Web links another app opens in Plain (as the default browser), and widget links, while it
     /// runs.
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        // iOS sends another app's web links only to the default browser: the card retires.
+        DefaultBrowserStatus.recordLinkFromAnotherApp(URLContexts.map(\.url))
         receive(Self.commands(urls: URLContexts.map(\.url), activities: []), in: scene)
     }
 

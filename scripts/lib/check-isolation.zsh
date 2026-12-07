@@ -106,7 +106,7 @@ typeset -A allowed=(
   'WKWebsiteDataStore\.default'   '^$'
   'setAlternateIconName\('        'FeatureUI/Intro/AppIconChoice.swift'
   'documentDirectory|documentsDirectory' 'WebEngine/WebViewPool.swift'
-  'applicationSupportDirectory'   'Plain/SceneDelegate.swift|Messages/MessagesService\+Live.swift'
+  'applicationSupportDirectory'   'Plain/SceneDelegate.swift|Messages/MessagesService\+Live.swift|WebEngine/AppWebsiteData.swift'
   'session\.userInfo|sessionRole' 'ShellUI/SceneState.swift|Plain/AppDelegate.swift'
   'shared\.openSessions|requestSceneSessionDestruction' 'ShellUI/SceneState.swift'
   'PHPhotoLibrary'                'WebEngine/LinkMenu.swift|FeatureUI/Messages/MediaSaving.swift'

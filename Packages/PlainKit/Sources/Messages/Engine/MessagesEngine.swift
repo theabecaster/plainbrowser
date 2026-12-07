@@ -127,8 +127,13 @@ actor MessagesEngine: MessagesBackend {
     var visibleConversation: ID16?
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
-    /// The trust generation of the last snapshot written for the extensions.
-    var snapshotGeneration: Int64 = -1
+    /// What the last snapshot written for the extensions was made from (its trust generation,
+    /// the conversations' order, the blocks); nil writes the next one whatever it holds.
+    var snapshotInputs: SnapshotInputs?
+    /// A snapshot write is under way; another asked meanwhile runs once it ends, so an older
+    /// read never lands after a newer one.
+    var snapshotWriting = false
+    var snapshotAgain = false
     /// The queue batch being processed; the next waits for it.
     var processGate: Task<Void, Never>?
     /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
@@ -432,6 +437,9 @@ actor MessagesEngine: MessagesBackend {
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
             // "Sign in again": was the account deleted since (review N15)?
             if session?.invalid == true { Task { await self.checkEndedAccount() } }
+            // The extensions' copy, written again at each return to Plain: the Share sheet lists
+            // from it while Plain is in the background, so it is never older than this run.
+            Task { await self.writeTrustSnapshotIfNeeded(force: true) }
             await resume()
             // Back from the background with a conversation still on screen: what came meanwhile
             // is read, and its signal runs again.

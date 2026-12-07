@@ -58,9 +58,16 @@ enum SearchSheetGeometry {
     static func transform(open: CGRect, rest: CGRect, progress: CGFloat) -> CGAffineTransform {
         guard open.width > 0, open.height > 0 else { return .identity }
         let closed = 1 - min(max(progress, 0), 1)
-        let scaleX = 1 + (rest.width / open.width - 1) * closed
-        let scaleY = 1 + (rest.height / open.height - 1) * closed
+        let scale = scale(open: open, rest: rest, progress: progress)
         return CGAffineTransform(translationX: (rest.midX - open.midX) * closed, y: (rest.midY - open.midY) * closed)
-            .scaledBy(x: scaleX, y: scaleY)
+            .scaledBy(x: scale.width, y: scale.height)
+    }
+
+    /// The pill's scale in `transform`: the pill draws its text and glyphs back at their own size
+    /// by its inverse (`AddressPill.setMorphScale`).
+    static func scale(open: CGRect, rest: CGRect, progress: CGFloat) -> CGSize {
+        guard open.width > 0, open.height > 0 else { return CGSize(width: 1, height: 1) }
+        let closed = 1 - min(max(progress, 0), 1)
+        return CGSize(width: 1 + (rest.width / open.width - 1) * closed, height: 1 + (rest.height / open.height - 1) * closed)
     }
 }

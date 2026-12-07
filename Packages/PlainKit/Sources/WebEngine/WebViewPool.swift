@@ -157,6 +157,7 @@ public final class WebViewPool {
     /// Where a profile's store comes from (every profile but Personal, whose store is
     /// `dataStore`). Tests pass throwaway stores.
     private let profileStore: (ProfileID) -> WKWebsiteDataStore
+    private let sessionCookies: (WKWebsiteDataStore) -> SessionCookieKeeper?
     /// Each profile's store, made with its first web view this launch.
     private var profileStores: [ProfileID: WKWebsiteDataStore] = [:]
     /// What private tabs answer and choose per site, kept in memory for the private session only.
@@ -245,6 +246,8 @@ public final class WebViewPool {
     ///     the package tests pass true to press with `dispatchEvent`.
     ///   - widePanesGetDesktop: whether a wide pane gets desktop sites without a site's choice
     ///     (`EngineChoices.widePanesGetDesktopSites(on:)`: off the iPhone only). Tests pass both.
+    ///   - sessionCookies: the keeper of a store's session cookies (`SessionCookieKeeper`), whose
+    ///     check every load in that store waits for; nil for a store without one (private).
     public init(
         dataStore: @autoclosure @escaping () -> WKWebsiteDataStore = AppWebsiteData.store,
         profileStore: @escaping (ProfileID) -> WKWebsiteDataStore = { AppWebsiteData.store(forProfile: $0) },
@@ -263,9 +266,11 @@ public final class WebViewPool {
         translator: (any PageTranslator)? = nil,
         iconDatabases: FaviconService.Databases? = nil,
         allowsSyntheticPresses: Bool? = nil,
-        widePanesGetDesktop: Bool = EngineChoices.widePanesGetDesktopSites(on: UIDevice.current.userInterfaceIdiom)
+        widePanesGetDesktop: Bool = EngineChoices.widePanesGetDesktopSites(on: UIDevice.current.userInterfaceIdiom),
+        sessionCookies: @escaping (WKWebsiteDataStore) -> SessionCookieKeeper? = { AppWebsiteData.sessionCookies(for: $0) }
     ) {
         self.widePanesGetDesktop = widePanesGetDesktop
+        self.sessionCookies = sessionCookies
         self.allowsSyntheticPresses = allowsSyntheticPresses ?? UserScripts.allowsSyntheticPresses
         favicons = FaviconService(databases: iconDatabases)
         self.translator = translator
@@ -626,6 +631,8 @@ public final class WebViewPool {
     /// load has an empty back list), so Back never leads to a blank page.
     public func warmUp() {
         startSystemAccess()
+        // Personal's saved session cookies go back now, before its first page loads.
+        _ = cookieKeeper(isPrivate: false, profile: Profile.defaultID)
         guard warm == nil else { return }
         let state = Signposts.signposter.beginInterval(Signposts.webViewWarmUp)
         let (configuration, controller) = makeConfiguration()
@@ -798,8 +805,10 @@ public final class WebViewPool {
             placePostFrame(of: tab, in: container)
         } else if slot.needsReload, isAppActive {
             slot.needsReload = false
-            reloadAfterCrash(slot, tab: tab)
-        } else if webView.url == nil, !webView.isLoading, !slot.isRestoring, let url = tab.url {
+            afterCookies(of: slot) { [weak self, weak slot] lost in
+                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+            }
+        } else if webView.url == nil, !webView.isLoading, !slot.isRestoring, !slot.waitsForCookies, let url = tab.url {
             // The WebContent process died while hidden and WebKit never told us.
             webView.load(URLRequest(url: url))
         }
@@ -1045,17 +1054,20 @@ public final class WebViewPool {
         await stateWrites?.value
     }
 
-    private func applicationWillResignActive() {
+    func applicationWillResignActive() {
         isAppActive = false
         Task { await saveAllTabs() }
     }
 
-    private func applicationDidBecomeActive() {
+    func applicationDidBecomeActive() {
         isAppActive = true
         // Visible pages whose process died while the app was in the background.
         for slot in slots.values where slot.needsReload && slot.container != nil {
             slot.needsReload = false
-            if let tab = slot.tab { reloadAfterCrash(slot, tab: tab) }
+            // After the session cookies are back: the network process may have ended with the page's.
+            afterCookies(of: slot) { [weak self, weak slot] lost in
+                if let self, let slot, let tab = slot.tab { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+            }
         }
     }
 
@@ -1383,8 +1395,43 @@ public final class WebViewPool {
         } else if let state = tab.restoration {
             tab.restoration = nil
             restore(state, into: slot, readingSavedFile: tab.readsSavedState ? tabStates : nil)
+        } else if let keeper = cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID), keeper.isHolding {
+            holdForCookies(slot, keeper: keeper)
         }
         return slot
+    }
+
+    /// The session cookie keeper of the store a tab of this kind uses; nil for private tabs.
+    func cookieKeeper(isPrivate: Bool, profile: ProfileID) -> SessionCookieKeeper? {
+        guard !isPrivate else { return nil }
+        return sessionCookies(websiteDataStore(isPrivate: false, profile: profile))
+    }
+
+    /// A new tab's loads wait until the store's saved session cookies are back (a launch, a
+    /// return from the background): its first page must go out signed in.
+    private func holdForCookies(_ slot: Slot, keeper: SessionCookieKeeper) {
+        guard let ready = keeper.ready else { return }
+        slot.waitsForCookies = true
+        Task { [weak slot] in
+            await ready.value
+            guard let slot, slot.waitsForCookies else { return }
+            slot.waitsForCookies = false
+            if !slot.isRestoring { slot.runPendingAfterRestore() }
+        }
+    }
+
+    /// Runs `work` once the store of `slot`'s tab has its cookies back: at once when no check is
+    /// under way. `work` is told whether the last check found the network process ended (its
+    /// sessionStorage went with it).
+    private func afterCookies(of slot: Slot, _ work: @escaping (_ lost: Bool) -> Void) {
+        guard let tab = slot.tab, let keeper = cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID) else {
+            return work(false)
+        }
+        guard let ready = keeper.ready else { return work(keeper.lastCheckFoundLoss) }
+        Task { [weak keeper] in
+            await ready.value
+            work(keeper?.lastCheckFoundLoss ?? false)
+        }
     }
 
     /// Brings a discarded tab back: sessionStorage first (it must be in place before the page
@@ -1412,6 +1459,10 @@ public final class WebViewPool {
             }
             if let session = state.sessionStorage {
                 await withWebKitTimeout(fallback: ()) { done in webView.restoreData(session) { _ in done(()) } }
+            }
+            // The page goes out with the store's session cookies (a login), not before they are back.
+            if let tab = slot?.tab, let ready = self?.cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.ready {
+                await ready.value
             }
             // A page that was the result of a form would be sent again: ask first.
             // Only the shell's explicit yes sends a form again.
@@ -1827,19 +1878,38 @@ public final class WebViewPool {
             slot.isDiscarding = false
             discard(slot, fetchingSessionStorage: false)
         } else if isAppActive {
-            reloadAfterCrash(slot, tab: tab)
+            // The network process may have ended with it (its session cookies and sessionStorage):
+            // check, and reload once they are back.
+            cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.check()
+            afterCookies(of: slot) { [weak self, weak slot] lost in
+                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+            }
         } else {
             slot.needsReload = true
         }
     }
 
-    private func reloadAfterCrash(_ slot: Slot, tab: Tab) {
+    /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage
+    /// with it; the last one saved (as the app left) goes back first.
+    private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
         // Under a post frame there is no page to bring back.
         guard !tab.showsPostFrame else { return }
         guard crashLimiter.allow(tab.id) else {
             host?.pool(self, tabKeepsCrashing: tab)
             return
         }
+        if restoringSessionStorage, let session = slot.lastSessionStorage {
+            let webView = slot.webView
+            callWithWebKitTimeout(fallback: (), { done in webView.restoreData(session) { _ in done(()) } }) { [weak self, weak slot] in
+                guard let self, let slot, slot.tab === tab else { return }
+                self.reloadPage(of: slot, tab: tab)
+            }
+            return
+        }
+        reloadPage(of: slot, tab: tab)
+    }
+
+    private func reloadPage(of slot: Slot, tab: Tab) {
         if slot.webView.url != nil {
             slot.webView.reload()
         } else if let url = tab.url {
@@ -1944,6 +2014,9 @@ extension WebViewPool {
         /// The state being restored until its `interactionState` is applied.
         var pendingRestore: TabRestorationState?
         var isRestoring: Bool { pendingRestore != nil }
+        /// A new tab waiting for its store's session cookies (`holdForCookies`): its commands
+        /// wait with the restore's.
+        var waitsForCookies = false
         var needsReload = false
         var restoreInterval: OSSignpostIntervalState?
         /// The last sessionStorage read or restored, reused by saves that don't fetch it.
@@ -2412,7 +2485,7 @@ extension WebViewPool {
         /// Runs `work` once a pending restore has applied its history, so a load issued meanwhile
         /// lands on top of the restored history instead of being replaced by it.
         func whenRestored(_ work: @escaping (WKWebView) -> Void) {
-            if isRestoring {
+            if isRestoring || waitsForCookies {
                 afterRestore.append(work)
             } else {
                 work(webView)

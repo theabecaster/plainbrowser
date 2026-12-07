@@ -16,7 +16,8 @@ One public comment thread per host, inside Plain.
 
 - `nytimes.com` has one thread; `cooking.nytimes.com` has its own. Paths never matter:
   every page of a host shares its thread.
-- Opened from the page sheet's "Site Comments" row, only by a tap. Nothing is fetched before.
+- Opened from the pill's Site Comments glyph or the page sheet's "Site Comments" row, only by a
+  tap. Nothing is fetched before.
 - Anyone can read. Posting, replying and liking need a Plain Passport (the Messages account).
 - A comment is text, up to 500 characters. People like it (one tap, a count) and reply to it.
   Replies form one sub-thread under the comment; a reply to a reply stays in that sub-thread.
@@ -229,6 +230,11 @@ again.
   `ControlRules.siteComments`, one predicate, tested in `ControlRulesTests`. The tiles and the
   keep row are full (state-rules §4); a captioned chip does not fit the keep row on 375 pt
   (five captions need about 355 pt; the row has 327).
+- **The pill, a glyph** (owner, 2026-12-07, build 2612070846: "add a site comments on there too
+  that will always be there"): `text.bubble` at the resting pill's leading end, after the Messages
+  glyph (which shows only with unread) and before Page Appearance, on every page with a key,
+  loading too, and in the reader. Hidden in private tabs, on the start screen, on pages without a
+  key, error and crashed pages, and while editing. `ControlRules.pillComments`; state-rules §3.
 - **Height:** the row never yields. The page sheet's existing order applies: the Send row goes
   first, then tight spacing, then the sheet scrolls (placement §1). Checked with
   `matrix.sh --quick` on `se` and `duo-outer`.

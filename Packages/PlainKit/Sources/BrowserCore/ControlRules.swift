@@ -180,6 +180,9 @@ public struct ChromeState: Sendable, Equatable {
     public var offersMessages = false
     /// Messages is the side pane's section, on screen.
     public var isMessagesInPane = false
+    /// The page's address has a Site Comments thread (`CommentHost.key`: the web's schemes, a
+    /// public host). False in a private tab, where there is none.
+    public var hasCommentThread = false
     /// The page can be a favorite (history-recordable address).
     public var isRecordable = false
     /// A Duo split can show (width and height both regular).

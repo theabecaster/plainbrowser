@@ -507,6 +507,32 @@ extension BrowserViewController {
     /// its motions with pauses, for a screen recording of the inner screen (XCUITest can't drive
     /// it there): titles in and out, a tab picked, a tab opened and closed, the sidebar hidden
     /// and back.
+    /// `-PlainSidebarToggleAfter <seconds>`: the sidebar's toggle pressed by the app itself, then
+    /// again 6 s later, so a UI test's screenshots run through the motion (XCUITest waits for
+    /// the app to settle after its own taps).
+    public func debugSidebarToggle(after delay: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            // The window is up now: its animations run at the strips' speed too.
+            if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
+            _ = self?.toggleSidebar()
+            try? await Task.sleep(for: .seconds(6))
+            _ = self?.toggleSidebar()
+        }
+    }
+
+    /// `-PlainMessagesGlyphAfter <seconds>`: the pill's Messages glyph pressed by the app itself
+    /// (the side pane opens on Messages), then again 6 s later (it closes), the window slowed.
+    public func debugMessagesGlyph(after delay: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
+            self?.pill.onMessages()
+            try? await Task.sleep(for: .seconds(6))
+            self?.pill.onMessages()
+        }
+    }
+
     public func debugSidebarWalk(after delay: Double) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))

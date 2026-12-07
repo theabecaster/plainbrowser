@@ -102,7 +102,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         cancelButton.configuration?.titleLineBreakMode = .byTruncatingTail
         cancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .primaryActionTriggered)
-        titleLabel.text = "Plain"
+        // The app's own name ("Plain", "Plain Dev"): which app's list this is.
+        titleLabel.text = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Plain"
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = Palette.textPrimary
@@ -379,7 +380,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             // Every chat left the list: the failure is the whole story, with Cancel to leave.
             status.show(.init(symbol: "exclamationmark.circle", text: notice.label.text ?? "", action: nil))
         case .ready where targets.isEmpty:
-            status.show(.init(symbol: "bubble.left.and.bubble.right", text: "No conversations yet. Start one in Plain, then share this again.", action: nil))
+            // Nobody to list: Plain has not written its list here since the person's friends
+            // came, or they have none yet. Opening Plain covers both, and never tells someone
+            // with friends that they have none (TestFlight 2612070846).
+            status.show(.init(symbol: Glyph.messages.rawValue, text: Self.noOneYet, action: nil))
         case .ready:
             status.show(nil)
         case .done:
@@ -645,6 +649,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     // MARK: The note's length (review M7)
 
     static let noteCut = "Your note was shortened to fit."
+    /// The sheet with nobody to list.
+    static let noOneYet = "Open Plain to load your friends, then share this again."
     /// The note was cut once: the line under it stays while the note shows.
     private var noteWasCut = false
 

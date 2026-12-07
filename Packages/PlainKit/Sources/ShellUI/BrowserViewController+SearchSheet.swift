@@ -211,6 +211,7 @@ extension BrowserViewController {
         launchUI.frost.alpha = 0
         pill.setFocusProgress(0)
         pill.transform = .identity
+        pill.setMorphScale(x: 1, y: 1, restWidth: nil)
         buttonBar.transform = .identity
         // The resting layout as measured, so nothing moves in this frame.
         updatePillRestConstraint()
@@ -312,14 +313,25 @@ extension BrowserViewController {
         case .dropdown:
             // The field widens in its row, from the pill between the bar's buttons.
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
+            applyPillMorphScale(p)
             if buttonBar.superview != nil { buttonBar.alpha = barAlpha }
         case .sheet:
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
+            applyPillMorphScale(p)
             guard buttonBar.superview != nil else { return }
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
             buttonBar.alpha = barAlpha
         }
+    }
+
+    /// The pill's text and glyphs at their own size inside its scaled glass (`setMorphScale`).
+    private func applyPillMorphScale(_ progress: CGFloat) {
+        let ui = sheetUI
+        let rest = ui.rest ?? ui.open
+        let scale = SearchSheetGeometry.scale(open: ui.open, rest: rest, progress: progress)
+        // Closing (Go, Cancel): the pill lands as it will rest from the close's first frame.
+        pill.setMorphScale(x: scale.width, y: scale.height, restWidth: rest.width, landing: !isEditingAddress)
     }
 
     /// Whether the bar rests beside the pill (the start screen's shape), by the rules without the

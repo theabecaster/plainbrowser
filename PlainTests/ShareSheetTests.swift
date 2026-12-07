@@ -285,6 +285,9 @@ final class ShareSheetTests: XCTestCase {
         let (empty, _) = try await sheet(.ready([]))
         XCTAssertTrue(empty.grid.isHidden && empty.sendButton.isHidden)
         XCTAssertFalse(empty.status.isHidden)
+        // Never "No conversations yet" to someone who may have friends (TestFlight 2612070846):
+        // the list comes from Plain, so the line says to open it.
+        XCTAssertEqual(empty.status.text, ShareViewController.noOneYet)
         capture("share-no-conversations")
         let (nothing, _) = try await sheet(.ready(Self.targets), input: .init(url: nil, text: nil))
         XCTAssertTrue(nothing.grid.isHidden && nothing.sendButton.isHidden)

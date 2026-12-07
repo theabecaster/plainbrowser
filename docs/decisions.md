@@ -10861,3 +10861,216 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   milliseconds typically, 1.5 s at most) the page the load left stays, as during the load, and the
   error page is held back. Signposts: `address.correction` (interval, ends with the outcome),
   `address.didYouMean` (a row tapped), `page.reconnectRetry`.
+## The default-browser card trusts a web link, waits for a real "not the default" (2026-12-07, fix-default-card)
+
+TestFlight: the empty tab offered Set as Default Browser on a phone where Plain already was the
+default; the card left only after the button's trip to Settings, whose return asks the system
+again (docs/feedback.md). The system answers `isDefault(_:)` four times a year (Apple's page,
+rechecked today), so Plain keeps the answer, and two kept states showed the card: a "not the
+default" from before the user picked Plain in Settings themselves (the next scheduled ask was 180
+days out), and a read that failed with no answer before it.
+
+- **A web link from another app is the answer, for free.** Apple: "The system invokes the default
+  web browser in iOS whenever the user opens an HTTP or HTTPS link." So an http or https URL in a
+  cold launch's `urlContexts` or in `scene(_:openURLContexts:)` records "is the default" and
+  retires the card (`DefaultBrowserStatus.recordLinkFromAnotherApp`), without spending an answer.
+  Not Plain's own scheme (widgets, App Intents, Passport links, the Debug `from=app` test link).
+  Not Handoff (`continue userActivity` with a web page), although the brief suggested it: Plain
+  advertises its own pages for Handoff, and those reach Plain on another device whatever its
+  default is. Not on a Mac, where any app can be handed a link. Only while the prompts are on, so
+  isolated test runs write nothing; with `-PlainForceDefaultBrowserPrompts` a link still retires the
+  card, which is how `EmptyTabCardTests` proves it.
+- **No card without a "not the default".** The card used to wait only for the first answer, and a
+  failed read (rate-limited, or any error) counted as one. Now only a cached "not the default"
+  shows it; a failure waits for its retry date and shows nothing meanwhile. A missed offer costs
+  little; a wrong one is the bug.
+- **A stale "not the default" is asked again after 30 days, within a budget.** The scheduled asks
+  (the first, and the recheck at `defaultBrowserRecheckInterval`, now 30 days, was 180) run only
+  while fewer than `defaultBrowserScheduledAnswers` (2) answers came in the last 365 days, counted
+  in the defaults (`answerDatesKey`). The return from Settings is never held back by the count, so
+  it keeps at least two of the system's four. Rejected: a recheck tied to the card being on
+  screen; the card can show at any launch, so "about to show" is every foreground, the same
+  trigger with more code.
+## Logins survive the app being ended (2026-12-07, keep-logins)
+
+Owner (TestFlight): "I am using App Store Connect in this app but when I leave it in the
+background for a while and come back I'm not logged in anymore."
+
+- **Cause.** WebKit keeps session cookies (cookies with no expiry, which most sign-ins use,
+  Apple's among them) in the memory of its network process only, never on disk. When iOS ends a
+  suspended Plain, or ends the network process alone, they are gone, and the site signs the user
+  out. Reproduced on an iPhone 17 simulator with a local page holding all five kinds of site data
+  (a session cookie, a persistent cookie, localStorage, sessionStorage, an IndexedDB record): after
+  the app was ended and launched again, only the session cookie was lost. The rest already came
+  back (one persistent default store, `interactionState` plus sessionStorage per tab). Safari loses
+  the session cookie the same way, and its tab's sessionStorage too. Killing each process of a
+  backgrounded Plain (by PID, in the simulator) split the cause: the page's WebContent process
+  alone lost nothing (the page reloads with all five); the network process lost the session
+  cookie and the page's sessionStorage, which WebKit also keeps there. Ruled out: a non-persistent or
+  per-tab store (Personal's is `.default()`, each profile's `forIdentifier:`), the process pool
+  (one, WebKit's), content blocking (no `block-cookies` rule in the lists), the fresh search after
+  4 hours and the archive (both restore the saved tab, never a new one).
+- **A second, smaller cause: cookies with an expiry are written late.** The network process
+  writes them to disk only now and then, so one set seconds before the app was ended was lost
+  too. `StaySignedInTests` caught it once in two runs ("Persistent cookie lost") after the fix for
+  session cookies; Apple's DTS confirms there is no API to flush or observe it.
+- **Fix: Plain keeps the cookies itself** (`SessionCookieKeeper`, one per persistent store,
+  owned by `AppWebsiteData`; never a private tab's store, a hidden page's or a link preview's own).
+  When the app enters the background, the store's cookies (session ones and those with an expiry
+  that has not passed) are written to a file of its own (`SessionCookieVault`, in a background
+  task). At launch and on every return from the
+  background, a marker session cookie of Plain's (on `session.plain.invalid`, a reserved name that
+  never resolves, so it is never sent anywhere) tells whether the network process still has them:
+  it goes with them. When it is missing, the saved cookies the store does not have and that have not expired are
+  put back, then the marker. A cookie the store has is never replaced (one WebKit read back from
+  its own file keeps its older value), and while the process lives (the
+  marker is there) nothing is put back, so a site's sign-out is never undone. Chrome on iOS
+  restores session cookies across restarts too (`CookieStoreConfig::RESTORED_SESSION_COOKIES`,
+  ios/components/cookie_util); desktop browsers do on "continue where you left off". Apple's DTS:
+  "the application is responsible for any cookie state that needs to survive a NetworkProcess
+  restart."
+- **Pages wait for them, the screen does not.** `WebViewPool` holds every page load of the store
+  until the check has settled: a new tab's loads (`whenRestored`), a restore (after its
+  sessionStorage, before `interactionState`), and the reload of a page whose process was ended.
+  The first frame (the saved picture) never waits. The wait is capped at
+  `EngineChoices.sessionCookiesWait` (2 s), as is each reply of the network process: a frozen
+  process never leaves a page blank. The check runs off the main thread except WebKit's own
+  replies (`sessionCookies.check` signpost); reading and writing the file run on the vault's actor.
+- **sessionStorage after the network process ended.** When the check found the marker gone,
+  a visible page whose process ended too gets the sessionStorage saved as the app left
+  (`willResignActive`) back before its reload. Hidden pages that kept their web view are not
+  reloaded and do without it; discarded and saved tabs restore theirs as before.
+- **At rest.** One binary plist per store (the whole cookie jar: a few hundred KB at most) in Application Support/Plain/SessionCookies (an
+  isolated run's own folder in tests), written with `NSFileProtectionCompleteUnlessOpen`: it can be
+  written as the app leaves after the device locked, is unreadable while the device is locked and
+  by a backup restored elsewhere, and is excluded from backups. Only name, value, domain, path,
+  expiry, Secure, HttpOnly and SameSite are kept. A launch while the device is locked (in the background)
+  loads without them and checks again on `protectedDataDidBecomeAvailable`; nothing is saved over
+  the file before a check has run.
+- **Clear History and Data and deleting a profile** hold the keeper from before the file goes
+  until the store's own data is gone (for ever for a deleted profile): a check under way finishes
+  first, no save or restore runs meanwhile, a save already on its way is dropped
+  (`SessionCookieVault.epoch`), and the file is removed again at the end. A file that can't be
+  deleted is emptied. A file whose backup exclusion can't be set is deleted, never left.
+- **Codex review (security), one round.** Taken: the clear race (blocking), the sign-out undone
+  after a process loss, a late restore after the gate opened, a failed restore setting the marker,
+  deletion and backup-exclusion failures. Not taken: moving the cookie mapping off the main thread.
+  WebKit delivers the jar to the main thread as `HTTPCookie` objects anyway; Plain's own work is a
+  pass over them reading six properties, once per leave, return or 5 s of cookie changes, and the
+  file work is already off the main thread.
+- **Saved when cookies change too** (`EngineChoices.cookieSaveDelay`, 5 s after the last change,
+  as well as when the app leaves): a sign-out (a cookie deleted) reaches the file before WebKit's
+  process can end, so a later restore never brings it back.
+- **A restore that can't finish puts nothing back half-way.** No reply from WebKit, a clear under
+  way, or loads that already stopped waiting (the 2 s cap) end it without the marker, so the next
+  return checks again and no save writes the file over meanwhile. A page whose process ended while
+  Plain was active checks the cookies before its reload too.
+- **Private tabs never persist**: their store has no keeper, and nothing of theirs is written.
+- **Tests.** `SessionCookieTests` (WebEngineTests, iPhone simulator): a launch after the app
+  ended, the network and page processes ended in the background (the page's process
+  killed with WebKit's `_killWebContentProcessAndResetState`, tests only; the network process's
+  loss as a kill leaves the store, since one process serves every test's store), a discarded
+  tab restored after the network process ended, an archived (saved) tab reopened in a new launch,
+  a sign-out and a clear never undone, private tabs never saved, and the vault's format and late
+  saves. `StaySignedInTests` (UI, launch): the five kinds of site data after the app left and was
+  ended; on dev it came back "Kept 4 of 5", the session cookie lost.
+## The pill's lead word gives way to its symbol, never to a cut (2026-12-07, pill-fit)
+
+- **Chosen:** where "Reader — host", "Translated — host" or "Not Secure — host" does not fit the
+  resting pill, the word becomes the lead's symbol (`Glyph.reader`, `.translate`, `.insecure`, the
+  ones its menu items show) and the host stays whole. Measured everywhere, not only on the top
+  bar's narrow pill. Not Secure already did this on the top bar.
+- **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
+  longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
+  nothing. The symbol keeps the mode said in the room there is.
+
+## The pill: Messages only while unread, Site Comments always (2026-12-07, pill-comments)
+
+- **Asked:** build 2612070846, owner: "the message in the address bubble is weird. seems like the
+  messages relate to the page I am on so to make it make more sense only show the message bubble
+  there when there's unread messages and add a site comments on there too that will always be
+  there". A hotfix from `dev` (not `messages`, which carries unreleased media work).
+- **Chosen:**
+  - **Messages** (`ControlRules.pillMessages(_:)`, now given the unread count): in the pill only
+    while something is unread, with its red dot, in every mode as before (a page, the start
+    screen, private, the reader). Nothing unread, the start screen's shortcut, the page sheet's
+    chip, the pane's segment and More's dot are unchanged. Supersedes "Messages, easy to find"'s
+    "not chosen: a glyph only with unread" (the always-there glyph read as the page's).
+  - **Site Comments** (`ControlRules.pillComments`, `Glyph.siteComments`, `text.bubble`): on every
+    page whose address has a thread (`CommentHost.key`), loading or loaded, and in the reader. A
+    tap opens the thread, as the page sheet's row (kept) does. Hidden on the start screen and a new
+    tab (no page), on pages without a key (not http or https, a file, a local, private or IP host),
+    on failed and crashed pages, while editing (like Messages) and while Hide Items picks.
+  - **Private:** Site Comments has no thread in a private tab (the row is hidden there and
+    `CommentHost.key` answers nil for a private page: its address never leaves the phone), so the
+    pill shows no Site Comments glyph in private. Messages' glyph keeps its rule there.
+  - **No count** on Site Comments' glyph: it has no count or "new" state anywhere to show.
+  - **Loading keeps it:** the page sheet's row waits for a loaded page, but the glyph stays through
+    a navigation between two sites, so it never leaves and comes back on every link.
+  - **Order, from the pill's leading end:** Messages, Site Comments, Page Appearance, the host;
+    Reload at the trailing end. The page's own two (Site Comments, Page Appearance) sit together
+    beside the address; Messages, about the app, stands at the edge apart from them, and its
+    coming and going slides them one place without changing their order. The owner's earlier
+    placement holds: opposite Reload, Page Appearance toward the host.
+  - **Motion:** a glyph arriving is laid out in place, then fades in; one leaving fades where it is;
+    the glyphs that stay slide one place on `Motion.content`. The host is centred on the pill, so
+    a short one never moves; a long one is pushed with the glyphs on the same spring. Reduce
+    Motion: a crossfade (`Motion.animate(_:crossfading:)`). Editing swaps at once, as before.
+  - **Fit, measured** (`AddressPill.leadingYields`), against the host's shortest form (cut at its
+    head to `privatePillKeepsHostCharacters`, or a lead word as its symbol, pill-fit) beside the
+    glyphs and Reload. Page Appearance yields first on the phone bar, as before; where it never
+    yields (the top bar's pill beside a side pane) its room counts. With room for one of the two
+    only (the SE's phone bar), Site Comments keeps it and Messages gives way: More's dot says the
+    unread there. With room for none, both yield.
+- **Why Site Comments keeps the one spot:** the first build let the unread Messages glyph take it.
+  In the captures a bubble turning into another bubble in the same spot read as "this site has new
+  comments", the confusion the owner raised (Codex design review). Site Comments is the one the
+  owner said "will always be there"; More's red dot already carries the unread on the phone bar.
+  The other way is one line in `leadingYields`.
+- **Not changed:** More's dot beside the pill's dot (two red dots with unread where both fit) is
+  the earlier owner pick; the start screen's shortcut and More's dot are as they were.
+- **pill-fit included:** dev's pill had the "…ader — host" cut (the lead word fit only handled Not
+  Secure on dev), so pill-fit's commits are cherry-picked onto this branch.
+- **Nothing before the tap, still:** the pill works out `CommentHost.key` from the address alone,
+  once per address (`SiteCommentsUIState.pillKey`); no client, read or network before the tap.
+
+## Share sheet: the extensions' snapshot is always this run's (hotfix, 2026-12-07)
+
+TestFlight 2612070846, owner: sharing a Reel from Instagram, Plain's sheet said "No conversations
+yet. Start one in Plain, then share this again." He is signed in, with friends and chats.
+- **What the screen proves.** That line shows only when the sheet read the session file, read the
+  snapshot key from the shared Keychain and verified the snapshot's MAC, and then found nobody to
+  list (`ShareSession.State.ready([])`). So the App Group and the Keychain group work in the
+  TestFlight build (the App Store profiles of the app and `.share` both hold
+  `group.dev.abrahamgonzalez.plainbrowser`); the file it read listed no one.
+- **Why the file could be older than the friends.** The app wrote it again only when the trust
+  generation moved (pins, lists, members, conversation rows), and it kept the last generation it
+  wrote in memory. Three gaps: a write that awaited (pins, chains, a device-list fetch for a new
+  friend) could land after a newer one and leave the older file on disk until the next trust
+  change; a block changes no trust row, so a blocked person stayed in the file (and in the
+  notification extension's trust); a new message is not a trust change, so the order (most
+  recent first) froze. With the app in the background, the sheet reads whatever the last write
+  left. In tests, a stale file is never replaced on the old code
+  (`ShareSnapshotTests.aReturnToPlainReplacesAnOlderFile`, `aBlockReachesTheExtensionsAtOnce`,
+  `aNewMessageMovesItsChatFirst` fail before the fix).
+- **Chosen:** the snapshot is written when its inputs change: the trust generation, the
+  conversations' order and the blocks (`SnapshotInputs`). It is written again, whatever, at each
+  return to Plain and in the background refresh wake (one database read and one small file, on the
+  engine's actor, never the main thread). One write at a time: a request during a write runs once
+  it ends, so an older read never replaces a newer one. A write that finds the account signed out
+  or changed since its read puts nothing back.
+- **The empty sheet says what to do:** "Open Plain to load your friends, then share this again."
+  The extension cannot tell an account with no friends from a list Plain has not written yet, and
+  opening Plain fixes both. The sheet's title is the app's own name, so a screenshot says whether
+  it was Plain or Plain Dev.
+- **Friends with no chat yet are already there.** A friend is an accepted DM (Add and Accept make
+  the DM), so every friend is a conversation in the snapshot, with or without messages; no
+  separate "start a DM" path is needed. Key-changed and blocked people stay out (fail closed,
+  protocol §14).
+- **Review (Codex, security round, 2026-12-07): no blocking findings.** The extension reads the
+  App Group and the shared Keychain items it already could (device keys, prekeys, session token,
+  push secret, snapshot key); the account key stays app-only, and the snapshot holds public keys
+  and names, `0600`, until-first-unlock. The post-read check means no snapshot of an old session
+  is written after a sign-out. The distribution-signed export of the app, `.share` and
+  `.notifications` carries `group.dev.abrahamgonzalez.plainbrowser` and the `.shared` Keychain
+  group, matching their Info.plists.

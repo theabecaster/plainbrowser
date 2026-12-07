@@ -24,6 +24,7 @@
       "classes": [
         "LaunchTests",
         "LaunchSplashTests",
+        "StaySignedInTests",
         "PlainTests"
       ]
     },
@@ -63,7 +64,9 @@
         "SuggestionTests",
         "ShellTests/testTypeAndGo",
         "ShellTests/testSuggestionTap",
-        "PillReloadTests"
+        "PillReloadTests",
+        "PillFitCaptureTests",
+        "PillCommentsCaptureTests"
       ]
     },
     "search-sheet": {

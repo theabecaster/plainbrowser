@@ -19,25 +19,25 @@ final class IntroTests: XCTestCase {
 
     private func assertSearchFieldFocused(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "no search field after the intro", file: file, line: line)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard is not up after the intro", file: file, line: line)
+        XCTAssertTrue(field.waitFor(timeout: 5), "no search field after the intro", file: file, line: line)
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "keyboard is not up after the intro", file: file, line: line)
         XCTAssertTrue(field.hasKeyboardFocus, "search field is not first responder after the intro", file: file, line: line)
         // The intro is gone, not just hidden behind the field.
         XCTAssertFalse(app.buttons["introSkip"].exists, file: file, line: line)
     }
 
     private func tapNext(_ app: XCUIApplication, step: String) {
-        XCTAssertTrue(app.otherElements["intro.\(step)"].waitForExistence(timeout: 5) || app.buttons["introNext"].waitForExistence(timeout: 1),
+        XCTAssertTrue(app.otherElements["intro.\(step)"].waitFor(timeout: 5) || app.buttons["introNext"].waitFor(timeout: 1),
                       "step \(step) did not show")
         let next = app.buttons["introNext"]
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.waitFor(timeout: 5))
         next.tap()
     }
 
     func testSkipFromTheFirstStep() {
         let app = launch()
         let skip = app.buttons["introSkip"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 5), "the intro did not show")
+        XCTAssertTrue(skip.waitFor(timeout: 5), "the intro did not show")
         skip.tap()
         assertSearchFieldFocused(app)
     }
@@ -49,7 +49,7 @@ final class IntroTests: XCTestCase {
     func testUnfoldRowOnlyOnAFoldable() {
         let app = launch()
         tapNext(app, step: "promise")
-        XCTAssertTrue(app.staticTexts["Private Tabs"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Private Tabs"].waitFor(timeout: 5))
         let window = app.windows.firstMatch.frame
         let plainIPhone = window.width < 450
         XCTAssertEqual(app.staticTexts["Made for iPhone Duo"].exists, !plainIPhone)
@@ -64,7 +64,7 @@ final class IntroTests: XCTestCase {
         // A tap lands the mark at once; the promise step follows. The window's middle, not the app
         // element's: on the Duo's inner screen a tap on the app element missed the splash.
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["introNext"].waitForExistence(timeout: 8), "the tap did not end the splash")
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8), "the tap did not end the splash")
     }
 
     func testFullPath() {
@@ -76,7 +76,7 @@ final class IntroTests: XCTestCase {
         // Pick an icon, then put the default back. An isolated run keeps the choice in memory and
         // never changes the Home Screen icon, so no system alert comes up.
         let night = app.buttons["introIcon.Night"]
-        XCTAssertTrue(night.waitForExistence(timeout: 5))
+        XCTAssertTrue(night.waitFor(timeout: 5))
         night.tap()
         XCTAssertTrue(night.isSelected, "the picked icon is not selected")
         app.buttons["introIcon.Dawn"].tap()
@@ -85,16 +85,16 @@ final class IntroTests: XCTestCase {
 
         // The demo plays by itself (clean), then can be flipped back and forth.
         let toggle = app.switches["introBlockingToggle"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.waitFor(timeout: 5))
         let on = NSPredicate(format: "value == '1'")
-        expectation(for: on, evaluatedWith: toggle)
-        waitForExpectations(timeout: 4)
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: on, object: toggle)], timeout: 4), .completed,
+                       "the demo did not turn blocking on")
         toggle.switches.firstMatch.tap()
         XCTAssertEqual(toggle.value as? String, "0")
 
         // Without the default-browser step, the demo is the last step.
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitForExistence(timeout: 2))
+        XCTAssertTrue(go.waitFor(timeout: 2))
         go.tap()
         assertSearchFieldFocused(app)
 
@@ -128,7 +128,7 @@ final class IntroTests: XCTestCase {
     /// Let's Go and is gone by itself. The intro moves exactly as without it.
     func testSoundtrackFollowsTheIntro() {
         let app = launch(["-PlainSoundtrack", "silent"])
-        XCTAssertTrue(app.buttons["introNext"].waitForExistence(timeout: 8), "the intro did not show")
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8), "the intro did not show")
         waitForSoundtrack(app, "started:audio")
         waitForSoundtrack(app, "scene:promise")
         for (step, scene) in [("promise", "inside"), ("inside", "icon"), ("icon", "blocking")] {
@@ -136,7 +136,7 @@ final class IntroTests: XCTestCase {
             waitForSoundtrack(app, "scene:\(scene)")
         }
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertTrue(go.waitFor(timeout: 5))
         go.tap()
         // The UI does not wait for the music: the search field is up while the ending rings.
         assertSearchFieldFocused(app)
@@ -162,7 +162,7 @@ final class IntroTests: XCTestCase {
     func testSkipFadesTheSoundtrack() {
         let app = launch(["-PlainSoundtrack", "silent"])
         let skip = app.buttons["introSkip"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 8), "the intro did not show")
+        XCTAssertTrue(skip.waitFor(timeout: 8), "the intro did not show")
         waitForSoundtrack(app, "started:audio")
         skip.tap()
         assertSearchFieldFocused(app)
@@ -187,8 +187,8 @@ final class IntroTests: XCTestCase {
         let app = launch(Self.hapticMusic)
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
         let skip = app.buttons["introSkip"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 8), "the intro did not show")
-        XCTAssertTrue(glyph.waitForExistence(timeout: 3), "no music glyph: \(soundtrackLog(app))")
+        XCTAssertTrue(skip.waitFor(timeout: 8), "the intro did not show")
+        XCTAssertTrue(glyph.waitFor(timeout: 3), "no music glyph: \(soundtrackLog(app))")
         XCTAssertEqual(glyph.label, "Music")
         XCTAssertEqual(glyph.value as? String, "On", "on by default")
         XCTAssertFalse(app.descendants(matching: .any)["introHapticsToggle"].firstMatch.exists, "a second glyph")
@@ -246,7 +246,7 @@ final class IntroTests: XCTestCase {
         if felt { waitForSoundtrack(app, "haptics:scene:icon:") }
         tapNext(app, step: "icon")
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertTrue(go.waitFor(timeout: 5))
         go.tap()
         assertSearchFieldFocused(app)
         guard felt else { return }
@@ -266,7 +266,7 @@ final class IntroTests: XCTestCase {
     func testMusicChoiceIsNotSaved() throws {
         let app = launch(Self.hapticMusic + ["-PlainTestStore", "-PlainResetStore"])
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
-        XCTAssertTrue(glyph.waitForExistence(timeout: 10), "no music glyph")
+        XCTAssertTrue(glyph.waitFor(timeout: 10), "no music glyph")
         glyph.tap()
         XCTAssertEqual(glyph.value as? String, "Off")
         app.terminate()
@@ -275,7 +275,7 @@ final class IntroTests: XCTestCase {
         again.launchArguments += ["-PlainTestStore", "-PlainShowIntro", "-PlainAlternateIcons", "on"] + Self.hapticMusic
         again.launch()
         let fresh = again.descendants(matching: .any)["introMusicToggle"].firstMatch
-        XCTAssertTrue(fresh.waitForExistence(timeout: 10), "no music glyph after the relaunch")
+        XCTAssertTrue(fresh.waitFor(timeout: 10), "no music glyph after the relaunch")
         XCTAssertEqual(fresh.value as? String, "On")
         waitForSoundtrack(again, "started:audio")
         if UIDevice.current.userInterfaceIdiom == .phone { waitForSoundtrack(again, "haptics:engine") }
@@ -287,7 +287,7 @@ final class IntroTests: XCTestCase {
     /// every iPad), the one glyph is the music's alone and nothing is felt.
     func testWithoutATapticEngineTheGlyphIsTheMusics() {
         let app = launch(["-PlainSoundtrack", "silent"])
-        XCTAssertTrue(app.buttons["introSkip"].waitForExistence(timeout: 8), "the intro did not show")
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 8), "the intro did not show")
         waitForSoundtrack(app, "scene:promise")
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
         XCTAssertTrue(glyph.exists, "no music glyph")
@@ -299,7 +299,7 @@ final class IntroTests: XCTestCase {
     /// Isolated runs make no soundtrack unless they ask: no engine, no log.
     func testNoSoundtrackInOrdinaryTestRuns() {
         let app = launch()
-        XCTAssertTrue(app.buttons["introNext"].waitForExistence(timeout: 8), "the intro did not show")
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8), "the intro did not show")
         XCTAssertFalse(app.descendants(matching: .any)["soundtrackLog"].exists)
     }
 
@@ -309,25 +309,25 @@ final class IntroTests: XCTestCase {
     func testNoIconPickerWhereTheIconCannotChange() {
         let app = launch(["-PlainAlternateIcons", "off"])
         tapNext(app, step: "promise")
-        XCTAssertTrue(app.otherElements["intro.inside"].waitForExistence(timeout: 5), "no What's inside step")
+        XCTAssertTrue(app.otherElements["intro.inside"].waitFor(timeout: 5), "no What's inside step")
         tapNext(app, step: "inside")
-        XCTAssertTrue(app.otherElements["intro.blocking"].waitForExistence(timeout: 5), "the blocking demo does not follow What's inside")
+        XCTAssertTrue(app.otherElements["intro.blocking"].waitFor(timeout: 5), "the blocking demo does not follow What's inside")
         XCTAssertFalse(app.otherElements["intro.icon"].exists, "the icon step showed")
         XCTAssertFalse(app.buttons["introIcon.Dawn"].exists, "an icon tile showed")
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertTrue(go.waitFor(timeout: 5))
         go.tap()
         assertSearchFieldFocused(app)
 
         // Settings: the other rows, no App Icon.
         app.closeSearchSheet()
         let more = app.buttons["more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        XCTAssertTrue(more.waitFor(timeout: 3))
         more.tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch.waitForExistence(timeout: 5),
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch.waitFor(timeout: 5),
                       "Settings did not open")
         XCTAssertFalse(settingsHasRow(app, "settingsAppIcon"), "Settings offers App Icon where the icon can't change")
     }
@@ -338,16 +338,16 @@ final class IntroTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainAlternateIcons", "on"]
         app.launch()
         let field = app.textFields["searchField"]
-        if field.waitForExistence(timeout: 5), field.hasKeyboardFocus {
+        if field.waitFor(timeout: 5), field.hasKeyboardFocus {
             app.closeSearchSheet()
         }
         let more = app.buttons["more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        XCTAssertTrue(more.waitFor(timeout: 3))
         more.tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
-        XCTAssertTrue(app.otherElements["settingsSheet"].waitForExistence(timeout: 5), "Settings did not open")
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitFor(timeout: 5), "Settings did not open")
         XCTAssertTrue(settingsHasRow(app, "settingsAppIcon"), "no App Icon row in Settings")
     }
 
@@ -358,7 +358,7 @@ final class IntroTests: XCTestCase {
         let sheet = app.otherElements["settingsSheet"]
         let row = app.buttons[identifier]
         for _ in 0..<6 {
-            if row.waitForExistence(timeout: 1) { return true }
+            if row.waitFor(timeout: 1) { return true }
             sheet.swipeUp(velocity: .fast)
         }
         return row.exists
@@ -368,13 +368,13 @@ final class IntroTests: XCTestCase {
         let app = launch(["-PlainForceDefaultBrowserPrompts"])
         for step in ["promise", "inside", "icon", "blocking"] { tapNext(app, step: step) }
         let notNow = app.buttons["introNotNow"]
-        XCTAssertTrue(notNow.waitForExistence(timeout: 5))
+        XCTAssertTrue(notNow.waitFor(timeout: 5))
         XCTAssertTrue(app.buttons["introSetDefault"].exists)
         notNow.tap()
         assertSearchFieldFocused(app)
         // No second offer in the same launch: the start screen keeps its own sentence and Search.
         app.closeSearchSheet()
-        XCTAssertTrue(app.buttons["emptyTabAction"].waitForExistence(timeout: 3), "the start screen's Search")
+        XCTAssertTrue(app.buttons["emptyTabAction"].waitFor(timeout: 3), "the start screen's Search")
         XCTAssertFalse(app.buttons["defaultBrowserCardClose"].exists, "the default-browser card right after the intro's own step")
     }
 
@@ -383,22 +383,22 @@ final class IntroTests: XCTestCase {
     /// Walks to the Browse for Me step, which follows the blocking demo.
     private func reachBrowseForMe(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         for step in ["promise", "inside", "icon", "blocking"] { tapNext(app, step: step) }
-        XCTAssertTrue(app.otherElements["intro.browseForMe"].waitForExistence(timeout: 5), "no Browse for Me step", file: file, line: line)
+        XCTAssertTrue(app.otherElements["intro.browseForMe"].waitFor(timeout: 5), "no Browse for Me step", file: file, line: line)
     }
 
     /// Available: nothing to set up; the step only shows the feature, and its row replays the demo.
     func testBrowseForMeWhenAvailable() {
         let app = launch(["-PlainAIAvailability", "available"])
         reachBrowseForMe(app)
-        XCTAssertTrue(app.staticTexts["introAIAvailableLine"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["introAIAvailableLine"].waitFor(timeout: 3))
         // Where summaries run, the gesture that gets one from a page.
-        XCTAssertTrue(app.descendants(matching: .any)["introPinchHint"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["introPinchHint"].waitFor(timeout: 3))
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists, "an available model needs no setup button")
         let demo = app.buttons["introBrowseDemo"]
-        XCTAssertTrue(demo.waitForExistence(timeout: 3))
+        XCTAssertTrue(demo.waitFor(timeout: 3))
         demo.tap()
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitForExistence(timeout: 3))
+        XCTAssertTrue(go.waitFor(timeout: 3))
         go.tap()
         assertSearchFieldFocused(app)
     }
@@ -410,7 +410,7 @@ final class IntroTests: XCTestCase {
         let app = launch(["-PlainAIAvailability", "off,off,available"])
         reachBrowseForMe(app)
         let turnOn = app.buttons["introTurnOnAI"]
-        XCTAssertTrue(turnOn.waitForExistence(timeout: 3))
+        XCTAssertTrue(turnOn.waitFor(timeout: 3))
         XCTAssertTrue(app.staticTexts["introAITurnOnLine"].exists)
         XCTAssertTrue(app.buttons["introAINotNow"].exists)
         // The button is still rising into place as the step arrives; a tap during that can miss,
@@ -420,10 +420,10 @@ final class IntroTests: XCTestCase {
         // Settings comes up; coming back is what a user does after turning it on.
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
         app.activate()
-        XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitForExistence(timeout: 5), "no check mark after returning")
+        XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 5), "no check mark after returning")
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitForExistence(timeout: 3))
+        XCTAssertTrue(go.waitFor(timeout: 3))
         go.tap()
         assertSearchFieldFocused(app)
     }
@@ -433,7 +433,7 @@ final class IntroTests: XCTestCase {
         let app = launch(["-PlainAIAvailability", "off"])
         reachBrowseForMe(app)
         let notNow = app.buttons["introAINotNow"]
-        XCTAssertTrue(notNow.waitForExistence(timeout: 3))
+        XCTAssertTrue(notNow.waitFor(timeout: 3))
         XCTAssertFalse(app.descendants(matching: .any)["introPinchHint"].exists, "no pinch hint while summaries are off")
         notNow.tap()
         assertSearchFieldFocused(app)
@@ -444,9 +444,9 @@ final class IntroTests: XCTestCase {
         // Before the first step, on arriving, then two rechecks 2 s apart: ready about 4 s in.
         let app = launch(["-PlainAIAvailability", "notReady,notReady,notReady,available"])
         reachBrowseForMe(app)
-        XCTAssertTrue(app.descendants(matching: .any)["introAIGettingReady"].waitForExistence(timeout: 3), "no getting-ready line")
+        XCTAssertTrue(app.descendants(matching: .any)["introAIGettingReady"].waitFor(timeout: 3), "no getting-ready line")
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitForExistence(timeout: 8), "the step did not update when the model was ready")
+        XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 8), "the step did not update when the model was ready")
         app.buttons["introLetsGo"].tap()
         assertSearchFieldFocused(app)
     }
@@ -456,7 +456,7 @@ final class IntroTests: XCTestCase {
         let app = launch(["-PlainAIAvailability", "notEligible"])
         for step in ["promise", "inside", "icon"] { tapNext(app, step: step) }
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertTrue(go.waitFor(timeout: 5))
         XCTAssertTrue(app.otherElements["intro.blocking"].exists)
         go.tap()
         assertSearchFieldFocused(app)
@@ -467,7 +467,7 @@ final class IntroTests: XCTestCase {
         let app = launch(["-PlainAIAvailability", "available", "-PlainForceDefaultBrowserPrompts"])
         reachBrowseForMe(app)
         tapNext(app, step: "browseForMe")
-        XCTAssertTrue(app.buttons["introSetDefault"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5))
     }
 
 }
@@ -506,7 +506,7 @@ final class IntroCaptureTests: XCTestCase {
         pause(0.5)
         shot("0-splash", app)
         let next = app.buttons["introNext"]
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.waitFor(timeout: 5))
         pause(1.6)
         shot("1-promise", app)
         // The music glyph Off, then On again (its two looks).
@@ -544,7 +544,7 @@ final class IntroCaptureTests: XCTestCase {
         pause(1.5)
         next.tap()
         // Browse for Me where Apple Intelligence can run (`PLAIN_CAPTURE_AI`, below), played out.
-        if app.otherElements["intro.browseForMe"].waitForExistence(timeout: 2) {
+        if app.otherElements["intro.browseForMe"].waitFor(timeout: 2) {
             pause(5.0)
             shot("6b-browse", app)
             next.tap()
@@ -564,16 +564,16 @@ final class IntroCaptureTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore"]
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
         openSettings(app)
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
         // The last row: the list makes it only once scrolled to.
-        XCTAssertTrue(app.buttons["settings.import"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["settings.import"].waitFor(timeout: 3))
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
-        XCTAssertTrue(about.waitForExistence(timeout: 3))
+        XCTAssertTrue(about.waitFor(timeout: 3))
         about.tap()
         let credits = app.buttons["Intro Music"]
-        XCTAssertTrue(credits.waitForExistence(timeout: 3), "no Intro Music in About")
+        XCTAssertTrue(credits.waitFor(timeout: 3), "no Intro Music in About")
         credits.tap()
         pause(1.0)
         shot("11-about-credits", app)
@@ -591,7 +591,7 @@ final class IntroCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
         app.launch()
         let next = app.buttons["introNext"]
-        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertTrue(next.waitFor(timeout: 8))
         pause(1.8)
         shot("h1-promise-on", app)
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
@@ -617,7 +617,7 @@ final class IntroCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAIAvailability", state, "-PlainAlternateIcons", "on"]
         app.launch()
         let next = app.buttons["introNext"]
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.waitFor(timeout: 5))
         for _ in 0..<4 {
             pause(0.9)
             next.tap()
@@ -649,7 +649,7 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(app.waitForFirstScreen())
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
-        XCTAssertTrue(app.buttons["defaultBrowserCardButton"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["defaultBrowserCardButton"].waitFor(timeout: 5))
         pause(1.2)
         shot("start-card-1", app)
         // A New Tab, so there is a tab to show as a card (no tab, no switcher).
@@ -657,7 +657,7 @@ final class IntroCaptureTests: XCTestCase {
         pause(1.0)
         if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
         pause(1.0)
-        guard app.buttons["tabs"].firstMatch.waitForExistence(timeout: 3) else { return }
+        guard app.buttons["tabs"].firstMatch.waitFor(timeout: 3) else { return }
         app.buttons["tabs"].firstMatch.tap()
         pause(1.5)
         shot("start-card-2-switcher", app)
@@ -668,7 +668,7 @@ final class IntroCaptureTests: XCTestCase {
         pause(1.2)
         shot("start-card-3-closed", app)
         let privateTab = app.buttons["start.privateTab"]
-        if privateTab.waitForExistence(timeout: 2) {
+        if privateTab.waitFor(timeout: 2) {
             privateTab.tap()
             pause(0.8)
             if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
@@ -683,10 +683,10 @@ final class IntroCaptureTests: XCTestCase {
 private func openSettings(_ app: XCUIApplication) {
     let field = app.textFields["searchField"]
     if field.exists && field.hasKeyboardFocus { app.closeSearchSheet() }
-    XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
     app.buttons["more"].tap()
     let settings = app.buttons["menu.settings"]
-    XCTAssertTrue(settings.waitForExistence(timeout: 3))
+    XCTAssertTrue(settings.waitFor(timeout: 3))
     settings.tap()
 }
 

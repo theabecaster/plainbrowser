@@ -23,7 +23,7 @@ final class KeyboardCaptureTests: XCTestCase {
             let app = XCUIApplication.isolated()
             app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
             app.launch()
-            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            _ = app.buttons["introNotNow"].waitFor(timeout: 20)
             pause(4)
             shot("kb-intro-\(scene)", app)
             app.terminate()
@@ -36,7 +36,7 @@ final class KeyboardCaptureTests: XCTestCase {
             let app = XCUIApplication.isolated()
             app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash", "-PlainIntroPassport", scene]
             app.launch()
-            _ = app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 20)
+            _ = app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 20)
             pause(4)
             shot("kb-update-\(scene)", app)
             app.terminate()
@@ -62,7 +62,7 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", "profile"]
             app.launch()
             let field = app.textFields["profileName"].firstMatch
-            if field.waitForExistence(timeout: 15) {
+            if field.waitFor(timeout: 15) {
                 field.tap()
                 pause(1.5)
             }
@@ -74,7 +74,7 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", "add"]
             app.launch()
             let field = app.textFields["addFriendHandle"].firstMatch
-            if field.waitForExistence(timeout: 15) {
+            if field.waitFor(timeout: 15) {
                 field.tap()
                 field.typeText("ben")
                 pause(1.5)
@@ -93,7 +93,7 @@ final class KeyboardCaptureTests: XCTestCase {
             let app = launchMessages("standard", open: "list")
             XCTAssertTrue(open(title, in: app), "\(title)'s conversation opens")
             let field = app.textViews["chat.composer.field"].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            XCTAssertTrue(field.waitFor(timeout: 10))
             pause(1)
             if wanted(name), app.openOwnMessageMenu(showing: action) {
                 app.descendants(matching: .any)[action].firstMatch.tap()
@@ -116,7 +116,7 @@ final class KeyboardCaptureTests: XCTestCase {
             pause(1.5)
             app.descendants(matching: .any)["chat.title"].firstMatch.tap()
             let name = app.textFields["chat.info.name"].firstMatch
-            if name.waitForExistence(timeout: 8) {
+            if name.waitFor(timeout: 8) {
                 name.tap()
                 pause(1.5)
             }
@@ -125,7 +125,7 @@ final class KeyboardCaptureTests: XCTestCase {
         }
         for (title, name) in [("Leo Park", "kb-chat-near-limit"), ("Dad", "kb-chat-over-limit")] where wanted(name) {
             let app = launchMessages("delivery", open: "list")
-            XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+            XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
             pause(1.5)
             let cancel = app.buttons["Cancel"].firstMatch
             if cancel.exists, cancel.isHittable { cancel.tap(); pause(1) }
@@ -135,7 +135,7 @@ final class KeyboardCaptureTests: XCTestCase {
                 app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
                 pause(0.5)
             }
-            if row.waitForExistence(timeout: 10) {
+            if row.waitFor(timeout: 10) {
                 row.tap()
                 pause(1.5)
                 app.textViews["chat.composer.field"].firstMatch.tap()
@@ -154,7 +154,7 @@ final class KeyboardCaptureTests: XCTestCase {
         app.launch()
         let sheet = app.descendants(matching: .any)["reportSheet"].firstMatch
         let note = app.descendants(matching: .any)["report.note"].firstMatch
-        if sheet.waitForExistence(timeout: 20) {
+        if sheet.waitFor(timeout: 20) {
             pause(1)
             // The note is a scroll away, as a person would reach it; at the accessibility sizes
             // the list makes its row only once it scrolls near.
@@ -180,13 +180,13 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainTestComments", state, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30", "-PlainTestCommentsOpen"]
             app.launch()
             let field = app.textFields["searchField"]
-            XCTAssertTrue(field.waitForExistence(timeout: 20))
+            XCTAssertTrue(field.waitFor(timeout: 20))
             field.typeText(server.address("/long") + "\n")
-            _ = app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30)
+            _ = app.webViews.staticTexts["Long Read"].waitFor(timeout: 30)
             pause(4)
             if state == "report" {
                 let note = app.descendants(matching: .any)["siteCommentReport.note"].firstMatch
-                if note.waitForExistence(timeout: 10) {
+                if note.waitFor(timeout: 10) {
                     note.tap()
                     pause(1.5)
                 }
@@ -203,7 +203,7 @@ final class KeyboardCaptureTests: XCTestCase {
     func testKeyboard8AddressBesideMessages() throws {
         guard wanted("kb-address-messages") else { return }
         let app = launchMessages("standard", open: "list")
-        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
         let pane = app.descendants(matching: .any)["sidePane"].firstMatch
         guard pane.exists else {
@@ -225,7 +225,7 @@ final class KeyboardCaptureTests: XCTestCase {
     func testKeyboard9NewMessage() throws {
         guard wanted("kb-new-message") || wanted("kb-new-group") else { return }
         let app = launchMessages("standard", open: "list")
-        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1)
         // Beside the page the launch's search takes the first tap: Cancel first (a hardware
         // keyboard leaves no on-screen keyboard to find).
@@ -236,7 +236,7 @@ final class KeyboardCaptureTests: XCTestCase {
         }
         // On the Duo's inner screen Messages is the side pane's: the button that is on screen.
         let new = app.buttons.matching(identifier: "messages.new")
-        _ = new.firstMatch.waitForExistence(timeout: 10)
+        _ = new.firstMatch.waitFor(timeout: 10)
         var button: XCUIElement?
         for _ in 0..<20 {
             button = new.allElementsBoundByIndex.first { $0.isHittable }
@@ -245,12 +245,12 @@ final class KeyboardCaptureTests: XCTestCase {
         }
         (button ?? new.firstMatch).tap()
         let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
-        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(people.firstMatch.waitFor(timeout: 8))
         pause(1)
         if wanted("kb-new-message") {
             // A search field (its trait), not a text field.
             let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
-            if search.waitForExistence(timeout: 5) {
+            if search.waitFor(timeout: 5) {
                 search.tap()
                 search.typeText("a")
                 pause(1.5)
@@ -262,7 +262,7 @@ final class KeyboardCaptureTests: XCTestCase {
         }
         if wanted("kb-new-group") {
             let newGroup = app.buttons["messages.people.newGroup"].firstMatch
-            if newGroup.waitForExistence(timeout: 5) { newGroup.tap() }
+            if newGroup.waitFor(timeout: 5) { newGroup.tap() }
             pause(0.8)
             people.element(boundBy: 0).tap()
             people.element(boundBy: 1).tap()
@@ -285,7 +285,7 @@ final class KeyboardCaptureTests: XCTestCase {
                 }
                 pause(0.6)
             }
-            if name.waitForExistence(timeout: 5) {
+            if name.waitFor(timeout: 5) {
                 name.tap()
                 name.typeText("Run club")
                 pause(1.5)
@@ -307,7 +307,7 @@ final class KeyboardCaptureTests: XCTestCase {
     /// Opens the conversation titled `title` from the list (pinned or a row).
     private func open(_ title: String, in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
-        guard list.waitForExistence(timeout: 30) else { return false }
+        guard list.waitFor(timeout: 30) else { return false }
         pause(1)
         // On a wide window the start page's search can hold the keyboard over the pane.
         if app.keyboards.firstMatch.exists {
@@ -322,7 +322,7 @@ final class KeyboardCaptureTests: XCTestCase {
             pause(0.5)
         }
         if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
-        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10)
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
     }
 
     private func wanted(_ name: String) -> Bool {

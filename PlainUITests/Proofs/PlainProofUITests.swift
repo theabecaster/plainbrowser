@@ -154,7 +154,7 @@ final class PlainProofUITests: XCTestCase {
     /// screen's verdict. Returns how many it walked and the corpus' size.
     private func walkEmbeds(_ app: XCUIApplication, limit: Int?, shot: String) -> (walked: Int, count: Int) {
         let metrics = app.staticTexts["embedMetrics"]
-        XCTAssertTrue(metrics.waitForExistence(timeout: 20))
+        XCTAssertTrue(metrics.waitFor(timeout: 20))
         var walked = 0
         while true {
             let index = Int(state(metrics)["index"] ?? "") ?? -1
@@ -204,7 +204,7 @@ final class PlainProofUITests: XCTestCase {
         executionTimeAllowance = 900
         let app = launch("ownpages", reset: true, case: "ownpages")
         let metrics = app.staticTexts["ownPageMetrics"]
-        XCTAssertTrue(metrics.waitForExistence(timeout: 30))
+        XCTAssertTrue(metrics.waitFor(timeout: 30))
         while true {
             let index = Int(state(metrics)["index"] ?? "") ?? -1
             let count = Int(state(metrics)["count"] ?? "") ?? 0
@@ -279,10 +279,10 @@ final class PlainProofUITests: XCTestCase {
     func testCardBuild() throws {
         let app = launch("cards", reset: true, case: "cards")
         let run = app.buttons["cardRun"]
-        XCTAssertTrue(run.waitForExistence(timeout: 20))
+        XCTAssertTrue(run.waitFor(timeout: 20))
         run.tap()
         let done = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Facebook'")).firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 300), "the card run finished")
+        XCTAssertTrue(done.waitFor(timeout: 300), "the card run finished")
         print("CARDS \(done.label)")
         attach(app, "cards")
         pause(1)
@@ -303,7 +303,7 @@ final class PlainProofUITests: XCTestCase {
             }
         }
         let status = app.staticTexts["memoryStatus"]
-        XCTAssertTrue(status.waitForExistence(timeout: 20))
+        XCTAssertTrue(status.waitFor(timeout: 20))
         app.buttons["memoryTabs"].tap()
         XCTAssertTrue(wait(90) { status.label.contains("10 tabs open") }, "ten tabs opened")
         app.buttons["memoryStart"].tap()
@@ -338,7 +338,7 @@ final class PlainProofUITests: XCTestCase {
         for index in 0..<2 {
             app.buttons[index == 0 ? "memoryKillA" : "memoryKillB"].tap()
             let reload = app.buttons["memoryReload\(index)"]
-            XCTAssertTrue(reload.waitForExistence(timeout: 15), "killed embed \(index) shows Tap to reload")
+            XCTAssertTrue(reload.waitFor(timeout: 15), "killed embed \(index) shows Tap to reload")
             attach(app, "memory-killed-\(index)")
             reload.tap()
             pause(10)
@@ -377,7 +377,7 @@ final class PlainProofUITests: XCTestCase {
 
     private func openConversation(_ name: String) -> XCUIApplication {
         let app = launch("zoom", reset: true, case: name)
-        XCTAssertTrue(conversation(app).waitForExistence(timeout: 20))
+        XCTAssertTrue(conversation(app).waitFor(timeout: 20))
         pause(capturing ? 1.5 : 0.5)
         return app
     }
@@ -448,10 +448,10 @@ final class PlainProofUITests: XCTestCase {
         let cards = app.descendants(matching: .any).matching(identifier: "tabCard")
         func openSwitcher() {
             let tabs = app.buttons["tabs"]
-            XCTAssertTrue(tabs.waitForExistence(timeout: 5))
+            XCTAssertTrue(tabs.waitFor(timeout: 5))
             for _ in 0..<2 {
                 tabs.tap()
-                if app.scrollViews["tabGallery"].waitForExistence(timeout: 3) { break }
+                if app.scrollViews["tabGallery"].waitFor(timeout: 3) { break }
             }
             XCTAssertTrue(app.scrollViews["tabGallery"].exists, "the switcher opened")
             pause(0.5)
@@ -481,7 +481,7 @@ final class PlainProofUITests: XCTestCase {
         app.terminate()
         let relaunched = launch("hub", reset: false, case: "relaunch")
         let close = relaunched.buttons["proofHubClose"].firstMatch
-        if close.waitForExistence(timeout: 10) { close.tap() }
+        if close.waitFor(timeout: 10) { close.tap() }
         XCTAssertTrue(wait(15) { relaunched.buttons["back"].exists && relaunched.buttons["back"].isEnabled }, "the post tab is restored")
         pause(capturing ? 2 : 1.5)
         backToCard(relaunched, "relaunch")
@@ -494,11 +494,11 @@ final class PlainProofUITests: XCTestCase {
         openCard(app, "deleted")
         app.terminate()
         let second = launch("zoom", reset: false, case: "deleted")
-        XCTAssertTrue(conversation(second).waitForExistence(timeout: 20))
+        XCTAssertTrue(conversation(second).waitFor(timeout: 20))
         pause(1)
         firstCard(second).press(forDuration: 1.2)
         let delete = second.buttons["proofDeleteMessage"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        XCTAssertTrue(delete.waitFor(timeout: 5))
         delete.tap()
         pause(1)
         second.buttons["proofConversationClose"].tap()

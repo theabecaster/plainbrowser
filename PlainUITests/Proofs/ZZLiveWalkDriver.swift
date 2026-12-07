@@ -45,7 +45,7 @@ final class ZZLiveWalkDriver: XCTestCase {
             case "type": app.typeText(rest.replacingOccurrences(of: "\\n", with: "\n"))
             case "id":
                 let element = app.descendants(matching: .any)[rest].firstMatch
-                if element.waitForExistence(timeout: 5) { element.tap() } else { answer = "missing" }
+                if element.waitFor(timeout: 5) { element.tap() } else { answer = "missing" }
             case "launch":
                 app = XCUIApplication.isolated()
                 app.launchArguments += rest.split(separator: " ").map(String.init)

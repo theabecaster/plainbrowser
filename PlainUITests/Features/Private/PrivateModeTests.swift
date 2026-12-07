@@ -25,50 +25,50 @@ final class PrivateModeTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
     }
 
     private func waitForPage(_ app: XCUIApplication, _ heading: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(
-            app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show",
+            app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show",
             file: file, line: line
         )
     }
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2), file: file, line: line)
+        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
         tabs.press(forDuration: 1.0)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
         action.tap()
     }
 
     /// Closes the search field (its sheet's Close or Cancel, or a tap outside it).
     private func closeSearch(_ app: XCUIApplication) {
         app.closeSearchSheet()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 2))
         Thread.sleep(forTimeInterval: 0.6)
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
     }
 
     private func waitForTabCount(_ gallery: XCUIElement, _ count: Int) -> Bool {
         let value = count == 1 ? "1 tab" : "\(count) tabs"
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: gallery)
-        return XCTWaiter.wait(for: [expectation], timeout: 4) == .completed
+        return fastWait(for: [expectation], timeout: 4) == .completed
     }
 
     private func waitForSelected(_ element: XCUIElement, _ selected: Bool = true) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == %@", NSNumber(value: selected)), object: element)
-        return XCTWaiter.wait(for: [expectation], timeout: 3) == .completed
+        return fastWait(for: [expectation], timeout: 3) == .completed
     }
 
     // MARK: Tests
@@ -111,7 +111,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(waitForSelected(app.buttons["galleryRegular"]), "one tap: the regular list")
         XCTAssertFalse(app.buttons["galleryPrivate"].isSelected)
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        XCTAssertTrue(card.waitFor(timeout: 2))
         card.tap()
         waitForPage(app, "Page A")
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "out of private")
@@ -130,9 +130,9 @@ final class PrivateModeTests: XCTestCase {
 
         let field = app.textFields["searchField"]
         app.buttons["addressPill"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText("Plain Tes")
-        XCTAssertTrue(app.buttons["Plain Test A"].waitForExistence(timeout: 5), "the regular tab's page is a suggestion")
+        XCTAssertTrue(app.buttons["Plain Test A"].waitFor(timeout: 5), "the regular tab's page is a suggestion")
         XCTAssertFalse(app.buttons["Plain Test B"].exists, "the private tab's page is not")
     }
 
@@ -142,11 +142,11 @@ final class PrivateModeTests: XCTestCase {
         close(app, .grabber)
         app.buttons["start.privateTab"].tap()
         close(app, .grabber)
-        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 2), "the start screen says Private")
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 2), "the start screen says Private")
         XCTAssertTrue(app.buttons["start.regularTab"].exists, "and how to leave")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
         app.buttons["start.regularTab"].tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 2))
         close(app, .grabber)
         XCTAssertEqual(app.buttons["addressPill"].label, "Address")
         XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
@@ -170,17 +170,17 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 2))
         app.buttons["galleryMenu"].tap()
         let closeAll = app.buttons["gallery.closeAll"]
-        XCTAssertTrue(closeAll.waitForExistence(timeout: 3))
+        XCTAssertTrue(closeAll.waitFor(timeout: 3))
         XCTAssertEqual(closeAll.label, "Close All Private Tabs")
         closeAll.tap()
         let confirm = app.buttons["Close All 2 Private Tabs"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        XCTAssertTrue(confirm.waitFor(timeout: 3))
         confirm.tap()
         // Never an empty switcher, and never out of private (owner D3, D10): the switcher leaves
         // for a fresh empty private tab, its field up, in a new private session.
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3), "the switcher leaves")
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
+        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
         XCTAssertFalse(app.buttons["toastButton"].exists, "private tabs never come back")
         close(app, .grabber)
         expectPrivateStart(app, "after Close All Private Tabs")
@@ -202,11 +202,11 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page C")
         tabsMenu(app, pick: "Close All 2 Private Tabs")
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Close All asks first, in private too")
+        XCTAssertTrue(confirm.waitFor(timeout: 3), "Close All asks first, in private too")
         XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
         confirm.tap()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
+        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
         close(app, .grabber)
         expectPrivateStart(app, "after Close All Private Tabs")
     }
@@ -228,7 +228,7 @@ final class PrivateModeTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus { closeSearch(app) }
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertEqual(pill.label, "Address", "a relaunch is never private")
         XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
     }
@@ -253,7 +253,7 @@ final class PrivateModeTests: XCTestCase {
         // Cancel (a top bar's card, the Duo's inner screen) reports no hit point to XCUITest
         // there although it takes a tap: its existence is the signal.
         let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
                        "the sheet is up", file: file, line: line)
         let usesGrabber = grabber.exists && grabber.isHittable
         switch how {
@@ -278,14 +278,14 @@ final class PrivateModeTests: XCTestCase {
         }
         let field = app.textFields["searchField"]
         let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 4), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 4), .completed,
                        "the sheet closed (\(how))", file: file, line: line)
         Thread.sleep(forTimeInterval: 0.6)
     }
 
     /// The private start screen is on screen with the private chrome, and the regular page is not.
     private func expectPrivateStart(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 3), "\(why): the private start screen", file: file, line: line)
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 3), "\(why): the private start screen", file: file, line: line)
         XCTAssertTrue(app.buttons["start.regularTab"].exists, "\(why): Leave Private is on it", file: file, line: line)
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "\(why): the bar says private", file: file, line: line)
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "\(why): not back on the regular page", file: file, line: line)
@@ -304,7 +304,7 @@ final class PrivateModeTests: XCTestCase {
         app.buttons["start.regularTab"].tap()
         close(app, .grabber)
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "Leave Private left")
-        XCTAssertTrue(app.buttons["start.privateTab"].waitForExistence(timeout: 2), "the regular start screen")
+        XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 2), "the regular start screen")
     }
 
     /// Every way to close the sheet by hand keeps the mode.
@@ -317,7 +317,7 @@ final class PrivateModeTests: XCTestCase {
             close(app, how)
             expectPrivateStart(app, "closed by \(how)")
             app.buttons["start.regularTab"].tap()
-            XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
+            XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 2))
         }
     }
 
@@ -335,7 +335,7 @@ final class PrivateModeTests: XCTestCase {
             }),
             ("More", {
                 app.buttons["more"].firstMatch.tap()
-                XCTAssertTrue(app.buttons["more.newPrivateTab"].waitForExistence(timeout: 3))
+                XCTAssertTrue(app.buttons["more.newPrivateTab"].waitFor(timeout: 3))
                 app.buttons["more.newPrivateTab"].tap()
             }),
         ]
@@ -347,11 +347,11 @@ final class PrivateModeTests: XCTestCase {
                 go(app, to: "/a")
                 waitForPage(app, "Page A")
                 enter()
-                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3), "\(name): the field")
+                XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3), "\(name): the field")
                 close(app, .grabber)
                 expectPrivateStart(app, "\(name), \(round)")
                 app.buttons["start.regularTab"].tap()
-                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
+                XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 2))
             }
             guard round == "no private tabs" else { break }
             // A private page, then back to regular for the second round.
@@ -376,7 +376,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "still regular")
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "not back on the private page")
         XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
-        XCTAssertTrue(app.buttons["start.privateTab"].waitForExistence(timeout: 2), "the regular start screen")
+        XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 2), "the regular start screen")
     }
 
     /// Same mode: a private "+" closed untouched stays, on the private start screen (owner,
@@ -389,7 +389,7 @@ final class PrivateModeTests: XCTestCase {
         go(app, to: "/b")
         waitForPage(app, "Page B")
         app.tapNewTab()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
         close(app, .grabber)
         expectPrivateStart(app, "private + closed untouched")
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "the new tab stays, not the page")
@@ -405,15 +405,15 @@ final class PrivateModeTests: XCTestCase {
         go(app, to: "/a")
         waitForPage(app, "Page A")
         let link = app.webViews.links["Go to B"].firstMatch
-        XCTAssertTrue(link.waitForExistence(timeout: 3))
+        XCTAssertTrue(link.waitFor(timeout: 3))
         link.press(forDuration: 1.2)
         let item = app.buttons["Open in Private Tab"]
-        XCTAssertTrue(item.waitForExistence(timeout: 4), "the link menu offers Open in Private Tab")
+        XCTAssertTrue(item.waitFor(timeout: 4), "the link menu offers Open in Private Tab")
         item.tap()
         waitForPage(app, "Page B")
         let pill = app.buttons["addressPill"]
         let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Private Address"), object: pill)
-        XCTAssertEqual(XCTWaiter().wait(for: [privateNow], timeout: 3), .completed, "the page is private")
+        XCTAssertEqual(fastWait(for: [privateNow], timeout: 3), .completed, "the page is private")
         app.terminate()
 
         // In a private tab, Open in New Tab is private already.
@@ -424,7 +424,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(again, "Page A")
         let privateLink = again.webViews.links["Go to B"].firstMatch
         privateLink.press(forDuration: 1.2)
-        XCTAssertTrue(again.buttons["Open in New Tab"].waitForExistence(timeout: 4))
+        XCTAssertTrue(again.buttons["Open in New Tab"].waitFor(timeout: 4))
         XCTAssertFalse(again.buttons["Open in Private Tab"].exists)
     }
 
@@ -439,18 +439,18 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
         let pill = app.buttons["addressPill"]
         let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Private Address"), object: pill)
-        XCTAssertEqual(XCTWaiter().wait(for: [privateNow], timeout: 3), .completed, "the page is private")
+        XCTAssertEqual(fastWait(for: [privateNow], timeout: 3), .completed, "the page is private")
         let back = app.buttons["back"].firstMatch, forward = app.buttons["forward"].firstMatch
         if app.onPhoneBar { XCTAssertFalse(forward.exists, "nowhere forward: no Forward") }
         app.webViews.links["Go to B"].tap()
         waitForPage(app, "Page B")
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: back)
-        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
+        XCTAssertEqual(fastWait(for: [enabled], timeout: 5), .completed)
         back.tap()
         waitForPage(app, "Page A")
-        XCTAssertTrue(forward.waitForExistence(timeout: 3), "Forward joins Back in a private tab")
+        XCTAssertTrue(forward.waitFor(timeout: 3), "Forward joins Back in a private tab")
         let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: forward)
-        XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 3), .completed, "Forward is in the bar")
+        XCTAssertEqual(fastWait(for: [hittable], timeout: 3), .completed, "Forward is in the bar")
         forward.tap()
         waitForPage(app, "Page B")
         XCTAssertEqual(pill.label, "Private Address", "still private")
@@ -462,7 +462,7 @@ final class PrivateModeTests: XCTestCase {
         go(app, to: "/a")
         waitForPage(app, "Page A")
         tabsMenu(app, pick: "New Private Tab")
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 2)
         app.activate()
@@ -489,7 +489,7 @@ final class PrivateModeTests: XCTestCase {
         // reaches no key command). The empty space: inside the scroll view, clear of the cards.
         let emptySpace: (XCUIElement) -> Void = { gallery in
             let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-            XCTAssertTrue(card.waitForExistence(timeout: 2), "a card shows")
+            XCTAssertTrue(card.waitFor(timeout: 2), "a card shows")
             // Between the card's foot and the gallery's bar (its controls below the card), which
             // floats over the scroll view's bottom.
             let controls = ["galleryNewTab", "galleryMenu", "galleryPrivate", "galleryRegular"].map { app.buttons[$0] }
@@ -516,7 +516,7 @@ final class PrivateModeTests: XCTestCase {
             expectPrivateNewTabCard(app, gallery, name)
             leave(gallery)
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: gallery)
-            XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
+            XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
             expectPrivateStart(app, "after \(name)")
         }
         // A regular card is a choice: it leaves private.
@@ -524,7 +524,7 @@ final class PrivateModeTests: XCTestCase {
         expectPrivateNewTabCard(app, gallery, "before the regular card")
         lookAtRegular()
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        XCTAssertTrue(card.waitFor(timeout: 2))
         card.tap()
         waitForPage(app, "Page A")
         XCTAssertEqual(app.buttons["addressPill"].label, "Address")
@@ -558,17 +558,17 @@ final class PrivateModeTests: XCTestCase {
         for (name, open) in ways {
             open()
             let gallery = app.scrollViews["tabGallery"]
-            XCTAssertTrue(gallery.waitForExistence(timeout: 3), "\(name): the switcher")
+            XCTAssertTrue(gallery.waitFor(timeout: 3), "\(name): the switcher")
             expectPrivateNewTabCard(app, gallery, name)
             tapUnderTheCard(app, gallery)
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: gallery)
-            XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
+            XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
             expectPrivateStart(app, "after \(name)")
         }
         let gallery = openGallery(app)
         expectPrivateNewTabCard(app, gallery, "before New Private Tab")
         app.buttons["galleryNewTab"].tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
         close(app, .grabber)
         expectPrivateStart(app, "after New Private Tab")
         let again = openGallery(app)
@@ -586,7 +586,7 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.buttons["galleryRegular"].isSelected, "\(why): not the regular list", file: file, line: line)
         XCTAssertTrue(waitForTabCount(gallery, 1), "\(why): the empty private tab's card", file: file, line: line)
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 2), "\(why): a card", file: file, line: line)
+        XCTAssertTrue(card.waitFor(timeout: 2), "\(why): a card", file: file, line: line)
         XCTAssertEqual(card.label, "New Tab, Private", "\(why): a private New Tab card", file: file, line: line)
         XCTAssertTrue(card.isSelected, "\(why): the tab on screen", file: file, line: line)
         XCTAssertFalse(app.buttons["emptyNewTab"].exists, "\(why): a card, not an empty list", file: file, line: line)
@@ -602,7 +602,7 @@ final class PrivateModeTests: XCTestCase {
     /// Taps the switcher's empty space under its card, above its bar: leaving without a choice.
     private func tapUnderTheCard(_ app: XCUIApplication, _ gallery: XCUIElement) {
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        XCTAssertTrue(card.waitFor(timeout: 2))
         let controls = ["galleryNewTab", "galleryMenu", "galleryPrivate", "galleryRegular"].map { app.buttons[$0] }
         let barTop = controls.filter(\.exists).map(\.frame.minY).filter { $0 > card.frame.maxY }.min() ?? gallery.frame.maxY
         app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
@@ -661,10 +661,10 @@ final class PrivateModeTests: XCTestCase {
 
         // The empty private tab's start screen (`-PlainPrivate`: an empty private tab at launch).
         let start = try launch(["-PlainInMemoryStore", "-PlainPrivate"])
-        if start.textFields["searchField"].waitForExistence(timeout: 3), start.textFields["searchField"].hasKeyboardFocus {
+        if start.textFields["searchField"].waitFor(timeout: 3), start.textFields["searchField"].hasKeyboardFocus {
             closeSearch(start)
         }
-        XCTAssertTrue(start.staticTexts["start.privateTitle"].waitForExistence(timeout: 5))
+        XCTAssertTrue(start.staticTexts["start.privateTitle"].waitFor(timeout: 5))
         pause(1)
         shot("p3-private-start")
     }
@@ -682,7 +682,7 @@ final class PrivateModeTests: XCTestCase {
         pause(1)
         shotScreens("ep-1-private-start")
         app.buttons["tabs"].tap()
-        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
         pause(1.2)
         shotScreens("ep-2-private-new-tab-card")
         app.buttons["galleryRegular"].tap()
@@ -723,14 +723,14 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         // The inner screen's search sheet closes with Cancel beside its field.
         let close = {
-            if app.buttons["Cancel"].waitForExistence(timeout: 1) { app.buttons["Cancel"].tap() } else { self.closeSearch(app) }
+            if app.buttons["Cancel"].waitFor(timeout: 1) { app.buttons["Cancel"].tap() } else { self.closeSearch(app) }
         }
         close()
         pause(1)
         shotScreens("st-1-start")
         app.buttons["start.privateTab"].tap()
         close()
-        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 2))
         pause(1)
         shotScreens("st-2-private-start")
     }

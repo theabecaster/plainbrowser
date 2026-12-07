@@ -25,10 +25,10 @@ final class NewTabTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].firstMatch.waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].firstMatch.waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
     /// Closes the search sheet by hand, as a person would on any screen: its grabber, or Cancel
@@ -40,12 +40,12 @@ final class NewTabTests: XCTestCase {
         // Cancel (a top bar's card, the Duo's inner screen) reports no hit point to XCUITest there
         // although it takes a tap: its existence is the signal.
         let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
                        "the sheet's grabber or Cancel", file: file, line: line)
         (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
         let field = app.textFields["searchField"]
         let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed,
                        "the sheet closed", file: file, line: line)
     }
 
@@ -53,7 +53,7 @@ final class NewTabTests: XCTestCase {
     private func expectNewTabField(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let field = app.textFields["searchField"]
         let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
-        XCTAssertEqual(XCTWaiter().wait(for: [focused], timeout: 3), .completed, "the new tab's field is not focused", file: file, line: line)
+        XCTAssertEqual(fastWait(for: [focused], timeout: 3), .completed, "the new tab's field is not focused", file: file, line: line)
         let text = (field.value as? String) ?? ""
         XCTAssertTrue(text.isEmpty || text == field.placeholderValue, "the field starts empty, got \(text)", file: file, line: line)
     }
@@ -62,10 +62,10 @@ final class NewTabTests: XCTestCase {
     private func expectTabCount(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["tabs"].firstMatch.tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3), file: file, line: line)
+        XCTAssertTrue(gallery.waitFor(timeout: 3), file: file, line: line)
         let value = count == 1 ? "1 tab" : "\(count) tabs"
         let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: gallery)
-        XCTAssertEqual(XCTWaiter().wait(for: [counted], timeout: 4), .completed, "expected \(value)", file: file, line: line)
+        XCTAssertEqual(fastWait(for: [counted], timeout: 4), .completed, "expected \(value)", file: file, line: line)
     }
 
     /// New Tab from a page: the bar's "+" on the Duo, the page sheet's chip on a phone, whose bar
@@ -73,7 +73,7 @@ final class NewTabTests: XCTestCase {
     func testBarPlusOpensANewTabWithTheField() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        XCTAssertTrue(app.buttons["more"].firstMatch.waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 2))
         if app.barHasNewTab {
             XCTAssertEqual(app.buttons["newTab"].firstMatch.label, "New Tab")
         } else {
@@ -94,7 +94,7 @@ final class NewTabTests: XCTestCase {
         app.tapNewTab()
         expectNewTabField(app)
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the new tab's start screen")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the new tab's start screen")
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "Page A does not come back")
         expectTabCount(app, 2)
     }
@@ -105,7 +105,7 @@ final class NewTabTests: XCTestCase {
         let app = try launch()
         // First run: the field is up over the start screen; close it.
         closeSheet(app)
-        XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
         // Hidden in place (the top bar keeps its slot): not on screen to tap.
         let plus = app.buttons["newTab"].firstMatch
         XCTAssertFalse(plus.exists && plus.isHittable, "no tab yet: Search is the new tab")
@@ -121,7 +121,7 @@ final class NewTabTests: XCTestCase {
         // Something typed keeps the new tab when the field closes: it rests on its start screen.
         app.textFields["searchField"].typeText("x")
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the new tab's start screen")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the new tab's start screen")
         // From Start, the same New Tab: a third tab, not the one on screen again.
         app.tapNewTab()
         expectNewTabField(app)
@@ -180,11 +180,11 @@ final class NewTabTests: XCTestCase {
         app.tapNewTab()
         expectNewTabField(app)
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the first New Tab stays")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the first New Tab stays")
         app.tapNewTab()
         expectNewTabField(app)
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the second New Tab stays on screen")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the second New Tab stays on screen")
         expectTabCount(app, 3)
     }
 
@@ -195,22 +195,22 @@ final class NewTabTests: XCTestCase {
         go(app, to: "/a", heading: "Page A")
         app.buttons["tabs"].firstMatch.tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         expectNewTabField(app)
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         app.buttons["tabs"].firstMatch.tap()
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label == 'New Tab'")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        XCTAssertTrue(card.waitFor(timeout: 2))
         card.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         app.tapNewTab()
         expectNewTabField(app)
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "on the new tab's start screen")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "on the new tab's start screen")
         expectTabCount(app, 3)
     }
 
@@ -222,23 +222,23 @@ final class NewTabTests: XCTestCase {
         go(app, to: "/a", heading: "Page A")
         app.buttons["tabs"].firstMatch.tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         expectNewTabField(app)
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the new tab stays, on its start screen")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the new tab stays, on its start screen")
         app.buttons["tabs"].firstMatch.tap()
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '2 tabs'"), object: gallery)
-        XCTAssertEqual(XCTWaiter().wait(for: [counted], timeout: 4), .completed, "Page A and the new tab")
+        XCTAssertEqual(fastWait(for: [counted], timeout: 4), .completed, "Page A and the new tab")
         let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
         let newTab = cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch
-        XCTAssertTrue(newTab.waitForExistence(timeout: 2), "the new tab is a New Tab card")
+        XCTAssertTrue(newTab.waitFor(timeout: 2), "the new tab is a New Tab card")
         XCTAssertTrue(newTab.isSelected, "the tab on screen is the selected card")
         XCTAssertTrue(newTab.isHittable, "in view, not off to a side")
         newTab.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "back in the new tab: its start screen")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "back in the new tab: its start screen")
         expectTabCount(app, 2)
     }
 
@@ -254,14 +254,14 @@ final class NewTabTests: XCTestCase {
         try app.typeKeyReachingPlain("t", modifierFlags: .command)
         expectNewTabField(app)
         closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         app.buttons["tabs"].firstMatch.tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1 tab'"), object: gallery)
-        XCTAssertEqual(XCTWaiter().wait(for: [counted], timeout: 4), .completed)
+        XCTAssertEqual(fastWait(for: [counted], timeout: 4), .completed)
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        XCTAssertTrue(card.waitFor(timeout: 2))
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(card.label, "New Tab")
         XCTAssertTrue(card.isSelected)
@@ -273,7 +273,7 @@ final class NewTabTests: XCTestCase {
         XCTAssertEqual(card.frame.midX, (menu.frame.minX + done.frame.maxX) / 2, accuracy: 2, "the lone card rests centred")
         card.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
     }
 
     /// Three New Tabs are three tabs and three cards, each a "New Tab" card.
@@ -293,6 +293,6 @@ final class NewTabTests: XCTestCase {
         let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label == 'New Tab'"))
         let three = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 3"), object: cards)
-        XCTAssertEqual(XCTWaiter().wait(for: [three], timeout: 3), .completed, "three New Tab cards, found \(cards.count)")
+        XCTAssertEqual(fastWait(for: [three], timeout: 3), .completed, "three New Tab cards, found \(cards.count)")
     }
 }

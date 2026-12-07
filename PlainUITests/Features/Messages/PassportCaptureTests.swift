@@ -28,7 +28,7 @@ final class PassportCaptureTests: XCTestCase {
             // A request's menu: Report and Block without accepting.
             if scene == "requests" {
                 let more = app.buttons["requestMore"].firstMatch
-                if more.waitForExistence(timeout: 5) {
+                if more.waitFor(timeout: 5) {
                     more.tap()
                     pause(1)
                     shot("passport-requests-menu")
@@ -49,7 +49,7 @@ final class PassportCaptureTests: XCTestCase {
             shot("passport-\(scene)")
             if scene == "requests" {
                 let more = app.buttons["requestMore"].firstMatch
-                if more.waitForExistence(timeout: 5) {
+                if more.waitFor(timeout: 5) {
                     more.tap()
                     pause(1)
                     shot("passport-requests-menu")
@@ -71,7 +71,7 @@ final class PassportCaptureTests: XCTestCase {
         let intro = XCUIApplication.isolated()
         intro.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", "name"]
         intro.launch()
-        _ = intro.buttons["introNotNow"].waitForExistence(timeout: 20)
+        _ = intro.buttons["introNotNow"].waitFor(timeout: 20)
         pause(3.5)
         shot("intro-messages-name")
         intro.terminate()
@@ -87,7 +87,7 @@ final class PassportCaptureTests: XCTestCase {
             pause(4)
             if scene == "setup-confirm" {
                 let button = app.buttons["passportSetupAgain"]
-                if button.waitForExistence(timeout: 5) { button.tap() }
+                if button.waitFor(timeout: 5) { button.tap() }
                 pause(1.5)
             }
             shot("passport-\(scene)")
@@ -101,7 +101,7 @@ final class PassportCaptureTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for label in ["Don’t Allow", "Don't Allow"] {
             let button = springboard.buttons[label].firstMatch
-            if button.waitForExistence(timeout: 2) {
+            if button.waitFor(timeout: 2) {
                 button.tap()
                 return
             }
@@ -128,7 +128,7 @@ final class PassportCaptureTests: XCTestCase {
             let app = XCUIApplication.isolated()
             app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
             app.launch()
-            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            _ = app.buttons["introNotNow"].waitFor(timeout: 20)
             if scene == "print" {
                 // Caught as its stamp lands, then on the card at rest.
                 pause(2.6)
@@ -169,7 +169,7 @@ final class PassportCaptureTests: XCTestCase {
             let app = XCUIApplication.isolated()
             app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
             app.launch()
-            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            _ = app.buttons["introNotNow"].waitFor(timeout: 20)
             if scene == "print" {
                 for (index, wait) in [1.0, 0.6, 0.6].enumerated() {
                     pause(wait)

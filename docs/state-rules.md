@@ -208,7 +208,8 @@ in a private tab; the sidebar's switch) turns the whole screen Night to paper, o
 0.35 s ease in and out (`Motion.modeChangeDuration`, `Motion.modeChange`): the page area
 crossfades from its picture (`beginModeCrossfade`, a render-server snapshot, nothing drawn on
 the main thread), the chrome's material and the ground ease on the same curve, and the strip's
-and the sidebar's rows swap in the same crossfade. The field it opens with rises inside it, so
+and the sidebar's rows swap in the same crossfade. The pill turns in `quick` and the search sheet
+at once, since the field rises from them; the clock's color turns once, halfway. The field it opens with rises inside it, so
 nothing waits. Entering and leaving are the same motion, mirrored. Reduce Motion keeps it (it is
 a crossfade; the field's own rise becomes its crossfade). The switcher's picks keep their zoom.
 Signpost: `tab.privateModeSwitch` ("in", "out"). Until 2026-12-07 the page swapped at once and

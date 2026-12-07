@@ -11092,8 +11092,10 @@ Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both
   (`setPrivateChrome`, until now `quick`), and the strip's and sidebar's rows swap in the same
   crossfade (until now 0.18 s). Only the page area is a picture: the pill and the field rising from
   it stay live, so nothing shows twice. The search sheet takes the new mode at once (it is closed
-  at the change): eased, its blur held the old mode's dark through the change and switched in one
-  frame (frame strips). Never under the private shield (its panes are private; Codex round 1),
+  at the change) and the pill turns in `quick`, as before: on the long ease their glass and blur
+  held the old mode's dark through the change and switched in one frame, and the pill's glass set
+  at once vanished while it rose (frame strips). The clock's color turns once, halfway, with a
+  fade (Codex design round: it flipped three times). Never under the private shield (its panes are private; Codex round 1),
   and dropped before the app switcher's snapshot and on a size change. Entering private is the same motion, so the pair is
   symmetric. Skipped under the switcher (its zoom owns the screen; a crossfade still running ends
   when it opens) and before the launch is done. Reduce Motion keeps it: nothing moves. Rejected:

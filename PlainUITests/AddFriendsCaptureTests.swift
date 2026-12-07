@@ -35,6 +35,11 @@ final class AddFriendsCaptureTests: XCTestCase {
             ("nearby-looking", "af-17-nearby-looking", 7),
             ("nearby-denied", "af-18-nearby-denied", 3),
             ("nearby-off", "af-19-nearby-wifi-off", 3),
+            ("nearby-quiet", "af-24-nearby-quiet", 24),
+            ("nearby-network", "af-25-nearby-network", 5),
+            ("nearby-sent", "af-26-nearby-sent", 6),
+            ("nearby-incoming", "af-27-nearby-incoming", 6),
+            ("nearby-matched", "af-28-nearby-matched", 7),
             ("add-setup", "af-20-setup", 3),
             ("add-pushed", "af-21-pushed", 3),
         ]

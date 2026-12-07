@@ -51,6 +51,15 @@ import UIKit
         #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 874, accessibilityText: true), "an accessibility text size")
     }
 
+    /// In a tall window Info opens to the end of Mute's section and a margin, so no row is cut
+    /// in half by the sheet's edge (design review, 2026-12-07); half height until it is
+    /// measured, and never past the largest height.
+    @Test func infoOpensToTheEndOfMute() {
+        #expect(InfoSheetHeight.fold(measured: nil, maximum: 800) == 400)
+        #expect(InfoSheetHeight.fold(measured: 431.2, maximum: 800) == (431.2 + InfoSheetHeight.foldMargin).rounded(.up))
+        #expect(InfoSheetHeight.fold(measured: 900, maximum: 800) == 800)
+    }
+
     /// A group is its own step: New Group, then two or more people, then Create.
     @Test func aGroupStartsWithNewGroupAndTwoPeople() {
         var picking = PeoplePicking(mode: .new, allowsGroups: true)

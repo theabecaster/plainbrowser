@@ -213,7 +213,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The info sheet of the conversation on screen.
     public func showInfo() {
         guard let id = openConversation else { return }
-        let info = ChatInfoView(
+        var info = ChatInfoView(
             model: model, conversation: id, onDone: { [weak self] in self?.dismiss(animated: true) },
             onGone: { [weak self] in
                 self?.dismiss(animated: true)
@@ -223,12 +223,17 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() }
         )
         // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
+        // A tall one opens it to the end of Mute's section, never through a row (half height
+        // cut Mute in two on an iPhone 17: design review, 2026-12-07).
         let height = view.window?.bounds.height ?? view.bounds.height
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        presentSheet(
-            info, detents: [.medium(), .large()],
+        let fold = InfoFold()
+        info.onFold = { [weak fold] y in fold?.measured(y) }
+        let host = presentSheet(
+            info, detents: [fold.detent, .large()],
             opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height, accessibilityText: largeText)
         )
+        fold.sheet = host.sheetPresentationController
     }
 
     @discardableResult
@@ -376,12 +381,44 @@ private final class NoticeLabel: UILabel {
         return CGSize(width: size.width + 28, height: size.height + 14)
     }
 }
+/// Info's first height: the end of Mute's section, measured once as the sheet first lays out,
+/// plus a margin, never more than the screen allows; half height until it is known.
+@MainActor
+final class InfoFold {
+    static let identifier = UISheetPresentationController.Detent.Identifier("chat.info.fold")
+    weak var sheet: UISheetPresentationController?
+    private(set) var height: CGFloat?
+
+    var detent: UISheetPresentationController.Detent {
+        .custom(identifier: Self.identifier) { [weak self] context in
+            InfoSheetHeight.fold(measured: self?.height, maximum: context.maximumDetentValue)
+        }
+    }
+
+    func measured(_ y: CGFloat) {
+        // The first layout's place: later ones move with the list's scrolling.
+        guard height == nil, y > 0 else { return }
+        height = y
+        sheet?.animateChanges { sheet?.invalidateDetents() }
+    }
+}
+
 /// How tall Info opens: at full height in a short window, where its half held only the avatar,
 /// and at the accessibility text sizes, where half held the avatar and the name's label (as Send
 /// in Plain does).
 nonisolated enum InfoSheetHeight {
     static func opensTall(inWindowOfHeight height: CGFloat, accessibilityText: Bool = false) -> Bool {
         accessibilityText || height < FixedChoices.messagesInfoTallBelowHeight
+    }
+
+    /// Room under Mute's section at the first height (the sheets' `Spacing.l`).
+    static let foldMargin: CGFloat = 16
+
+    /// The fitted height: `measured` (where Mute's section ends) and a margin, at most the
+    /// largest the sheet can be; half of that while nothing is measured.
+    static func fold(measured: CGFloat?, maximum: CGFloat) -> CGFloat {
+        guard let measured else { return maximum / 2 }
+        return min(maximum, (measured + foldMargin).rounded(.up))
     }
 }
 #endif

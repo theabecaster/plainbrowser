@@ -11102,13 +11102,20 @@ waited unseen until Plain was opened. Now a request gets one quiet notification.
 - **What starts one:** a DM created by someone the recipient has not accepted, a new DM request
   generation (asked again after a delete), and a group create or add by someone not accepted. The
   request's own envelopes still never push (`pushKind`).
-- **Never:** when either blocked the other, or the recipient reported the sender (checked when the
-  request starts and again when the job is claimed, with a request still pending from that sender,
-  and the sender not banned). A block also deletes the pending job (`dropPushBetween`).
+- **Never:** when either blocked the other, or the recipient ever reported the sender (checked when
+  the request starts and again when the job is claimed, with a request still pending from that
+  sender, and the sender not banned). A block also deletes the pending job (`dropPushBetween`). A
+  report also marks the pair in `request_pushes` (at the epoch, outside every day's count), so it
+  stays quiet after the report's evidence expires at 90 days; migration 0025 marks the reports
+  already stored.
 - **Once per person:** one push per (recipient, sender) pair, ever (`request_pushes`). A second
   message, a request asked again after a delete, or a later group add stays quiet.
 - **Caps:** at most 10 request pushes a day per recipient (`requestPushDay`): more people asking
-  in a day is a pile-on, and the requests still wait in Add Friends. Each sender is already held by
+  in a day is a pile-on, and the requests still wait in Add Friends. The count and its reservation
+  run under a per-recipient transaction lock (taken last, after lock 5), so racing requests never
+  make an 11th. Delete Account replaces a sender's id in its pairs with a random one instead of
+  deleting them, so deleting the asking account never frees the cap; the sweep removes those rows
+  after their day. Each sender is already held by
   moderation's new-request limit (20 a day under 7 days old, 50 after), which refuses the request
   itself; no second counter.
 - **Privacy: nobody in the clear.** The alert APNs carries is the fixed "New friend request". Who
@@ -11118,8 +11125,9 @@ waited unseen until Plain was opened. Now a request gets one quiet notification.
   and Apple sees neither. The extension shows a name only from the phone's own snapshot.
 - **No retract push.** The filtering entitlement is not granted (every device registers
   `filtering: false`), so an `x`-style removal is impossible. The app removes a request row once its
-  request no longer waits (answered here or on another device), judged after the engine catches up.
-  Answered while Plain is closed, the row stays until Plain opens.
+  request no longer waits (answered here or on another device), judged after the engine catches up
+  and again on every return to Plain. Answered while Plain is closed, the row stays until Plain
+  opens.
 - **Old builds: no version gate.** A TestFlight build's extension (checked at `tf/2612070846`)
   fails to decode kind `r` and shows the push as sent: "New friend request", passive. Its app
   ignores the tap of an unknown category, so Plain opens where it was. Nothing garbled, no crash,

@@ -185,15 +185,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             // that the last push's badge is the better number.
             if synced { center.setBadgeCount(unread) { _ in } }
             clear(conversations: read)
-            // Request rows go once their request is answered, here or on another device: judged
-            // only once the engine has caught up, so a list still loading never clears a row.
-            if synced {
-                let asking = Set(service.requests.filter { $0.direction == .incoming }.map { $0.from.id.lowercased() })
-                if asking != clearedRequests {
-                    clearedRequests = asking
-                    clearRequests(keeping: asking)
-                }
-            }
+            reconcileRequests()
         } else if case .signedOut = service.account {
             asked = false
             registeredFor = nil
@@ -222,6 +214,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         guard !TestIsolation.isActive else { return }
         registerIfAuthorized()
         importHandoff()
+        // A request row delivered while Plain was away, after its request was answered, goes now.
+        clearedRequests = nil
+        reconcileRequests()
     }
 
     private func didRegister(token: Data) {
@@ -256,6 +251,17 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
                 .map(\.request.identifier)
             if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
         }
+    }
+
+    /// Request rows go once their request is answered, here or on another device: judged only once
+    /// the engine has caught up, so a list still loading never clears a row; again on each return
+    /// to Plain (`appBecameActive`), for a row that arrived after its request was answered.
+    private func reconcileRequests() {
+        guard case .ready = service.account, service.connection == .connected else { return }
+        let asking = Set(service.requests.filter { $0.direction == .incoming }.map { $0.from.id.lowercased() })
+        guard asking != clearedRequests else { return }
+        clearedRequests = asking
+        clearRequests(keeping: asking)
     }
 
     /// Removes the delivered request rows whose request no longer waits: its asker is not among

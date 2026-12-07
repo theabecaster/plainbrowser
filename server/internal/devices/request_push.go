@@ -39,10 +39,15 @@ const (
 // (a DM created by someone it has not accepted, a new DM request generation, or a group add).
 // Nothing is queued when either blocked the other, when the recipient reported the sender,
 // when this pair already pushed once, or past the recipient's daily cap. The caller holds the
-// conversation (lock 2) and both identities (lock 3).
+// conversation (lock 2), both identities (lock 3) and lock 5 on the recipient's queues; the
+// recipient's request lock below, last of all, makes the cap's count and its reservation one
+// step, whichever path asks (review: a DM asked again and a create raced to an 11th).
 func (s *Service) pushRequest(ctx context.Context, tx pgx.Tx, conv, recipient, sender ids.ID, now time.Time) error {
 	if recipient == sender {
 		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('plain.request_push:' || $1::text, 0))`, recipient); err != nil {
+		return err
 	}
 	var ok bool
 	if err := tx.QueryRow(ctx, `SELECT NOT `+blockedBetweenSQL("$1", "$2")+`
@@ -52,6 +57,8 @@ func (s *Service) pushRequest(ctx context.Context, tx pgx.Tx, conv, recipient, s
 		return err
 	}
 	// Once per pair, ever: a request deleted and asked again, or a second group add, is quiet.
+	// A report leaves a row too (at the epoch, outside every day's count), so a report keeps the
+	// pair quiet after its evidence expires (suppressRequestPushes).
 	tag, err := tx.Exec(ctx, `INSERT INTO request_pushes (recipient, sender, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
 		recipient, sender, now)
 	if err != nil || tag.RowsAffected() == 0 {
@@ -155,4 +162,13 @@ func (s *Service) prepareRequestPush(ctx context.Context, tx pgx.Tx, j pushJob, 
 		return nil, "", err
 	}
 	return &outgoing{job: j, env: env, n: n}, "", nil
+}
+
+// suppressRequestPushes records that reporter never gets a request push from the accounts it
+// reported: a pair row at the epoch, which counts in no day's cap and outlives the report's
+// evidence (ExpireReports deletes reports after 90 days).
+func suppressRequestPushes(ctx context.Context, tx pgx.Tx, reporter ids.ID, reported []ids.ID) error {
+	_, err := tx.Exec(ctx, `INSERT INTO request_pushes (recipient, sender, at) SELECT $1, r, 'epoch' FROM unnest($2::uuid[]) r
+		WHERE r <> $1 ON CONFLICT (recipient, sender) DO NOTHING`, reporter, reported)
+	return err
 }

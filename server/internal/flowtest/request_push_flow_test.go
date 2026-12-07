@@ -1,6 +1,7 @@
 package flowtest_test
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -214,4 +215,69 @@ func TestRequestPushNever(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM push_jobs WHERE kind = 'r' AND outcome = 'sent'`); n != 11 {
 		t.Fatalf("%d request pushes sent", n)
 	}
+}
+
+// Review round (Codex): a report keeps the pair quiet after the report itself expires, and
+// deleting an account that asked never frees its recipient's daily cap.
+func TestRequestPushReportAndDeletion(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	e.registerPush(btok, 0xb0, false)
+
+	// Ben reports Cat, a friend; later the report expires and they are no longer friends.
+	cat, _, ctok := e.signUp("cat")
+	cd := cat.first(ctok)
+	e.friends(cat, ben)
+	c := e.dmChat(cat, cd, ben)
+	e.pushes()
+	now := e.clock.Now()
+	text := []byte(`{"t":"text","text":"buy now"}`)
+	h, sig := header(cat, cd, ben.account, c.id, now.Add(-time.Minute), text)
+	e.want(e.call("POST", "/v1/reports", btok, reportBody(ben, bd, c.id, 2, "spam", []ids.ID{cat.account},
+		[]map[string]any{item("chosen", h, text, sig)}, now)), 202, "")
+	e.pushes() // nothing for Ben; the owner push has no token here
+	e.exec(`DELETE FROM reports`)
+	e.exec(`DELETE FROM accepted`)
+	_, r := e.group(cd, cat, ben)
+	e.want(r, 200, "")
+	e.noPush()
+
+	// Ten askers fill Ben's day; one deletes its account; the next asker still gets no push.
+	var firstPK *passkey
+	var firstTok string
+	for i := 0; i < 10; i++ {
+		p, pk, tok := e.signUp("asker" + itoa(int64(i)))
+		d := p.first(tok)
+		if i == 0 {
+			firstPK, firstTok = pk, tok
+		}
+		e.dm(p, d, ben)
+	}
+	if got := e.pushes(); len(got) != 10 {
+		t.Fatalf("%d pushes, want 10", len(got))
+	}
+	e.passkeyReauth(firstPK, firstTok)
+	e.want(e.call("POST", "/v1/account/delete", firstTok, map[string]any{}), 200, "")
+	if n := e.count(`SELECT count(*) FROM request_pushes WHERE recipient = $1 AND at > $2`, ben.account, e.clock.Now().Add(-24*time.Hour)); n != 10 {
+		t.Fatalf("%d pushes counted in the day after a deletion", n)
+	}
+	if err := e.app.Devs.ExpireReports(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p, _, tok := e.signUp("asker10")
+	e.dm(p, p.first(tok), ben)
+	e.noPush()
+	// A day later the deleted asker's row is swept, and the next asker pushes.
+	e.clock.Advance(25 * time.Hour)
+	if err := e.app.Devs.ExpireReports(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT count(*) FROM request_pushes WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = sender)`); n != 0 {
+		t.Fatalf("%d rows of a deleted sender left", n)
+	}
+	p, _, tok = e.signUp("asker11")
+	e.dm(p, p.first(tok), ben)
+	e.onePush()
 }

@@ -15,11 +15,15 @@ import Testing
         var w = ByteWriter()
         w.label("plain.pushreq.v1")
         let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret, w.data).raw)
-        return try #require(try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined)
+        guard let combined = try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined else {
+            throw CancellationError()
+        }
+        return combined
     }
 
     @Test func opensTheServersSeal() throws {
-        let opened = try #require(RequestPushSeal.open(try #require(Base64URL.decode(Self.fromServer)), pushSecret: Self.secret))
+        let sealed = try #require(Base64URL.decode(Self.fromServer))
+        let opened = try #require(RequestPushSeal.open(sealed, pushSecret: Self.secret))
         #expect(opened.account == ID16(Data(repeating: 0x05, count: 16)))
         #expect(opened.conversation == ID16(Data(repeating: 0xC5, count: 16)))
         #expect(opened.handle == "plain.ana_1")

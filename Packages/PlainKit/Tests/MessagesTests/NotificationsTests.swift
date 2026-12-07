@@ -279,7 +279,9 @@ import Testing
         bytes.label("plain.pushreq.v1")
         let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? w.pushSecret, bytes.data).raw)
         let json = #"{"a":""# + account.uuidString.lowercased() + #"","c":""# + conversation.uuidString.lowercased() + #"","h":""# + handle + #""}"#
-        let sealed = try #require(try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined)
+        guard let sealed = try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined else {
+            throw CancellationError()
+        }
         return [
             "aps": ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1],
             "p": ["k": "r", "r": PushRef.ref(pushSecret: w.pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],

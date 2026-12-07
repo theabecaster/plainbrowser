@@ -250,8 +250,15 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if db.IsUnique(err, "reports_id") {
 			return errReportConflict // another account used this id
 		}
-		stored = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		// The reported never send this account a request push, even once the report is gone.
+		if err := suppressRequestPushes(ctx, tx, sess.Account, req.Reported); err != nil {
+			return err
+		}
+		stored = true
+		return nil
 	})
 	if err != nil {
 		return err
@@ -345,9 +352,11 @@ func (s *Service) ExpireReports(ctx context.Context) error {
 		OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = g.requester)`); err != nil {
 		return err
 	}
-	// The same for request pushes' pairs (request_push.go).
+	// The same for request pushes' pairs (request_push.go). A pair whose sender went (its
+	// id replaced by a random one at Delete Account) still counts in its recipient's day, so it
+	// goes only once that day is over: deleting the asking account never frees the cap.
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM request_pushes r WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.recipient)
-		OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.sender)`); err != nil {
+		OR (r.at < $1 AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.sender))`, s.now().Add(-24*time.Hour)); err != nil {
 		return err
 	}
 	// A case's handle is kept only as its keyed hash: a row an older build

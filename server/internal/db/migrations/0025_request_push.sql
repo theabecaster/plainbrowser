@@ -17,3 +17,10 @@ CREATE TABLE request_pushes (
 );
 CREATE INDEX request_pushes_recent ON request_pushes (recipient, at);
 CREATE INDEX request_pushes_sender ON request_pushes (sender);
+
+-- A report keeps its pair quiet for good (decisions.md): the reports already stored mark their
+-- pairs, at the epoch so no day's cap counts them.
+INSERT INTO request_pushes (recipient, sender, at)
+SELECT DISTINCT r.reporter, x, 'epoch'::timestamptz FROM reports r, unnest(r.reported) x
+WHERE x <> r.reporter
+ON CONFLICT (recipient, sender) DO NOTHING;

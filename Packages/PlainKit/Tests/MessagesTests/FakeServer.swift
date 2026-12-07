@@ -17,12 +17,28 @@ actor FakeServer: MessagesTransport {
         var commit: [String: Any]
         var members: [ID16]
         var seq: UInt64 = 1
+        /// Group requests (api §8): a member added by someone it has not accepted, and who.
+        var requests: [ID16: ID16] = [:]
+        /// Each member's role, from the head commit.
+        var admins: Set<ID16> = []
+        var isGroup = false
     }
 
     private var accounts: [String: Account] = [:]
     private var byID: [ID16: String] = [:]
     private var sessions: [String: (name: String, device: ID16?)] = [:]
     private var conversations: [ID16: Conversation] = [:]
+    /// `accepted(a, b)` as "a>b" (api §8). A DM's two members accept each other: the fake has
+    /// no DM requests. A group add by someone not accepted makes the member's state a request.
+    private var accepted: Set<String> = []
+    private func hasAccepted(_ a: ID16, _ b: ID16) -> Bool { accepted.contains("\(a.uuidString)>\(b.uuidString)") }
+    private func accept(_ a: ID16, _ b: ID16) { accepted.insert("\(a.uuidString)>\(b.uuidString)") }
+    /// The requests a group create or add starts: added members that have not accepted the actor.
+    private func groupRequests(_ commit: Commit, added: [ID16]) -> [ID16: ID16] {
+        var out = [ID16: ID16]()
+        for m in added where m != commit.actorAccount && !hasAccepted(m, commit.actorAccount) { out[m] = commit.actorAccount }
+        return out
+    }
     private var queues: [ID16: [[String: Any]]] = [:]
     private var heads: [ID16: UInt64] = [:]
     private var streams: [ID16: [UUID: AsyncThrowingStream<Data, any Error>.Continuation]] = [:]
@@ -685,6 +701,11 @@ actor FakeServer: MessagesTransport {
                         let before = existing.members
                         existing.seq += 1
                         existing.members = commit.commit.members.map(\.account)
+                        existing.admins = Set(commit.commit.members.filter { $0.role == .admin }.map(\.account))
+                        existing.requests = existing.requests.filter { existing.members.contains($0.key) }
+                        if commit.commit.op == .add {
+                            existing.requests.merge(groupRequests(commit.commit, added: existing.members.filter { !before.contains($0) })) { a, _ in a }
+                        }
                         conversations[id] = existing
                         let row: [String: Any] = ["seq": existing.seq, "commit": body["commit"]!, "sig": body["sig"]!]
                         extraCommits[id, default: []].append((existing.seq, commit.commit.newVersion, row))
@@ -703,7 +724,15 @@ actor FakeServer: MessagesTransport {
                     return (409, ["error": "exists", "message": "", "commit": existing.commit["commit"]!, "sig": existing.commit["sig"]!])
                 }
                 let members = commit.commit.members.map(\.account)
-                conversations[id] = Conversation(commit: ["seq": 1, "commit": body["commit"]!, "sig": body["sig"]!], members: members)
+                var created = Conversation(commit: ["seq": 1, "commit": body["commit"]!, "sig": body["sig"]!], members: members)
+                created.admins = Set(commit.commit.members.filter { $0.role == .admin }.map(\.account))
+                if commit.commit.kind == .group {
+                    created.isGroup = true
+                    created.requests = groupRequests(commit.commit, added: members)
+                } else {
+                    for a in members { for b in members where a != b { accept(a, b) } }
+                }
+                conversations[id] = created
                 for member in members {
                     guard let name = byID[member] else { continue }
                     for device in accounts[name]!.devices.keys {
@@ -722,12 +751,35 @@ actor FakeServer: MessagesTransport {
                 return (200, ["membership_version": (extraCommits[id]?.last?.version ?? 1), "commits": all])
             }
             if method == "GET", tail.isEmpty {
+                // A DM's members are both admins, as the server's create commit makes them.
                 return (200, [
-                    "id": id.uuidString, "kind": "dm", "membership_version": extraCommits[id]?.last?.version ?? 1, "last_seq": conversation.seq,
+                    "id": id.uuidString, "kind": conversation.isGroup ? "group" : "dm", "membership_version": extraCommits[id]?.last?.version ?? 1,
+                    "last_seq": conversation.seq,
                     "muted_until": NSNull(),
                     "generation": NSNull(),
-                    "members": conversation.members.map { ["account_id": $0.uuidString, "role": "admin", "state": "accepted"] },
+                    "members": conversation.members.map {
+                        [
+                            "account_id": $0.uuidString, "role": conversation.admins.contains($0) || !conversation.isGroup ? "admin" : "member",
+                            "state": conversation.requests[$0] == nil ? "accepted" : "request",
+                        ]
+                    },
                 ])
+            }
+            if method == "POST", tail == "accept" {
+                // Ends this account's group request: it accepts the account that added it, and
+                // its other devices hear of it (api §8).
+                guard conversation.members.contains(me.id) else { return error(404, "not_found") }
+                if let by = conversation.requests[me.id] {
+                    accept(me.id, by)
+                    conversations[id]?.requests[me.id] = nil
+                    for device in me.devices.keys.sorted() where device != session.device {
+                        enqueue([
+                            "kind": "conversation_state", "at": nowMs(), "conversation_id": id.uuidString, "state": "accepted",
+                            "generation": NSNull(), "muted_until": NSNull(),
+                        ], to: device)
+                    }
+                }
+                return (204, nil)
             }
             if method == "POST", tail == "read" {
                 if let seq = (body["seq"] as? NSNumber)?.uint64Value {

@@ -143,7 +143,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p>{{end}}{{if .Open}}<p id="t">Then come back here and tap Open in Plain.</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p>{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
@@ -160,6 +160,8 @@ type pageData struct {
 	Comment     bool
 	Email       template.HTML // the support link, kept from Cloudflare's email obfuscation (supportLink)
 	Heading     string
+	Lead        string // one line under the heading (a /@handle page: what the link is for)
+	Then        string // the line between the buttons, when the page's own differs
 	Style       template.CSS
 	Script      template.JS
 }
@@ -364,7 +366,10 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		// Add Friends' link (docs/research/add-friends-redesign.md §3.6): what it is for, never
+		// that the person "wants" anything (a forwarded link says nothing of the sort).
 		body := s.render(pageData{Description: "An invite to Messages.", Path: "/get", Heading: "@" + handle,
+			Lead: "Message @" + handle + " on Plain.", Then: "Have Plain? Open it. New here? Get it, then come back to this page.",
 			Link: s.target != "", Unavailable: s.target == "", Open: true, Handle: handle})
 		s.page(w, r, body, s.cspScript, "public, max-age=300")
 	}

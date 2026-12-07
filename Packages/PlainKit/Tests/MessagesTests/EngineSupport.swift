@@ -16,6 +16,7 @@ actor Probe {
     private(set) var unsent = 0
     private(set) var changes = 0
     private(set) var profile = MessagesProfile()
+    private(set) var photos: [String: ProfilePhotoFile] = [:]
     private(set) var setupStep = MessagesSetupStep.publishing
     /// Every setup step seen, in order.
     private(set) var setupSteps: [MessagesSetupStep] = []
@@ -39,6 +40,7 @@ actor Probe {
             account = v
             if v.isReady, profileWhenReady == nil { profileWhenReady = profile }
         case .profile(let v): profile = v
+        case .photos(let v): photos = v
         case .setupStep(let v):
             setupStep = v
             if setupSteps.last != v { setupSteps.append(v) }
@@ -110,6 +112,13 @@ struct TestDevice: Sendable {
 
     var accountID: String {
         get async { await probe.account.account?.id ?? "" }
+    }
+
+    /// Accepts the request a DM someone else made arrives as (add-friends-redesign §3.2), once
+    /// it has arrived.
+    func acceptRequest(_ conversation: String) async throws {
+        try await eventually("the request arrives") { await probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
+        try await engine.accept(requestID: conversation)
     }
 
     func texts(in conversation: String) async -> [String] {

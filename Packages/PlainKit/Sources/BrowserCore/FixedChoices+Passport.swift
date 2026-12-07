@@ -81,12 +81,20 @@ extension FixedChoices {
     /// The profile photo as stored and sent: a square this many pixels wide, JPEG at this quality.
     /// Avatars draw at 44 to 96 pt, so 320 px holds at 3x, and the file stays near 30 KB.
     public static let profilePhotoSide = 320
-    /// Whether the profile offers a photo. Off until friends receive it (a sealed attachment
-    /// per conversation that outlives the server's 30 days, docs/messages-account-data.md §6):
-    /// a photo only this account's own devices show would mislead. A photo already set can still
-    /// be removed.
-    public static let profilePhotoToFriends = false
+    /// Whether the profile offers a photo. On since friends receive it (a sealed attachment per
+    /// conversation, sent again before the server's 30 days end, docs/decisions.md "Messages:
+    /// profile photos"); off, only a photo already set could be removed.
+    public static let profilePhotoToFriends = true
     public static let profilePhotoQuality = 0.8
+    /// A picked or taken photo is decoded at most this many pixels on its long side for the
+    /// crop circle: a 4x zoom still gives the 320-pixel square from real pixels, and the bitmap
+    /// stays near 16 MB.
+    public static let profilePhotoSourceMax = 2048
+    /// How far the crop circle zooms in: a face in a group photo, not single pixels.
+    public static let profilePhotoMaxZoom: CGFloat = 4
+    /// The crop circle opens at least this long after a photo was picked or taken: the picker's
+    /// or the camera's own dismissal (about 0.35 s) is over, so the two presentations never meet.
+    public static let profilePhotoCoverSettle: TimeInterval = 0.45
     /// A profile name's longest, in characters: a full name fits, a paragraph does not.
     public static let profileNameMax = 40
     /// Update Plain, under "Update Plain to use Messages." (review §4): TestFlight, where every

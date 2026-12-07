@@ -427,6 +427,8 @@ runs only: no drag lift under the menu).
 
 ## TestFlight
 
+Every TestFlight build keeps version 0.1.0 with a new build number: a new version would put each build through a full Beta App Review, while builds of a known version pass at once (owner, 2026-12-07). The App Store version is 1.0.0, set by hand.
+
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--dry-run]` ships the current checkout:
 
 1. It archives a Release build on this Mac (or on Xcode Cloud, see below) and uploads it with the App Store Connect API key.

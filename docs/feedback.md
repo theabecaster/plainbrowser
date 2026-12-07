@@ -197,6 +197,31 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Messages are too hidden (2026-12-07):** done on `messages-entry`, to check on the device.
+  TestFlight friends: "messages are too hidden". Owner: "feel free to better design the chat
+  feature to be more accessible ... keep any redesign elegant and fitting to our app". Messages now
+  has a message-bubbles glyph inside the address pill, at the end opposite Reload (Page Appearance
+  sits beside it), for everyone (signed out it opens the Passport), with the system's red dot while
+  anything is unread; it steps aside while typing and fades with the bar's collapse. The start
+  screen has a Messages shortcut beside Private Tab with the unread count as a red badge, and
+  "…" wears a red dot while anything is unread. On the Duo's inner screen the glyph opens Messages
+  in the side pane and shows selected there; a second tap hides the pane. One count everywhere: the
+  app icon's.
+- **Duo: a link from a thread opens unseen behind a wide chat (2026-12-07):** done on
+  `messages-entry`, to check on the device. Owner: "on the duo when I click a link on the thread it
+  opens the page but if I'm full screen chat I don't even realize it went. have the chat side lane
+  collapse a bit so it's obvious it navigated". A link or card opened from a thread with the pane
+  wider than Narrow (or at full width) now steps the pane down to Narrow on the divider's own spring;
+  already Narrow, the page slides out from under the pane. Dragging the divider back is the undo.
+- **Duo: the side pane's section titles look squished, and its switch animation is messy
+  (2026-12-07):** done on `messages-entry`, to check on the device. Owner: "in the duo the right side
+  pane the tab switcher titles looks squished in portrait at least, not sure if anywhere else" and
+  "the animation in that tab switcher to transition is pretty messed up". The pane's picker is now
+  Plain's own: the selected section's pill wraps its glyph and its word evenly, the word is left out
+  (never squeezed) when the pane is too narrow, and a switch slides and resizes the pill on one
+  spring while the old word fades and the new one fades in once the pill arrives; a tap mid-way
+  turns it around smoothly. Messages' segment shows the unread dot.
+
 - **A dragged tab shows weird black backgrounds while it moves (Duo inner screen, iPad); make the dragged tab look held, elegant and sensible:** fixed, to check on the device. The system lifted the tab's whole touch area, a square box (black in dark mode, white under the menu in the sidebar) around the rounded tab. Now only the tab itself lifts: its rounded shape with the shadow following it, on a solid fill of the strip's or sidebar's own color (Night while private), so it reads as one piece picked up off the bar, over any page. The long-press menu lifts the same shape, the list opens a gap where it will land with a tick per place, and the drop settles back into the same shape with the drop tap. Same in light, dark, private and with Increase Contrast. (docs/decisions.md, "The lifted tab")
 - **The menu from "…" needs to show with a nice animation that matches our style, smooth and performant (Duo inner screen, iPad):** done. The page sheet's popover now grows out of the "…" button, from the tip of its arrow, on the same short spring as the search sheet: most of the way there in about a sixth of a second, at rest by about 0.35 s, no bounce. The paper is solid within the first frames and the content fades in with it and settles into place. It goes back into the button faster than it came. It starts moving on the tap's own frame, and a tap outside while it is still growing closes it from where it is. With Reduce Motion it is a plain fade, as before. Where it sits, the tap outside, the keyboard and VoiceOver are unchanged; the phone's bottom sheet is unchanged. (Sheet motion lane; docs/decisions.md, "The page sheet's popover grows out of its button"; to check on the device.)
 - **On regular non-Duo iPhones the bottom bar is kind of crowded; design a nicer one, more fitting to the name, without taking any feature away:** done (owner's pick, 2026-11-29: option A of docs/research/phone-bar.md), to check on a phone. The bar is one row now: Back, the address, then Tabs and More. It shows four glyphs instead of seven and gives the page a whole row back. Forward appears beside Back only when there is somewhere to go forward, and never moves anything while your finger is on the bar. New Tab is still a step away everywhere: type a new search in the address bar (it opens in a new tab), More then New Tab, a long press on Tabs, a swipe past the last tab, or ⌘T. While you read, the small address pill is as wide as it was. The Duo (both screens) and iPad are unchanged.

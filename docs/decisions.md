@@ -10445,3 +10445,81 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
   the Passport give it up; Site Comments already used `nosign`.
 - **One bounce without a flick:** `Motion.celebrate` (0.5 s, bounce 0.15), at most once per flow,
   for a moment the user earned. Everything else a tap or the app drives has no bounce.
+## Messages, easy to find (2026-12-07)
+
+- **Asked:** TestFlight friends said "messages are too hidden"; the owner asked for a more
+  accessible, still elegant design and picked three entry points beside the page sheet's chip and
+  the pane's segment: a glyph in the pill, a start screen shortcut, and a red dot on More.
+- **Chosen:**
+  - **The pill's glyph** (`ControlRules.pillMessages`): `bubble.left.and.bubble.right` at the
+    resting pill's leading end, opposite Reload, sized and weighted as Reload. It shows to
+    everyone wherever the app has Messages, signed in or not (a tap signed out opens the
+    Passport: the owner wanted it visible to all), in private tabs, the reader and on the start
+    screen. Messages is a place, not a page, and the pill keeps one shape across states. It goes
+    with the open field and while Hide Items picks; the collapse fades it with Reload and keeps
+    its room, so a scroll changes alpha only. Page Appearance moves beside it toward the host,
+    and on the phone bar's narrow pill still yields first. On a pill too narrow for the host's
+    shortest form beside the glyph and Reload (the inner screen upright with the side pane open,
+    where it read "l…ost"), the glyph yields too, by measured width. Where Messages is the side pane's
+    section the glyph is selected and its tap hides the pane, as Safari's sidebar button does.
+  - **The start screen's shortcut,** second under the mark, in every mode, with the unread count
+    as an app icon's badge (red, white digits, "99+" past 99). The empty tabs' card pictures are
+    keyed by the count too, so a card never shows a stale badge.
+  - **More's dot,** the system's red indicator (8 pt). On the Duo's vertical bar it is the bar
+    item's own `UIBarButtonItem.Badge.indicator()`.
+  - **One count everywhere:** the app icon's (`MessagesService.unreadCount`, muted conversations
+    excluded), the chip's "2 new" included. `MessagesUnreadWatch` reads it through Observation;
+    the service sets it only when the number changes, so each window updates once per change,
+    off every scroll and layout path.
+  - **No pop-in at launch:** the app sets `MessagesEntry.isOffered` before any window, so the
+    glyph and the shortcut are there from the first frame; the service still comes after it, and
+    a tap in that moment makes it (`MessagesEntry.makeService`).
+- **Not chosen:** a glyph only when signed in or only with unread (it would come and go, and the
+  owner wants it found); a count on the pill (a dot reads at a glance and keeps the pill quiet).
+- **Concern noted:** with unread, the phone bar shows two red dots, the glyph's and More's. Both
+  are the owner's picks; dropping More's dot where the glyph shows is a one-line change if he
+  finds it noisy.
+
+## A link from a thread makes way for the page (2026-12-07)
+
+- **Asked:** "on the duo when I click a link on the thread it opens the page but if I'm full
+  screen chat I don't even realize it went. have the chat side lane collapse a bit so it's
+  obvious it navigated".
+- **Chosen:** a link or card opened from Messages in the side pane, with the pane wider than
+  Narrow or at the whole width, steps the pane down to Narrow on the divider's own spring
+  (`SidePaneDividerController.move(to:)`, so the saved width follows and the user's resize is the
+  undo). Already Narrow (or a split's single rest), the page arrives: it comes out from under the
+  pane, 28 pt and from 60 % opacity, on `Motion.pageArrival` (0.38 s, no bounce; Reduce Motion:
+  the fade alone). Signpost `messages.linkBeside` ("narrowed", "arrival").
+- **Not chosen:** closing the pane (the thread is what the user came from), or a toast saying a
+  tab opened (motion says it).
+
+## The side pane's picker (2026-12-07)
+
+- **Asked:** "in the duo the right side pane the tab switcher titles looks squished in portrait"
+  and "the animation in that tab switcher to transition is pretty messed up".
+- **Cause:** a `UISegmentedControl` with image segments and
+  `apportionsSegmentWidthsByContent`, stretched to the header's width: short of room it squeezed
+  the selected segment's word-and-glyph image into a glyph-sized slot and drew its thumb around
+  the glyph. Four segments at 44 pt don't fit the pane at its narrowest (157 pt beside Expand and
+  Close), so this happened at every Narrow pane in portrait. Swapping the selected segment's image
+  also snapped widths with no motion of its own.
+- **Chosen:** Plain's own control (`SidePanePicker`), its frames from a plain-value layout
+  (`SidePanePickerLayout`, tested on macOS). The selected segment wraps its glyph and word with
+  even padding; the others keep the glyph in a 44 pt segment. The word shows only where it fits
+  whole; otherwise it is left out, and at the narrowest the glyphs share the room equally,
+  about 37 pt each, never narrower than the glyph (the system's control packs the same way). A change runs one spring
+  (`Motion.segmentChange`, 0.32 s, no bounce) for the pill's slide and resize and every segment's
+  width and glyph position; the old word fades in 0.06 s, the new one fades in 0.18 s from 0.1 s in,
+  once the pill is most of the way there (riding the spring, it showed on the track ahead of the
+  pill); segments clip, so a word is cut by its shrinking segment, never narrowed. A tap
+  mid-flight retargets from where everything is, and the words' fades still running stop where
+  they are (a delayed fade-in never brings back a word whose segment is shrinking). The content crossfades 0.2 s with it. Reduce
+  Motion: a crossfade. Signpost `sidePane.picker` (tap to rest). The Messages segment wears the
+  unread dot while it is not the section on screen.
+- **Design review (Codex, 2026-12-07), not taken:** a second header row so the narrowest pane's
+  segments reach 44 pt wide (the segments keep the header's 44 pt height and share 157 pt at
+  37 pt each, as the system's segmented control packs; a second row costs every pane height);
+  the section's name in the content when the word can't show (VoiceOver names every segment, and
+  a long press shows it large); dropping More's dot where the pill's glyph shows (the owner's
+  pick; one line to change).

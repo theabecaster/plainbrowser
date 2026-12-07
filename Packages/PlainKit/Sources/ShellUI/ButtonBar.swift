@@ -436,6 +436,14 @@ final class ButtonBar: UIView {
         button(kind).accessibilityValue = value
     }
 
+    /// More's red dot while Messages has something unread (`ControlRules.moreShowsUnread`), and
+    /// VoiceOver's value for it ("3 unread messages").
+    func setUnread(_ shown: Bool, spoken: String?) {
+        guard let more = buttons[.more] as? BarButton else { return }
+        more.setDot(shown)
+        if more.accessibilityValue != spoken { more.accessibilityValue = spoken }
+    }
+
     /// The glass tint: Paper, or Night while a private tab is on screen, drawn dark
     /// so the glyphs stay light on it (as the pill).
     func setPrivate(_ isPrivate: Bool) {
@@ -517,6 +525,25 @@ final class ButtonBar: UIView {
 final class BarButton: MenuReportingButton {
     /// The private tint's ground in place of Paper (`ButtonBar.setPrivate`).
     var isPrivate = false
+    /// More's unread dot (`ButtonBar.setUnread`), made the first time it shows.
+    private var dot: UnreadDot?
+
+    /// The red dot at the symbol's top trailing corner while Messages has something unread.
+    func setDot(_ shown: Bool) {
+        if shown, dot == nil {
+            let made = UnreadDot(diameter: CGFloat(FixedChoices.messagesDotDiameter))
+            addSubview(made)
+            dot = made
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
+        dot?.setShown(shown, animated: true)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let dot, let image = imageView { UnreadDot.place(dot, on: image.frame, in: self) }
+    }
 
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration

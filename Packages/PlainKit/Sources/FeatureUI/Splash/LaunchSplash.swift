@@ -286,10 +286,10 @@ public final class LaunchSplash {
             return
         }
         let kicked = CACurrentMediaTime()
-        let folds = plan.folds
+        let folds = plan.folds, foldWanted = foldInRenderer
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let built = try SplashKit(art: { art.wait() }, fold: folds ? { foldArt.wait() } : nil)
+                let built = try SplashKit(art: { art.wait() }, fold: folds ? { foldArt.wait() } : nil, wantsFold: { foldWanted.isSet })
                 Self.log.debug("""
                     splash kit: library+pipelines \(built.compileTime * 1000, format: .fixed(precision: 1)) ms, \
                     whole kit \(built.buildTime * 1000, format: .fixed(precision: 1)) ms, \
@@ -338,6 +338,8 @@ public final class LaunchSplash {
             fold = wait > 0 ? foldArt.wait(upTo: max(0, deadline - CACurrentMediaTime())) : foldArt.take()
             if fold == nil {
                 foldNote = "fold missed"
+                // The kit, still being built, skips the fold's part: the dive never waits for it.
+                foldInRenderer.clear()
                 Self.log.error("fold pictures not ready for the first frame: no fold")
                 Signposts.signposter.emitEvent(Signposts.launchSplashFold, "missed")
             }
@@ -647,6 +649,8 @@ public final class LaunchSplash {
     /// while the app underneath already has the touch.
     public func end() {
         guard !ended, let view else { return finish(.skipped) }
+        // Ended before the dive started: during the fold, or the still mark before it.
+        if foldStart != nil, let t0, CACurrentMediaTime() < t0 { foldNote = (foldNote ?? "fold") + " cut short" }
         ended = true
         choosing = false
         wantsRenderer.clear()

@@ -44,7 +44,9 @@ nonisolated final class SplashKit: @unchecked Sendable {
     /// `art` is asked for after the shaders are compiled: the pictures are drawn meanwhile.
     /// `fold`: the fold's pictures, likewise; nil when the splash does not fold (Reduce Motion
     /// crossfades with no renderer; the iris-only debug path), which compiles and uploads nothing of the fold's.
-    init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil) throws {
+    /// `wantsFold` is asked once the dive's part is built: false (the fold's pictures missed the
+    /// first frame, so this launch has no fold) skips the fold's part, so the dive never waits for it.
+    init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil, wantsFold: () -> Bool = { true }) throws {
         let start = CACurrentMediaTime()
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw SplashError(description: "no Metal device")
@@ -122,7 +124,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
         indices = buffer
         indexCount = idx.count
         // Not a reason to give up the dive: without its fold kit the fold plays in Core Animation.
-        fold = foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw) }
+        fold = wantsFold() ? foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw) } : nil
         buildTime = CACurrentMediaTime() - start
     }
 

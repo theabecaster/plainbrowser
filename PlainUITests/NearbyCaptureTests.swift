@@ -12,8 +12,16 @@ final class NearbyCaptureTests: XCTestCase {
     }
 
     func testCaptureNearby() throws {
-        for scene in ["nearby-ask", "nearby-looking", "nearby-found", "nearby-denied", "nearby-off", "nearby-offline",
-                      "nearby-network", "nearby-sent", "nearby-incoming", "nearby-matched", "nearby-quiet"] {
+        for scene in ["nearby-ask", "nearby-looking", "nearby-found", "nearby-denied", "nearby-off", "nearby-offline"] {
+            capture(scene)
+        }
+    }
+
+    /// The second build's states (2026-12-07): matched by network, Add sent, an add from nearby,
+    /// friends, and nobody after the quiet wait. Its own test: the Duo's inner screen takes
+    /// longer than one test's five minutes for all of them.
+    func testCaptureNearbyAdds() throws {
+        for scene in ["nearby-network", "nearby-sent", "nearby-incoming", "nearby-matched", "nearby-quiet"] {
             capture(scene)
         }
     }

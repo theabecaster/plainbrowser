@@ -197,8 +197,15 @@ extension BrowserViewController {
             beginAddressEditing()
         case .addTab(let dropsFallback):
             // The new tab stays whatever its field does next: closing the field untouched leaves it
-            // on its start screen (owner, 2026-11-30: "It stays").
-            let tab = session.tabs.newTab(isPrivate: isPrivate)
+            // on its start screen (owner, 2026-11-30: "It stays"). A list with no tab but its
+            // fallback, off screen, gets that one as the new tab, so no empty tab is left beside it.
+            let tab: Tab
+            if let lone = offscreenLoneFallback(private: isPrivate, profile: nil) {
+                session.tabs.store.endFallback(lone.id)
+                tab = lone
+            } else {
+                tab = session.tabs.newTab(isPrivate: isPrivate)
+            }
             show(tab)
             beginAddressEditing()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }

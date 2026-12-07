@@ -294,11 +294,15 @@ public struct ControlRules: Sendable, Equatable {
     /// the pill are the new tab: a "+" beside them would only repeat them.
     public var newTab: ControlVisibility { usesPhoneBar || standsForNoTab || usesSkinnyBar ? .hidden : .shown }
 
-    /// No tab of the user's on screen: none at all (before the saved tabs are in), or a lone
-    /// fallback tab (docs/state-rules.md, principle 1). The window always shows a tab, but a
-    /// lone fallback is the start screen "with nothing open": no Tabs slot, no "+", no New Tab
-    /// card and no Close Tab, which would each only make another one like it.
-    public var standsForNoTab: Bool { !state.hasTab || (state.isFallback && state.others == 0) }
+    /// No tab of the user's on screen: none at all (before the saved tabs are in), or a fallback
+    /// tab alone in its list (docs/state-rules.md, principle 1). The window always shows a tab,
+    /// but a fallback alone in its list is the start screen "with no tabs" of that list, regular
+    /// or private, whatever the other list holds (owner, 2026-12-07: "I should be able to go to
+    /// the no tabs state by closing the last tab in both regular and private mode"): no "+", no
+    /// New Tab card and no Close Tab, which would each only make another one like it. The Tabs
+    /// slot stays while the other list has tabs (`galleryHasCards`): the switcher is the way to
+    /// them.
+    public var standsForNoTab: Bool { !state.hasTab || (state.isFallback && state.listCount <= 1) }
 
     /// The wide top bar beside the sidebar (Tab Layout Left or Right): Back, Forward, the pill and
     /// the sidebar's toggle only (owner, 2026-12-01: "leave back and forward and reload on the

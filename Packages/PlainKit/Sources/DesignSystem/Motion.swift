@@ -220,10 +220,19 @@ public enum Motion {
         }
     }
 
-    /// A change of mode (into private or out of it): the material changes in `quick`, and a tab
-    /// list swaps its rows in this crossfade, with nothing moving (docs/decisions.md, "Private
-    /// mode you can't miss").
-    public static let modeChangeDuration: TimeInterval = 0.18
+    /// A change of mode (into private or out of it): the whole screen turns Night to paper or
+    /// back in one crossfade, nothing moving: the page area crossfades from its picture, the
+    /// chrome's material and the root's ground ease with it (`modeChange`), and a tab list swaps
+    /// its rows in it (docs/decisions.md, "Private mode you can't miss"; owner, 2026-12-07: "the
+    /// transition when I tap leave private is too abrupt make it smoother"). 0.35 s: a touch over
+    /// the Appearance change (`appearanceCrossfadeDuration`, colors only), since the screen's
+    /// content changes with its colors, and under a surface's arrival (0.38 s); the field it opens
+    /// with rises inside it, so nothing waits for it. Until 2026-12-07: 0.18 s for the lists, the
+    /// material in `quick` and the page at once, which read as a cut. Reduce Motion keeps it: it
+    /// is a crossfade already.
+    public static let modeChangeDuration: TimeInterval = 0.35
+    /// `modeChangeDuration` as an ease in and out, for the chrome's material and the ground.
+    public static let modeChange = Animation.easeInOut(duration: modeChangeDuration)
 
     /// Swaps `view`'s contents for another mode's in one `modeChangeDuration` crossfade.
     public static func crossfadeMode(_ view: UIView, changes: @escaping () -> Void) {

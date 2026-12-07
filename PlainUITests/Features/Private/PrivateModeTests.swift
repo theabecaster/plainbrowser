@@ -188,6 +188,97 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)
     }
 
+    // MARK: No tabs (owner, 2026-12-07)
+
+    /// The tabs menu offers no Close Tab: nothing is open in this list.
+    private func expectNoCloseTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let tabs = app.buttons["tabs"]
+        XCTAssertTrue(tabs.waitFor(timeout: 2), "the Tabs slot stays: the other list has tabs", file: file, line: line)
+        tabs.press(forDuration: 1.0)
+        let menuShown = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New")).firstMatch
+        XCTAssertTrue(menuShown.waitFor(timeout: 3), "the tabs menu", file: file, line: line)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "Close Tab")).firstMatch.exists,
+                       "no Close Tab with no tab", file: file, line: line)
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.2))
+        XCTAssertTrue(menuShown.waitForNonExistence(timeout: 3), file: file, line: line)
+    }
+
+    /// Closing the last private tab leaves Private with no tabs, as closing the last regular tab
+    /// leaves no tabs (owner, 2026-12-07: "I should be able to go to the no tabs state by closing
+    /// the last tab in both regular and private mode"): the private start screen with its field,
+    /// no Close Tab, and a switcher whose Private side holds nothing. New Private Tab from there
+    /// adds no second tab, and Leave Private leaves nothing private behind.
+    func testClosingTheLastPrivateTabLeavesNoPrivateTabs() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        tabsMenu(app, pick: "Close Tab")
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "the field, as after the last regular close")
+        close(app, .grabber)
+        expectPrivateStart(app, "the last private tab closed")
+        expectNoCloseTab(app)
+
+        let gallery = openGallery(app)
+        XCTAssertTrue(waitForSelected(app.buttons["galleryPrivate"]), "the switcher keeps the mode on screen")
+        XCTAssertTrue(waitForTabCount(gallery, 0), "no private tabs; found \(String(describing: gallery.value))")
+        XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "0 tabs")
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab")
+        XCTAssertFalse(gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch.exists, "no New Tab card")
+        let newPrivate = app.buttons["emptyNewTab"]
+        XCTAssertTrue(newPrivate.waitFor(timeout: 2))
+        newPrivate.tap()
+        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "New Private Tab, from no tabs")
+        close(app, .grabber)
+        expectPrivateStart(app, "a new private tab")
+
+        // Leave Private from there: regular again, and nothing private is left.
+        app.buttons["start.regularTab"].tap()
+        XCTAssertTrue(field.waitFor(timeout: 3))
+        close(app, .grabber)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address", "out of private")
+        let regular = openGallery(app)
+        XCTAssertTrue(waitForSelected(app.buttons["galleryRegular"]))
+        XCTAssertTrue(waitForTabCount(regular, 2), "Page A and the new tab; found \(String(describing: regular.value))")
+        XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "0 tabs", "nothing private left")
+    }
+
+    /// Closing the last regular tab with private tabs open leaves no regular tabs: the start
+    /// screen, no Close Tab, and the switcher's Tabs side empty with the private tab one tap away
+    /// (owner, 2026-12-07). Before, the private tab made the new empty tab a tab like any other.
+    func testClosingTheLastRegularTabLeavesNoTabsBesidePrivateOnes() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        let gallery = openGallery(app)
+        app.buttons["galleryRegular"].tap()
+        XCTAssertTrue(waitForSelected(app.buttons["galleryRegular"]))
+        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 2))
+        card.tap()
+        waitForPage(app, "Page A")
+
+        tabsMenu(app, pick: "Close Tab")
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus)
+        close(app, .grabber)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address", "still regular")
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the start screen")
+        expectNoCloseTab(app)
+
+        let switcher = openGallery(app)
+        XCTAssertTrue(waitForSelected(app.buttons["galleryRegular"]))
+        XCTAssertTrue(waitForTabCount(switcher, 0), "no regular tabs; found \(String(describing: switcher.value))")
+        XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab")
+        XCTAssertTrue(app.buttons["emptyNewTab"].exists)
+    }
+
     // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
 
     /// A regular-width window (the Duo's inner screen): typed keys there are unreliable in the
@@ -635,6 +726,31 @@ final class PrivateModeTests: XCTestCase {
         app.buttons["galleryRegular"].tap()
         pause(1)
         shotScreens("ep-3-tabs-side")
+    }
+
+    /// The private "no tabs" screen after the last private tab closed, and its switcher, for
+    /// design review, with `PLAIN_CAPTURE=1` only. Every screen.
+    func testCapturePrivateNoTabs() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        tabsMenu(app, pick: "Close Tab")
+        pause(1)
+        shotScreens("nt-1-private-closed-field")
+        close(app, .grabber)
+        expectPrivateStart(app, "no private tabs")
+        pause(1)
+        shotScreens("nt-2-private-no-tabs")
+        if app.buttons["tabs"].exists {
+            app.buttons["tabs"].tap()
+            XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
+            pause(1.2)
+            shotScreens("nt-3-private-no-tabs-switcher")
+        }
     }
 
     /// The owner's steps, frame by frame for review, with `PLAIN_CAPTURE=1` only: a regular page,

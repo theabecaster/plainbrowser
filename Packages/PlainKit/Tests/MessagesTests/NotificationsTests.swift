@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import Messages
 @testable import MessagesCore
@@ -268,6 +269,51 @@ import Testing
         let body = #"{"t":"unsend","target":""# + ID16.random().uuidString + #"","target_seq":42}"#
         let forged = try w.seal(body, from: w.ana, in: w.dm, notify: .retract, class: .control, key: DeviceKey())
         #expect(await w.decide(w.push(forged, k: "x", conversation: w.dm)) == .nothing)
+    }
+
+    // MARK: Friend requests (kind r)
+
+    /// A request push as the server sends it: who asks, sealed to this device.
+    static func requestPush(_ w: World, from account: ID16, handle: String, in conversation: ID16, secret: Data? = nil) throws -> [AnyHashable: Any] {
+        var bytes = ByteWriter()
+        bytes.label("plain.pushreq.v1")
+        let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? w.pushSecret, bytes.data).raw)
+        let json = #"{"a":""# + account.uuidString.lowercased() + #"","c":""# + conversation.uuidString.lowercased() + #"","h":""# + handle + #""}"#
+        let sealed = try #require(try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined)
+        return [
+            "aps": ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1],
+            "p": ["k": "r", "r": PushRef.ref(pushSecret: w.pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],
+        ]
+    }
+
+    @Test func aRequestNamesWhoAsksAndNeverTheMessage() async throws {
+        let w = try World()
+        let conversation = ID16.random()
+        // A name this device knows; else the handle; a stranger is the handle.
+        #expect(await w.decide(try Self.requestPush(w, from: w.ana.id, handle: "ana", in: conversation))
+            == .request(RequestRow(body: "Ana wants to add you", requester: w.ana.id, conversation: conversation)))
+        #expect(await w.decide(try Self.requestPush(w, from: w.ben.id, handle: "ben", in: conversation))
+            == .request(RequestRow(body: "@ben wants to add you", requester: w.ben.id, conversation: conversation)))
+        let stranger = ID16.random()
+        #expect(await w.decide(try Self.requestPush(w, from: stranger, handle: "plain.zoe", in: conversation))
+            == .request(RequestRow(body: "@plain.zoe wants to add you", requester: stranger, conversation: conversation)))
+        // Sealed to another device: the server's own words, as sent.
+        #expect(await w.decide(try Self.requestPush(w, from: w.ana.id, handle: "ana", in: conversation, secret: Data(repeating: 7, count: 32))) == .untouched)
+    }
+
+    @Test func aBlockedAskerShowsNothing() async throws {
+        let w = try World(anaBlocked: true)
+        #expect(await w.decide(try Self.requestPush(w, from: w.ana.id, handle: "ana", in: ID16.random())) == .nothing)
+    }
+
+    @Test func aRequestRowGoesOnlyOnceItsRequestIsAnswered() {
+        let ana = ID16.random().uuidString, ben = ID16.random().uuidString
+        let asking: Set = [ana.lowercased()]
+        #expect(!NotificationRows.requestAnswered(requester: ana, asking: asking))
+        #expect(NotificationRows.requestAnswered(requester: ben, asking: asking))
+        // A row that names nobody stays while any request waits.
+        #expect(!NotificationRows.requestAnswered(requester: nil, asking: asking))
+        #expect(NotificationRows.requestAnswered(requester: nil, asking: []))
     }
 
     @Test func readRemovesOnlyRowsAtOrBelowTheReadSeq() {

@@ -8010,8 +8010,9 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   Settings" and the Passport holds the account. Blocked, Read Receipts and Notifications are
   `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
 - **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
-  and a group add by someone you have not accepted becomes a request. Requests never push and
-  Block is final, so a choice would add a setting without adding safety
+  and a group add by someone you have not accepted becomes a request. A request gets at most one
+  quiet notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
+  notifications") and Block is final, so a choice would add a setting without adding safety
   (`FixedChoices.messagesRequestsFromAnyone`).
 - **What a report sends is computed and shown, not configured.** The first reported message is
   the one long-pressed (a conversation: its latest message from someone else; a person: their
@@ -11086,4 +11087,47 @@ results (specs and ids in `docs/app-store-submission.md`, "Header and search res
   sunrise still say "browser". `captureTop` in `scripts/store-creative.json` sets the cut.
 - **Rendered, not drawn by hand:** `scripts/store-creative.swift` (SunArt's stops and the brand
   colors, ±1 level of dither against banding), so a new capture or headline regenerates them.
+
+## Friend-request notifications (owner, 2026-12-07, request-push lane)
+
+Owner, answering the lead's proposal: "yes build the request notification". Until now requests
+never pushed (the "No 'who can add me'" entry counted that as anti-spam), so a friend request
+waited unseen until Plain was opened. Now a request gets one quiet notification.
+
+- **What it says:** "Ana wants to add you" when this phone already knows Ana's name (the trust
+  snapshot), else "@ana wants to add you". Never the request's message: it stays hidden until
+  accepted. Passive and silent (interruption level passive, no sound), in one "requests" thread,
+  category `req` with no actions. A tap opens Messages and Add Friends over it, where Friend
+  Requests are answered, cold or warm.
+- **What starts one:** a DM created by someone the recipient has not accepted, a new DM request
+  generation (asked again after a delete), and a group create or add by someone not accepted. The
+  request's own envelopes still never push (`pushKind`).
+- **Never:** when either blocked the other, or the recipient reported the sender (checked when the
+  request starts and again when the job is claimed, with a request still pending from that sender,
+  and the sender not banned). A block also deletes the pending job (`dropPushBetween`).
+- **Once per person:** one push per (recipient, sender) pair, ever (`request_pushes`). A second
+  message, a request asked again after a delete, or a later group add stays quiet.
+- **Caps:** at most 10 request pushes a day per recipient (`requestPushDay`): more people asking
+  in a day is a pile-on, and the requests still wait in Add Friends. Each sender is already held by
+  moderation's new-request limit (20 a day under 7 days old, 50 after), which refuses the request
+  itself; no second counter.
+- **Privacy: nobody in the clear.** The alert APNs carries is the fixed "New friend request". Who
+  asks travels in `p.h`, sealed to the device: AES-256-GCM under HMAC-SHA256(push_secret,
+  label("plain.pushreq.v1")), the label as additional data, holding the asker's account id, the
+  conversation and the handle. The server knows only the handle (names are in sealed profiles),
+  and Apple sees neither. The extension shows a name only from the phone's own snapshot.
+- **No retract push.** The filtering entitlement is not granted (every device registers
+  `filtering: false`), so an `x`-style removal is impossible. The app removes a request row once its
+  request no longer waits (answered here or on another device), judged after the engine catches up.
+  Answered while Plain is closed, the row stays until Plain opens.
+- **Old builds: no version gate.** A TestFlight build's extension (checked at `tf/2612070846`)
+  fails to decode kind `r` and shows the push as sent: "New friend request", passive. Its app
+  ignores the tap of an unknown category, so Plain opens where it was. Nothing garbled, no crash,
+  so every build gets the push.
+- **Deploy order: none.** Migration 0025 is additive (kind `r` in the check, the new table); a
+  `r` job the old server build claims during the overlap is dropped by its recheck. The app works
+  with either server.
+- **Not done:** a UI test of the tap (the app has no fake Messages server to sign in to, and a
+  simulator grants notifications only through the Passport's prompt after a first send); the tap
+  is covered by the delegate test and the opening by the shell's existing notification path.
 

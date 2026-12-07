@@ -98,7 +98,25 @@ public enum NotificationPresenter {
             return empty(badge: original.badge)
         case .nothing:
             return empty(badge: original.badge)
+        case .request(let row):
+            return request(row, original: original)
         }
+    }
+
+    /// A friend request's row: quiet (passive, no sound) whatever the push asked, in the
+    /// requests thread, with the ids the app needs to open it and to remove it once answered.
+    static func request(_ row: RequestRow, original: UNNotificationContent) -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        c.title = ""
+        c.subtitle = ""
+        c.body = row.body
+        c.sound = nil
+        c.interruptionLevel = .passive
+        c.categoryIdentifier = NotificationChoices.requestCategory
+        c.threadIdentifier = NotificationChoices.requestThread
+        c.userInfo[NotificationChoices.conversationKey] = row.conversation.uuidString
+        c.userInfo[NotificationChoices.requesterKey] = row.requester.uuidString
+        return c
     }
 
     /// Previews hidden (Settings, Notifications, Show Previews: Never): iOS shows no picture, so

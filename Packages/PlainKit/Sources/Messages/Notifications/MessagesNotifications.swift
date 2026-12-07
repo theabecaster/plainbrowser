@@ -30,11 +30,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// Starts a background task (`UIApplication.beginBackgroundTask`); the closure it returns ends it.
     private let keepAlive: @MainActor () -> (@MainActor () -> Void)
     private let open: @MainActor (_ conversationID: String) -> Void
+    private let openRequests: @MainActor () -> Void
     private var center: UNUserNotificationCenter { .current() }
     private var token: Data?
     private var registeredFor: String?
     private var asked = false
     private var lastUnread: [String: Int] = [:]
+    /// The incoming requests' askers the request rows were last cleared against.
+    private var clearedRequests: Set<String>?
 
     /// - Parameters:
     ///   - secrets: the shared Keychain store (for the push refs that name rows); nil in a
@@ -46,24 +49,26 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///   - registerForRemote: `UIApplication.shared.registerForRemoteNotifications()`.
     ///   - keepAlive: begins a background task for an inline reply's send and returns its end.
     ///   - open: shows a conversation (a tap on its notification).
+    ///   - openRequests: shows the friend requests, in Add Friends (a tap on a request's row).
     @discardableResult
     public static func install(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)? = nil,
         registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
-        open: @escaping @MainActor (_ conversationID: String) -> Void
+        open: @escaping @MainActor (_ conversationID: String) -> Void,
+        openRequests: @escaping @MainActor () -> Void = {}
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
-            keepAlive: keepAlive, open: open
+            keepAlive: keepAlive, open: open, openRequests: openRequests
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
         // owner's badge and delivered notifications.
         guard !TestIsolation.isActive else { return n }
         n.center.delegate = n
-        n.center.setNotificationCategories([category])
+        n.center.setNotificationCategories([category, requestCategory])
         n.token = earlyToken
         n.observe()
         n.watchHandoff()
@@ -80,7 +85,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     init(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
-        keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void
+        keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
+        openRequests: @escaping @MainActor () -> Void = {}
     ) {
         self.service = service
         self.secrets = secrets
@@ -89,6 +95,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.registerForRemote = registerForRemote
         self.keepAlive = keepAlive
         self.open = open
+        self.openRequests = openRequests
     }
 
     /// From `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`. Safe before `install`.
@@ -109,6 +116,15 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             intentIdentifiers: ["INSendMessageIntent"],
             hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody,
             options: []
+        )
+    }
+
+    /// The `req` category: a friend request's row. No actions; "New friend request" under hidden
+    /// previews.
+    static var requestCategory: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: NotificationChoices.requestCategory, actions: [], intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: NotificationChoices.requestGenericBody, options: []
         )
     }
 
@@ -169,9 +185,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             // that the last push's badge is the better number.
             if synced { center.setBadgeCount(unread) { _ in } }
             clear(conversations: read)
+            // Request rows go once their request is answered, here or on another device: judged
+            // only once the engine has caught up, so a list still loading never clears a row.
+            if synced {
+                let asking = Set(service.requests.filter { $0.direction == .incoming }.map { $0.from.id.lowercased() })
+                if asking != clearedRequests {
+                    clearedRequests = asking
+                    clearRequests(keeping: asking)
+                }
+            }
         } else if case .signedOut = service.account {
             asked = false
             registeredFor = nil
+            clearedRequests = nil
             center.setBadgeCount(0) { _ in }
             center.removeAllDeliveredNotifications()
         }
@@ -232,6 +258,23 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
+    /// Removes the delivered request rows whose request no longer waits: its asker is not among
+    /// `asking`. A row the extension could not open names no asker; it goes once nothing waits.
+    private func clearRequests(keeping asking: Set<String>) {
+        let readAt = Date()
+        Task.detached(priority: .utility) {
+            let center = UNUserNotificationCenter.current()
+            let gone = await center.deliveredNotifications().filter { n in
+                let content = n.request.content
+                guard content.categoryIdentifier == NotificationChoices.requestCategory, n.date <= readAt else { return false }
+                return NotificationRows.requestAnswered(
+                    requester: content.userInfo[NotificationChoices.requesterKey] as? String, asking: asking
+                )
+            }.map(\.request.identifier)
+            if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
+        }
+    }
+
     // MARK: UNUserNotificationCenterDelegate
 
     // Both methods are the completion-handler forms, never `async` ones. The compiler calls an
@@ -284,6 +327,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// Acts on a response; the caller then tells the system it is done.
     func respond(to response: ReceivedResponse) async {
+        if response.category == NotificationChoices.requestCategory {
+            // A friend request's row: Add Friends, where the requests are answered.
+            guard response.action == UNNotificationDefaultActionIdentifier else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            openRequests()
+            return
+        }
         guard response.category == NotificationChoices.category else { return }
         await handle(action: response.action, text: response.text, conversation: response.conversation, thread: response.thread)
     }

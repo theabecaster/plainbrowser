@@ -52,10 +52,10 @@ import UIKit
     }
 
     /// In a tall window Info opens to the end of Mute's section and a margin, so no row is cut
-    /// in half by the sheet's edge (design review, 2026-12-07); half height until it is
+    /// in half by the sheet's edge (design review, 2026-12-07); a little over half until it is
     /// measured, and never past the largest height.
     @Test func infoOpensToTheEndOfMute() {
-        #expect(InfoSheetHeight.fold(measured: nil, maximum: 800) == 400)
+        #expect(InfoSheetHeight.fold(measured: nil, maximum: 800) == (800 * InfoSheetHeight.foldBefore).rounded())
         #expect(InfoSheetHeight.fold(measured: 431.2, maximum: 800) == (431.2 + InfoSheetHeight.foldMargin).rounded(.up))
         #expect(InfoSheetHeight.fold(measured: 900, maximum: 800) == 800)
     }

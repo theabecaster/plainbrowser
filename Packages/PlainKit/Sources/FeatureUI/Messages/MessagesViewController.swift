@@ -382,8 +382,8 @@ private final class NoticeLabel: UILabel {
         return CGSize(width: size.width + 28, height: size.height + 14)
     }
 }
-/// Info's first height: the end of Mute's section, measured once as the sheet first lays out,
-/// plus a margin, never more than the screen allows; half height until it is known.
+/// Info's first height: the end of Mute's section, measured as the sheet first lays out, plus a
+/// margin, never more than the screen allows; `InfoSheetHeight.foldBefore` until it is known.
 @MainActor
 final class InfoFold {
     static let identifier = UISheetPresentationController.Detent.Identifier("chat.info.fold")
@@ -428,10 +428,15 @@ nonisolated enum InfoSheetHeight {
     /// Room under Mute's section at the first height (the sheets' `Spacing.l`).
     static let foldMargin: CGFloat = 16
 
+    /// The share of the largest height Info first opens to, before Mute's section is measured:
+    /// enough that the list lays Mute out (a list makes only the rows it shows, and at half
+    /// height Mute sat just under the edge on an iPhone 17), then it settles to the measure.
+    static let foldBefore: CGFloat = 0.62
+
     /// The fitted height: `measured` (where Mute's section ends) and a margin, at most the
-    /// largest the sheet can be; half of that while nothing is measured.
+    /// largest the sheet can be; `foldBefore` of that while nothing is measured.
     static func fold(measured: CGFloat?, maximum: CGFloat) -> CGFloat {
-        guard let measured else { return maximum / 2 }
+        guard let measured else { return (maximum * foldBefore).rounded() }
         return min(maximum, (measured + foldMargin).rounded(.up))
     }
 }

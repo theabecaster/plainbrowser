@@ -467,7 +467,21 @@ final class AddressPill: UIView {
 
     /// The glyph has its place: shown or selected, the field closed. The bar's collapse only fades
     /// it (`messagesShown`), so a scroll never moves the host.
-    private var messagesPlaced: Bool { messagesFace != .hidden && !isEditing }
+    private var messagesPlaced: Bool { messagesFace != .hidden && !isEditing && !messagesYields }
+    /// A pill too narrow for even the host's shortest form beside the glyph and Reload (the inner
+    /// screen upright with the side pane open): the glyph gives the host its room, after Page
+    /// Appearance has (`messagesShouldYield`). Messages stays a tap away in the pane's segment and
+    /// the page sheet's chip.
+    private var messagesYields = false
+
+    /// By measured width, as Page Appearance yields on the phone bar: the host's shortest form
+    /// (cut at its head, or the warning as its symbol) against the room the glyph and Reload leave.
+    private var messagesShouldYield: Bool {
+        guard messagesFace != .hidden, !isEditing, bounds.width > 0,
+              let text = shortestKept ?? compactText ?? restingText else { return false }
+        let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
+        return Self.width(of: text, font: hostLabel.font) > room
+    }
     /// It shows: placed, and the bar resting (gone by a third of the collapse, with Reload).
     private var messagesShown: Bool { messagesPlaced && reloadFade > 0 }
     /// The room the glyph keeps at the leading end beside the 2 pt inset: its 44 pt target.
@@ -618,7 +632,12 @@ final class AddressPill: UIView {
     private var appearanceYields = false
 
     private func updateAppearanceYield() {
-        guard appearanceShouldYield != appearanceYields else { return }
+        let messagesChanged = messagesShouldYield != messagesYields
+        if messagesChanged {
+            messagesYields.toggle()
+            applyMessagesShown()
+        }
+        guard messagesChanged || appearanceShouldYield != appearanceYields else { return }
         updateDarkPagesVisibility(animated: false)
     }
 

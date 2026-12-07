@@ -194,39 +194,43 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | Recommended: a 30-second screen recording of the sign-in and Plain Team's hello (guide, Gap 3) |
-| Notes | Below (about 2,600 bytes of 4,000) |
+| Notes | Below (about 3,000 bytes of 4,000, with the code pasted) |
 
 ```
-Plain is a web browser. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account above.
+Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
 
 SIGN IN (no email is sent)
 1. Tap the Messages button (two speech bubbles) at the left end of the address bar.
 2. Tap Continue with Email, enter the User Name above, tap Continue.
-3. On the code screen, enter the Password above. It is a fixed 6-digit sign-in code for this address. No email arrives; the code always works.
-The account is @plain.review. Allow notifications when asked.
+3. On the code screen, enter the Password above. It is this address's fixed sign-in code and does not expire. No email arrives.
+Sign-in code: <paste at submission>
+The account is @plain.review. Notifications are optional. If Plain says your Messages key hasn't arrived, tap Set Up on This iPhone.
 
 MESSAGES
-About 15 seconds after you sign in, Plain Team (@plain.team), a friend account that answers automatically, opens a chat and says hello. Reply, send a link or a photo, or touch and hold a message to react or reply. Only the two phones can read the chat; our server cannot.
-Add Friends (the person+ button in Messages): by username, by code (Show My Code, Scan Code), or People Nearby, which needs a second phone with Plain open on the same Wi-Fi.
+About 15 seconds after you sign in, Plain Team (@plain.team), a test account that answers automatically, opens a chat and says hello. Reply, send a photo or a link, or touch and hold a message to react or reply. Only the devices in the chat can decrypt it, not our server; a report shares the reported messages with us.
+Add Friends (person+ button in Messages): by username, or Show My Code and Scan Code. People Nearby needs two phones, each signed in to a different account, on the same Wi-Fi: on both, open Add Friends, tap Turn On under Nearby and allow Local Network.
 
 SITE COMMENTS
-Open plainbrowser.com in a regular tab, tap More (•••), then Site Comments. Plain Team's comments are there. Reading needs no account.
+Open plainbrowser.com in a regular tab, tap More (•••), then Site Comments. Plain Team's comments are there.
 
 REPORT AND BLOCK (Guideline 1.2)
-- A message: touch and hold it, Report…
-- A chat: tap its name at the top (or touch and hold it in the list), then Report… or Block.
-- A friend request: its ••• button, Report… or Block.
-- A comment: touch and hold it (or its ••• button), Report or Block @username. Their comments leave the view at once.
-Users agree to the Terms of Use (plainbrowser.com/terms) when they sign in. They do not tolerate objectionable content or abusive users. We read every report within 24 hours, remove what breaks the rules and end the author's account. Comments pass a word and link filter. Messages are end-to-end encrypted, so they can't be scanned: a stranger's request carries one message until it is accepted, sending is rate-limited, and a report sends us the reported messages.
+- Message: touch and hold, Report…
+- Chat: tap its name at the top, or touch and hold it in the list: Report… or Block.
+- Friend request: its •••, Report… or Block.
+- Comment: touch and hold, Report or Block @username (their comments leave at once).
+The Terms (plainbrowser.com/terms), agreed at sign-in, do not tolerate objectionable content or abusive users. We act on every report within 24 hours: we remove what breaks the rules and end the author's account. Comments pass a word and link filter. Messages can't be scanned (end-to-end encrypted), so a stranger's request carries one message until accepted, and sending is rate-limited.
 
 DELETE ACCOUNT
-Messages, your picture (top right), Delete Account (the last row). It asks for the same 6-digit code again, then deletes the account and its data. If you delete the demo account before you finish, write to us and we will restore it within hours.
+Messages, your picture (top right), Delete Account (last row). It may ask for the same code again. It deletes the account and its data, comments included. If you delete the demo account early, write to us and we will restore it within hours.
 
 DEFAULT BROWSER
-Settings > Apps > Default Browser App > Plain. Links from other apps then open in Plain, straight to the page. Plain asks for the camera, microphone or location only when a website asks (the camera also scans a friend's code).
+Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to the page.
+
+PERMISSIONS
+Asked only when needed: camera, microphone or location when a website asks; the camera to scan a friend's code or take a photo in a chat; Local Network for People Nearby.
 
 ENCRYPTION
-Plain uses only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
+Only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
 ```
 
 Every path above was checked against the code on 2026-12-07:
@@ -234,6 +238,7 @@ Every path above was checked against the code on 2026-12-07:
 - the Passport is the user's picture in the Messages header;
 - Delete Account is the Passport's last row;
 - the chat's title opens its info, with Report and Block (`ConversationViewController`, `ChatInfoView`);
+- People Nearby's Turn On is in Add Friends (`AddFriendsModel`); the composer offers the camera (`ChatComposerView`);
 - the list row's menu has Report and Block;
 - a comment's menu has "Block @user".
 

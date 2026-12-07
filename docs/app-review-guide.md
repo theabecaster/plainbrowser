@@ -7,25 +7,36 @@ This is what App Review checks in an app like Plain, and how Plain meets each ch
 - The privacy and entitlement audit: `docs/app-store-readiness.md`.
 - The review accounts' design: decisions, "App Review: the review accounts".
 
-**Bottom line.** Plain covers every check below in code. Approval now depends on two things:
+**Bottom line.** Every check below is met in code or the listing, except the ones marked Owner,
+Lead or Gap. They fall into four groups:
 
-1. **Operations.** The production server runs this branch with the review variables. Someone
-   answers reports within 24 hours.
-2. **The demo sign-in.** The reviewer types a fixed code, and no email arrives. Some reviewers
-   reject apps that use code sign-in even when the notes explain it (risk 1).
+1. **Apple's rules.** Met, with one judgment call: Messages are end-to-end encrypted, so the
+   server can't filter them (1.2, Watch).
+2. **Operations, not yet done.** Production runs this branch with the review variables, and
+   reports get an answer within 24 hours, during review and after.
+3. **Owner gates.** The notification filtering entitlement is the owner's own condition for the
+   1.0 release, not an Apple rule. The rest are web-UI items.
+4. **Review aids.** A sign-in video helps a reviewer who misreads the fixed code (risk 1).
 
 ## Top risks, in order
 
 1. **2.1(a), the reviewer can't sign in.** One 2026 report: an app was rejected as "unable to
    receive verification code by email" even though its notes gave a fixed code. Plain's answer:
    - the code goes in the Password field, not only in the notes;
-   - the notes' first lines say no email arrives;
+   - the notes' first lines say no email arrives, and give the code again, as Apple asks;
    - a 30-second screen recording of the sign-in is attached (Gap 3).
 2. **1.2, user-generated content.** Messages and Site Comments are user-generated content.
-   Reviewers want four things: a filter, Report with a 24-hour response, Block, and terms with
-   zero-tolerance wording. Plain has all four. The 24-hour promise is a human duty during review.
-   One 2025 rejection also asked for immediate removal from the feed. Plain does that: blocking
-   someone hides their comments at once.
+   Apple's four requirements:
+   - a filter for objectionable material;
+   - Report, with timely responses;
+   - Block;
+   - published contact information.
+
+   Reviewers often also ask for terms with zero-tolerance wording, and for action within 24
+   hours (one 2025 rejection). Plain has all of these. Its 24-hour promise is its own, and holds
+   during review and after. The open point: Messages can't be scanned (E2EE). Plain's stand-ins
+   are the request gate, send limits and report-based moderation. Apple has approved encrypted
+   messengers that work this way, but no rule exempts them (Watch).
 3. **The backend is off or closed during review.** 2.1(a) says "turn on your back-end service!"
    Production needs this branch deployed, sign-ups open and under `max_accounts`, the away switch
    off, and the review variables set.
@@ -76,9 +87,9 @@ one line on it, so the reviewer knows what to expect.
 
 | They look for | How Plain meets it | Status |
 |---|---|---|
-| "A method for filtering objectionable material" | Comments: a word filter (249 terms, LDNOOBW, trimmed), a link filter, duplicate and rate limits. Messages are end-to-end encrypted, so the server can't scan them. Instead: a stranger's request carries one text until accepted, three declined requests stop that person, and there are send limits | Done (filter deploys with the server) |
+| "A method for filtering objectionable material" | Comments: a word filter (249 terms, LDNOOBW, trimmed), a link filter, duplicate and rate limits. Messages are end-to-end encrypted, so the server can't scan them. Instead: a stranger's request carries one text until accepted, three declined requests stop that person, and there are send limits | Comments: Done (the filter deploys with the server). Messages: **Watch**, no rule exempts encrypted chat |
 | Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report. A push reaches the owner for each report | Done |
-| Acting within 24 hours, removing the content and ejecting the user | Terms: "Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it." | **Owner**: keep it during review |
+| Acting within 24 hours, removing the content and ejecting the user (reviewers' wording; Apple's rule says "timely") | Terms: "Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it." | **Owner**: during review and for as long as Plain ships |
 | Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view). A block stops content both ways at the server | Done |
 | Published contact information | `/support` (also the App Store Support URL), About > Support, the ban notice | Done |
 | Terms with "no tolerance for objectionable content or abusive users", agreed before posting | `docs/terms.md` §"Plain does not tolerate objectionable content or abusive users". The sign-in form links it: "By continuing, you agree…" | Done |
@@ -88,7 +99,8 @@ one line on it, so the reviewer knows what to expect.
 
 | They look for | How Plain meets it | Status |
 |---|---|---|
-| Account deletion in the app, easy to find, not via email or a website | Messages > your picture > Delete Account (last row). It asks for a fresh sign-in: for the demo account, the same code | Done |
+| Account deletion in the app, easy to find, not via email or a website | Messages > your picture > Delete Account (last row). It may ask for a fresh sign-in: for the demo account, the same code | Done |
+| Deletion removes the account's data, including content shared with others | The account, its devices, queues, attachments and the history log go; its Site Comments and likes go too (`comments.DeleteAccountTx`); only what a report holds is kept, 90 days (privacy policy) | Done |
 | Sign in with Apple tokens revoked on deletion | `auth/revocation.go` calls Apple's `/auth/revoke` | Done |
 | Sign in with Apple server notifications | Endpoint built. The URL must be set on the production App ID | **Owner** (readiness to-do 7) |
 | 4.8: a privacy-preserving login beside any third-party login | Plain has no third-party login: its own email sign-in plus Sign in with Apple | Done |
@@ -101,7 +113,8 @@ one line on it, so the reviewer knows what to expect.
 | The App Privacy label matches what the app does | The table in `docs/app-store-submission.md`, owner item 3 | **Owner** (web UI only) |
 | Privacy manifests for the app and each extension | All four targets, with required reasons | Done |
 | Purpose strings that name the feature (5.1.1(ii)) | Camera, mic, speech, location (sites only), local network (pages and People Nearby, `_plain-nearby._tcp` in `NSBonjourServices`), Face ID, Photo Library Add | Done |
-| Privacy policy URL that works | `https://plainbrowser.com/privacy` answers 200 | Done |
+| Privacy policy URL that works, and reachable in the app | `https://plainbrowser.com/privacy` answers 200; Settings > About > Privacy Policy; the sign-in form links it | Done |
+| Denying a permission leaves the app usable | Every permission is asked only when needed (a site, the code scanner, dictation, People Nearby). Denied, that one action is unavailable and the rest works | Done |
 
 ### Other
 
@@ -112,6 +125,7 @@ one line on it, so the reviewer knows what to expect.
 | 4.5.4 push: never required, never marketing | Asked after sign-up. Pushes carry only ciphertext | Done |
 | 2.3 accurate metadata | Screenshots from the real app. No other platforms named (2.3.10) | Done |
 | 3.1 payments | None | Done |
+| 2.5.5 works on an IPv6-only network (App Review's NAT64) | The app reaches its server and sites by host name through URLSession and WebKit. No IP address literals in the app's code | Done |
 | Built with a current Xcode (26 or later since 2026-04-28) | Xcode 26.6 on the build Macs | Done |
 
 ## Notifications: what App Review sees
@@ -167,7 +181,8 @@ The codes are already generated: `scripts/review-account.sh generate` stored
 
 1. **Deploy the server** from this branch to production, after review and merge (migration 0024
    is additive). Check `/readyz` answers 200.
-2. **Set the variables without a deploy.** In a directory linked to `plainbrowser-prod`
+2. **Set the variables without a deploy**, only once step 1's build is live everywhere. No old
+   build may ever see a fixed code: it would skip the review checks. In a directory linked to `plainbrowser-prod`
    (`railway link`), run `scripts/review-account.sh railway`. It sets `PLAIN_REVIEW_EMAIL`,
    `PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_EMAIL` and `PLAIN_REVIEW_TEAM_CODE` from stdin, with
    `--skip-deploys`. Then redeploy once, so the running service reads them.
@@ -193,12 +208,16 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    - Sign-in required: Yes.
    - User Name: `scripts/review-account.sh address`.
    - Password: `scripts/review-account.sh code` copies it to the clipboard.
-   - Notes: from `docs/app-store-submission.md`.
+   - Notes: from `docs/app-store-submission.md`, with the code pasted on its "Sign-in code" line
+     (Apple asks for authentication codes in the notes).
 7. **During review:**
    - Keep the bot running. `plain-server review status` shows both accounts.
    - The logs show `kind: review_sign_in` lines: each sign-in, wrong code and lockout.
-   - A lockout ("review sign-in locked for the day") means someone guessed codes. Rotate with
-     `generate --rotate`, then steps 2 and 6 again.
+   - A lockout ("review sign-in locked for the day") means someone guessed codes. Run
+     `scripts/review-account.sh rotate` (new codes, same addresses), then step 2,
+     `bot-keychain macdesk`, `launchagent.sh --review install` again (it restarts), and
+     `railway ssh -- plain-server review unlock`. Update the Password and the notes' code in
+     App Store Connect.
 8. **After approval:** leave everything in place for the next version's review. To turn the
    review sign-in off, delete the four variables and stop the bot
    (`launchagent.sh --review uninstall`).
@@ -243,10 +262,9 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    receive the code". Recommendation: record a 30-second screen recording on a phone (the
    Messages button, Continue with Email, the address, the code, Plain Team's hello). Attach it in
    App Review Information.
-4. **Someone must answer reports within 24 hours during review.** Report pushes reach the owner.
-   Recommendation: the owner checks `plain-server reports list` daily while in review.
-   Plain Team's comments can be reported by the reviewer. Close such a report as `no_action` with
-   a note.
+4. **Someone must answer reports within 24 hours, during review and after.** Report pushes
+   reach the owner. Recommendation: the owner checks `plain-server reports list` every day.
+   Each report gets a real decision from its content, including the reviewer's test reports.
 5. **Owner web-UI items** from the submission doc: the App Privacy label, the DSA trader status,
    agreements, and the Sign in with Apple notification URL. Recommendation: do them in one
    sitting. Each takes minutes.
@@ -258,8 +276,16 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    Recommendation: the notes say so. Optionally, show it in the video from Gap 3 with a second
    phone.
 8. **The code-screen wording.** It says the code was emailed, which isn't true for the review
-   address. Recommendation: no app change (a special case for one address would leak it into the
-   UI). The notes and the Password field cover it.
+   address. Recommendation: the notes and the Password field cover it. If the owner wants it
+   tighter, a neutral line for everyone ("Enter the 6-digit code.") would do it, never a special
+   case for one address.
+9. **A second reviewer on another Apple Account.** The first reviewer's phone made the account's
+   Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 60 seconds,
+   then asks "Your Messages key hasn't arrived…" with Set Up on This iPhone, which replaces the
+   key (protocol §6). The notes tell them to tap it. Not tested: Plain Team answering after
+   the key change (the bot accepts an unverified friend's new key, as the app does, but no test
+   covers it). Recommendations: run the reset before each submission; test a key replacement
+   against the bot on the dev server once; if a rejection names it, add a second review account.
 
 ## Sources
 

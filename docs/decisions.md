@@ -10992,8 +10992,13 @@ of ours. Guide: `docs/app-review-guide.md`.
     review address across every source. That is at most 10 guesses a day in 10^6.
   - Every issue, sign-in, wrong code and lockout is logged as `kind: review_sign_in`, without the
     address or code.
-  - Removing the four variables turns it off. `scripts/review-account.sh generate --rotate`
-    replaces both codes.
+  - The wrong-code budget is checked again and counted inside the finish's transaction, under the
+    code row's lock, so concurrent finishes can't all pass it (Codex security round).
+  - Removing the four variables turns it off. `scripts/review-account.sh rotate` replaces both
+    codes and keeps the addresses, because the accounts belong to them. `plain-server review
+    unlock` then clears a lockout.
+  - The variables are set only once the build with migration 0024 runs everywhere. An older
+    build would take a stored fixed code without the review checks.
 - **The cost, accepted:** someone who learns the reviewer's address can spend its 10 wrong codes
   a day and lock App Review out for that day. So the address is random
   (`review-<8 random>@plainbrowser.com`), lives only in the Keychain, Railway and App Store

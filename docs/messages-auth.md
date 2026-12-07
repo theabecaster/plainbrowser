@@ -303,7 +303,8 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   (start answers 204 and stores nothing otherwise, and finish re-checks the mark in its
   transaction); a review code never creates an account (`allow_create` is forced false); each
   review address has one budget of 10 wrong codes a day across every source and purpose
-  (`review_fail`, 429 `rate_limited` once spent). Every issue, sign-in, wrong code and lockout is
+  (`review_fail`, 429 `rate_limited` once spent; checked again and counted inside the finish's
+  transaction, under the code row's lock; `plain-server review unlock` clears it). Every issue, sign-in, wrong code and lockout is
   logged with `kind: review_sign_in`, the role and the purpose, never the address or the code. An
   address that already belongs to a person's account is never marked, adopted or deleted by the
   command.

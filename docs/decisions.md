@@ -339,6 +339,11 @@ Each entry: what was chosen, and why. Newest last.
 - **Saved for relaunch continuously**, not only on discard: `interactionState` 1 s after each
   main-frame finish or detach (UI-process data, wakes nothing), and every tab with sessionStorage
   on `willResignActive` inside a background task. Writes are serialized per pool.
+- **Never saved while a navigation has not committed** (2026-12-07): `interactionState` carries
+  the address in flight as WebKit's provisional URL, and a restore loads that address instead of
+  the page. One that became a download after the save was downloaded again by the relaunch
+  (docs/feedback.md, 2026-12-06). The save waits and runs when the navigation commits, fails,
+  stops or becomes a download. A tab killed mid-navigation comes back on the page it showed.
 - **Every WebKit reply has a 400 ms timeout** (`fetchData`, `restoreData`, `takeSnapshot`): a
   frozen or killed process may never answer. A memory-warning discard skips the sessionStorage
   fetch so it wakes no suspended process.

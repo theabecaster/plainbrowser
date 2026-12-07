@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
+  branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
+  and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps
+  session cookies (no expiry, which most sign-ins use) only in its network process's memory, so
+  they were lost whenever iOS ended Plain, or that process, in the background. Reproduced on the
+  simulator: after the app was ended, a test page's session cookie was gone while its persistent
+  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. Plain now
+  saves each store's session cookies as it leaves (protected file, no backup, never private tabs)
+  and puts them back before any page loads when WebKit lost them. Guarded by
+  `SessionCookieTests` (WebEngineTests) and `StaySignedInTests` (UI). docs/decisions.md, "Logins
+  survive the app being ended".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

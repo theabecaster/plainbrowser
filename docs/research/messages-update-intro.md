@@ -23,7 +23,7 @@ features the owner orders one for, each seen once (`update-intro.md`). Messages 
 
 | Doc | What this plan assumes |
 |---|---|
-| `update-intro.md` | **The mechanism.** Seen per id, calm startups, the attempt, holds, the flavor, layout, motion, music, signposts, the mechanism's tests. This doc adds nothing to it |
+| `update-intro.md` | **The mechanism.** Seen per id, the first cold launch, the attempt, holds, the flavor, layout, motion, music, signposts, the mechanism's tests. This doc adds nothing to it |
 | `messages-placement.md` §7 | **Prerequisite.** The onboarding intro's Messages step (`IntroModel.Step.messages`), built in phase 1 in the same build as this intro: the dawn window, headline *Messages*, "For friends who use Plain. End-to-end encrypted.", a still picture of a short conversation, then "Continue with Apple", "Use a Passkey", "Not Now"; then the shared sign-in flow, the handle and the print. This intro reuses that step and adds no second design. The requirements `update-intro.md` puts on every slide type (model-owned state §5.3, overflow §5.2) apply to it in onboarding too |
 | `messages-auth.md` (merged on `messages`) | The app's sign-in flow: §5.1 (the "No passkey was used." dialog), §6.3 (the invite field), §7.2 (unbound and bound sessions), §9.1 (`created`, `pending_handle`), §10 (every failure's wording). The slide runs that flow unchanged |
 | `messages-protocol.md` | The account key is a synchronizable Keychain item in Plain's access group, so its presence can be read on a device that is not signed in (§3.3). If the protocol renames or moves it, the read follows |
@@ -36,7 +36,7 @@ features the owner orders one for, each seen once (`update-intro.md`). Messages 
 - **Who:** the mechanism's rule (`update-intro.md` §2), plus: not signed in to Messages here, and
   no Messages account key on the iCloud Keychain. Never a new user: their onboarding has the
   Messages step and marks the id.
-- **When, how, after:** the mechanism's. A calm startup; "New in Plain" in the rings' place; no
+- **When, how, after:** the mechanism's. The first cold launch after the update; "New in Plain" in the rings' place; no
   Skip (Not Now is the way out); "Done" at the end. The browser's search after it; the Messages
   chip opens the Passport screen as it does for anyone signed out.
 - **Ships:** `FixedChoices.updateIntroMessagesShips`, off while sign-up needs an invite; the
@@ -237,7 +237,7 @@ The mechanism's table (`update-intro.md` §9) holds. Messages' own:
 | Case | Behavior |
 |---|---|
 | Server down or unreachable, learned on a tap | "Messages can't be reached right now."; buttons stay; nothing retries by itself |
-| Offline at the startup | `.notNow(offline)`: not shown, next calm startup |
+| Offline at the startup | `.notNow(offline)`: not shown, next cold launch |
 | Offline or cellular off at the tap | "You're offline." or "Cellular data is off for Plain." |
 | Any auth failure | §2.1 B, the auth spec's line and retries |
 | Signed in, killed before the handle | The id is seen; the chip's Passport resumes the handle (`handle_required`) |
@@ -285,7 +285,7 @@ and dark, on the mechanism's rows; the overflow rows of §3.
 
 | Proof | Pass |
 |---|---|
-| Update over a real install | On the Duo: install the last build without Messages, finish its intro, browse, then install the Messages build over it. The first calm startup shows the update intro as the dive ends, with no keyboard flash; launch numbers match the not-due arm within slack; a link launch first shows nothing and the next calm startup shows it |
+| Update over a real install | On the Duo: install the last build without Messages, finish its intro, browse, then install the Messages build over it. The first cold launch shows the update intro as the dive ends (over the last tab too), with no keyboard flash; launch numbers match the not-due arm within slack; a link launch first shows nothing and the next cold launch shows it |
 | Once | After it showed, ten launches of every kind show nothing, whatever the answer was (including killing the app on A) |
 | Backup from before the update | A phone restored from a backup made before the update shows it once |
 | Duo fold mid-intro | Fold and unfold on A, during Apple's sheet and on the handle with the keyboard up: state, sheet and focus kept |

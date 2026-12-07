@@ -147,14 +147,49 @@ public final class BrowserWindow: UIWindow {
     public static var keyEventReached: (@MainActor () -> Void)?
     #endif
 
+    // MARK: The launch's touches and keys (docs/research/update-intro.md §3.1)
+
+    /// Set while an update intro may still come in at launch; nothing below is recorded otherwise.
+    public var watchesLaunchInput = false {
+        didSet { if !watchesLaunchInput { liftWaiters = [] } }
+    }
+    /// A touch reached this window. The launch splash keeps the touch that ends it, so that one
+    /// never sets this.
+    public private(set) var hasBeenTouched = false
+    /// A hardware key reached this window: the person is at work (a key command, or typing).
+    public private(set) var hasBeenPressed = false
+    /// A finger is on this window now.
+    public private(set) var isTouching = false
+    private var liftWaiters: [() -> Void] = []
+
+    /// Calls `body` once no finger is on this window: now, or when the last one lifts.
+    public func whenTouchesLift(_ body: @escaping () -> Void) {
+        guard isTouching else { return body() }
+        liftWaiters.append(body)
+    }
+
     override public func sendEvent(_ event: UIEvent) {
         // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
-        if event.type == .touches { MainThreadQuiet.lastTouch = CACurrentMediaTime() }
+        if event.type == .touches {
+            MainThreadQuiet.lastTouch = CACurrentMediaTime()
+            if watchesLaunchInput { noteLaunchTouches(event) }
+        }
+        if watchesLaunchInput, event is UIPressesEvent { hasBeenPressed = true }
         #if DEBUG
         // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }
         #endif
         super.sendEvent(event)
+    }
+
+    private func noteLaunchTouches(_ event: UIEvent) {
+        hasBeenTouched = true
+        isTouching = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        guard !isTouching, !liftWaiters.isEmpty else { return }
+        let waiters = liftWaiters
+        liftWaiters = []
+        // After this event is delivered: the lift's own tap acts first.
+        DispatchQueue.main.async { waiters.forEach { $0() } }
     }
 
     override public func target(forAction action: Selector, withSender sender: Any?) -> Any? {

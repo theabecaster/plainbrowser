@@ -209,7 +209,8 @@ struct LiveRoundTripTests {
     func newPhoneWithoutTheKeyOnTheLivePath() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
         let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
-        let email = "mk\(run)@example.com"
+        // The dev mailer (Resend) refuses example.com with a 422; resend.dev is its test domain and takes any tag.
+        let email = "delivered+mk\(run)@resend.dev"
         let first = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
         try await Self.pacing { try await first.engine.emailSignInStart(email: email) }
         let firstCode = try await Self.pacing { try await first.engine.developmentEmailCode(email: email) }

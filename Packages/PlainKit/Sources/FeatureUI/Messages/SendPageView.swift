@@ -288,7 +288,7 @@ public struct SendPageView: View {
         guard typed.unicodeScalars.count > noteRoom else { return }
         text = MessagesNote.prefix(typed, scalars: noteRoom)
         if !noteCut {
-            withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) { noteCut = true }
+            withAnimation(Motion.crossfadeAnimation) { noteCut = true }
             UIAccessibility.post(notification: .announcement, argument: MessagesWording.noteCut)
         }
     }
@@ -343,7 +343,7 @@ private struct SendAvatar: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 if picked {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(glyph: .checked)
                         .font(.system(size: ShareGrid.checkSide, weight: .semibold))
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(Color.white, Style.accent)
@@ -424,7 +424,7 @@ private struct SendCardPreview: View {
         .task(id: card.imageData) {
             guard let data = card.imageData else { return }
             let image = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: 200) }.value
-            withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) { picture = image }
+            withAnimation(Motion.crossfadeAnimation) { picture = image }
         }
     }
 }

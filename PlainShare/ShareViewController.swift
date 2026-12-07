@@ -421,7 +421,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// tried again stays picked, a gone chat leaves the list, and the sent ones are not sent again.
     private func show(_ result: ShareResult) {
         if result.failed.isEmpty {
-            return finish(symbol: "checkmark.circle.fill", text: "It sends the next time you open Plain.")
+            return finish(symbol: Glyph.checked.rawValue, text: "It sends the next time you open Plain.")
         }
         if result.isSignedOut {
             picks = SharePicks()
@@ -434,11 +434,13 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         picks = SharePicks(result.failed.filter { $0.reason == .notSaved }.map(\.target.id))
         if picks.isEmpty, !result.sent.isEmpty {
             // Nothing left to try again: the outcome stands alone, as a full send's does.
-            return finish(symbol: "exclamationmark.circle.fill", text: text, tinted: false)
+            return finish(symbol: Glyph.notSent.rawValue, text: text, tinted: false)
         }
         targets.removeAll { gone.contains($0.id) }
         shown.removeAll { gone.contains($0.id) }
         notice.show(text)
+        // Some picks did not go: the outcome of a wait, said with its line (docs/ui-motion.md §4.5).
+        Haptic.failed.playOutcome(in: view)
         grid.reloadData()
         grid.scrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
         render()
@@ -475,6 +477,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         cancelButton.isHidden = true
         notice.show(nil)
         status.show(.init(symbol: symbol, text: text, action: nil), tinted: tinted)
+        // The sheet closes on its own, so the outcome is felt as it shows: `success` when all
+        // went (or was saved), `failed` when some did not (docs/ui-motion.md §4.5).
+        (tinted ? Haptic.success : Haptic.failed).playOutcome(in: view)
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
             let hold = UIAccessibility.isVoiceOverRunning

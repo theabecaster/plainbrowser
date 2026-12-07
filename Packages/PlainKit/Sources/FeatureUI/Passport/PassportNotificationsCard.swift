@@ -62,7 +62,8 @@ struct NotificationPreviewBanner: View {
         .task {
             guard !shown else { return }
             try? await Task.sleep(for: .seconds(FixedChoices.notificationsBannerDelay))
-            withAnimation(reduceMotion ? IntroMotion.crossfade : .spring(duration: 0.5, bounce: 0.22)) { shown = true }
+            // Content arriving: no bounce, nothing threw it (docs/ui-motion.md §3).
+            withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.content) { shown = true }
         }
     }
 }

@@ -10735,10 +10735,12 @@ unsent available time frame or however iMessage does this."
   conversation now blurs (`systemUltraThinMaterial`, inside the system's own lift and drop
   animations), as in Messages. No new motion value: the system's menu keeps its own motion
   (ui-motion: system controls).
-- **The single photo's menu** opens; the capture run that missed it pressed a row found by
-  "Photo", which on the Duo's pane matched the user's own photo, and the press at its leading side
-  hit the empty half of the row. The capture now finds the photo by its caption, presses on the
-  picture's side of the row, and fails if Save is not in the menu.
+- **The single photo's menu: the test, not the app.** After the grid and the viewer the
+  capture's list stops at a different place each run; in the missed run the photo's row was half
+  under the header, and the press at the row's middle landed on the header (a diagnosis run: the
+  same press failed with the row at y = -90 and opened the menu once the row was in view; every
+  press on the picture opened it). The capture now presses the visible part of the picture once
+  the list is still, and fails if Save is missing from the menu.
 - **Notifications for photos and files.** Bodies: "Photo", "3 Photos", "Video", "2 Photos, 1
   Video", a file's name (it was "📎 name", against §8's no-emoji rule), or the caption's first
   line. The first photo of a `media` message becomes the row's picture: the extension fetches it

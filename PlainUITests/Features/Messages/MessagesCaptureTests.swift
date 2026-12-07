@@ -187,13 +187,13 @@ final class MessagesCaptureTests: XCTestCase {
         app.buttons["sendPage.send"].firstMatch.tap()
         pause(1.5)
         shot("send-in-plain-sent")
-        // The chip opens Messages.
-        more.tap()
-        XCTAssertTrue(chip.waitFor(timeout: 10))
-        chip.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitFor(timeout: 10), "the chip opens Messages")
+        // The bar's Messages button opens Messages.
+        let button = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(button.waitFor(timeout: 10))
+        button.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitFor(timeout: 10), "the bar's button opens Messages")
         pause(1.5)
-        shot("messages-from-chip")
+        shot("messages-from-bar")
         app.terminate()
     }
 

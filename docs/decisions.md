@@ -10807,13 +10807,17 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
     Motion: a crossfade (`Motion.animate(_:crossfading:)`). Editing swaps at once, as before.
   - **Fit, measured** (`AddressPill.leadingYields`), against the host's shortest form (cut at its
     head to `privatePillKeepsHostCharacters`, or a lead word as its symbol, pill-fit) beside the
-    glyphs and Reload. Page Appearance yields first on the phone bar, as before. With room for one
-    of the two only, Messages keeps it while unread and takes Site Comments' spot, so nothing
-    slides; Site Comments comes back in that spot once read. With room for none, both yield.
-- **Why Messages wins the one spot:** it is the glyph the owner asked to show "when there's unread
-  messages", it is time-bound (gone once read), and it says something new; Site Comments is one
-  tap away in the page sheet meanwhile. The other way (Site Comments stays, the unread shows only
-  on More's dot) is one line in `leadingYields` if the owner prefers it.
+    glyphs and Reload. Page Appearance yields first on the phone bar, as before; where it never
+    yields (the top bar's pill beside a side pane) its room counts. With room for one of the two
+    only (the SE's phone bar), Site Comments keeps it and Messages gives way: More's dot says the
+    unread there. With room for none, both yield.
+- **Why Site Comments keeps the one spot:** the first build let the unread Messages glyph take it.
+  In the captures a bubble turning into another bubble in the same spot read as "this site has new
+  comments", the confusion the owner raised (Codex design review). Site Comments is the one the
+  owner said "will always be there"; More's red dot already carries the unread on the phone bar.
+  The other way is one line in `leadingYields`.
+- **Not changed:** More's dot beside the pill's dot (two red dots with unread where both fit) is
+  the earlier owner pick; the start screen's shortcut and More's dot are as they were.
 - **pill-fit included:** dev's pill had the "…ader — host" cut (the lead word fit only handled Not
   Secure on dev), so pill-fit's commits are cherry-picked onto this branch.
 - **Nothing before the tap, still:** the pill works out `CommentHost.key` from the address alone,

@@ -522,8 +522,8 @@ final class AddressPill: UIView {
     /// The glyph has its place: shown or selected, the field closed, and room for it. The bar's
     /// collapse only fades it (`messagesShown`), so a scroll never moves the host.
     private var messagesPlaced: Bool { messagesFace != .hidden && !isEditing && !messagesYields }
-    /// A pill too narrow for the host's shortest form beside the glyphs and Reload: a glyph gives
-    /// the host its room, after Page Appearance has (`leadingYields`). Messages stays a tap away on
+    /// A pill too narrow for the host's shortest form beside the glyphs and Reload: Messages gives
+    /// the host its room first, after Page Appearance has (`leadingYields`). It stays a tap away on
     /// the start screen, in the page sheet's chip and the pane's segment, and More keeps its dot.
     private var messagesYields = false
     /// It shows: placed, and the bar resting (gone by a third of the collapse, with Reload).
@@ -547,9 +547,9 @@ final class AddressPill: UIView {
 
     /// Which of the two give the host their room, by measured width: the host's shortest form (cut
     /// at its head, or a lead word as its symbol) against the room the glyphs and Reload leave.
-    /// With room for one only, Messages keeps it while something is unread (it goes once read, and
-    /// is the one that says something new); Site Comments takes its place back then, in the same
-    /// spot, so nothing slides. The page sheet's row stays the way to the thread meanwhile.
+    /// With room for one only, Site Comments keeps it (the owner's "always there"): a bubble that
+    /// turned into another bubble in the same spot read as "this site has new comments", the very
+    /// confusion the owner raised (design review). The unread shows on More's dot meanwhile.
     private var leadingYields: (messages: Bool, comments: Bool) {
         let wantsMessages = messagesFace != .hidden && !isEditing
         let wantsComments = commentsWanted && !isEditing
@@ -562,7 +562,7 @@ final class AddressPill: UIView {
         }
         if wantsMessages, wantsComments {
             if fits(2) { return (false, false) }
-            return fits(1) ? (false, true) : (true, true)
+            return fits(1) ? (true, false) : (true, true)
         }
         return fits(1) ? (false, false) : (wantsMessages, wantsComments)
     }

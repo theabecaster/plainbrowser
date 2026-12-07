@@ -122,20 +122,17 @@ struct AddressPillMessagesTests {
         #expect(abs(comments.frame.minX - Spacing.xxs) < 0.5, "back at the end")
     }
 
-    /// Room for one glyph only: Messages keeps it while unread, in Site Comments' spot; Site
-    /// Comments comes back there once read.
-    @Test func aPillWithRoomForOneShowsTheUnread() throws {
+    /// Room for one glyph only: Site Comments keeps it (a bubble turning into another bubble in
+    /// the same spot read as the site's news); the unread shows on More's dot.
+    @Test func aPillWithRoomForOneKeepsSiteComments() throws {
         let pill = commentsPill(width: 220, unread: true, url: URL(string: "https://developer.apple.com/news"))
         let messages = try #require(pill.messagesButton)
         let comments = try #require(pill.commentsButton)
-        #expect(messages.alpha == 1)
-        #expect(comments.alpha == 0 && !comments.isUserInteractionEnabled, "Site Comments waits")
-        #expect(pill.restingHostFrame.minX >= messages.frame.maxX - 0.5, "the host clears the one glyph")
+        #expect(comments.alpha == 1 && comments.isUserInteractionEnabled)
+        #expect(messages.alpha == 0 && !messages.isUserInteractionEnabled, "Messages gives way")
+        #expect(abs(comments.frame.minX - Spacing.xxs) < 0.5, "at the end, where it always is")
+        #expect(pill.restingHostFrame.minX >= comments.frame.maxX - 0.5, "the host clears the one glyph")
         #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (cut at its head)")
-        pill.setMessages(.hidden, unread: .none)
-        pill.layoutIfNeeded()
-        #expect(comments.alpha == 1)
-        #expect(abs(comments.frame.minX - messages.frame.minX) < 0.5, "the same spot: nothing slides")
     }
 
     /// The top bar's pill beside a side pane: Page Appearance never yields there, so its room
@@ -145,8 +142,8 @@ struct AddressPillMessagesTests {
         pill.setPageAppearance(.shown(.dark), isOwn: false, menu: nil, animated: false)
         pill.layoutIfNeeded()
         let comments = try #require(pill.commentsButton)
-        #expect(pill.messagesButton?.alpha == 1)
-        #expect(comments.alpha == 0, "room for Messages and Page Appearance only")
+        #expect(pill.messagesButton?.alpha == 0, "room for Site Comments and Page Appearance only")
+        #expect(comments.alpha == 1)
         #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (cut at its head)")
     }
 

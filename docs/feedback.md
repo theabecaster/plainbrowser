@@ -13,8 +13,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   red dot, and fades out once read; the start screen's shortcut and More's dot are as they were.
   Site Comments' glyph (`text.bubble`) is in the pill on every page that has a thread, and opens
   it. Order from the pill's edge: Messages, Site Comments, Page Appearance, then the address;
-  Reload at the other end. Where only one glyph fits beside the address (the phone bar's narrower
-  pills), the unread Messages glyph takes Site Comments' spot until read. Also in the hotfix: the
+  Reload at the other end. Where only one glyph fits beside the address (the SE's narrow
+  pill), Site Comments stays and the red dot on "…" says something is unread. Also in the hotfix: the
   pill's lead word ("Reader —", "Not Secure —") becomes its symbol instead of reading "…ader —"
   (pill-fit). (docs/decisions.md, "The pill: Messages only while unread, Site Comments always")
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.

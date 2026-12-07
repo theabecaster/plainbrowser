@@ -291,6 +291,22 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   (finish takes them the other way). A used code stays as a dead row until the sweep, keeping the
   30-second resend wait. A restore deletes every code. A restore's removed method list (§8)
   matches the email tag too.
+- **Review sign-in** (2026-12-07, decisions "App Review: the review accounts"; `auth/review.go`,
+  migration `0024_review_accounts.sql`). App Review can't read an inbox of ours, so the addresses
+  in `PLAIN_REVIEW_EMAIL` (the reviewer) and `PLAIN_REVIEW_TEAM_EMAIL` (the Plain Team bot) each
+  take a fixed 6-digit code (`PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_CODE`) instead of an emailed
+  one. Config refuses an address outside the web host's domain, a code that is one digit repeated
+  or a straight run, and two equal codes. The flow is the email flow above (start then finish, 10
+  minutes, 5 tries a code, the source and address limits, reauth for Delete Account), except:
+  nothing is emailed and the service's send budget is not used; the code works only for an
+  address whose `email_identities.review` is true, which only `plain-server review setup` sets
+  (start answers 204 and stores nothing otherwise, and finish re-checks the mark in its
+  transaction); a review code never creates an account (`allow_create` is forced false); each
+  review address has one budget of 10 wrong codes a day across every source and purpose
+  (`review_fail`, 429 `rate_limited` once spent). Every issue, sign-in, wrong code and lockout is
+  logged with `kind: review_sign_in`, the role and the purpose, never the address or the code. An
+  address that already belongs to a person's account is never marked, adopted or deleted by the
+  command.
 - **Mail:** `PLAIN_MAIL` is `resend` (Resend's API, `PLAIN_RESEND_API_KEY`, from
   `PLAIN_MAIL_FROM`, default `Plain <signin@plainbrowser.com>`), `log` (dev only: the log holds
   the codes) or `off`. Default: `resend` when the key is set, else `log` in dev and `off` in

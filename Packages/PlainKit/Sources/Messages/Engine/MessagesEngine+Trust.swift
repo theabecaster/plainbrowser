@@ -691,6 +691,7 @@ extension MessagesEngine {
         }
         guard let first = commits.first else { return nil }
         await loadPins(commits.map(\.commit.commit.actorAccount))
+        await learnEarlierDevices(commits.map { ($0.commit.commit.actorAccount, $0.commit.commit.actorDevice) })
         var chain: MembershipChain?
         if first.commit.commit.kind == .dm {
             guard let key = historicalKey(first.commit.commit.actorAccount, first.commit.commit.actorDevice) else { return nil }
@@ -714,6 +715,30 @@ extension MessagesEngine {
         if loaded.ingest > chain.lastRowSeq { _ = chain.admit(rowSeq: loaded.ingest) }
         chains[conversation] = chain
         return chain
+    }
+
+    /// A commit signed by a device no list here holds (the phone a reinstall replaced, which made
+    /// the DM): the account's earlier lists are fetched once a run and kept, so the chain can be
+    /// built again. Before this, a build that bootstrapped such a DM kept those lists in memory
+    /// only, and after a relaunch every send there failed without reaching the server (owner
+    /// 2026-12-07). A fetch that did not answer is tried again at the next need.
+    func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async {
+        let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
+        for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
+            let fetch = listHistoryFetches[account] ?? Task { await self.keepEarlierLists(of: account) }
+            listHistoryFetches[account] = fetch
+            let done = await fetch.value
+            listHistoryFetches[account] = nil
+            if done { listHistoryDone.insert(account) }
+        }
+    }
+
+    /// False when the server did not answer.
+    private func keepEarlierLists(of account: ID16) async -> Bool {
+        guard let lists = try? await fetchListHistory(account, after: 0) else { return false }
+        // The pin as it is after the fetch: it may have moved meanwhile.
+        if var t = trust[account], t.addHistory(lists) { await saveTrust(t) }
+        return true
     }
 
     /// Persists the chain's receive state after a commit was applied: the commit, the members,

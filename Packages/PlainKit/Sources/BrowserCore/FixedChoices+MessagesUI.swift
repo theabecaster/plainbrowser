@@ -69,6 +69,11 @@ extension FixedChoices {
     /// Send in Plain says "Sent" once its messages have left; this long without that (no
     /// network), it says "Waiting to send" instead. A send online takes well under a second.
     public static let messagesSendConfirmWait: Duration = .seconds(4)
+    /// After Retry, how long "Sending…" shows at the least before a message still "Not sent" is
+    /// shown as failed again ("Couldn't send · Try Again"). A refusal on the phone comes back
+    /// within milliseconds; this keeps "Sending…" readable, never a flicker, and never leaves the
+    /// tap without an answer (owner 2026-12-07). A send that goes shows Sent at once.
+    public static let messagesRetrySettle: Double = 1.2
     /// The page sheet's Send row shows this many recent people (placement, "up to four").
     public static let messagesSendRowPeople = 4
     /// A key change row's card ("Ana's identity changed." with Accept) on a wide screen: about a

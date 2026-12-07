@@ -52,6 +52,10 @@ nonisolated enum MessagesWording {
     static let waitingToSend = String(localized: "Waiting to send")
     static let waitingForAccept = String(localized: "Waiting for them to accept")
     static let notSent = String(localized: "Not sent")
+    /// Retry tapped: the message is going again (owner 2026-12-07: Retry "feels stuck").
+    static let sendingAgain = String(localized: "Sending…")
+    /// Retry tapped and the message failed again.
+    static let couldNotSend = String(localized: "Couldn't send")
     static let retry = String(localized: "Retry")
 
     /// Own messages that have not reached someone whose identity change waits for Accept. They go

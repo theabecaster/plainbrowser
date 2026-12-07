@@ -45,10 +45,12 @@ public struct BlockedPeopleView: View {
                 }
                 // Under Reduce Motion the rows take their places at once inside a crossfade.
                 .animation(reduceMotion ? nil : Motion.reflow, value: model.people)
-                .crossfadesUnderReduceMotion(model.people.map(\.id))
             }
         }
         .paperSheet()
+        // Under Reduce Motion the rows, and the list giving way to its empty state, change at
+        // once inside a crossfade of the sheet: a marker outside the list, so it outlives it.
+        .crossfadesUnderReduceMotion("\(model.phase) \(model.people.map(\.id))")
         .modifier(BlockedTitle(onDone: onDone))
         .navigationTitle(String(localized: "Blocked"))
         .task { if model.phase == .loading { await model.load() } }

@@ -275,6 +275,14 @@ final class SidePanePickerSegment: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// A touch that began in this segment's area stays inside while it is in the area, the
+    /// header's full height: UIKit's tracking (inside or outside on release) follows the same
+    /// area the picker's hit test gives this segment.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let picker, !touchRect.isEmpty else { return super.point(inside: point, with: event) }
+        return touchRect.contains(convert(point, to: picker))
+    }
+
     /// VoiceOver outlines the whole area a tap reaches, the header's full height.
     override var accessibilityFrame: CGRect {
         get {

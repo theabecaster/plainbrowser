@@ -77,7 +77,8 @@ for key in ${(s:,:)only}; do
   xcrun simctl spawn $udid defaults write -g AppleLocale en_US
   xcrun simctl spawn $udid defaults write -g AppleLanguages -array en-US
   xcrun simctl spawn $udid defaults write -g AppleICUForce12HourTime -bool true
-  xcrun simctl status_bar $udid override --time 2026-12-05T09:41:00 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+  tz=$(date +%z)
+  xcrun simctl status_bar $udid override --time "2026-12-05T09:41:00${tz[1,3]}:${tz[4,5]}" --dataNetwork wifi --wifiMode active --wifiBars 3 \
     --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
   if [[ $key == duo ]]; then
     scripts/duo-fold.sh $name Open > $out/raw/duo-fold.log 2>&1 \

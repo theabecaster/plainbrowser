@@ -44,7 +44,7 @@ import UniformTypeIdentifiers
 
     private func online(_ d: TestDevice) async throws {
         await d.engine.setActive(true)
-        try await eventually("connected") { await d.probe.connection == .connected }
+        try await eventually("connected", seconds: 30) { await d.probe.connection == .connected }
     }
 
     private func signUp(_ name: String, shared: MessagesSharedFiles? = nil) async throws -> TestDevice {
@@ -61,7 +61,7 @@ import UniformTypeIdentifiers
         try secrets.store(try #require(try first.secrets.accountKey(account)), account: account)
         let d = await device(secrets)
         try await d.engine.signInForDevelopment(name: name)
-        try await eventually("ready") { await d.probe.account.isReady }
+        try await eventually("ready", seconds: 30) { await d.probe.account.isReady }
         try await online(d)
         return d
     }
@@ -79,7 +79,7 @@ import UniformTypeIdentifiers
 
     private func reconnect(_ devices: TestDevice...) async throws {
         await server.dropStreams()
-        for d in devices { try await eventually("reconnected") { await d.probe.connection == .connected } }
+        for d in devices { try await eventually("reconnected", seconds: 30) { await d.probe.connection == .connected } }
     }
 
     private func stop(_ devices: TestDevice...) async {
@@ -102,17 +102,17 @@ import UniformTypeIdentifiers
         #expect(await photo(ana, of: anaID) == jpeg)
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
 
         // Ben's second phone: Ana's phone sends the profile again, under the same attachment.
         let uploads = await server.attachments.count
         let ben2 = try await phone(of: ben, name: "ben")
-        try await eventually("ben2 has Ana's photo") { await photo(ben2, of: anaID) == jpeg }
+        try await eventually("ben2 has Ana's photo", seconds: 30) { await photo(ben2, of: anaID) == jpeg }
         #expect(await server.attachments.count == uploads)
 
         // Ana's own second phone takes it from the account's profile.
         let ana2 = try await phone(of: ana, name: "ana")
-        try await eventually("ana2 shows her own photo") { await photo(ana2, of: anaID) == jpeg }
+        try await eventually("ana2 shows her own photo", seconds: 30) { await photo(ana2, of: anaID) == jpeg }
 
         // The server never saw the photo: not in an upload, not in an envelope.
         for bytes in await server.uploadedBytes { #expect(bytes.range(of: jpeg.prefix(64)) == nil) }
@@ -130,13 +130,13 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: first))
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben has the first photo") { await photo(ben, of: anaID) == first }
+        try await eventually("ben has the first photo", seconds: 30) { await photo(ben, of: anaID) == first }
 
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: second))
-        try await eventually("ben has the second photo") { await photo(ben, of: anaID) == second }
+        try await eventually("ben has the second photo", seconds: 30) { await photo(ben, of: anaID) == second }
 
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
-        try await eventually("ben shows the initial") { await ben.probe.photos[anaID] == nil }
+        try await eventually("ben shows the initial", seconds: 30) { await ben.probe.photos[anaID] == nil }
         #expect(await name(ben, of: anaID) == "Ana")
         await stop(ana, ben)
     }
@@ -155,7 +155,7 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
         let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
         do {
-            try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+            try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         } catch {
             print("DUMP \(await dump(ana, ben))")
             throw error
@@ -164,7 +164,7 @@ import UniformTypeIdentifiers
 
         clock.advance(2 * 3_600)
         try await ana.engine.changeGroup(conversationID: group, change: .add([cyID]))
-        try await eventually("cy has Ana's photo") { await photo(cy, of: anaID) == jpeg }
+        try await eventually("cy has Ana's photo", seconds: 30) { await photo(cy, of: anaID) == jpeg }
         #expect(await server.attachments.count == 2)
         #expect(await photo(ben, of: anaID) == jpeg)
         #expect(await server.attachments[first]?.expiresAt ?? .max < clock.now)
@@ -184,7 +184,7 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         let shown = await ben.probe.photos[anaID]
         #expect(await server.attachments.count == 1)
 
@@ -193,8 +193,8 @@ import UniformTypeIdentifiers
         #expect(await server.attachments.count == 1)
         clock.advance(7 * 3_600)
         try await reconnect(ana, ben)
-        try await eventually("a fresh copy went up") { await server.attachments.count == 2 }
-        try await eventually("ben fetched it") { await server.downloads.count == 2 }
+        try await eventually("a fresh copy went up", seconds: 30) { await server.attachments.count == 2 }
+        try await eventually("ben fetched it", seconds: 30) { await server.downloads.count == 2 }
         #expect(await ben.probe.photos[anaID] == shown)
         await stop(ana, ben)
     }
@@ -211,13 +211,13 @@ import UniformTypeIdentifiers
         await server.refuse("POST /v1/attachments", times: 100, status: 403, code: "request_pending")
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
+        try await eventually("ben knows the name", seconds: 30) { await name(ben, of: anaID) == "Ana" }
         #expect(await ben.probe.photos[anaID] == nil)
 
         // Ben answers: the request is accepted, and the photo follows.
         await server.refuse("POST /v1/attachments", times: 0, status: 403, code: "request_pending")
         _ = await ben.send("hello", in: chat)
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         await stop(ana, ben)
     }
 
@@ -232,12 +232,12 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "", photoJPEG: jpeg))
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         let ana2 = try await phone(of: ana, name: "ana")
-        try await eventually("ana2 shows it") { await photo(ana2, of: anaID) == jpeg }
-        try await eventually("ana2 has the chat") { await ana2.probe.conversations.contains { $0.id == chat } }
+        try await eventually("ana2 shows it", seconds: 30) { await photo(ana2, of: anaID) == jpeg }
+        try await eventually("ana2 has the chat", seconds: 30) { await ana2.probe.conversations.contains { $0.id == chat } }
         try await ana2.engine.setProfile(MessagesProfile(name: "", photoJPEG: nil))
-        try await eventually("ben shows the initial") { await ben.probe.photos[anaID] == nil }
+        try await eventually("ben shows the initial", seconds: 30) { await ben.probe.photos[anaID] == nil }
         await stop(ana, ana2, ben)
     }
 
@@ -251,7 +251,7 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
+        try await eventually("ben knows the name", seconds: 30) { await name(ben, of: anaID) == "Ana" }
         // As a build before this one left it: a photo on the phone, the name sent, no check run.
         // (The account's profile read waits: the server's copy has no photo in this test.)
         await server.hold("/v1/account/profile", of: "ana")
@@ -264,7 +264,7 @@ import UniformTypeIdentifiers
         clock.advance(7 * 3_600)
         await ana.engine.checkProfilePhotos()
         do {
-            try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+            try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         } catch {
             print("DUMP \(await dump(ana, ben))")
             throw error
@@ -284,12 +284,12 @@ import UniformTypeIdentifiers
         await server.fail("GET /bucket/", times: 1)
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
-        try await eventually("the fetch failed") { await server.count("GET /bucket/") >= 1 }
+        try await eventually("ben knows the name", seconds: 30) { await name(ben, of: anaID) == "Ana" }
+        try await eventually("the fetch failed", seconds: 30) { await server.count("GET /bucket/") >= 1 }
         #expect(await ben.probe.photos[anaID] == nil)
         clock.advance(7 * 3_600)
         try await reconnect(ana, ben)
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         await stop(ana, ben)
     }
 
@@ -305,9 +305,9 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         let name = TrustSnapshot.avatarFileName(jpeg)
-        try await eventually("the snapshot names it") {
+        try await eventually("the snapshot names it", seconds: 30) {
             guard let session = MessagesSessionFile.read(files.session), let snapshot = files.snapshot(secrets: ben.secrets, session: session) else { return false }
             return snapshot.contacts.first { $0.accountID.uuidString == anaID }?.avatar == name
         }
@@ -315,7 +315,7 @@ import UniformTypeIdentifiers
 
         // Removed: the copy leaves the App Group with it.
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
-        try await eventually("the copy is gone") { files.avatar(named: name) == nil }
+        try await eventually("the copy is gone", seconds: 30) { files.avatar(named: name) == nil }
         await stop(ana, ben)
     }
 

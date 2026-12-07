@@ -213,6 +213,10 @@ final class AddressPill: UIView {
         hostLabel.font = .preferredFont(forTextStyle: .body)
         hostLabel.adjustsFontForContentSizeCategory = true
         hostLabel.textAlignment = .center
+        // Drawn at its size, never stretched to a frame on its way somewhere: a pill that
+        // narrows inside a spring (the side pane opening) moved a label whose text was already
+        // drawn for the new width, and the default `.redraw` scaled that drawing with the frame.
+        hostLabel.contentMode = .center
         hostLabel.lineBreakMode = .byTruncatingHead
         hostLabel.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(hostLabel)
@@ -637,7 +641,9 @@ final class AddressPill: UIView {
         let messagesChanged = messagesShouldYield != messagesYields
         if messagesChanged {
             messagesYields.toggle()
-            applyMessagesShown()
+            // Gone in `quick`, ahead of the host taking its room (a pill narrowing in a spring
+            // otherwise faded the glyph through the host's text as it moved in).
+            Motion.animate(Motion.quick, changes: { self.applyMessagesShown() })
         }
         guard messagesChanged || appearanceShouldYield != appearanceYields else { return }
         updateDarkPagesVisibility(animated: false)

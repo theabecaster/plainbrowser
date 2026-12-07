@@ -121,9 +121,9 @@ final class UpdateIntroTests: XCTestCase {
         app.launchArguments += arguments + ["-PlainResetStore"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/launch") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         XCUIApplication.leaveForAnotherApp()
         // The app saves its tabs and launch picture on leaving; nothing shows that from outside.
         pause(3)
@@ -141,10 +141,10 @@ final class UpdateIntroTests: XCTestCase {
         app.launch()
         pause(1.5)
         app.windowPoint(CGVector(dx: 0.5, dy: 0.45)).doubleTap()
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 5), "a double tap that started nothing deferred the update intro")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a double tap that started nothing deferred the update intro")
         app.buttons["introNotNow"].tap()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the last tab")
     }
 
@@ -161,14 +161,14 @@ final class UpdateIntroTests: XCTestCase {
         var app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 15), "the update intro did not show over the last tab")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "the update intro did not show over the last tab")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the update intro")
         pause(1.2)
         shot("update-over-last-tab-\(tag)")
         app.buttons["introNotNow"].tap()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
         pause(0.8)
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10), "the page is not back")
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
         XCTAssertEqual(app.buttons["addressPill"].firstMatch.value as? String, "http://" + server.address("/launch"))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab comes back with the bar resting, no keyboard")
         let field = app.textFields["searchField"]
@@ -181,7 +181,7 @@ final class UpdateIntroTests: XCTestCase {
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
-        XCTAssertTrue(report.waitForExistence(timeout: 10), "the splash did not end")
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro showed a second time")
     }
@@ -194,9 +194,9 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro came before the splash ended")
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
-        XCTAssertTrue(report.waitForExistence(timeout: 3))
+        XCTAssertTrue(report.waitFor(timeout: 3))
         XCTAssertEqual((report.value as? String)?.hasPrefix("skipped"), true)
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 5), "a touch during the splash deferred the update intro")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a touch during the splash deferred the update intro")
         app.buttons["introNotNow"].tap()
         assertSearchFieldFocused(app)
     }

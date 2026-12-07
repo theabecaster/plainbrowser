@@ -347,3 +347,16 @@ change rows, the protocol and the API.
 | 15 | Accessible and adaptive frames | Gate for implementation: matrix `--quick` keyboard up, se-ax3, dark, Duo inner and iPad (section 4) |
 | 16 | The link page claimed intent | "Message @abe on Plain." (3.6) |
 | 17 | Mockups dropped existing items | Delete Account and the comment menu's items back in the mockups |
+
+Build, Codex code round 2 (2026-12-07): two blocking and four should findings, all fixed.
+"Requested" now comes from the server's member state after a fresh DM, so a group co-member's DM
+is right too. An accept that lands while the DM is being made wins. An Add always checks again
+first, because the engine keeps one check at a time. A closing screen releases People Nearby. A
+scanned Accept whose check failed says so. The retry of a failed `met` is not built: since the
+server makes the DM a request when it is created, a missing `met` only loses the request's empty
+message, and the request itself is never lost.
+
+The DM race (lead, 2026-12-07) is fixed in the server: `POST …/commits` for a new DM puts the
+other member in `request` unless it accepted the creator. `TrustDeliveryTests.aDMReadBeforeItsFirstMessageIsARequest`
+holds the Add's message back, so Ben's online phone reads the bare DM first. It must list a
+request, never a friend, until he accepts.

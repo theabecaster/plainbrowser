@@ -29,6 +29,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupWaiting = "setup-waiting"
         /// The key did not come: the standard world restored so far, with the line to the choices.
         case setupMissing = "setup-missing"
+        /// The standard world and many more friends, each with a chat: Send in Plain's grid past a
+        /// screenful, long names, and a second group.
+        case crowd
     }
 
     public private(set) var me: ChatPerson
@@ -63,6 +66,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         build()
         if scenario == .delivery { buildDelivery() }
         if scenario == .keychange { buildKeyChange() }
+        if scenario == .crowd { buildCrowd() }
         loadPictures()
     }
 
@@ -580,6 +584,30 @@ extension MessagesFixtureModel {
             history[Conversation.dad] = chat
         }
         refreshSummary(Conversation.leo)
+    }
+
+    /// The crowd scenario's extras, over the standard world: fourteen more friends, each with a
+    /// chat a little older than the last, and a group of four.
+    private func buildCrowd() {
+        let names = [
+            ("Lucía Fernández", "lucia"), ("Tomás Okonkwo-Bright", "tomas"), ("Hana Sato", "hana"), ("Omar Haddad", "omar"),
+            ("Grace Liu", "grace"), ("Pedro Alvarez", "pedro.a"), ("Zoe Martin", "zoe"), ("Kofi Mensah", "kofi"),
+            ("Ines Duarte", "ines"), ("Max Weber", "maxw"), ("Priya Raman", "priya"), ("Jon", "jon.k"),
+            ("Alexandria Montgomery", "alexandria"), ("Bea", "bea"),
+        ]
+        let people = names.enumerated().map { ChatPerson(id: Self.id(20 + $0.offset), name: $0.element.0, handle: $0.element.1) }
+        friends += people
+        for (index, person) in people.enumerated() {
+            let date = Calendar.current.date(byAdding: .hour, value: -(30 + index * 7), to: now) ?? now
+            add(Self.id(200 + index), title: person.name, people: [person], messages: [
+                ChatMessage(id: Self.id(9200 + index), sender: person, isOwn: false, text: "See you there", date: date),
+            ])
+        }
+        let date = Calendar.current.date(byAdding: .hour, value: -40, to: now) ?? now
+        add(Self.id(230), title: "Saturday football", people: Array(people.prefix(4)), group: true, messages: [
+            ChatMessage(id: Self.id(9230), sender: people[1], isOwn: false, text: "Pitch 3 again?", date: date),
+        ])
+        conversations.sort { $0.date > $1.date }
     }
 
     private func add(

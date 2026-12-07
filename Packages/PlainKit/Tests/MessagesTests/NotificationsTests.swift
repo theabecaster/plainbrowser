@@ -313,6 +313,13 @@ import Testing
         #expect(ShareTargets.search(targets, "trip").map(\.title) == ["Trip"])
         #expect(ShareTargets.search(targets, "ben").map(\.title) == ["Trip"])
         #expect(ShareTargets.search(targets, " ").count == 2 && ShareTargets.search(targets, "zed").isEmpty)
+        // The grid's pictures: a DM is its person, a group its first two others, by account (their wash).
+        #expect(targets[0].faces == [ShareFace(account: w.ana.id, name: "Ana", avatar: nil)])
+        #expect(targets[1].faces.map(\.account) == [w.ana.id, w.ben.id] && targets[1].faces.map(\.initial) == ["A", "B"])
+        // A group is found by its people's names too, and a search ignores accents.
+        var lucia = targets[0]
+        lucia.title = "Lucía"
+        #expect(ShareTargets.search([ShareTarget(id: lucia.id, title: "Lucía", detail: "@lu", avatar: nil, isGroup: false)], "LUCIA").count == 1)
         #expect(ShareTargets.sendTitle([]) == "Send" && ShareTargets.sendTitle([targets[0]]) == "Send to Ana" && ShareTargets.sendTitle(targets) == "Send to 2")
         // A group by its whole name: its first word alone names something else.
         var group = targets[1]

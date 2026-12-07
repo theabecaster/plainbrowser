@@ -42,10 +42,11 @@ doc for its slides, eligibility and strings. Instances:
 - **Replacing:** a new intro retires the old one from the code. Someone who saw the old one sees
   the new one once. Someone who never saw the old one never will. Someone who updates across two
   sees only the current one.
-- **When:** a **calm startup**: a cold launch from the Home Screen or the app switcher that opens
-  to a search, whose launch splash ran to its natural end with no touch or typing, with no link
-  waiting. It comes in as the splash ends; the first frame does not change. Anything else defers
-  it to the next calm startup.
+- **When:** the **first cold launch** after the update (owner, 2026-12-07): a cold launch from
+  the Home Screen or the app switcher, with no link waiting, whatever it opens to (a search, a
+  fresh search over the last tab, or the last tab itself). It comes in as the splash ends; the
+  first frame does not change. A launch where it cannot show (a link, offline, the app left
+  during the splash) defers it to the next cold launch.
 - **How:** the intro's own window and motion, with "New in Plain" in the rings' place, the
   slides' own buttons, and "Done" at the end. Plays the update ladder of the soundtrack.
 - **After:** the browser's search, keyboard rising. No tip, badge, reminder or second showing.
@@ -98,7 +99,7 @@ Each intro has its own rules, in three parts, matching the three moments of §3:
 | Part | When | Where | Returns |
 |---|---|---|---|
 | `mightShow()` | Before the first frame | Main thread, from values already in memory: `FixedChoices`, build flags, the loaded defaults. No Keychain, file, network or view | Bool |
-| `check()` | During the splash | A utility task, off the main thread | `.show`, `.notNow(reason)` (try at the next calm startup) or `.notNeeded(reason)` (mark seen, never show) |
+| `check()` | During the splash | A utility task, off the main thread | `.show`, `.notNow(reason)` (try at the next cold launch) or `.notNeeded(reason)` (mark seen, never show) |
 | `stillDue()` | At validation, the splash's end | Main actor, one turn, in-memory mirrors only | Bool |
 
 An intro with no rules of its own returns `true`, `.show`, `true`. Messages' rules are in
@@ -151,7 +152,7 @@ beside `IntroGate`). Per device, in backups, never synced.
 | Install | Sees | Why |
 |---|---|---|
 | New install | Onboarding. Never the current update intro | Onboarding marks the current id seen |
-| Updater who finished onboarding before the current intro | The current intro once, at the first calm startup, if eligible | The owner's order |
+| Updater who finished onboarding before the current intro | The current intro once, at the first cold launch after the update, if eligible | The owner's order |
 | Updater who never finished onboarding | Onboarding, at the next launch without a link (today's rule), which marks the current id | Still a new user |
 | Someone who saw an earlier intro | The current one, once | Seen is per id |
 | Someone who never saw an earlier, now retired intro | Only the current one | The retired one is gone from the code |
@@ -186,33 +187,53 @@ account key).
 Precedence, first match wins: `-PlainSkipUpdateIntro`, `-PlainUpdateIntroDue`,
 `-PlainShowUpdateIntro`, `-PlainRespectUpdateIntroSeen`, the isolation off-switch, then the
 defaults. What each overrides is exactly its row: the forced arguments override the keys and
-validation steps 2 (`scripted` and Show only) and 3; steps 1, 4, 5 and 6 (the calm startup) always
-run, so a forced run reaches step 7 on a calm startup and nowhere else. Eligibility outcomes
+validation steps 2 (`scripted` and Show only) and 3; steps 1, 4, 5 and 6 (the launch itself)
+always run, so a forced run reaches step 7 only on a launch that would show it to a user. Eligibility outcomes
 (`.notNeeded`, `.notNow`) are tested with `-PlainRespectUpdateIntroSeen` and with unit doubles. `-PlainShowUpdateIntro` and `-PlainRespectUpdateIntroSeen` do
 nothing in Release.
 
 ## 3. When it shows
 
-### 3.1 The calm startup
+### 3.1 The first cold launch
+
+Owner, 2026-12-07: the first cold launch after an update with an unseen current intro shows it,
+even when Plain reopens the last tab. Until then a "calm startup" rule deferred it whenever the
+launch opened `.lastTab` (away under 4 hours), and on any touch, typing or a late splash; an
+updater who reopened Plain within hours (TestFlight build 2612062316) never saw it.
 
 | Situation | Update intro | Why |
 |---|---|---|
-| Cold launch from the Home Screen or the app switcher, opening `.search` or `.searchOverLastTab`, splash ended `.metal`, `.iris` or `.crossfade` (Reduce Motion) | **Shows** as the splash ends | A startup about to search: between tasks |
-| Cold launch opening `.lastTab` (away under 4 hours) | Next calm startup | Going back to the page: mid-task |
-| Splash ended `.skipped` (a touch, typing, a link, a resize or fold) | Next calm startup | The user acted first, or the screen changed |
-| Splash ended `.left` (the app left the foreground) or `.missed` (its pictures were late) | Next calm startup | No splash to hand over from |
-| Cold launch by a link from another app, a widget, a shortcut, Spotlight, Handoff, an import, a new window | Next calm startup | No splash, and a link always wins |
+| Cold launch from the Home Screen or the app switcher, opening `.search`, `.searchOverLastTab` or `.lastTab`, splash ended `.metal`, `.iris` or `.crossfade` (Reduce Motion) | **Shows** as the splash ends | The first launch of the new build: the owner's rule |
+| The same, opening `.lastTab` | **Shows** as the splash ends; the restored page waits behind it. Closing it returns to the page exactly as it was: the bar resting, no keyboard (the search keyboard is never restored there) | The page is the person's: the intro only lies over it |
+| Splash ended `.skipped` by a touch, typing, a resize or a fold | **Shows** as the splash goes, unless that started something (below) | The touch that ends the splash is kept by the splash and acts on nothing |
+| Splash ended `.missed` (its pictures were late: no splash this launch) | **Shows** once its check answers, within `FixedChoices.updateIntroCheckWait` (1 s) | A late picture is Plain's hiccup, not the person's choice |
+| Splash ended `.left` (the app left the foreground during it) | Next cold launch | The person went elsewhere; a return is never a startup |
+| Cold launch by a link from another app, a widget, a shortcut, Spotlight, Handoff, an import, a new window | Next cold launch, whatever it opens to | No splash, and a link always wins |
+| Its check answers `.notNow` (offline, the Keychain locked) or later than the wait | Next cold launch, whatever it opens to | It could only fail now |
 | A return from the background, any length | Never | Not a startup: no splash to hide the hand-over, and any deadline would race the first touch |
 | Private browsing | Never | A cold launch is always regular, and it only shows at a cold launch |
 | VoiceOver, Switch Control, a hardware keyboard | As above | — |
 
+**A touch or typing during the splash.** The splash keeps the touch that ends it: that touch acts
+on nothing (state rules, "Launch splash"), so it never stops the intro. What stops it is
+something the person started:
+
+- **typing**, which ends the splash and lands in the launch search: a typed search;
+- **a touch that reached the app**, which can only be a second touch during the splash's 0.12 s
+  fade (or any touch when the splash missed): a tapped link, a scroll, a tap on the bar
+  (`BrowserWindow.hasBeenTouched`, the `touched` reason);
+- **a changed screen**, from a key command or anything else: the search closed or typed into, the
+  bar opened over the last tab, another tab, a sheet, the gallery or a menu (the `busy` reason,
+  `BrowserViewController.isOnUntouchedLaunchScreen`).
+
+Each defers it to the next cold launch. A resize or a fold changes nothing the person started: the
+intro lays out for the new size.
+
 At most one update intro per launch, and never onboarding and an update intro in one launch
 (onboarding marks the id).
 
-**Accepted limit:** no deadline. Someone whose every cold launch comes from a link, or opens to
-the last tab, never sees it. A night away makes the next launch open to a fresh search
-(`freshSearchAfter`, 4 hours), so most people meet it within a day. The feature's own place in
-Plain is always there.
+**Accepted limit:** no deadline. Someone whose every cold launch comes from a link never sees it.
+The feature's own place in Plain is always there.
 
 ### 3.2 Launch speed
 
@@ -229,7 +250,8 @@ intro adds nothing before it:
 - **During the splash:** the instance's `check()` on a utility task. Nothing is built: the dive
   starts shortly after the first frame (`FixedChoices.splashHandoff`, `SplashTimeline`), and
   main-thread work there risks its first frames.
-- **At the splash's natural end:** validated, built and shown (§3.4).
+- **At the splash's end** (any ending but `.left`), or at the check's answer when the splash
+  ended first: validated, built and shown (§3.4).
 
 ### 3.3 The check
 
@@ -237,7 +259,7 @@ After the first frame, off the main thread, one task per process: the instance's
 
 - `.show`: wait for the splash's end.
 - `.notNeeded(reason)`: mark seen; the attempt is abandoned.
-- `.notNow(reason)`: abandoned, nothing written (next calm startup). Any unreadable store (a
+- `.notNow(reason)`: abandoned, nothing written (next cold launch). Any unreadable store (a
   Keychain error, a locked data-protection class) is `.notNow`, never `.notNeeded`.
 
 ### 3.4 The attempt and its presentation
@@ -266,21 +288,27 @@ page from a link never opens under the chord or the pluck.
 `.resolve`; Not Now on the last slide, Skip, escape and an instance's own close (Messages:
 `.banned`) `.fade`; a command and a disconnection `.cut`, before or after the window is gone.
 
-**Validation.** On the splash's `onEnd`, which this plan changes to pass its `Ending` (today it
-carries none), on the main actor, in one turn:
+**Validation.** On the splash's `onEnd`, which passes its `Ending`, on the main actor, in one
+turn. When the check has not answered yet (always so after a `.missed` splash, which ends before
+the first frame; the check starts after it), validation waits for the answer instead, at most
+`FixedChoices.updateIntroCheckWait` (1 s), and runs in the turn the answer arrives
+(`UpdateIntroRules.waitsForCheck`). Past the wait: `abandon("late")`.
 
-1. The phase is `pending` and the ending is `.metal`, `.iris` or `.crossfade`.
+1. The phase is `pending` and the ending is any but `.left` (`UpdateIntroRules.showingEndings`:
+   `.metal`, `.iris`, `.crossfade`, `.skipped`, `.missed`; owner, 2026-12-07).
 2. `check()` has answered `.show`. (It normally takes a few milliseconds against a dive of
    0.66 s.)
 3. Read again now: the intro is still not seen, and its `stillDue()` is true. This catches an
    action in another window during the splash (Messages: a sign-in).
 4. The owner scene is foreground active.
-5. Its browser is still in its launch search: the field focused and empty, no sheet, gallery or
-   menu up, the window regular, no pending command, import or new-window request, and the
-   browser's current `LaunchSearchToken` equals the one saved with the hold. The token is a counter the browser bumps only when the user
-   or a command ends or replaces the search (a keystroke, closing the field, a navigation, a
-   command). Restoring the saved session behind the search (`launchSessionRestored`, which can
-   swap the fallback tab for the restored one while the search stays open) does not bump it.
+5. No touch reached the app (`BrowserWindow.hasBeenTouched`; the splash keeps the one that ends
+   it): else `touched`. Its browser is still on its launch screen as the launch left it
+   (`isOnUntouchedLaunchScreen`), with no sheet, gallery or menu up and no pending command,
+   import or new-window request: else `busy`. The launch screen is the search open and empty (a
+   search opening, or the empty search a gone last tab fell back to), or, on `.lastTab`, the
+   last tab (or its stand-in until the saved session is back) with the bar resting. Restoring the
+   saved session behind it does not count as a change. (Read as state, not a token: decisions,
+   "Update intros".)
 6. `BrowserViewController.claimLaunchTipSlot()` (public; it calls ShellUI's internal
    `FeatureTips.claimLaunchSlot()`) returns true.
 7. Build the window, make it key and visible, mark the id seen, phase `shown`.
@@ -288,8 +316,9 @@ carries none), on the main actor, in one turn:
 Any failed step: `abandon(reason)`.
 
 **Abandoning.** `abandon(reason)` is the one exit from `pending`, idempotent, called by every
-pending exit: a `check()` that does not answer `.show` (at once, before `onEnd`), a non-natural
-splash end, a failed validation step, `commandArrived()` and owner-scene disconnection. It
+pending exit: a `check()` that does not answer `.show` (at once, before or after `onEnd`), a
+`.left` splash end, a check later than the wait, a failed validation step, `commandArrived()`
+and owner-scene disconnection. It
 releases `.updateIntro` (§3.5) with `reload: true` when the launch search is unchanged (the token
 matches) and the reason is not a command or a disconnection, else `reload: false`. While the
 splash still holds `.splash`, the release changes nothing on screen.
@@ -300,7 +329,7 @@ call can only upgrade a closing to `.command` or `.disconnected`, which cut the 
 
 | Reason | Teardown | Focus |
 |---|---|---|
-| `.done`, `.notNow`, `.skip`, `.escape`, and an instance's own (Messages: `.banned`) | Focus first, at the dissolve's start; the window is removed at its end | If the current `LaunchSearchToken` equals the saved one: at the dissolve's start the browser's window becomes key and `.updateIntro` is released with `reload: true`, so the keyboard rises under the dissolve. Else `reload: false` |
+| `.done`, `.notNow`, `.skip`, `.escape`, and an instance's own (Messages: `.banned`) | Focus first, at the dissolve's start; the window is removed at its end | At the dissolve's start the browser's window becomes key and `.updateIntro` is released with `reload: true`. Over an untouched launch search the field takes focus again, so the keyboard rises under the dissolve. Over the last tab nothing takes focus: the page comes back with the bar resting and no keyboard |
 | `.command` | At once | Never restored: the command's screen decides |
 | `.disconnected` | At once | None |
 
@@ -523,10 +552,13 @@ Reused, not added: `freshSearchAfter`, `splashHandoff`, `splashDive`, every `Int
 >
 > | Situation | Shows | Why |
 > |---|---|---|
-> | A cold launch to a search whose splash ran to its end | Yes, as the splash ends; the keyboard waits under it | Between tasks |
-> | A launch to the last tab within 4 hours | No, next time | Mid-task |
-> | A touch or typing during the splash, a fold, the splash missed | No, next time | The user acted first |
-> | A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time | A link always wins |
+> | The first cold launch after the update, to a search | Yes, as the splash ends; the keyboard waits under it | Owner, 2026-12-07: the first launch of the new build |
+> | The first cold launch after the update, to the last tab | Yes, over the page; closing it leaves the page as it was, the bar resting, no keyboard | The same: the page only waits behind it |
+> | A touch during the splash | Yes: the splash keeps the touch that ends it, so it starts nothing | The touch did nothing |
+> | Typing during the splash, a touch that reached the app (a second one during its fade), a changed screen | No, next time | The person started something |
+> | A fold or rotation during the splash, the splash missed (its pictures late) | Yes | Nothing the person started |
+> | The app left during the splash | No, next time | They went elsewhere |
+> | A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time, whatever that launch opens to | A link always wins |
 > | A return from the background | Never | Not a startup |
 > | The intro's own "not now" conditions (e.g. offline) | No, next time | It could only fail |
 > | The intro's own "not needed" conditions (e.g. already signed in) | Never | They know the feature |
@@ -537,14 +569,14 @@ Reused, not added: `freshSearchAfter`, `splashHandoff`, `splashDive`, every `Int
 
 And in "Launch splash", one row:
 
-> | A startup where an update intro is due | Plays; the dive opens onto the browser with its keyboard held; the update intro comes in as the splash ends | Nothing is built during the dive |
+> | A startup where an update intro is due | Plays; the dive opens onto the browser (the search with its keyboard held, or the last tab) and the update intro comes in as the splash ends | Nothing is built during the dive |
 
 In "Teaching gestures to people who never saw the intro", "never a what's-new screen" becomes
 "never a what's-new screen except an owner-ordered update intro".
 
 **`docs/ui-reference.md`**, "First run", after the intro's paragraph: "People who finished the
 intro before a feature the owner chose see an update intro for it once: that feature's intro
-steps, at a calm startup. Only owner-ordered update intros; never one for every feature,
+steps, at the first cold launch after the update. Only owner-ordered update intros; never one for every feature,
 and never a new step in their intro."
 
 **`docs/decisions.md`**: "Update intros (owner, 2026-12-04)": the 2026-12-02 rule "never a
@@ -617,8 +649,10 @@ each instance's doc):
 
 1. Close it: the search field is focused with the keyboard up; relaunch with
    `-PlainRespectUpdateIntroSeen`: nothing.
-2. Only calm startups: `.lastTab`, a splash ended by a tap, and a link launch show nothing; the
-   next calm startup shows it.
+2. The first cold launch (owner, 2026-12-07): a launch to the last tab shows it over the page,
+   and closing it returns to the page with the bar resting; a touch during the splash still
+   shows it; a link launch shows nothing, and the next cold launch shows it
+   (`testShowsOverTheLastTabAndClosesToThePage`, `testATouchDuringTheSplashStillShowsIt`).
 3. A link delivered while it is up: the page shows at once.
 4. Onboarding through to the end (and a second run with Skip): relaunch respecting both flags:
    no onboarding, no update intro.
@@ -630,13 +664,13 @@ each instance's doc):
 **Perf:** `PerfTests`' launch factories gain due variants with `-PlainUpdateIntroDue scripted` or
 `real` and `-PlainSplash`. On the search openings (`testLaunch`, `testLaunchToSearchFieldReady`,
 and `testLaunchToFreshSearch` from a launch hint 5 hours old) they assert `updateIntro.eligible`,
-`updateIntro.hold`, `updateIntro.decide` = `show` and the window. `testLaunchToLastTab` runs with
-the argument as a regression: no hold, no `eligible`. A/B, 3 interleaved rounds, due against not
+`updateIntro.hold`, `updateIntro.decide` = `show` and the window. Since 2026-12-07 the last tab
+is eligible too: `testLaunchToLastTab`'s due variant asserts the same, the page behind it. A/B, 3 interleaved rounds, due against not
 due, both with the splash:
 
 | Measure | Pass |
 |---|---|
-| `launchMs`, `searchFieldMs` (search openings), `lastTabMs` (ineligible) | Due median within the metric's `slack` (8.3 ms) of the not-due median, both arms; the normal budgets still apply |
+| `launchMs`, `searchFieldMs` (search openings), `lastTabMs` | Due median within the metric's `slack` (8.3 ms) of the not-due median, both arms; the normal budgets still apply |
 | The dive's frames | `real` arm against not due, compared only between runs whose splash took the same path. Due median of dropped frames during the dive no higher than not due. `updateIntro.checks` starts and ends inside the splash interval |
 | `updateIntro.build` | 50 ms or less on the device |
 | `updateIntro.show` | Ends within 50 ms after `IntroMotion.stepSettle` from its start |

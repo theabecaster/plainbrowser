@@ -10344,3 +10344,31 @@ Messages list, a link. Since the intros run Passport's flow in place on their Me
 intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlow.hasMusic`).
 `PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
 release check: the update path's Messages entry showed the music glyph in Passport's header.
+
+## The update intro shows on the first cold launch after an update (owner, 2026-12-07)
+
+The owner updated TestFlight build 2612062316 and never saw the Messages update intro: the "calm
+startup" rule deferred it whenever the launch reopened the last tab (away under 4 hours), and on
+any touch, typing or late splash. Owner: it must show on the first cold launch after an update,
+even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1, §3.4):
+- **Every opening.** `UpdateIntroRules.mightShow` no longer reads the opening screen: `.search`,
+  `.searchOverLastTab` and `.lastTab` all take the hold. Over the last tab the restored page
+  waits behind the intro; closing it gives the page back exactly as it was, the bar resting and no
+  keyboard (focus is restored only to an untouched launch search).
+- **Still never:** over a link, widget, shortcut, Spotlight, Handoff, import or new-window launch;
+  after onboarding in the same launch; when the check says `notNeeded`; a second time. A launch
+  where it can't show (a link, offline, the Keychain locked, the app left during the splash)
+  defers it to the next cold launch, whatever that one opens to.
+- **The splash's endings.** Every ending shows it but `.left` (the app left the foreground).
+  `.skipped`: the splash keeps the touch that ends it, so that touch acts on nothing and never
+  stops the intro. `.missed` (pictures late, no splash): it shows once the check answers.
+- **What stops it: something the person started.** Typing (a typed search), a touch that reached
+  the app (only a second touch during the splash's 0.12 s fade, or any touch when it missed:
+  `BrowserWindow.hasBeenTouched`, reason `touched`), or a changed launch screen (the search
+  closed or typed into, the bar opened, another tab, a sheet, the gallery: reason `busy`,
+  `BrowserViewController.isOnUntouchedLaunchScreen`). Rejected: waiting for a lifted finger and
+  judging what the touch did. A touch on the app during a one-second splash is already a person
+  at work, and the window flag is one Boolean read, with no timing race.
+- **A late check is waited for**, at most `FixedChoices.updateIntroCheckWait` (1 s): a `missed`
+  splash always ends before the check starts. Past it: `late`, next cold launch.
+- **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.

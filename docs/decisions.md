@@ -10997,3 +10997,8 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   fades in where it lands (Reduce Motion: a crossfade). Every window is told on each connection
   (`startMessagesIfNeeded`); with nothing new it does nothing. Launch waits for nothing.
 
+- **Review (Codex, 2026-12-07): no blocking findings.** P2 (the tests never checked that Messages'
+  content fills) fixed: `SidePaneMessagesLaunchTests` now relaunches on Messages and waits for its
+  list. P3 left: in right-to-left, a segment added by `messagesDidArrive` while the track also
+  changes width moves with the track during its fade. The app never takes that path (the segment
+  is there from the first frame wherever Messages is offered).

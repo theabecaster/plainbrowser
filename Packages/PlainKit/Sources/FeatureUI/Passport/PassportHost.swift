@@ -319,8 +319,10 @@ public final class PassportHost {
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
-        if name.hasPrefix("nearby-") || name == "add-live" {
-            nearby = Self.debugNearby(name == "add-live" ? "nearby-found" : name)
+        // Add Friends' scenes show People Nearby as a first-time person meets it (Turn On), the
+        // live scene with people around.
+        if name.hasPrefix("nearby-") || name.hasPrefix("add") || name.hasPrefix("find") {
+            nearby = Self.debugNearby(name == "add-live" ? "nearby-found" : name.hasPrefix("nearby-") ? name : "nearby-ask")
             UserDefaults.standard.removeObject(forKey: AddFriendsModel.nearbyOffKey)
         }
         guard let coordinator = present() else { return }

@@ -256,7 +256,7 @@ public final class PassportHomeModel {
         }
     }
 
-    public static let deleteMessage = "Your Passport, handle and messages are deleted. Friends keep their copies."
+    public static let deleteMessage = "Your Passport, username and messages are deleted. Friends keep their copies."
 
     public func signOut() async {
         guard leaving == nil else { return }

@@ -1,0 +1,249 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import Messages
+import Nearby
+import Testing
+@testable import FeatureUI
+
+/// Add Friends' model (docs/research/add-friends-redesign.md §3): the typed username's lookup
+/// and its budget, Add and Accept answered in their rows, the sections' contents, and People
+/// Nearby's switch.
+@MainActor
+@Suite struct AddFriendsModelTests {
+    let service = PassportFixtureService.signedIn()
+
+    private func make(nearby: NearbySession? = nil, defaults: UserDefaults? = nil) -> AddFriendsModel {
+        let home = PassportHomeModel(service: service, authorizer: ScriptedAuthorizer(), environment: .dev, isOnline: { true })
+        let model = AddFriendsModel(
+            service: service, home: home, nearby: nearby, defaults: defaults ?? Self.defaults(), isOnline: { true }
+        )
+        model.lookupPause = .milliseconds(5)
+        model.spinnerDelay = .milliseconds(5)
+        return model
+    }
+
+    static func defaults() -> UserDefaults {
+        let name = "plain.addFriendsTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    private func settle(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    private var lookups: Int { service.calls.filter { $0.hasPrefix("check:") }.count }
+
+    // MARK: Search
+
+    @Test func aTypedUsernameIsLookedUpAfterAPause() async {
+        let model = make()
+        model.setQuery("@Ben")
+        #expect(model.query == "ben")
+        #expect(model.search == .typed("ben"))
+        await settle { if case .found = model.search { true } else { false } }
+        guard case .found("ben", let check) = model.search else { return Issue.record("\(model.search)") }
+        #expect(check.friend.handle == "ben")
+        #expect(model.relation(of: check.friend, state: check.state) == .none)
+    }
+
+    @Test func editingDropsTheShownResultAtOnce() async {
+        let model = make()
+        model.setQuery("ben")
+        await settle { if case .found = model.search { true } else { false } }
+        model.setQuery("bena")
+        #expect(model.search == .typed("bena"), "no stale Add for the old text")
+    }
+
+    @Test func aResultForOldTextIsDropped() async {
+        let model = make()
+        service.script.delay = .milliseconds(60)
+        model.setQuery("ben")
+        model.submit()
+        try? await Task.sleep(for: .milliseconds(20))
+        model.setQuery("leo")
+        service.script.delay = .zero
+        await settle { if case .found("leo", _) = model.search { true } else { false } }
+        try? await Task.sleep(for: .milliseconds(80))
+        if case .found(let handle, _) = model.search { #expect(handle == "leo") } else { Issue.record("\(model.search)") }
+    }
+
+    @Test func shortNamesWaitForReturn() async {
+        let model = make()
+        model.setQuery("ab")
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(model.search == .typed("ab"))
+        #expect(lookups == 0)
+        model.submit()
+        #expect(model.search == .invalid(.tooShort))
+        #expect(lookups == 0)
+    }
+
+    @Test func returnExplainsANameThatCantBeOne() async {
+        let model = make()
+        model.setQuery("a..b")
+        model.submit()
+        #expect(model.search == .invalid(.doubleDot))
+        #expect(lookups == 0)
+    }
+
+    /// At most `addFriendsAutoLookups` lookups without Return per screen (api §4's 60 an hour);
+    /// Return still looks up after that, and answers come from the cache.
+    @Test func automaticLookupsHaveABudget() async {
+        let model = make()
+        for index in 0..<FixedChoices.addFriendsAutoLookups {
+            model.setQuery("person\(index)")
+            await settle { model.search == .notFound("person\(index)") }
+        }
+        #expect(lookups == FixedChoices.addFriendsAutoLookups)
+        model.setQuery("ben")
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(model.search == .typed("ben"))
+        #expect(lookups == FixedChoices.addFriendsAutoLookups)
+        model.submit()
+        await settle { if case .found = model.search { true } else { false } }
+        #expect(lookups == FixedChoices.addFriendsAutoLookups + 1)
+        // Back to a name already looked up: no new lookup.
+        model.setQuery("person0")
+        #expect(model.search == .notFound("person0"))
+        #expect(lookups == FixedChoices.addFriendsAutoLookups + 1)
+    }
+
+    @Test func failuresSayWhyAndWhetherToTryAgain() async {
+        let model = make()
+        service.script.nextFailure = .offline
+        model.setQuery("ben")
+        model.submit()
+        await settle { if case .failed = model.search { true } else { false } }
+        #expect(model.search == .failed("ben", line: MessagesWording.unreachable, canRetry: true))
+        model.retry()
+        await settle { if case .found = model.search { true } else { false } }
+        service.script.nextFailure = .rateLimited(retryAfter: 60)
+        model.setQuery("leo")
+        model.submit()
+        await settle { if case .failed = model.search { true } else { false } }
+        #expect(model.search == .failed("leo", line: "Too many searches. Try again in a minute.", canRetry: false))
+    }
+
+    @Test func ownUsernameIsYou() async {
+        let model = make()
+        model.setQuery("abe")
+        model.submit()
+        await settle { model.search == .own("abe") }
+        #expect(lookups == 0)
+    }
+
+    // MARK: Add and Accept
+
+    /// Add answers in the row: Requested, with Message; the row is not listed again under
+    /// Requested while the screen is open.
+    @Test func addAnswersInTheRow() async {
+        let model = make()
+        model.setQuery("ben")
+        model.submit()
+        await settle { if case .found = model.search { true } else { false } }
+        guard case .found(_, let check) = model.search else { return Issue.record("not found") }
+        await model.add(check)
+        #expect(model.relation(of: check.friend, state: check.state) == .requested(conversationID: "conversation-ben"))
+        #expect(service.requests.contains { $0.direction == .outgoing && $0.from.handle == "ben" })
+        #expect(!model.outgoing.contains { $0.from.handle == "ben" })
+        // Another screen lists Ben under Requested.
+        #expect(make().outgoing.contains { $0.from.handle == "ben" })
+    }
+
+    @Test func aFailedAddSaysSoInTheRow() async {
+        let model = make()
+        model.setQuery("ben")
+        model.submit()
+        await settle { if case .found = model.search { true } else { false } }
+        guard case .found(_, let check) = model.search else { return Issue.record("not found") }
+        service.script.nextFailure = .notAllowed
+        await model.add(check)
+        #expect(model.relation(of: check.friend, state: check.state) == .failed("Couldn't add @ben."))
+        await model.add(check)
+        #expect(model.relation(of: check.friend, state: check.state) == .requested(conversationID: "conversation-ben"))
+    }
+
+    /// Someone who already asked: their row says Accept, and Add accepts.
+    @Test func addOnSomeoneWhoAskedAccepts() async {
+        let model = make()
+        model.setQuery("leo")
+        model.submit()
+        await settle { if case .found = model.search { true } else { false } }
+        guard case .found(_, let check) = model.search else { return Issue.record("not found") }
+        guard case .wantsYou = model.relation(of: check.friend, state: check.state) else { return Issue.record("not wantsYou") }
+        await model.add(check)
+        #expect(service.calls.contains { $0.hasPrefix("accept:") })
+        #expect(!service.calls.contains { $0.hasPrefix("add:") })
+        #expect(model.relation(of: check.friend, state: check.state) == .friends(conversationID: "00000000-0000-7000-8000-000000000101"))
+    }
+
+    /// An accepted request keeps its row (Friends, Message) until the screen closes: no timed
+    /// removal racing a tap or VoiceOver's focus.
+    @Test func anAcceptedRequestKeepsItsRow() async {
+        let model = make()
+        let request = model.requests[0]
+        #expect(await model.accept(request))
+        #expect(model.requests.contains { $0.id == request.id })
+        #expect(model.isAccepted(request))
+        #expect(!service.requests.contains { $0.id == request.id })
+    }
+
+    @Test func requestsShowThreeThenAll() {
+        for index in 0..<3 {
+            service.requests.append(FriendRequest(
+                id: "r\(index)", direction: .incoming, from: Friend(id: "id-\(index)", handle: "p\(index)"), preview: nil,
+                receivedAt: Date().addingTimeInterval(Double(index))
+            ))
+        }
+        let model = make()
+        #expect(model.requests.count == 5)
+        #expect(model.shownRequests.count == FixedChoices.addFriendsRequestsShown)
+        #expect(model.hiddenRequestCount == 2)
+        model.showsAllRequests = true
+        #expect(model.shownRequests.count == 5)
+        #expect(model.hiddenRequestCount == 0)
+    }
+
+    @Test func friendsAreFriends() {
+        let model = make()
+        let ana = service.friends[0]
+        #expect(model.relation(of: ana) == .friends(conversationID: "conversation-ana"))
+    }
+
+    // MARK: People Nearby
+
+    private func nearby() -> NearbySession {
+        NearbySession(
+            transport: ScriptedNearbyTransport(authorization: .allowed, radioOnStart: .ready), directory: ScriptedNearbyDirectory(),
+            me: { NearbySession.Me(name: "Abe", handle: "abe", k: nil) }, runsTimer: false
+        )
+    }
+
+    /// On by default once iOS has answered; it runs only while the screen shows, and Turn Off
+    /// is kept for the next screen.
+    @Test func nearbyRunsWhileShownAndTurnsOff() {
+        let session = nearby()
+        let defaults = Self.defaults()
+        let model = make(nearby: session, defaults: defaults)
+        #expect(model.nearbyOn)
+        #expect(!session.isOpen)
+        model.setShown(true)
+        #expect(session.isOpen)
+        model.setCovered(true)
+        #expect(!session.isOpen, "a person card or the scanner pauses it")
+        model.setCovered(false)
+        #expect(session.isOpen)
+        model.turnOffNearby()
+        #expect(!session.isOpen)
+        #expect(model.nearbyAsks)
+        let next = make(nearby: nearby(), defaults: defaults)
+        #expect(!next.nearbyOn)
+        next.turnOnNearby()
+        #expect(make(nearby: nearby(), defaults: defaults).nearbyOn)
+        model.setShown(false)
+    }
+}
+#endif

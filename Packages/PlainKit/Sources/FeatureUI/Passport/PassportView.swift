@@ -173,7 +173,7 @@ struct PassportHomeView: View {
             // in type that grows and wraps.
             if typeSize.isAccessibilitySize, let account = home.account {
                 Section {
-                    LabeledContent("Handle", value: "@" + (account.handle ?? ""))
+                    LabeledContent("Username", value: "@" + (account.handle ?? ""))
                     LabeledContent("Member Since", value: PassportCardText.memberSince(account.createdAt).replacingOccurrences(of: "Member since ", with: ""))
                     LabeledContent("Number", value: PassportCardText.number(account.memberNumber))
                 }

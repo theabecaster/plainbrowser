@@ -1,116 +1,191 @@
 import XCTest
 
-/// Every way to add someone, as a first-time person meets it (docs/research/add-friends-redesign.md),
-/// on the Passport's scripted scenes (`-PlainPassport <scene>`) and Messages' made-up data
-/// (`-PlainMessagesDesign`). Debug builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches the
-/// runner. Run it through
-/// `scripts/matrix.sh --rows 17 -only-testing:PlainUITests/AddFriendsCaptureTests`.
+/// Add Friends (docs/research/add-friends-redesign.md), every state, on the Passport's scripted
+/// scenes (`-PlainPassport <scene>`) and Messages' made-up data (`-PlainMessagesDesign`). Debug
+/// builds only; it skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --rows 17,se,duo-inner,17-dark,se-dark,duo-inner-dark -only-testing:PlainUITests/AddFriendsCaptureTests`.
+/// `testCapture4LargestText` runs on the 17 row only.
 @MainActor
 final class AddFriendsCaptureTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
-        executionTimeAllowance = 900
+        executionTimeAllowance = 1500
     }
 
-    /// The Passport: its home top to bottom, Add a Friend, a typed handle, the found card in each
-    /// of its states, My Code, a scan on the other side, the scanner, People Nearby and Requests.
-    func testCapture1Passport() throws {
-        // The home, scrolled: where each way to add sits among the account's rows.
-        var app = launch("home")
-        pause(3)
-        shot("01-passport-home")
-        let passport = app.descendants(matching: .any)["passport"].firstMatch
-        let surface = passport.exists ? passport : app
-        surface.swipeUp()
-        pause(1.2)
-        shot("02-passport-home-scrolled")
-        surface.swipeUp()
-        pause(1.2)
-        shot("03-passport-home-bottom")
-        app.terminate()
-
-        // Add a Friend, then a handle typed with the keyboard up, then Find.
-        app = launch("add")
-        pause(3)
-        shot("04-add-friend")
-        let field = app.textFields["addFriendHandle"].firstMatch
-        if field.waitForExistence(timeout: 5) {
-            field.tap()
-            field.typeText("ben")
-            pause(1)
-            shot("05-add-friend-typed")
-            let find = app.buttons["addFriendFind"].firstMatch
-            if find.exists { find.tap() }
-            pause(2.5)
-            shot("06-add-friend-found")
-        }
-        app.terminate()
-
-        let scenes: [(String, String)] = [
-            ("search:nobody", "07-search-nobody"),
-            ("search:leo", "08-search-leo-no-name"),
-            ("search:ana", "09-search-already-friend"),
-            ("link:ben", "10-link-ben"),
-            ("found:ben", "11-scan-ben-verified"),
-            ("found:mia", "12-scan-identity-changed"),
-            ("found:eve", "13-scan-mismatch"),
-            ("found:newbie", "14-scan-not-ready"),
-            ("mycode", "15-my-code"),
-            ("scanned", "16-my-code-scanned"),
-            ("requests", "18-requests"),
-            ("nearby-ask", "19-nearby-ask"),
-            ("nearby-looking", "20-nearby-looking"),
-            ("nearby-found", "21-nearby-found"),
-            ("nearby-denied", "22-nearby-denied"),
-            ("offer", "23-signed-out-offer"),
+    /// The screen in each of its states.
+    func testCapture1AddFriends() throws {
+        let scenes: [(String, String, TimeInterval)] = [
+            ("add-empty", "af-01-first-run", 3),
+            ("add", "af-02-requests", 3),
+            ("add-live", "af-03-live", 5),
+            ("add-many", "af-04-show-all", 3),
+            ("add-accepted", "af-05-accepted", 3.5),
+            ("find:ben", "af-06-found", 3.5),
+            ("add-requested:ben", "af-07-requested", 4),
+            ("find:leo", "af-08-asked-you", 3.5),
+            ("find:ana", "af-09-friend", 3.5),
+            ("find:nobody", "af-10-not-found", 3.5),
+            ("find:abe", "af-11-you", 3.5),
+            ("find-invalid:a..b", "af-12-invalid", 3),
+            ("find-offline:ben", "af-13-offline", 3.5),
+            ("find:max", "af-14-blocked", 3.5),
+            ("find:newbie", "af-15-not-ready", 3.5),
+            ("nearby-ask", "af-16-nearby-ask", 3),
+            ("nearby-looking", "af-17-nearby-looking", 7),
+            ("nearby-denied", "af-18-nearby-denied", 3),
+            ("nearby-off", "af-19-nearby-wifi-off", 3),
+            ("add-setup", "af-20-setup", 3),
+            ("add-pushed", "af-21-pushed", 3),
         ]
-        for (scene, name) in scenes {
-            app = launch(scene)
-            if scene.hasPrefix("nearby-") { bringNearbyOnScreen(app) }
-            pause(scene == "scanned" ? 6 : 4)
+        for (scene, name, wait) in scenes {
+            let app = launch(scene)
+            pause(wait)
+            if scene.hasPrefix("nearby-") || scene == "add-live" { scrollTo(app.descendants(matching: .any)["addFriends.nearbyAsk"], or: "addFriends.looking", in: app) }
+            shot(name)
+            if scene == "add" {
+                let more = app.buttons["addFriends.requestMore"].firstMatch
+                if more.waitForExistence(timeout: 5) {
+                    more.tap()
+                    pause(1)
+                    shot("af-22-request-menu")
+                }
+            }
+            if scene == "add-live" {
+                let menu = app.buttons["addFriends.nearbyMenu"].firstMatch
+                if menu.waitForExistence(timeout: 5) {
+                    menu.tap()
+                    pause(1)
+                    shot("af-23-nearby-menu")
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    /// The person card, My Code, the scanner, the Passport's row and the signed-out start.
+    func testCapture2CardsAndPassport() throws {
+        let scenes: [(String, String, TimeInterval)] = [
+            ("found:ben", "pc-01-scan", 3.5),
+            ("found-added:ben", "pc-02-scan-requested", 4),
+            ("found:eve", "pc-03-mismatch", 3.5),
+            ("found:mia", "pc-04-key-changed", 3.5),
+            ("link:ben", "pc-05-link", 3.5),
+            ("link:leo", "pc-06-link-asked-you", 3.5),
+            ("mycode", "pc-07-my-code", 4),
+            ("scanned", "pc-08-my-code-scanned", 6),
+            ("home", "pc-09-passport", 3),
+            ("offer", "pc-10-signed-out", 3),
+        ]
+        for (scene, name, wait) in scenes {
+            let app = launch(scene)
+            pause(wait)
             shot(name)
             app.terminate()
         }
-
-        // The scanner: no camera on the simulator, so a fixture string it reads as not Plain's.
-        app = XCUIApplication.introSeen()
+        let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "scanner", "-PlainScanFixture", "https://example.com/"]
         app.launch()
         pause(2.2)
-        shot("17-scanner")
+        shot("pc-11-scanner")
         app.terminate()
     }
 
-    /// Messages: the empty list, the list with requests waiting, New Message with its Add a
-    /// Friend row (a group's Add People: MessagesCaptureTests).
-    func testCapture2Messages() throws {
+    /// The username field with the keyboard up: typing, then the result over the keyboard.
+    func testCapture3Keyboard() throws {
+        let app = launch("add-empty")
+        let field = app.textFields["addFriends.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Add Friends has its field")
+        field.tap()
+        pause(1)
+        shot("kb-01-focused")
+        field.typeText("ben")
+        pause(3)
+        shot("kb-02-found")
+        app.buttons["addFriends.add.ben"].firstMatch.tap()
+        pause(1.5)
+        shot("kb-03-requested")
+        app.terminate()
+    }
+
+    /// The largest text size (AX5): rows stack their buttons under the names. The 17 row only.
+    func testCapture4LargestText() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasSuffix("-17") ?? false, "the 17 row only")
+        for (scene, name) in [("add-live", "ax-01-live"), ("find:ben", "ax-02-found"), ("found:ben", "ax-03-card"), ("nearby-ask", "ax-04-nearby-ask")] {
+            let app = launch(scene, textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+            pause(4)
+            shot(name)
+            if scene == "add-live" {
+                app.swipeUp()
+                pause(1)
+                shot("ax-05-live-scrolled")
+            }
+            app.terminate()
+        }
+    }
+
+    /// Messages: the header's Add Friends, the requests row, the empty list, New Message with
+    /// its Add Friends row and "Add @zoe", and a group's Add People with someone asked.
+    func testCapture5Messages() throws {
         var app = launchMessages("empty")
         _ = app.descendants(matching: .any)["messages.empty"].firstMatch.waitForExistence(timeout: 30)
         pause(1.5)
-        shot("30-messages-empty")
+        shot("ms-01-empty")
         app.terminate()
 
         app = launchMessages("standard")
         _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30)
         pause(2)
-        shot("31-messages-list-requests")
-        let new = app.buttons["messages.new"].firstMatch
+        shot("ms-02-list")
+        let new = onScreen(app.buttons.matching(identifier: "messages.new"))
         if new.waitForExistence(timeout: 5) {
             new.tap()
             pause(1.5)
-            shot("32-new-message")
-            app.buttons["messages.people.cancel"].firstMatch.tap()
+            shot("ms-03-new-message")
+            let search = app.textFields["messages.people.search"].firstMatch
+            if search.waitForExistence(timeout: 5) {
+                search.tap()
+                search.typeText("zoe")
+                pause(1.2)
+                shot("ms-04-new-message-find")
+            }
+            onScreen(app.buttons.matching(identifier: "messages.people.cancel")).tap()
             pause(1)
+        }
+        let groups = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))
+        if groups.firstMatch.waitForExistence(timeout: 5) {
+            onScreen(groups).tap()
+            pause(1.5)
+            onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
+            pause(1.2)
+            let infoTitle = app.staticTexts["Info"].firstMatch
+            if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitForExistence(timeout: 5) {
+                infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
+                pause(1)
+            }
+            for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
+                let inSheet = app.staticTexts["Members"].firstMatch
+                (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
+                pause(0.6)
+            }
+            let add = app.buttons["chat.info.add"].firstMatch
+            if add.waitForExistence(timeout: 5) {
+                add.tap()
+                pause(1.5)
+                shot("ms-05-add-people")
+            }
         }
         app.terminate()
     }
 
     // MARK: Pieces
 
-    private func launch(_ scene: String) -> XCUIApplication {
+    private func launch(_ scene: String, textSize: String? = nil) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", scene]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app
     }
@@ -119,26 +194,40 @@ final class AddFriendsCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
         app.launch()
+        // Beside the page (a wide window) launch opens the address field's search: Cancel first.
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitForExistence(timeout: 3), cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
         return app
     }
 
-    /// People Nearby opens by itself in its scenes; the list may need to come up to it.
-    private func bringNearbyOnScreen(_ app: XCUIApplication) {
-        let row = app.buttons["passportNearby"].firstMatch
-        _ = row.waitForExistence(timeout: 10)
-        let passport = app.descendants(matching: .any)["passport"].firstMatch
-        let surface = passport.exists ? passport : app
-        var swipes = 0
-        while !(row.exists && !row.frame.isEmpty && row.isHittable), swipes < 6 {
+    /// The copy of an element that is on screen: beside the page the full-screen Messages keeps
+    /// a hidden copy of the same controls.
+    private func onScreen(_ query: XCUIElementQuery) -> XCUIElement {
+        _ = query.firstMatch.waitForExistence(timeout: 10)
+        return query.allElementsBoundByIndex.first { $0.isHittable } ?? query.firstMatch
+    }
+
+    /// People Nearby is below the in-person part on short screens: the sheet's list comes up.
+    private func scrollTo(_ element: XCUIElement, or other: String, in app: XCUIApplication) {
+        let second = app.descendants(matching: .any)[other]
+        let sheet = app.descendants(matching: .any)["addFriends"].firstMatch
+        let surface = sheet.exists ? sheet : app
+        for _ in 0..<4 where !((element.exists && element.isHittable) || (second.exists && second.isHittable)) {
             surface.swipeUp()
-            swipes += 1
+            pause(0.6)
         }
     }
 
     private func shot(_ name: String) {
         for screen in XCUIScreen.screens {
-            let attachment = XCTAttachment(screenshot: screen.screenshot())
-            attachment.name = name
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
             attachment.lifetime = .keepAlways
             add(attachment)
         }

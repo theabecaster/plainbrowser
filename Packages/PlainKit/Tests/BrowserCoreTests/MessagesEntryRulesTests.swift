@@ -17,60 +17,68 @@ import Testing
         return state
     }
 
-    /// For everyone, in every resting state: a page, the start screen, private, the reader, an
-    /// error page, a post frame, the Duo's top bar and vertical bar.
-    @Test func theGlyphRestsInThePillInEveryState() {
-        #expect(ControlRules(Self.page()).pillMessages == .shown)
-        #expect(ControlRules(Self.start()).pillMessages == .shown, "the start screen too: the pill keeps one shape")
-        #expect(ControlRules(Self.page(private: true)).pillMessages == .shown, "a place, not a page: private too")
-        #expect(ControlRules(Self.start(private: true)).pillMessages == .shown)
+    static let three = MessagesUnread(3)
+
+    /// Only while something is unread (owner, 2026-12-07, build 2612070846), then for everyone, in
+    /// every resting state: a page, the start screen, private, the reader, an error page, the Duo's
+    /// top bar and vertical bar.
+    @Test func theGlyphShowsOnlyWhileSomethingIsUnread() {
+        #expect(ControlRules(Self.page()).pillMessages(.none) == .hidden, "nothing unread: not in the pill")
+        #expect(ControlRules(Self.start()).pillMessages(.none) == .hidden)
+        #expect(ControlRules(Self.page(private: true)).pillMessages(.none) == .hidden)
+        #expect(ControlRules(Self.page()).pillMessages(Self.three) == .shown)
+        #expect(ControlRules(Self.start()).pillMessages(Self.three) == .shown, "the start screen too")
+        #expect(ControlRules(Self.page(private: true)).pillMessages(Self.three) == .shown, "a place, not a page: private too")
+        #expect(ControlRules(Self.start(private: true)).pillMessages(Self.three) == .shown)
         var reader = Self.page()
         reader.isReaderOpen = true
-        #expect(ControlRules(reader).pillMessages == .shown)
+        #expect(ControlRules(reader).pillMessages(Self.three) == .shown)
         var failed = Self.page()
         failed.condition = .failed
-        #expect(ControlRules(failed).pillMessages == .shown)
+        #expect(ControlRules(failed).pillMessages(Self.three) == .shown)
         var loading = Self.page()
         loading.condition = .loading
-        #expect(ControlRules(loading).pillMessages == .shown)
+        #expect(ControlRules(loading).pillMessages(Self.three) == .shown)
         var top = Self.page()
         top.usesTopBar = true
-        #expect(ControlRules(top).pillMessages == .shown)
+        #expect(ControlRules(top).pillMessages(Self.three) == .shown)
         var vertical = Self.page()
         vertical.usesVerticalBar = true
-        #expect(ControlRules(vertical).pillMessages == .shown)
+        #expect(ControlRules(vertical).pillMessages(Self.three) == .shown)
     }
 
     @Test func theGlyphStepsAsideWhileTypingAndPicking() {
         var editing = Self.page()
         editing.isEditing = true
-        #expect(ControlRules(editing).pillMessages == .hidden, "the field takes the pill")
+        #expect(ControlRules(editing).pillMessages(Self.three) == .hidden, "the field takes the pill")
         var picking = Self.page()
         picking.isHidingItems = true
-        #expect(ControlRules(picking).pillMessages == .hidden, "the bar stands aside for Hide Items")
+        #expect(ControlRules(picking).pillMessages(Self.three) == .hidden, "the bar stands aside for Hide Items")
     }
 
     @Test func withoutMessagesNothingShows() {
         var state = Self.page()
         state.offersMessages = false
         let rules = ControlRules(state)
-        #expect(rules.pillMessages == .hidden)
+        #expect(rules.pillMessages(Self.three) == .hidden)
         #expect(!rules.moreShowsUnread(MessagesUnread(3)))
         var start = Self.start()
         start.offersMessages = false
         #expect(!ControlRules(start).startShortcuts.contains(.messages))
     }
 
-    /// Messages as the side pane's section: the glyph is selected (its tap hides the pane).
+    /// Messages as the side pane's section with something unread: the glyph is selected (its tap
+    /// hides the pane).
     @Test func theGlyphIsSelectedWhileMessagesIsThePanesSection() {
         var state = Self.page()
         state.usesTopBar = true
         state.canShowSidePane = true
         state.isSidePaneOpen = true
         state.isMessagesInPane = true
-        #expect(ControlRules(state).pillMessages == .selected)
+        #expect(ControlRules(state).pillMessages(Self.three) == .selected)
+        #expect(ControlRules(state).pillMessages(.none) == .hidden)
         state.isEditing = true
-        #expect(ControlRules(state).pillMessages == .hidden)
+        #expect(ControlRules(state).pillMessages(Self.three) == .hidden)
     }
 
     /// Second under the mark, in every mode, before the shortcuts that come and go.

@@ -60,6 +60,10 @@ import UIKit
 ///   can't show (zip, dmg, pkg), a PDF shown and one as an attachment, an `<a download>` link, a
 ///   `blob:` and a `data:` link made by the page's script, a large slow file, one that fails half
 ///   way the first time, and one slow enough to cancel or leave the app during.
+/// - `/keep?set=1`, `/keep`: a site's five kinds of data (a session cookie with no expiry, as
+///   most sign-ins use; a persistent cookie; localStorage; sessionStorage; an IndexedDB record).
+///   `?set=1` stores all five and replaces itself with `/keep`, which says which are still there:
+///   "Kept 5 of 5", and a line per kind ("Session cookie kept" or "Session cookie lost").
 /// - `/big`: a large light-only page (3,000 paragraphs, 4,000 style rules, 300 background
 ///   pictures; the same as WebEngineTests' `DarkPagesTests.bigPage`), for the heavy scroll test.
 final class TestServer: @unchecked Sendable {
@@ -173,6 +177,44 @@ final class TestServer: @unchecked Sendable {
             self.queue.asyncAfter(deadline: .now() + delay, execute: send)
         }
     }
+
+    /// `/keep`: stores (with `?set=1`) and reports a site's five kinds of data.
+    private static let keepPage = """
+        <h1 id="kept">Checking</h1><p id="lines"></p><script>
+        function record(write) { return new Promise(done => {
+          const open = indexedDB.open('keep', 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('kv');
+          open.onerror = () => done('');
+          open.onsuccess = () => {
+            const tx = open.result.transaction('kv', write ? 'readwrite' : 'readonly');
+            const store = tx.objectStore('kv');
+            if (write) { store.put('1', 'k'); tx.oncomplete = () => done('1'); return; }
+            const get = store.get('k');
+            get.onsuccess = () => done(get.result || ''); get.onerror = () => done('');
+          };
+        }); }
+        (async () => {
+          if (location.search === '?set=1') {
+            document.cookie = 'keep_session=1; path=/';
+            document.cookie = 'keep_persistent=1; path=/; max-age=86400';
+            localStorage.setItem('keep', '1'); sessionStorage.setItem('keep', '1');
+            await record(true);
+            location.replace('/keep');
+            return;
+          }
+          const kinds = [
+            ['Session cookie', document.cookie.includes('keep_session=1')],
+            ['Persistent cookie', document.cookie.includes('keep_persistent=1')],
+            ['Local storage', localStorage.getItem('keep') === '1'],
+            ['Session storage', sessionStorage.getItem('keep') === '1'],
+            ['IndexedDB', (await record(false)) === '1'],
+          ];
+          document.getElementById('lines').innerHTML =
+            kinds.map(([name, kept]) => '<div>' + name + (kept ? ' kept' : ' lost') + '</div>').join('');
+          document.getElementById('kept').textContent = 'Kept ' + kinds.filter(k => k[1]).length + ' of 5';
+        })();
+        </script>
+        """
 
     /// A link the simulator's Maps claims (docs/research/app-links.md, section 3).
     static let mapsLink = "https://maps.apple.com/?q=Paris"
@@ -399,6 +441,9 @@ final class TestServer: @unchecked Sendable {
         if path.hasPrefix("/titled"), let n = Int(path.dropFirst(7)) {
             let title = "Field notes \(n): reading a long page title in the tab strip"
             return ("200 OK", html(title, "<h1>Titled \(n)</h1><p>\(title)</p>"))
+        }
+        if path == "/keep" || path == "/keep?set=1" {
+            return ("200 OK", html("Plain Keep", Self.keepPage))
         }
         switch path {
         case "/_meetups/r.php":

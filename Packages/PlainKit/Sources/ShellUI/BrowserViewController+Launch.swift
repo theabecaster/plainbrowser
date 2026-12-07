@@ -305,6 +305,8 @@ extension BrowserViewController {
         let scheme = hint.url.scheme?.lowercased()
         state.isWebPage = scheme == "http" || scheme == "https"
         state.isRecordable = LiveAddressBarData.isRecordable(hint.url)
+        // The pill's Site Comments glyph is there from the first frame, as on the page it stands for.
+        state.hasCommentThread = hasCommentThread(placeholder: hint.url)
     }
 
     // MARK: Leaving and coming back

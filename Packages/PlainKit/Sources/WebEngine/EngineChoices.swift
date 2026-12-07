@@ -37,6 +37,25 @@ nonisolated public enum EngineChoices {
     /// the embed is in.
     public static let postFrameStartProgress = 0.1
 
+    // MARK: Session cookies
+
+    /// The folder in Application Support where each website data store's session cookies are
+    /// kept between launches (`SessionCookieVault`), in Application Support/Plain.
+    public static let sessionCookiesFolderName = "SessionCookies"
+
+    /// The longest a page load waits for a store's saved session cookies to be put back (at
+    /// launch, on a return from the background), and the longest the keeper waits for one reply
+    /// of WebKit's network process. The check takes a few ms; a network process that is still
+    /// starting on a loaded phone can take far longer, and past this the page loads without them
+    /// rather than stay blank.
+    public static let sessionCookiesWait: Duration = .seconds(2)
+
+    /// A store's cookies are saved this long after they last changed, as well as when the app
+    /// leaves: a sign-out (a cookie deleted) reaches the file before WebKit's process can end,
+    /// while a page that sets cookies all the time costs one save per 5 s at most (a read of the
+    /// jar from the network process, the write off the main thread).
+    public static let cookieSaveDelay: Duration = .seconds(5)
+
     // MARK: Saving tabs
 
     /// A tab is saved this long after its last main-frame load or detach, so a burst of loads

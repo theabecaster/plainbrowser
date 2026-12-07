@@ -281,6 +281,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
         pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill") }
+        pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
             self?.reloadPageFromOrigin()

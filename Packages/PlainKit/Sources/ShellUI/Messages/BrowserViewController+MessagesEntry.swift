@@ -72,7 +72,7 @@ extension BrowserViewController {
     /// pane, as Safari's sidebar button does.
     func messagesEntryTapped(source: String) {
         Signposts.signposter.emitEvent(Signposts.messagesEntry, "\(source, privacy: .public)")
-        if source == "pill", rules.pillMessages == .selected {
+        if source == "pill", rules.pillMessages(MessagesUnreadWatch.unread) == .selected {
             closeSidePane(animated: true)
             return
         }
@@ -86,7 +86,7 @@ extension BrowserViewController {
     func applyMessagesEntry() {
         let unread = MessagesUnreadWatch.unread
         let onPage = !isShowingGallery
-        pill.setMessages(onPage ? rules.pillMessages : .hidden, unread: unread)
+        pill.setMessages(onPage ? rules.pillMessages(unread) : .hidden, unread: unread)
         let more = rules.moreShowsUnread(unread)
         buttonBar.setUnread(more, spoken: rules.state.offersMessages ? unread.spokenOnMore : nil)
         if let item = barItems[.more] {

@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
+  branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
+  and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps
+  session cookies (no expiry, which most sign-ins use) only in its network process's memory, so
+  they were lost whenever iOS ended Plain, or that process, in the background. Reproduced on the
+  simulator: after the app was ended, a test page's session cookie was gone while its persistent
+  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. A cookie with an expiry set
+  seconds before the end could be lost too (WebKit writes those to disk late). Plain now saves
+  each store's cookies as it leaves (protected file, no backup, never private tabs)
+  and puts them back before any page loads when WebKit lost them. Guarded by
+  `SessionCookieTests` (WebEngineTests) and `StaySignedInTests` (UI). docs/decisions.md, "Logins
+  survive the app being ended".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's
@@ -212,7 +224,31 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
-<<<<<<< HEAD
+- **The empty tab offered "Set as Default Browser" when Plain already was the default
+  (2026-12-07):** fixed on branch `fix-default-card`, ships in the hotfix with `pill-comments`.
+  Owner: "I got the set default in the empty tabs but plain was already default, when the button
+  was pressed it opened default setting on the phone and I didn't do anything since it was already
+  default besides go back to plain and then the set to default button went away". The system
+  answers "is Plain the default?" four times a year, so Plain keeps the answer: a stale "not the
+  default", or a failed read with no answer, showed the card. Now a web link another app opens in
+  Plain retires it (iOS sends those only to the default browser), a failed read shows no card, and
+  a "not the default" is asked again after 30 days while the year's answers leave two for the
+  return from Settings. Guarded by `DefaultBrowserStatusTests` and
+  `EmptyTabCardTests/testAWebLinkFromAnotherAppRetiresTheDefaultBrowserCard`. (docs/decisions.md,
+  "The default-browser card trusts a web link")
+- **The Messages glyph in the address pill reads as part of the page (2026-12-07):** done on
+  `pill-comments`, a hotfix for the next TestFlight; captured on the SE, 17 and Duo, light and dark. Build 2612070846, owner: "looking at the
+  latest build the message in the address bubble is weird. seems like the messages relate to the
+  page I am on so to make it make more sense only show the message bubble there when there's
+  unread messages and add a site comments on there too that will always be there, this will make
+  more sense". The Messages glyph now shows in the pill only while something is unread, with its
+  red dot, and fades out once read; the start screen's shortcut and More's dot are as they were.
+  Site Comments' glyph (`text.bubble`) is in the pill on every page that has a thread, and opens
+  it. Order from the pill's edge: Messages, Site Comments, Page Appearance, then the address;
+  Reload at the other end. Where only one glyph fits beside the address (the SE's narrow
+  pill), Site Comments stays and the red dot on "…" says something is unread. Also in the hotfix: the
+  pill's lead word ("Reader —", "Not Secure —") becomes its symbol instead of reading "…ader —"
+  (pill-fit). (docs/decisions.md, "The pill: Messages only while unread, Site Comments always")
 - **Send in Plain's people as a grid (2026-12-07):** done on branch `share-grid`, ships with
   Messages. Owner: "for share in plain the list of friends under should be more like instagram a
   bubble and the name under in a grid style". Send in Plain and "Plain" in other apps' share
@@ -223,8 +259,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   username, with or without accents. Friends' photos show once the profile-photo work lands; until
   then each face is the initial on the person's color. (docs/decisions.md, "Send in Plain: a grid
   of people")
-||||||| 5a627823
-=======
 - **Messages are too hidden (2026-12-07):** done on `messages-entry`, to check on the device.
   TestFlight friends: "messages are too hidden". Owner: "feel free to better design the chat
   feature to be more accessible ... keep any redesign elegant and fitting to our app". Messages now
@@ -249,7 +283,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (never squeezed) when the pane is too narrow, and a switch slides and resizes the pill on one
   spring while the old word fades and the new one fades in once the pill arrives; a tap mid-way
   turns it around smoothly. Messages' segment shows the unread dot.
->>>>>>> origin/messages
 
 - **A dragged tab shows weird black backgrounds while it moves (Duo inner screen, iPad); make the dragged tab look held, elegant and sensible:** fixed, to check on the device. The system lifted the tab's whole touch area, a square box (black in dark mode, white under the menu in the sidebar) around the rounded tab. Now only the tab itself lifts: its rounded shape with the shadow following it, on a solid fill of the strip's or sidebar's own color (Night while private), so it reads as one piece picked up off the bar, over any page. The long-press menu lifts the same shape, the list opens a gap where it will land with a tick per place, and the drop settles back into the same shape with the drop tap. Same in light, dark, private and with Increase Contrast. (docs/decisions.md, "The lifted tab")
 - **The menu from "…" needs to show with a nice animation that matches our style, smooth and performant (Duo inner screen, iPad):** done. The page sheet's popover now grows out of the "…" button, from the tip of its arrow, on the same short spring as the search sheet: most of the way there in about a sixth of a second, at rest by about 0.35 s, no bounce. The paper is solid within the first frames and the content fades in with it and settles into place. It goes back into the button faster than it came. It starts moving on the tap's own frame, and a tap outside while it is still growing closes it from where it is. With Reduce Motion it is a plain fade, as before. Where it sits, the tap outside, the keyboard and VoiceOver are unchanged; the phone's bottom sheet is unchanged. (Sheet motion lane; docs/decisions.md, "The page sheet's popover grows out of its button"; to check on the device.)

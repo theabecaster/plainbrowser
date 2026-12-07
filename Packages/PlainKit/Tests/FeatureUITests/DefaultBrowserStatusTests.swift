@@ -33,10 +33,9 @@ import Testing
         let defaults = freshDefaults()
         let system = FakeSystem([.notDefault, .notDefault])
         let start = start
-        #expect(DefaultBrowserStatus.isAwaitingFirstAnswer(defaults: defaults))
+        #expect(DefaultBrowserStatus.cached(defaults: defaults) == nil)
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: system.read))
         #expect(DefaultBrowserStatus.cached(defaults: defaults) == false)
-        #expect(!DefaultBrowserStatus.isAwaitingFirstAnswer(defaults: defaults))
         // A day later: the answer stands, no call.
         let dayLater = start.addingTimeInterval(24 * 60 * 60)
         #expect(!(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { dayLater }, defaults: defaults, read: system.read)))
@@ -87,8 +86,8 @@ import Testing
         #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) == nil)
     }
 
-    /// Rate-limited: the last answer stands (or, with none, the card shows), and Plain waits for
-    /// the system's retry date, even for the return from Settings.
+    /// Rate-limited: the last answer stands (with none, no card: Plain may well be the default),
+    /// and Plain waits for the system's retry date, even for the return from Settings.
     @Test func rateLimitKeepsTheLastAnswerAndWaits() async {
         let defaults = freshDefaults()
         let start = start
@@ -96,8 +95,7 @@ import Testing
         let system = FakeSystem([.rateLimited(retry: retry), .notDefault])
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: system.read))
         #expect(DefaultBrowserStatus.cached(defaults: defaults) == nil)
-        #expect(!DefaultBrowserStatus.isAwaitingFirstAnswer(defaults: defaults))
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
         DefaultBrowserStatus.markAskOnReturn(now: start, defaults: defaults)
         #expect(!DefaultBrowserStatus.isDue(now: retry.addingTimeInterval(-1), defaults: defaults))
         #expect(DefaultBrowserStatus.isDue(now: retry, defaults: defaults))
@@ -117,6 +115,106 @@ import Testing
         #expect(DefaultBrowserStatus.isDue(now: later.addingTimeInterval(FixedChoices.defaultBrowserRetryFallback), defaults: defaults))
         DefaultBrowserStatus.record(.rateLimited(retry: nil), now: later, defaults: defaults)
         #expect(!DefaultBrowserStatus.isDue(now: later.addingTimeInterval(60), defaults: defaults))
+    }
+
+    /// TestFlight, 2026-12-07: the card showed on a phone where Plain already was the default.
+    /// A read that failed with no answer before it shows no card; only "not the default" does.
+    @Test func aFailedReadWithNoAnswerShowsNoCard() async {
+        let defaults = freshDefaults()
+        let start = start
+        let system = FakeSystem([.unavailable, .notDefault])
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: system.read))
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        let later = start.addingTimeInterval(FixedChoices.defaultBrowserRetryFallback)
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { later }, defaults: defaults, read: system.read))
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+    }
+
+    /// A stale "not the default" (Plain picked in Settings without the card) is asked again after
+    /// the recheck interval, but the scheduled asks stop at `defaultBrowserScheduledAnswers` a
+    /// year, so the return from Settings always has the system's remaining answers.
+    @Test func aStaleAnswerIsAskedAgainWithinTheYearsBudget() async {
+        let defaults = freshDefaults()
+        let start = start
+        let system = FakeSystem([.notDefault, .notDefault, .notDefault, .notDefault])
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: system.read))
+        let month = start.addingTimeInterval(30 * 24 * 60 * 60)
+        #expect(DefaultBrowserStatus.isDue(now: month, defaults: defaults), "a 30-day-old answer is asked again")
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { month }, defaults: defaults, read: system.read))
+        // Two answers this year: the next month's recheck waits, the return from Settings doesn't.
+        let twoMonths = month.addingTimeInterval(FixedChoices.defaultBrowserRecheckInterval)
+        #expect(!DefaultBrowserStatus.isDue(now: twoMonths, defaults: defaults))
+        DefaultBrowserStatus.markAskOnReturn(now: twoMonths, defaults: defaults)
+        #expect(DefaultBrowserStatus.isDue(now: twoMonths, defaults: defaults))
+        let back = twoMonths.addingTimeInterval(60)
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { back }, defaults: defaults, read: system.read))
+        // Answers count for a year: just under a year on, three still do; once the first two
+        // leave, one is left and the recheck asks again.
+        let day = TimeInterval(24 * 60 * 60)
+        #expect(!DefaultBrowserStatus.isDue(now: start.addingTimeInterval(DefaultBrowserStatus.budgetSpan - day), defaults: defaults))
+        #expect(DefaultBrowserStatus.isDue(now: month.addingTimeInterval(DefaultBrowserStatus.budgetSpan + day), defaults: defaults))
+        #expect(system.calls == 3)
+    }
+
+    /// iOS sends another app's web links only to the default browser: one arriving retires the
+    /// card and records "is the default" without a system call. Plain's own links, a Mac, a
+    /// build without the entitlement and an isolated test run don't count.
+    @Test func aWebLinkFromAnotherAppRetiresTheCard() {
+        let defaults = freshDefaults()
+        let web = URL(string: "https://example.com/a")!
+        DefaultBrowserStatus.record(.notDefault, now: start, defaults: defaults)
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        let own = [URL(string: "plainbrowser://open?url=https%3A%2F%2Fexample.com")!, URL(string: "plainbrowser.dev://tabs")!]
+        #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp(own, arguments: [], defaults: defaults, entitled: true, onMac: false))
+        #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: true, onMac: true))
+        #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: false, onMac: false))
+        #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp(
+            [web], arguments: ["-PlainInMemoryStore"], defaults: defaults, entitled: true, onMac: false))
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserStatus.recordLinkFromAnotherApp(
+            [URL(string: "HTTP://example.com")!], arguments: [], defaults: defaults, entitled: true, onMac: false))
+        #expect(DefaultBrowserStatus.cached(defaults: defaults) == true)
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
+        // Already known: nothing more to write.
+        #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: true, onMac: false))
+    }
+
+    /// An answer kept by a build from before the count (only its date) counts against the budget,
+    /// so an upgrade never spends the answers the return from Settings needs.
+    @Test func anAnswerFromBeforeTheCountCounts() {
+        let defaults = freshDefaults()
+        DefaultBrowserStatus.record(.notDefault, now: start, defaults: defaults)
+        #expect(defaults.object(forKey: DefaultBrowserStatus.answerDatesKey) == nil)
+        #expect(DefaultBrowserStatus.answers(since: start.addingTimeInterval(-60), defaults: defaults) == [start])
+        DefaultBrowserStatus.noteSystemAnswer(now: start.addingTimeInterval(60), defaults: defaults)
+        #expect(!DefaultBrowserStatus.isDue(now: start.addingTimeInterval(60 + FixedChoices.defaultBrowserRecheckInterval), defaults: defaults))
+    }
+
+    /// A web link that proves "is the default" while the system is being asked wins over the
+    /// system's older "not the default".
+    @Test func aLinkDuringTheAskWins() async {
+        nonisolated(unsafe) let defaults = freshDefaults()
+        let start = start
+        let read: @Sendable () -> DefaultBrowserStatus.Reading = {
+            DefaultBrowserStatus.recordLinkFromAnotherApp(
+                [URL(string: "https://example.com")!], now: start.addingTimeInterval(1), arguments: [],
+                defaults: defaults, entitled: true, onMac: false)
+            return .notDefault
+        }
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: read))
+        #expect(DefaultBrowserStatus.cached(defaults: defaults) == true)
+        #expect(DefaultBrowserPrompts.offersIntroStep(arguments: [], defaults: defaults, entitled: true) == false)
+    }
+
+    /// The link retires the card even in the forced test run, which is how the UI test proves it.
+    @Test func aWebLinkRetiresTheForcedCard() {
+        let defaults = freshDefaults()
+        let forced = ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false, entitled: false))
+        #expect(DefaultBrowserStatus.recordLinkFromAnotherApp(
+            [URL(string: "http://example.com")!], arguments: forced, defaults: defaults, entitled: false, onMac: false))
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false, entitled: false))
     }
 
     #if os(iOS)

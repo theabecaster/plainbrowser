@@ -343,8 +343,29 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         updateTitle()
     }
 
+    /// The page the title names: it follows the swipe, once the next page is more than half in
+    /// (it changed only once the paging had stopped, ~0.2 s after the page landed: design review,
+    /// 2026-12-07).
+    private var titled: Int?
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === pages, scrollView.isDragging || scrollView.isDecelerating else { return }
+        let width = max(1, pages.bounds.width)
+        let nearest = Int((scrollView.contentOffset.x / width).rounded())
+        guard nearest != (titled ?? index), items.indices.contains(nearest) else { return }
+        titled = nearest
+        UIView.transition(
+            with: topBar, duration: Motion.suggestionFade, options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
+        ) { self.updateTitle(for: self.items[nearest]) }
+    }
+
     private func updateTitle() {
         guard let item = current else { return }
+        titled = index
+        updateTitle(for: item)
+    }
+
+    private func updateTitle(for item: MediaViewerItem) {
         titleLabel.text = item.sender
         detailLabel.text = MessagesDates.separator(item.date, now: Date(), calendar: .current)
         saveButton.isEnabled = item.media.file != nil

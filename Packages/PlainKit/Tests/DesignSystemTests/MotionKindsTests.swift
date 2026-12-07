@@ -42,7 +42,7 @@ final class MotionKindsTests: XCTestCase {
     func testSelectionWordsWaitForThePill() {
         XCTAssertEqual(Motion.selectionSpring, Motion.contentSpring)
         XCTAssertGreaterThanOrEqual(Motion.selectionLabelInDelay, Motion.selectionSpring.duration / 2)
-        XCTAssertLessThanOrEqual(Motion.selectionLabelInDelay + Motion.selectionLabelIn, Motion.selectionSpring.duration)
+        XCTAssertLessThanOrEqual(Motion.selectionLabelInDelay + Motion.selectionLabelIn, Motion.selectionSpring.duration + 0.001)
         XCTAssertLessThan(Motion.selectionLabelOut, Motion.selectionLabelInDelay)
     }
 

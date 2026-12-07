@@ -619,7 +619,16 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
     /// While the search field has the keyboard the composer holds only Send.
-    func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) { setNoteShown(false) }
+    func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
+        setNoteShown(false)
+        // The link scrolls away: the field leads and the faces it finds stay above the keyboard.
+        guard let holder = search.superview else { return }
+        let farthest = grid.contentSize.height + grid.adjustedContentInset.bottom - grid.bounds.height
+        let top = min(holder.convert(holder.bounds, to: grid).minY - Spacing.s - grid.adjustedContentInset.top, farthest)
+        if grid.contentOffset.y < top {
+            grid.setContentOffset(CGPoint(x: 0, y: top), animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+    }
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { setNoteShown(true) }
 
     private func setNoteShown(_ shown: Bool) {

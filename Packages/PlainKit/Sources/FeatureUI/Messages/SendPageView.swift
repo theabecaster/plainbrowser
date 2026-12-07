@@ -72,6 +72,8 @@ public struct SendPageView: View {
 
     /// The card is ready and stays as it is (a Site Comment's): nothing is fetched for it.
     private let isCardFixed: Bool
+    /// Grows the sheet to full height: a search with the keyboard up keeps the faces in view.
+    var expand: () -> Void = {}
 
     public init(
         model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
@@ -95,9 +97,11 @@ public struct SendPageView: View {
         model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
         onSent: @escaping ([ChatSend]) -> Void
     ) -> UIViewController {
-        let host = UIHostingController(rootView: NavigationStack {
-            SendPageView(model: model, url: url, title: title, card: card, onCancel: onCancel, onSent: onSent)
-        })
+        let expander = SheetExpander()
+        var view = SendPageView(model: model, url: url, title: title, card: card, onCancel: onCancel, onSent: onSent)
+        view.expand = { expander.expand() }
+        let host = UIHostingController(rootView: NavigationStack { view })
+        expander.host = host
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .pageSheet
         if let presentation = host.sheetPresentationController {
@@ -124,12 +128,14 @@ public struct SendPageView: View {
         let shown = SendPicker.search(all, query)
         let accessible = typeSize.isAccessibilitySize
         let columns = ShareGrid.columns(width: gridWidth, accessible: accessible)
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(spacing: Spacing.l) {
                 SendCardPreview(card: card)
                     .padding(Spacing.m)
                     .background(Style.card, in: RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous))
                 SheetSearchRow(prompt: MessagesWording.search, text: $query, focus: $searching, identifier: "sendPage.search")
+                    .id(Self.searchID)
                 if shown.isEmpty, !all.isEmpty {
                     Text(SendWording.noMatch(query.trimmingCharacters(in: .whitespaces)))
                         .font(.body)
@@ -153,6 +159,14 @@ public struct SendPageView: View {
             .padding(.bottom, Spacing.xl)
         }
         .scrollDismissesKeyboard(.interactively)
+        // A search brings the keyboard: the sheet grows to full height and the card scrolls
+        // away, so the field leads and the faces it finds stay in view.
+        .onChange(of: searching) { _, now in
+            guard now else { return }
+            expand()
+            withAnimation(Motion.orCrossfade(Motion.content)) { scroller.scrollTo(Self.searchID, anchor: .top) }
+        }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !picked.isEmpty {
                 composer(accessible: accessible)
@@ -180,6 +194,8 @@ public struct SendPageView: View {
             if let built = await model.card(for: url, textReady: { card = $0 }) { card = built }
         }
     }
+
+    private static let searchID = "sendPage.searchRow"
 
     /// The grouped cards' corner (the system's inset-grouped radius, docs/ui-reference.md).
     private static let cardRadius: CGFloat = 26
@@ -293,6 +309,17 @@ public struct SendPageView: View {
         }
         Signposts.signposter.emitEvent(Signposts.messagesSendPageSent)
         onSent(sent)
+    }
+}
+
+/// Grows the presented sheet to its large detent (a phone; a wide screen's sheet has one size).
+@MainActor
+private final class SheetExpander {
+    weak var host: UIViewController?
+
+    func expand() {
+        guard let sheet = host?.sheetPresentationController, sheet.selectedDetentIdentifier != .large else { return }
+        sheet.animateChanges { sheet.selectedDetentIdentifier = .large }
     }
 }
 

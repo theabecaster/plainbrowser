@@ -2840,6 +2840,8 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   app: the page comes first. Reduce Motion: the splash, then a 0.2 s crossfade.
 - **No haptic, no sound:** it plays on every cold launch; a tick each time would wear. (The
   first-run launch alone has taps with its fold and dive: "Launch splash: the fold first".)
+  **Reversed 2026-12-07:** every splash has the fold and its taps ("Launch splash: the fold on
+  every splash"). Still no sound.
 - **Not done:** the icon's Liquid Glass lighting (the system adds it to the Home Screen icon;
   the splash is the flat art with its own soft shadows) and the tinted and clear icon
   appearances (the app cannot read which one the Home Screen uses; the splash shows the
@@ -2855,7 +2857,8 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
 `FixedChoices` ("Launch splash: the fold first"); code in `FeatureUI/Splash` (`SplashFold`,
 `SplashFoldArt`, `SplashHaptics`) and `Soundtrack/HapticCue.swift`.
 
-- **Only the first-run launch.** The intro is under the splash only on the first run, so that is
+- **Only the first-run launch.** (Reversed 2026-12-07: every splash folds; "Launch splash: the
+  fold on every splash".) The intro is under the splash only on the first run, so that is
   where it folds (`LaunchSplash(firstRun:)`, from the same `IntroGate` read the scene already
   made, now read before the splash). Update intros never play a splash of their own (they come in
   as an ordinary launch's splash ends), so they have no fold. Every other launch is the same code
@@ -2918,6 +2921,66 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   317.5 ms (same). The fold on the GPU: CPU encode p50 0.07 ms (max 0.8), GPU p50 0.12 ms, no
   frame late. Time Profiler over the 0.36 s fold: 0 and 6 main-thread samples in two traces
   (1 kHz), none in the splash's code; the fold runs on the renderer's own thread.
+
+## Launch splash: the fold on every splash (2026-12-07)
+
+Owner: "the splash screen for the onboarding does the mesh fold and haptic but the regular one
+doesn't. All should do this." Then: "cold launched only like it is now, but when it does show,
+the fold and haptic should be added." This reverses "the fold first"'s "only the first-run
+launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Splash/LaunchSplash.swift`;
+`FixedChoices.splashFolds` and `splashHaptics`.
+
+- **When a splash shows is unchanged** (`SplashGate`): cold launches from the Home Screen or the
+  switcher only; none on a return from the background, a second window, or a launch by a link,
+  a widget, a shortcut, Spotlight or Handoff.
+- **What it plays, every time:** the corner turns over (0.36 s, a tap as it lands), a 0.1 s
+  beat, then the dive with its build-up of taps, as on the first run. The corner starts turning
+  0.2 s after the first frame (`splashFoldHandoff`: iOS's fade from the launch screen is over by
+  then), not at the dive's 0.3 s, and `splashMinimumTime` counts the turn, since the mark is on
+  screen through it (`SplashPlan.stillHold`; the design review found 0.3 s of still mark before
+  the turn read as waiting). So the dive, and a search-first launch's keyboard with it (it rises
+  as the dive lands: iOS draws the keyboard above the splash's window), come about 0.3 s later
+  than without the fold, not 0.46 s. The first run gets the same, shorter hold.
+  Nothing waits for that: the app is whole and interactive underneath from its first frame,
+  and a touch or typing ends the splash, fold included, at once (a 0.12 s fade), the keyboard
+  rising with it.
+- **The first frame never waits on a normal launch.** The fold's pictures are drawn off the
+  main thread beside the splash's own as the scene connects; the browser's build takes longer.
+  If they are not drawn by the first frame, that launch dives without the fold (event
+  `launch.splashFold` "missed"; the dive's taps still play). The 0.35 s wait
+  (`splashFirstRunWait`) stays on the first run only, where the intro is up too soon for them.
+- **Haptics follow the existing rules** (`HapticCuePlayer`): the music glyph (on at every launch;
+  off in a run means none), a Taptic Engine, not Low Power Mode, not a hot phone, not while
+  another app's audio plays, none in isolated test runs; iOS's own System Haptics setting does
+  what it does to Core Haptics. The engine starts off the main thread when the fold is scheduled
+  (0.3 s or more before the first tap) and is released 0.3 s after the last tap or at once when
+  the splash is cut short. Making the player reads `Soundtrack.shared.music` on the main thread
+  after the first frame (`launch.splashBuild` "haptics").
+- **Reduce Motion:** no fold, no taps, nothing waits: the folded mark and the 0.2 s crossfade.
+- **The update intro** still comes in as the splash ends (update-intro §3.4); a touch during the
+  fold is a touch during the splash.
+- **Report:** in an isolated run the `plainLaunchSplash` value now says who drew the fold
+  ("fold gpu", "fold ca") or "fold missed", "cut short" when a touch ended it before the dive,
+  and the main thread's time in the splash's own steps.
+- **docs/ui-motion.md.** The fold's tap plays once, on the frame the corner lands (§4.5, "on the
+  frame it lands"); the splash keeps its own choreography, as the intro's does (§3), and its
+  Reduce Motion fade is `Motion.crossfadeDuration`. One difference, kept on purpose: §1.5 says
+  haptics stay under Reduce Motion, but these taps are the motion's own felt figure (the haptic
+  music's territory, not UI feedback), so with no fold and no dive there are none (lead's brief,
+  2026-12-07, and the first run's rule since 2026-12-05).
+- **The dive never waits for the fold's shaders.** The kit builds the dive's part first; when the
+  fold's pictures missed the first frame it skips the fold's part (`SplashKit(wantsFold:)`), so a
+  launch without the fold has the dive's renderer as soon as before (Codex review).
+- **Measured (simulator, 2026-12-07).** Launch signposts, this branch against `messages`
+  855ef85d (Release, iPhone Duo closed, two interleaved rounds of five): first frame 677 vs 713
+  ms median, search field focused 307.5 vs 314.5 ms, first frame with the last tab 453.5 vs 458
+  ms: the same within noise. The splash's own main-thread time (iPhone 17, from the report):
+  its first frame 1.7 to 4.0 ms with the fold's layers, the haptic player 0.1 to 1.6 ms after
+  the first frame, choosing the GPU fold (with the swap) 1.2 ms, Core Animation's fold set up
+  once in 5 to 8 ms while the mark is still, 80 ms before it turns. On the GPU the fold and dive
+  encode in 0.07 ms (p50) and draw in 0.13 ms, no frame done after its due time; every normal
+  launch in the UI tests folded on the GPU. Frame strips: iPhone 17 and the Duo's inner screen,
+  light and dark.
 
 ## Duo inner screen: the sidebar, in both orientations (2026-11-27)
 
@@ -10876,3 +10939,13 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - `twoAccountsTalk` waited for "Hi Ben" to read exactly "sent"; against a local server it is
   delivered within one 20 ms poll, so the check now takes sent, delivered or read.
 - `server/scripts/with-local-server.sh` makes a fresh random dev sign-in secret each run.
+
+## The pill's lead word gives way to its symbol, never to a cut (2026-12-07, pill-fit)
+
+- **Chosen:** where "Reader — host", "Translated — host" or "Not Secure — host" does not fit the
+  resting pill, the word becomes the lead's symbol (`Glyph.reader`, `.translate`, `.insecure`, the
+  ones its menu items show) and the host stays whole. Measured everywhere, not only on the top
+  bar's narrow pill. Not Secure already did this on the top bar.
+- **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
+  longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
+  nothing. The symbol keeps the mode said in the room there is.

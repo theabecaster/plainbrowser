@@ -147,7 +147,7 @@ import UniformTypeIdentifiers
         try await introduce(pair)
         // No network for the reservation, then a lost PUT: it keeps trying on its ladder.
         await pair.server.fail("/v1/attachments", times: 2)
-        await pair.server.fail("/upload/", times: 1)
+        await pair.server.fail("PUT /bucket/", times: 1)
         let id = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
         try await eventually("Ben's photo is here", seconds: 30) {
             Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first?.state == .ready
@@ -175,12 +175,12 @@ import UniformTypeIdentifiers
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)
-        await pair.server.hold("/upload/")
+        await pair.server.hold("/bucket/")
         let id = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
-        try await eventually("uploading") { await pair.server.waitingCount("/upload/") == 1 }
+        try await eventually("uploading") { await pair.server.waitingCount("/bucket/") == 1 }
         let bundles = await pair.server.count("POST /v1/bundles")
         await pair.ana.engine.deleteLocally(messageID: id, conversationID: pair.conversation)
-        await pair.server.release("/upload/")
+        await pair.server.release("/bucket/")
         try await Task.sleep(for: .milliseconds(300))
         #expect(await item(id, on: pair.ana, in: pair.conversation) == nil)
         #expect(await pair.server.count("POST /v1/bundles") == bundles)

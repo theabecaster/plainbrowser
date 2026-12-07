@@ -176,25 +176,14 @@ actor FakeServer: MessagesTransport {
 
     private var allRows: [ID16: [[String: Any]]] = [:]
 
-    // Attachments (api §9): reservations, uploaded objects, and which are final.
-    struct Attachment {
-        var conversation: ID16
-        var size: Int
-        var sha256: Data
-        var kind: String
-        var object: Data?
-        var final = false
-        var gone = false
-    }
-    private(set) var attachments: [ID16: Attachment] = [:]
     /// Every reservation's kind, in order (a file goes in the `video` size class).
     private(set) var reservedKinds: [String] = []
     /// Objects the server says are gone (410), as after its 30 days.
-    func expire(_ id: ID16) { attachments[id]?.gone = true }
+    func expire(_ id: ID16) { attachments[id]?.expiresAt = 0 }
     /// Replaces an uploaded object's bytes (a server that serves something else).
-    func tamper(_ id: ID16, with bytes: Data) { attachments[id]?.object = bytes }
+    func tamper(_ id: ID16, with bytes: Data) { attachments[id]?.bytes = bytes }
     /// The final objects, for tests that read what went up (never plaintext).
-    var finalObjects: [Data] { attachments.values.filter(\.final).compactMap(\.object) }
+    var finalObjects: [Data] { attachments.values.filter { $0.expiresAt != nil }.compactMap(\.bytes) }
 
     /// Queues a row the test wrote (a `commit`, `device_list` or `conversation_state` row) to
     /// every device of an account, as the server would.
@@ -348,6 +337,9 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+            await withCheckedContinuation { waiting[key, default: []].append($0) }
+        }
         // The bucket's own URLs: no session, the signed URL is the permission.
         if path.hasPrefix("/bucket/"), let id = ID16(uuidString: String(path.dropFirst("/bucket/".count))) {
             // A failure's key may name the method too ("GET /bucket/").
@@ -366,9 +358,6 @@ actor FakeServer: MessagesTransport {
             guard let a = attachments[id], let bytes = a.bytes else { return respond(request, 404, nil) }
             downloads[id, default: 0] += 1
             return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
-        }
-        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
-            await withCheckedContinuation { waiting[key, default: []].append($0) }
         }
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
@@ -470,18 +459,6 @@ actor FakeServer: MessagesTransport {
             return (created ? 201 : 200, [
                 "session_token": token, "session_expires_at": 1_896_464_800_000, "created": created, "account": accountJSON(accounts[name]!),
             ])
-        }
-        // The storage's presigned URLs: no session, the URL is the authority.
-        if parts.count == 2, parts[0] == "upload", let id = ID16(uuidString: parts[1]), var a = attachments[id] {
-            guard method == "PUT", let data = request.httpBody, data.count == a.size else { return (400, nil) }
-            guard Crypto.sha256(data).raw == a.sha256 else { return (400, nil) }
-            a.object = data
-            attachments[id] = a
-            return (200, nil)
-        }
-        if parts.count == 2, parts[0] == "object", let id = ID16(uuidString: parts[1]), let a = attachments[id] {
-            guard method == "GET", a.final, !a.gone, let object = a.object else { return (404, nil) }
-            return (200, object)
         }
         if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
             return (401, ["error": "session_invalid", "message": "", "reason": reason])
@@ -697,34 +674,6 @@ actor FakeServer: MessagesTransport {
                 }
             }
             return (204, nil)
-        case ("POST", "attachments") where parts.count == 2:
-            // Reserve: a member, a size within its class (image 25 MiB, video 100 MiB).
-            guard session.device != nil, let conversation = (body["conversation_id"] as? String).flatMap(ID16.init(uuidString:)),
-                  let size = (body["size"] as? NSNumber)?.intValue, let kind = body["kind"] as? String,
-                  let sha = (body["sha256"] as? String).flatMap({ Data(base64Encoded: $0) }), sha.count == 32
-            else { return error(400, "malformed") }
-            let limit = kind == "video" ? 100 << 20 : 25 << 20
-            guard ["image", "video", "card_image"].contains(kind), (1...limit).contains(size) else { return error(400, "malformed") }
-            guard conversations[conversation]?.members.contains(me.id) == true else { return error(403, "not_member") }
-            let id = ID16.random()
-            attachments[id] = Attachment(conversation: conversation, size: size, sha256: sha, kind: kind)
-            reservedKinds.append(kind)
-            return (200, [
-                "attachment_id": id.uuidString,
-                "upload": ["url": "https://fake.invalid/upload/\(id.uuidString)", "method": "PUT", "headers": ["x-amz-checksum-sha256": sha.base64EncodedString()], "expires_at": nowMs() + 300_000],
-            ])
-        case ("POST", "attachments") where parts.count == 4 && parts[3] == "finalize":
-            guard let id = ID16(uuidString: parts[2]), var a = attachments[id] else { return error(404, "not_found") }
-            guard a.object != nil else { return error(409, "not_uploaded") }
-            a.final = true
-            attachments[id] = a
-            return (200, ["attachment_id": id.uuidString, "size": a.size, "expires_at": nowMs() + 30 * 86_400_000])
-        case ("GET", "attachments") where parts.count == 3:
-            guard let id = ID16(uuidString: parts[2]), let a = attachments[id], a.final else { return error(404, "not_found") }
-            guard !a.gone else { return error(410, "gone") }
-            // Members at any time since finalize (api §3): the fake keeps members only.
-            guard conversations[a.conversation]?.members.contains(me.id) == true else { return error(403, "forbidden") }
-            return (200, ["url": "https://fake.invalid/object/\(id.uuidString)", "url_expires_at": nowMs() + 300_000, "expires_at": nowMs() + 30 * 86_400_000])
         case ("POST", "reports"): return (202, ["report_id": (body["report_id"] as? String) ?? "", "status": "received"])
         case ("GET", "unread"):
             // Unscripted, the fake keeps no counts: it says nothing rather than "nothing unread".
@@ -747,8 +696,13 @@ actor FakeServer: MessagesTransport {
             guard let conversation = (body["conversation_id"] as? String).flatMap(ID16.init(uuidString:)),
                   let size = (body["size"] as? NSNumber)?.intValue, let sha = body["sha256"] as? String
             else { return error(400, "malformed") }
+            // A size within its class (api §9): image and card_image 25 MiB, video 100 MiB.
+            let kind = body["kind"] as? String ?? ""
+            guard ["image", "video", "card_image"].contains(kind), (1...(kind == "video" ? 100 << 20 : 25 << 20)).contains(size)
+            else { return error(400, "malformed") }
             guard let c = conversations[conversation], c.members.contains(me.id) else { return error(403, "not_member") }
             let id = ID16.random()
+            reservedKinds.append(kind)
             attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)
             return (200, [
                 "attachment_id": id.uuidString,

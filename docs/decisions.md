@@ -10144,7 +10144,7 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   sits at the list's middle on the Duo's inner screen), so the row stayed swiped, its frame read
   150 pt to the leading side, and XCUITest's `swipeRight` from that frame began 5 pt inside the
   pane: on the divider's 44 pt strip, whose drag toward the edge closes the pane. The tests now
-  put actions away with a tap on the list away from the row, placed from the list's own corner
+  put actions away with a tap on the row's own content, placed from the list's own corner
   (an offset from the app's corner missed the screen in landscape), and wait for the row to be
   back in place before the next swipe (`putRowActionsAway`; capture 1 asserts it). Past that step capture 1
   also needed Info's list scrolled on itself (a swipe on the app went sideways in landscape). Decision on the Codex minor (the pane's own swipe does

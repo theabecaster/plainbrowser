@@ -58,16 +58,16 @@ extension XCUIApplication {
 }
 
 extension XCUIApplication {
-    /// Puts a list row's swipe actions away with a tap on the list away from the row (the list
-    /// takes that tap only to close the actions, as everywhere in iOS). A tap at the list's middle
-    /// landed on the row's own Mute where the first row sits there (the Duo's inner screen,
-    /// 2026-12-06); a tap on the row's content opened it where the swipe had left no actions.
+    /// Puts a list row's swipe actions away with a tap on the row's own content, on the side away
+    /// from the actions (`leading`: the actions shown are the leading ones). A tap at the list's
+    /// middle landed on the row's own Mute where the first row sits there, and a tap on another
+    /// row closed the actions without the row's frame catching up (the Duo's inner screen,
+    /// 2026-12-06); the trailing side of the list can be under the outer screen's floating bar.
     /// Placed from the list's own corner: an offset from the app's missed in landscape.
     func putRowActionsAway(_ row: XCUIElement, in list: XCUIElement, leading: Bool) {
         let frame = list.frame
-        let rowMid = row.frame.midY - frame.minY
-        let y = rowMid < frame.height / 2 ? frame.height - 40 : 40
-        list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width / 2, dy: y)).tap()
+        let x = leading ? frame.width * 0.85 : 40
+        list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: row.frame.midY - frame.minY)).tap()
         // Back in place before the next swipe: XCUITest places a swipe from the row's frame, and
         // one still read as moved started on the side pane's seam (the divider's strip).
         let back = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in

@@ -10,7 +10,7 @@
 // creative -> <dir>/creative/header.png and search.png (scripts/store-creative.swift), as Asset
 //           Library creative assets in the version's PRODUCT_PAGE_HEADER_ASSET and
 //           APP_STORE_SEARCH_RESULTS_ASSET placements (group DEFAULT_PROFILE, one each). Not in
-//           the default list: pass it by name.
+//           the default list: pass it by name. Only the files present are replaced.
 // Needs ASC_KEY_ID, ASC_ISS (scripts/local.env) and STORE_APP_ID (default: TESTFLIGHT_APP_ID).
 // Never touches builds, TestFlight or the submission. docs/app-store-submission.md, "Screenshots".
 import crypto from 'node:crypto';
@@ -114,7 +114,8 @@ async function uploadDuo(list) {
       appStoreVersionLocalization: { data: { type: 'appStoreVersionLocalizations', id: loc.id } } } } });
 }
 
-// The header and the search results asset: one placement each, replaced, the old image archived.
+// The header and the search results asset: one placement each, replaced; the old image archived
+// (approved) or deleted (never submitted).
 // Placements are reviewed with the version (submitted by the owner, never here).
 async function uploadCreative() {
   const wanted = [['PRODUCT_PAGE_HEADER_ASSET', 'header.png'], ['APP_STORE_SEARCH_RESULTS_ASSET', 'search.png']]
@@ -131,10 +132,16 @@ async function uploadCreative() {
     }
     if (dryRun) { console.log(`${type}: would upload ${path.basename(file)} (now ${placed.length})`); continue; }
     for (const p of placed) await api('DELETE', `/v1/appAssetLibraryPlacements/${p.id}`);
+    // The replaced image, if nothing else uses it: Apple archives only an approved asset, and
+    // deletes only one never submitted, so it is archived or deleted by its state.
     const gone = new Set(placed.map(p => p.id));
     for (const image of library.data || []) {
-      if ((image.relationships?.placements?.data || []).some(p => gone.has(p.id))) {
-        await api('PATCH', `/v1/appAssetLibraryImages/${image.id}`, { data: { type: 'appAssetLibraryImages', id: image.id, attributes: { archived: true } } }).catch(() => {});
+      const uses = (image.relationships?.placements?.data || []).map(p => p.id);
+      if (!uses.some(id => gone.has(id)) || !uses.every(id => gone.has(id))) continue;
+      if (image.attributes.state === 'APPROVED') {
+        await api('PATCH', `/v1/appAssetLibraryImages/${image.id}`, { data: { type: 'appAssetLibraryImages', id: image.id, attributes: { archived: true } } });
+      } else if (image.attributes.state === 'PREPARE_FOR_SUBMISSION') {
+        await api('DELETE', `/v1/appAssetLibraryImages/${image.id}`);
       }
     }
     const bytes = fs.readFileSync(file);

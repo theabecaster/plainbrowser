@@ -11011,11 +11011,15 @@ results (specs and ids in `docs/app-store-submission.md`, "Header and search res
   room to read, in Light and Dark Mode alike. The sun's corona is held back at this size (Codex:
   the full corona reads as a blur). No icon or mark: the App Store shows the icon beside it.
 - **Search: Plain itself.** Paper and the screenshots' headline style, "Browse without the
-  clutter.", and the Duo's inner screen on the long read: the landscape capture keeps the
-  toolbar legible in a card about 360 pt wide, where a portrait phone would be a sliver. It
-  dissolves into the paper below the safe area rather than ending in an edge.
-- **The address bar's `longwalk.example` stays** (Codex asked to remove it as a URL): it is the
-  made-up site's host, not a promoted website, and the field is what says "browser".
+  clutter.", and the Duo's inner screen on the long read: the landscape capture stays legible in
+  a card about 360 pt wide, where a portrait phone would be a sliver. It dissolves into the paper
+  below the safe area rather than ending in an edge.
+- **No toolbar row in the search asset** (lead, 2026-12-07, the safer path): the field showed the
+  made-up site's host, which App Review could read as a website URL (Codex flagged it too), and
+  the Duo inner screen's status time and Wi-Fi ring sit in that row and read as noise in a
+  marketing image. Cropping the row is cleaner and more honest than writing a title into the
+  field: the tab strip below already carries the page title, and the tab, the page and its
+  sunrise still say "browser". `captureTop` in `scripts/store-creative.json` sets the cut.
 - **Rendered, not drawn by hand:** `scripts/store-creative.swift` (SunArt's stops and the brand
   colors, ±1 level of dither against banding), so a new capture or headline regenerates them.
 

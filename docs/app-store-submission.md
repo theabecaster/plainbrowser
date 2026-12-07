@@ -339,17 +339,20 @@ one Codex design round:
 | Placement | File | Design | Image / placement id | State |
 |---|---|---|---|---|
 | Header | `header.png` 3840x1646 | The mark's dawn, full bleed: the sky from night violet to peach, the sun just risen over the deep-blue planet's thin mint rim; "The web, *plainly*." in New York on Paper, Coral underline | `40c00019-7ace-8d55-803b-90f173291268` / `cbc00019-7ace-8d55-8f29-33c96dafc53c` | image `PREPARE_FOR_SUBMISSION` (processed, spec `i3840x1646a0`), placement `ACTIVE` on 1.0 en-US |
-| Search results | `search.png` 3840x2560 | Paper; "Browse without the *clutter*." in ink; the Duo's inner screen on the long read (toolbar, tab, page) in the safe area, dissolving into the paper below it | `78c00019-7ace-8d55-8016-2a4ee756d6a1` / `cb800019-7ace-8d55-8f0a-fd08a1d75ab0` | image `PREPARE_FOR_SUBMISSION` (processed, spec `i3x2w1920~3840a0`), placement `ACTIVE` on 1.0 en-US |
+| Search results | `search.png` 3840x2560 | Paper; "Browse without the *clutter*." in ink; the Duo's inner screen on the long read, from the tab strip down (the page title in the tab, then the page), in the safe area, dissolving into the paper below it | `f8c00019-7ace-8d55-801a-05c424e327e5` / `0bc00019-7ace-8d55-8f1a-00bfce74ca5d` | image `PREPARE_FOR_SUBMISSION` (processed, spec `i3x2w1920~3840a0`), placement `ACTIVE` on 1.0 en-US |
 
-- The address bar shows `longwalk.example`, the made-up site's host. Codex flagged it as a URL;
-  kept, because the rule is about promoting a website, and a browser's field is the clearest
-  sign of what the app is. If App Review objects, re-capture with the field showing the page
-  title, or crop above the toolbar.
+- No website text and no screen chrome: the capture's toolbar row is cut off
+  (`captureTop` in `scripts/store-creative.json`), so neither the field's host
+  (`longwalk.example`, which reads as a URL under Apple's rule) nor the Duo inner screen's status
+  time and Wi-Fi ring show. The tab strip carries the page title. Replaced the first search
+  asset (which showed the toolbar) the same day; that image was never submitted and is deleted.
 - Regenerate: `scripts/store-shots.sh --only duo` on a host with Device Hub access, then
   `swift scripts/store-creative.swift build/store-creative/creative build/store-shots/raw/duo/store-1-browse-turned.png --guides`
-  (`--guides` also writes `*-guides.png` with the safe area drawn, for review only), read both,
-  then `node scripts/store-upload.mjs build/store-creative creative --dry-run` and without
-  `--dry-run`. Each placement is replaced; the old image is archived.
+  (`--guides` also writes `*-guides.png` with the safe area drawn, for review only). With a new
+  capture, set `captureTop` again (the line under the field, above the tab strip). Read both, then
+  `node scripts/store-upload.mjs build/store-creative creative --dry-run` and without `--dry-run`.
+  Only the files present are uploaded; each placement is replaced, and the old image is archived
+  if approved or deleted if never submitted (Apple allows nothing else).
 
 ## Other product page items, empty on purpose
 

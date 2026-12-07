@@ -10,7 +10,7 @@
 //              your brand").
 // search.png   3840x2560 (3:2). Paper, the headline in ink, and Plain itself below it: the
 //              capture (a landscape screenshot: the Duo's turned inner capture from
-//              scripts/store-shots.sh) with its toolbar and page inside the safe area, dissolving
+//              scripts/store-shots.sh, its toolbar row cut off) with its tab and page inside the safe area, dissolving
 //              into the paper below it (Apple: "state the obvious", "show the firsthand experience").
 // --guides     also writes *-guides.png with Apple's art safe area outlined, for review only.
 //
@@ -234,10 +234,14 @@ do {
     let W: CGFloat = 3840, H: CGFloat = 2560
     let safe = CGRect(x: 836, y: 765, width: 2168, height: 1030)
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: capturePath) as CFURL, nil),
-          let capture = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+          let full = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
         FileHandle.standardError.write(Data("store-creative: can't read \(capturePath)\n".utf8))
         exit(1)
     }
+    // The capture's top rows to leave out (store-creative.json, "captureTop"): the toolbar row,
+    // whose field names the site's host and whose status time and Wi-Fi ring are screen chrome.
+    let dropTop = ((copy["search"] as! [String: Any])["captureTop"] as? Int) ?? 0
+    let capture = full.cropping(to: CGRect(x: 0, y: dropTop, width: full.width, height: full.height - dropTop))!
     guard capture.width > capture.height else {
         FileHandle.standardError.write(Data("store-creative: the capture must be landscape (the Duo's turned capture)\n".utf8))
         exit(2)
@@ -254,7 +258,7 @@ do {
     // The headline, one line across the top of the safe area.
     let size: CGFloat = 140
     drawHeadline(c, headline("search"), size: size, color: ink, center: CGPoint(x: W / 2, y: safe.minY + 88), width: safe.width)
-    // The capture: its toolbar and the top of the page in the safe area, the rest running on
+    // The capture: its tab and the top of the page in the safe area, the rest running on
     // below it and dissolving into the paper, for screens that show more of the canvas.
     let width = safe.width - 48
     let height = (width * CGFloat(capture.height) / CGFloat(capture.width)).rounded()
@@ -281,7 +285,7 @@ do {
                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
     mask.translateBy(x: 0, y: H); mask.scaleBy(x: 1, y: -1)
     let ramp = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 1, alpha: 1)] as CFArray, locations: [0, 1])!
-    mask.drawLinearGradient(ramp, start: CGPoint(x: 0, y: fadeTop), end: CGPoint(x: 0, y: min(shot.maxY, fadeTop + 460)), options: [.drawsAfterEndLocation])
+    mask.drawLinearGradient(ramp, start: CGPoint(x: 0, y: fadeTop), end: CGPoint(x: 0, y: min(shot.maxY - 120, fadeTop + 380)), options: [.drawsAfterEndLocation])
     c.saveGState()
     c.translateBy(x: 0, y: H); c.scaleBy(x: 1, y: -1)
     c.clip(to: CGRect(x: 0, y: 0, width: W, height: H), mask: mask.makeImage()!)

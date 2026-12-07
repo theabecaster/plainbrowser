@@ -473,14 +473,14 @@ above still says what it shows, and the splash only covers it.
 
 | Situation | Splash | Why |
 |---|---|---|
-| Cold launch from the Home Screen or the app switcher (the app was not running) | Plays: the icon's world from the first frame, then the dive (0.66 s); on a search-first launch the keyboard rises as the dive lands | The owner: "for the startup." |
-| First run | Plays; the P's corner lies flat on the first frame and turns over to the icon's fold (0.36 s, a tap as it lands), then the dive (a build-up of taps to its end) opens onto the intro. Reduce Motion: the folded mark and the crossfade, no taps | The intro comes after the splash; the owner: "have the logo animate the fold before the zoom in." |
+| Cold launch from the Home Screen or the app switcher (the app was not running) | Plays: the icon's world from the first frame with the P's corner lying flat; it turns over to the icon's fold (0.36 s, a tap as it lands), then the dive (0.66 s, a build-up of taps to its end). On a search-first launch the keyboard rises as the dive lands; a touch or typing ends the splash at any point, fold included. The first frame never waits for the fold's pictures: late ones mean the dive alone | The owner: "for the startup"; 2026-12-07: "All should do this" (the fold and the haptics on every splash) |
+| First run | Plays, as above, and the dive opens onto the intro. Its first frame alone may wait up to 0.35 s for the pictures, behind the system's launch screen (the intro is up too soon for them otherwise) | The intro comes after the splash; the owner: "have the logo animate the fold before the zoom in." |
 | Cold launch by a link from another app, a widget, a shortcut, a Spotlight result or Handoff | None | A link always wins: the page comes first. |
 | Return from the background (the app still running), however long away | None | Not a startup; the user is where they left off. |
 | A second window (Open in New Window), or a scene the system makes later | None | Once per launch. |
 | A touch anywhere, typing, a link arriving, the screen rotating or folding | Ends at once (a 0.12 s fade); the touch that ended it does nothing else, the next goes to the app | A tap on what cannot be seen must not act on it. |
 | The app leaves the foreground while it plays, or was launched in the background and never came forward | Gone at once, nothing drawn in the background; no splash when it comes forward later | That is a return, not a startup. |
-| Reduce Motion | The icon's world, then a 0.2 s crossfade to the app; no dive | The motion table's rule. |
+| Reduce Motion | The icon's world (the mark already folded), then a 0.2 s crossfade to the app; no fold, no dive, no taps | The motion table's rule. |
 | An isolated test run | None, unless `-PlainSplash` is given | Hundreds of UI tests launch the app; the perf launch tests and the splash's own tests pass it. |
 | A startup where an update intro is due | Plays; the dive opens onto the browser (the search with its keyboard held, or the last tab) and the update intro comes in as the splash ends | Nothing is built during the dive. |
 

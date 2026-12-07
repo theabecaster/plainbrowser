@@ -52,7 +52,7 @@ final class SplashViewController: UIViewController {
 /// - `depth`: the opening's shadow and lit rim (the iris only; `SplashIrisArt`);
 /// - `mark`: the ring, the stem and the fold, on the pixel grid.
 ///
-/// On the first-run launch the fold's layers (`FoldLayers`) lie under `mark`, which waits hidden:
+/// When the splash folds, the fold's layers (`FoldLayers`) lie under `mark`, which waits hidden:
 /// the corner flat, then turning over (`playFold`), then `mark` in their place.
 final class LaunchSplashView: UIView {
     let art: SplashArt
@@ -65,7 +65,7 @@ final class LaunchSplashView: UIView {
     private let dawn = CALayer()
     private let depth = CALayer()
     private let mark = CALayer()
-    /// The fold before the dive (the first-run launch only).
+    /// The fold before the dive (nil when its pictures missed the first frame, or Reduce Motion).
     private let fold: FoldLayers?
 
     /// The fold's layers: the mark without its fold, the fold's contact shadow, and the corner

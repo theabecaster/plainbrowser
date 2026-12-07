@@ -129,11 +129,22 @@ public enum FixedChoices {
 
     // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
 
-    /// On the first-run launch only (the intro is under the splash), the P's corner lies flat as
-    /// paper on the first frame and turns over to the icon's fold before the dive (the owner's
-    /// ask, 2026-12-05). Every other launch is unchanged: no fold, no extra pictures, no delay.
-    public static let splashFoldsOnFirstRun = true
-    /// On that launch only, the most the first frame waits for the splash's and the fold's
+    /// Every splash folds: the P's corner lies flat as paper on the first frame and turns over
+    /// to the icon's fold before the dive (the owner's ask, 2026-12-05, for the first run; every
+    /// splash since 2026-12-07: "All should do this"). When a splash shows is unchanged
+    /// (`SplashGate`: cold launches only). Reduce Motion: no fold.
+    public static let splashFolds = true
+    /// Every splash is felt: a tap as the corner lands and a build-up through the dive (owner,
+    /// 2026-12-07). The haptic music's rules still apply (`HapticCuePlayer`: the music glyph,
+    /// Low Power Mode, a hot phone, another app's audio); Reduce Motion has none.
+    public static let splashHaptics = true
+    /// A splash that folds starts turning the corner this long after its first frame, against
+    /// `splashHandoff`'s 0.3 s for the dive: iOS's fade from the launch screen to the first frame
+    /// took 4 to 5 frames (0.13 to 0.17 s) in the simulator strips, and the turn starts slowly
+    /// on its eased curve, so it never shows inside the fade. A longer still mark read as waiting
+    /// on a launch seen every day (design review, 2026-12-07).
+    public static let splashFoldHandoff: TimeInterval = 0.2
+    /// On the first-run launch only, the most the first frame waits for the splash's and the fold's
     /// pictures (drawn off the main thread as the scene connects). The intro is up far sooner
     /// than the browser, so without it the fresh install outran them and had no fold and no
     /// haptics (owner's Duo, 2026-12-05). The system's launch screen covers the wait; past it

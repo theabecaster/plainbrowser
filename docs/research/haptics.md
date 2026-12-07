@@ -196,7 +196,9 @@ No surface is clearly better with a custom pattern:
   "charge-up" continuous pattern while pulling would be a long-running haptic during a scroll,
   which rule 5 and the HIG both advise against.
 - **Launch splash.** decisions.md line 2351 already settles this: "No haptic, no sound: it plays
-  on every cold launch". Agreed.
+  on every cold launch". Agreed. (Reversed by the owner, 2026-12-07: every splash has the fold's
+  tap and the dive's build-up, on Core Haptics under the haptic music's rules; decisions.md,
+  "Launch splash: the fold on every splash".)
 - **Intro mark landing.** A single `.tap` on landing is enough.
 
 Cost of Core Haptics: `CHHapticEngine` start latency, audio-session interplay with page media
@@ -480,7 +482,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 
 | Interaction | Haptic | Exact moment | Strength | Where | Lane |
 |---|---|---|---|---|---|
-| Launch splash (Metal dive) | none (decisions.md line 2351) | — | — | `FeatureUI/Splash/LaunchSplash.swift` | — |
+| Launch splash (fold and dive) | the fold's tap and the dive's build-up, Core Haptics (`SplashHaptics`; decisions.md, "Launch splash: the fold on every splash", 2026-12-07) | the corner landing; the dive's movement to its end | 0.8; 0.3 to 1.0 | `FeatureUI/Splash/LaunchSplash.swift` | — |
 | Start screen shortcuts (Private Tab, Reopen Tab, Archive) | Private Tab: none (the violet is the change). Reopen Tab: `.tap` via `reopenLastClosed`, **add**. Archive: none | after reopen succeeds | light | `BVC+Tabs.swift` `reopenLastClosed(source:)` | G, P, F. Phase 4 |
 | Spin the start-screen mark | none: a toy in continuous momentum (rule 5) | — | — | `TabGalleryUI/MarkView.swift` | P edits `EmptyTabView` |
 | New Private Tab (menus, "+" long press, start screen, a link's Open in Private Tab) | none: the chrome turns Night | — | — | `BVC+Tabs.swift` `openNewTab(private:)` | P |

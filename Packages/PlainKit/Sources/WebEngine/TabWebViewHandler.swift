@@ -43,6 +43,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         // No target frame: a new window. `createWebViewWith` makes the child tab, whose own
         // handler decides its navigation; this tab's mode and rules must not change.
         guard let targetFrame = action.targetFrame else {
+            pool.noteTappedNavigation(tab, action)
             if NavigationRules.schemeKind(of: url) == .external {
                 // `target=_blank` to another app: WebKit only gets here from a user gesture, and
                 // a real tap makes it tapped (`AppLinkRules.isTapped`).
@@ -85,6 +86,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         // Desktop or mobile, decided now for this page. It becomes the tab's when the page commits;
         // a later fold switches it only through `WebViewPool+ContentMode`.
         tab.navigationCount &+= 1
+        pool.noteTappedNavigation(tab, action)
         let slot = pool.slot(for: tab)
         slot?.pendingNavigationIsFormSubmission =
             action.request.httpMethod == "POST" || action.navigationType == .formResubmitted

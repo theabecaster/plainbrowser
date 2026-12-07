@@ -81,6 +81,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var focusedAtPress = false
     /// The menu's action took the user away from the composer (a card opened in the page).
     private var menuLeftConversation = false
+    /// Behind a lifted message the conversation blurs, as in Messages: the system moves the lifted
+    /// message to make room for its menu, often over its neighbours (a photo's caption over the
+    /// file below it, design round 2026-12-07), and the blur keeps them from reading as one.
+    private var menuBackdrop: UIVisualEffectView?
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
@@ -1055,6 +1059,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuLeftConversation = false
+        showMenuBackdrop(animator)
         guard focusedAtPress || composer.textView.isFirstResponder else { return }
         focusedAtPress = false
         keyboardBeforeMenu = true
@@ -1068,6 +1073,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
+        hideMenuBackdrop(animator)
         guard keyboardBeforeMenu else { return }
         keyboardBeforeMenu = false
         let restore = { [weak self] in
@@ -1075,6 +1081,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             DispatchQueue.main.async { [weak self] in self?.restoreKeyboardAfterMenu(tries: 3) }
         }
         if let animator { animator.addCompletion(restore) } else { restore() }
+    }
+
+    /// The blur rides the system's own lift and drop (ui-motion: system menus keep their motion).
+    private func showMenuBackdrop(_ animator: (any UIContextMenuInteractionAnimating)?) {
+        let backdrop = menuBackdrop ?? UIVisualEffectView(effect: nil)
+        menuBackdrop = backdrop
+        backdrop.frame = view.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.isUserInteractionEnabled = false
+        backdrop.accessibilityElementsHidden = true
+        view.addSubview(backdrop)
+        let blur = { backdrop.effect = UIBlurEffect(style: .systemUltraThinMaterial) }
+        if let animator { animator.addAnimations(blur) } else { blur() }
+    }
+
+    private func hideMenuBackdrop(_ animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let backdrop = menuBackdrop else { return }
+        let clear = { backdrop.effect = nil }
+        // A menu opened again before this one's drop ended keeps the backdrop it put back.
+        let remove = { [weak self, weak backdrop] in
+            guard let backdrop, backdrop.effect == nil, self?.menuBackdrop === backdrop else { return }
+            backdrop.removeFromSuperview()
+        }
+        if let animator {
+            animator.addAnimations(clear)
+            animator.addCompletion(remove)
+        } else {
+            clear()
+            remove()
+        }
     }
 
     /// The field takes the keyboard back. Should the menu's window still hold the focus at that
@@ -1482,6 +1518,13 @@ extension ConversationViewController {
         return Float(arguments[index + 1])
     }()
     private static var walked = false
+    /// `-PlainMediaWalkLead <s>`: the walk starts this long after the conversation shows, for a
+    /// runner slow to its first query (a folded Duo under Device Hub missed the whole walk).
+    private static let walkLead: Double = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainMediaWalkLead"), index + 1 < arguments.count else { return 0 }
+        return max(0, Double(arguments[index + 1]) ?? 0)
+    }()
 
     /// `-PlainMediaTray`: Debug builds only. Two photos, a video and a file wait in the composer's
     /// tray (the system pickers run out of process, where a capture can't pick for the user).
@@ -1513,13 +1556,18 @@ extension ConversationViewController {
         fillTrayIfAsked()
         guard Self.walkAsked, !Self.walked else { return }
         Self.walked = true
-        if let speed = Self.walkSpeed, speed > 0 { view.window?.layer.speed = speed }
         // When the walk began, on the wall clock the test runner shares: its strips line up.
-        view.accessibilityValue = String(Date().timeIntervalSince1970)
+        let lead = Self.walkLead
+        view.accessibilityValue = String(Date().timeIntervalSince1970 + lead)
         func at(_ seconds: Double, _ step: @escaping () -> Void) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: step)
+            DispatchQueue.main.asyncAfter(deadline: .now() + lead + seconds, execute: step)
         }
         let messages = { [weak self] in self.map { $0.model.messages(in: $0.conversationID) } ?? [] }
+        // Slowed only from the walk's start: before it, the runner's queries wait for the app's
+        // animations to finish, which at a tenth of their speed takes minutes.
+        at(0) { [weak self] in
+            if let speed = Self.walkSpeed, speed > 0 { self?.view.window?.layer.speed = speed }
+        }
         at(2) { [weak self] in
             guard let self, let stack = messages().first(where: { $0.media.count > 1 }) else { return }
             self.scroll(to: stack.id, flash: false)

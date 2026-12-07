@@ -156,6 +156,9 @@ actor MessagesEngine: MessagesBackend {
     var transferShown: [String: Double] = [:]
     /// Messages whose picked files are being copied in: their uploads wait for the copy.
     var copyingMessages: Set<Int64> = []
+    /// Sends between their first write and their copy's registration (the write suspends): the
+    /// removal sweep keeps its records while any is in flight (security round 3).
+    var copiesStarting = 0
     /// Rows a previous run left mid-transfer were reset (once a launch).
     var transfersRecovered = false
     /// An in-memory store's files (tests, previews): a folder of this engine's own, removed with it.

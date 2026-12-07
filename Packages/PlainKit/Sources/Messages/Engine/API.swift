@@ -40,6 +40,8 @@ enum APIError: Error, Sendable {
             case "invite_required": return .inviteRequired
             case "invite_invalid": return .inviteInvalid
             case "reauth_required": return .reauthRequired
+            // A 502/503 the person can act on: the mailer refused or is off. Not "offline" (api §email/start).
+            case "email_send_failed", "email_unavailable": return .server(code: code)
             default: return status >= 500 ? .offline : .server(code: code)
             }
         }

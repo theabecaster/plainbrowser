@@ -176,6 +176,10 @@ public struct ChromeState: Sendable, Equatable {
     public var hiddenItemCount = 0
     /// Hide Distracting Items is picking on the page: the bar stands aside, as for Find.
     public var isHidingItems = false
+    /// Messages exists in this app (the pill's glyph, the start screen's shortcut, More's dot).
+    public var offersMessages = false
+    /// Messages is the side pane's section, on screen.
+    public var isMessagesInPane = false
     /// The page can be a favorite (history-recordable address).
     public var isRecordable = false
     /// A Duo split can show (width and height both regular).
@@ -597,6 +601,8 @@ public struct ControlRules: Sendable, Equatable {
     public var startShortcuts: [StartShortcut] {
         guard isStart else { return [] }
         var shortcuts: [StartShortcut] = [moreNewTabOpensPrivate ? .privateTab : .regularTab]
+        // Messages second, always in that place: a place, not a page (owner, 2026-12-07).
+        if state.offersMessages { shortcuts.append(.messages) }
         if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
         if state.offersImport, !state.isPrivate { shortcuts.append(.importData) }
@@ -645,7 +651,7 @@ public enum CloseOthersWording {
 
 /// A shortcut under the start screen's mark.
 public enum StartShortcut: Sendable, Equatable {
-    case privateTab, regularTab, reopenClosedTab, archivedTabs, importData
+    case privateTab, regularTab, reopenClosedTab, archivedTabs, importData, messages
 }
 
 // MARK: - Tab gallery (§6)

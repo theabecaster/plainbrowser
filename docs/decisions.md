@@ -1966,6 +1966,7 @@ routed to the lanes that own them.
 - **Start screen shortcuts use the page menu's captions** ("Reopen Tab", "Archive") in equal
   columns, full names for VoiceOver; an empty private tab's sentence says it is private ("A private
   tab: Plain keeps no history of it."), with no badge.
+
 ## Address focus and the page sheet: Arc's two intents (2026-11-27)
 
 Owner, on TestFlight: "When a user taps the URL bar it just looks empty still." On the Duo's
@@ -2112,6 +2113,7 @@ Research: docs/research/bookmarks.md.
 - **Signposts:** `readingList.save` (interval, "copy" or "link"), `readingList.remove`,
   `readingList.show`, `readingList.load` (interval), `readingList.open`, `readingList.edit`,
   `readingList.offlineCopy` (interval).
+
 ## Duo inner screen: the side pane (2026-11-27)
 
 Plan, section 6, item 4: a supporting pane (~30%, 250 pt min) with the reader, find results and
@@ -2422,6 +2424,7 @@ bar above every page. Research: docs/research/inset-fill.md.
   before, a red band filled 0–72.5 behind the controls at rest and the header jumped to the top
   edge in one frame at collapse; after, nothing above the header at rest, the header rides with
   the page, a fresh load and Back show the first line under the controls from the first frame.
+
 ## Tab cards follow the finger (2026-11-27)
 
 - **Chosen:** a gallery card is lifted by `LiftGestureRecognizer`, not a `UIPanGestureRecognizer`.
@@ -2568,6 +2571,7 @@ The shell and engine items left from docs/research/ux-audit.md.
   Plain is iPhone-only), never from the device model. An empty private tab's shortcut says
   "Regular Tab", since it leaves private browsing (later "Leave Private": "Private mode you can't miss").
 - **Sheets' empty states** are `PaperEmptyState`: symbol and sentence in ink secondary, body text.
+
 ## Duo inner screen: the strip runs under the status items, the buttons sit beside them (2026-11-27)
 
 Owner, on the device, inner screen, both orientations: "the tabs are getting cut. The tabs should
@@ -2613,6 +2617,7 @@ other indicators."
   geometry.
 - **Not verified:** the region's margins and the portrait region (Device Hub could not be driven
   from the test Macs: no UI scripting there). The logs above settle both.
+
 ## The archive clears itself after 30 days (2026-11-27)
 
 The owner worried that week-long archiving would make a mess of the archive. Plain keeps one
@@ -2711,6 +2716,7 @@ users have things turned off", "don't be too annoying", following credible sourc
 - **`decide` refuses a switched-off feature too.** On a simulator WebKit's stand-in cameras skip
   its authorization check and reach Plain's delegate; should WebKit ever ask first on a device,
   the same holds: no question of Plain's for a feature that is off, nothing remembered, one line.
+
 ## Launch splash: through the P (2026-11-27)
 
 Owner: "Look at the intro animation Pteron has. I want something unique for our app that's
@@ -2833,6 +2839,7 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   the splash is the flat art with its own soft shadows) and the tinted and clear icon
   appearances (the app cannot read which one the Home Screen uses; the splash shows the
   colorway's own art).
+
 ## Launch splash: the fold first (2026-12-05)
 
 Owner: "In the intro animation or splash thing, we should have the logo animate the fold before
@@ -3192,6 +3199,7 @@ field in the simulator, so Escape is unverified there; Command-period closes.
 ## A close button on every tab card (2026-11-27)
 
 The owner asked for a close button besides the swipe. Each card gets a × in its title row's trailing corner: a 24 pt plate inside a 44 pt target, drawn without a glass view (one per card would cost every scroll frame). It calls the card's existing close hook, so the motion, haptic, signpost and Reopen toast are the swipe's own. It lives in the card's body, outside the masked title row, so the mask never clips it; it sits at the edge of the part of the card that shows, so the focused cascade card (the next card over its trailing 22%) keeps one, and a card covered by more than half hides it. The gallery's scroll view cancels touches on it, so a sideways drag that starts on the × still scrolls.
+
 ## Haptics: abundant yet purposeful (2026-11-27)
 
 The owner asked for haptics "everywhere it makes sense to show the user a confirmation or a
@@ -3322,6 +3330,7 @@ modes: two visual cues, named modes, a labelled exit).
   colour for the focused search sheet (it belongs to the search-bar lane; the field there is
   violet with the mark, over a dark keyboard, and the row above it says private tabs keep no
   history; in the polish backlog).
+
 ## Perf pass 2: what moved off the first frame, and what stays (2026-11-27)
 
 Owner: "We need to meet our performance goals ... performance is the top priority." Measurements
@@ -3690,6 +3699,7 @@ before/after: docs/research/gestures.md; the table: docs/ui-reference.md, "Gestu
   interaction off there; turning it on needs SPI), drops onto the strip and rail (the strip
   lane's), and Safari's sideways card swipe (Plain's cards swipe up, Arc's way, decided
   earlier).
+
 ## App icons: the Home Screen shows the picker's art (2026-11-28)
 
 Owner, on TestFlight (iPhone Duo): "The icon picker is broken: the only icon that is accurate to
@@ -3735,6 +3745,7 @@ the selected icon properly."
 - **Rejected:** previews that change with the system's appearance (would change the app's
   design, and the owner asked for the opposite), and designed dark art for each alternate (four
   pictures per surface to keep in step for no gain the owner asked for).
+
 ## Fullscreen video: the native player, as Safari on iPhone (2026-11-28)
 
 - **Chosen:** element fullscreen (`WKPreferences.isElementFullscreenEnabled`, the Fullscreen API
@@ -3881,6 +3892,7 @@ limits: docs/research/perf-pass-3.md.
   the keystroke's rows are not moved ahead of the main queue's accessibility work (they would
   reach the screen in the same commit: a metric game); fewer kept web views and smaller pictures
   (little memory for a visible or felt loss).
+
 ## Private as a clear mode on wide screens, in Night and Horizon (2026-11-28)
 
 Owner, on TestFlight: "Private mode on regular phone screens and the Duo outer screen is great and
@@ -3991,6 +4003,7 @@ Focus (its brand), Brave, and the gradient-violet look the owner calls AI slop. 
 | Wide only: strip with 1 vs many tabs | the strip shows from two page tabs of either mode, so one private and one regular show it with the switch; one tab in all: no strip, the Tabs button's switcher is the way (as on the phone) | captures strip-1/2/5 |
 | Wide only: sidebar rail vs expanded | the rows and their plate work at 52 pt and 260 pt; titles and counts fade with the width | captures rail/expanded |
 | Wide only: portrait, landscape, narrower windows | layout from size classes and bounds only; the switch's counts never drop on the strip (it scrolls its tabs instead) | captures |
+
 ## Reload in the pill (2026-11-28)
 
 Owner, on TestFlight: "the resting address field should have a reload button that turns into an
@@ -4081,6 +4094,7 @@ a hamburger or a sliders-like settings glyph and says neither "more" nor "settin
   bar's own overflow is an ellipsis. More overflows first (`visibilityPriority`), so when it does,
   the system's "…" takes its place and holds it: there is still one ellipsis on screen. The
   circled form is the pre-glass style; inside a glass capsule it is a ring in a ring.
+
 ## Desktop or mobile across the fold (2026-11-27)
 
 **Replaced in part 2026-12-01** by "Duo inner screen: the site Safari gets" (below): on an iPhone,
@@ -4269,6 +4283,7 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
   them); a materialized table of every address prefix (tens of rows per page). Stale keystrokes
   were already cancelled: `queryChanged` cancels the previous task and GRDB interrupts its read
   (`SearchIndexTests.aStaleKeystrokesReadIsCancelled`).
+
 ## Switcher open and close keep one stacking order (2026-11-28)
 
 - **Chosen:** in the cascade, the cards later than the page's (on top of it at rest) are held above
@@ -4291,6 +4306,7 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
 - **Cost:** a center and a scale for the one or two held cards per run step, and moving them
   between views twice per run; no layout pass. The stand-aside clearance is
   `FixedChoices.switcherStandAsideClearance`.
+
 ## A dismissal never changes the mode (2026-11-28)
 
 Owner (TestFlight): "if I go to private mode, opens new tab but don't have it actually go
@@ -4415,6 +4431,7 @@ tests: docs/research/private-mode-edges.md, revision 2.
   light mode, it no longer lost its dark hairline while held.
 - **Rejected:** holding the later cards a turn late on the way in (they lie under the full-size
   page, so a late hold is invisible): measured no gain, the hold costs under a millisecond.
+
 ## Screen Time website limits: WebKit's own controller (2026-11-28)
 
 The backlog planned an `STWebpageController` per web view slot. Research (docs/research/notes.md,
@@ -4486,6 +4503,7 @@ spring, its held cards and the tap's turn are untouched; A/B below.
   Frames (6 and 12 tabs, both screens): no order swap, no pop, the bars never readable together.
   On the Duo simulator the camera sits in the vertical bar's lane, which the cards' clip already
   leaves out, so the cascade's top is unchanged there.
+
 ## The tab strip collapses with the address field (2026-11-28)
 
 Owner: "the tab bar in the Duo inner screen and iPad is great now, however the bar under it can
@@ -4520,6 +4538,7 @@ page." Research and the full design: docs/research/strip-collapse.md.
 - **Cost:** per frame, the strip's transform (as before) and the band's; no constraint or layout
   pass. While reading the strip's glass is not rendered at all (it sat at alpha 0 before).
   `scroll.step` now spans the whole scroll callback, the band and strip update included.
+
 ## Split focus: the other pane dims, no border (2026-11-29)
 
 Owner: replace the blue border on the focused pane with a subtle dim of the unfocused one, like
@@ -4566,6 +4585,7 @@ corner.
   the card's edge disappeared (captures, Duo inner and iPad). Clear content on the system's glass:
   changes the sheet from paper to glass, which the owner didn't ask for. No arrow: UIKit centers an
   arrowless popover on its source, covering the button, and nothing else in Plain floats unanchored.
+
 ## The lifted tab (2026-11-29)
 
 Owner (Duo inner and iPad): a tab dragged in the strip "has some weird black backgrounds as I
@@ -4750,6 +4770,7 @@ inner screen, iPad) came and went with the system's fade.
   one host, `dev` and this branch ran the same capture test with the same idle waits (~1.4 s per
   step, 41 s and 48 s in all), and every animation here is removed or the popover is gone when it
   ends; the slow run was the host.
+
 ## The phone bar is one row (2026-11-29)
 
 Owner: "on regular non-Duo iPhones the bottom bar is kind of crowded. Research and design a nicer
@@ -7552,6 +7573,7 @@ is used; a glyph is good enough". Research and plan: `docs/research/intro-haptic
   pass. Why: WebKit tells nothing of a cross-origin frame's media, and one device run has to
   settle why TikTok ran silent.
 - No dependency added.
+
 ## Links that belong to an app (2026-12-04, app-links lane)
 
 Owner's ask: do what Safari does. A link Plain opens that an installed app claims goes straight to
@@ -7732,6 +7754,7 @@ instance, `messages-2026-12`). Decisions taken building it:
   launch's one slot); on wide screens the top row stays over the dawn window, as onboarding's
   does, rather than in ink over the words; when a slide does not fit, the picture goes, then the
   step scrolls with its buttons pinned, as onboarding's steps do.
+
 ## Passport: sign-up, the card, friends and links (2026-12-05, msg-passport lane)
 
 Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-auth.md`,
@@ -7796,6 +7819,7 @@ Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-a
 
 - **The scanner follows the app's active state from `UIApplication` notifications, not `scenePhase`.** In a cover presented from a hosting controller `scenePhase` never turned `.active`, so the camera never started (found on the simulator with the scan fixture, 2026-12-05). The Passport's notifications row refreshes the same way.
 - **The print's button says Continue.** The header's Done closes the Passport; the button goes on to it. Two "Done" with two outcomes was the design review's finding.
+
 ## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
 
 The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
@@ -7908,6 +7932,7 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
 - **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
   removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
   change or a fork by itself, as a person tapping Accept would, and logs it.
+
 ## Messages: safety in the app (2026-12-05, msg-safety lane)
 
 Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:
@@ -7944,6 +7969,7 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   spec says (it was missing).
 - **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
   the sheet's model is tested against the preview engine with failures on demand.
+
 ## Intro music: always recoverable, one saved choice, fades, timing (2026-12-05, intro-glyph-fix lane)
 
 The owner's Duo, after the music glyph landed: one tap (Automatic to Off) silenced the music and
@@ -8034,6 +8060,7 @@ numbers: `docs/research/intro-sound.md` §9 and §11.
   bass's pluck now lands on its note (its samples were lined up by the finger's touch, up to
   60 ms early). The render fails when an attack has no note; the numbers are in
   `docs/research/intro-sound.md` §11.
+
 ## Site Comments: the shipping feature (2026-12-05, site-comments lane)
 
 Spec `docs/research/site-comments.md`; design `docs/research/site-comments-design.md`. The Debug
@@ -8290,6 +8317,7 @@ takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same acc
   included, never carries it and signs in with Apple.
 - `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
   server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).
+
 ## Messages engine: groups and what the extensions read (2026-12-05, msg-core lane)
 
 - **Groups on the seam** (`MessagesService+Groups.swift`): create with a name and members, add,
@@ -8671,6 +8699,7 @@ tokens or components:
 - **Large text**: paper under the Passport sign-up's buttons, so the words above scroll beneath
   them instead of showing through; the intro's Use a Passkey wraps instead of "Use a Pass…"; a
   reported comment shows whole at the accessibility sizes.
+
 ## Messages: Apple only, open sign-up (2026-12-05, msg-signup-simple lane)
 
 The owner, after testing sign-up on the Duo: "log in confusing, why do we need passkey if we have
@@ -8730,6 +8759,7 @@ disagree, it wins.
 - Delete Account for an email account confirms with a fresh code in an alert.
 - Not done: linking Apple and email to one account (phase 2); keeping the code step across a
   relaunch.
+
 ## Intro music: one glyph, on at every launch, never saved; the ringer does not matter (2026-12-05, ringer-fade lane)
 
 The owner, testing on the Duo: "by default play unless user toggles it, and it shouldn't save its
@@ -8784,6 +8814,7 @@ generated ... Don't change the idea; just make the sun more realistic."
   more gradient layer, built once). No images, no filters, no offscreen passes.
 - **Regenerated:** the four app icons, the icon picker previews, `Brand/preview.png`, the share
   image (`server/internal/web/get.png`) and the sign-in email's mark (`mark@2x.png`).
+
 ## Messages UX pass: report, block, Site Comments, the intro's line, Share (2026-12-05, msg-ux-rest lane)
 
 Owner, after the Duo test: "user friendly to all users, ... not to stick to rules that in the end
@@ -8831,6 +8862,7 @@ Site Comments gaps.
 - **Two links to one site** are named apart for VoiceOver by their path's last part as words
   ("nytimes.com, gift cookies", up to `FixedChoices.commentLinkSpokenWords`), or by their place
   ("nytimes.com 2") when that part has no letters or is the same. A single link keeps its host.
+
 ## Intro on wide screens: one composed spread (2026-12-05, intro-wide lane)
 
 Owner, on the Duo: "layouts on the open screen are a bit weird". The UX pass
@@ -9009,6 +9041,7 @@ four minors.
   member until they decline); "Decline" for Delete (the placement spec's word, kept across Plain);
   the privacy rows' look (a design-scene wrapper, not a screen people see); the ban link's
   wording (unchanged existing copy).
+
 ## The profile belongs to the account, not the device (2026-12-05, account-profile lane)
 
 The owner, after a reinstall lost the name: "we should have saved it for them. what kind of
@@ -9115,6 +9148,7 @@ Closes B3, M9, M10, M12, M13, M14, M15 and the account and sign-in minors of
   Not taken: naming both accounts in "This is a different account" (a signed-out phone no longer
   shows the old handle; left for the profile lane), and moving the session-end line above the
   sign-in buttons (the shared sign-in form's layout, owned by signup-reveal).
+
 ## Messages trust and delivery: what a key change leaves behind (2026-12-05, fix-trust lane)
 
 Review package 3 (docs/research/messages-review-2026-12-05.md): B4, M1, M2, M3, M6 and the six
@@ -9271,6 +9305,7 @@ M29 and the sending and interface minors).
   filtering entitlement (`com.apple.developer.usernotifications.filtering`), which Plain does not
   have; devices register with `filtering: false` and the server sends no clear pushes. Request the
   entitlement first.
+
 ## Messages: production server (2026-12-05, fix-prod-server lane)
 
 Package 1 of `docs/research/messages-review-2026-12-05.md`, server code only. The lead makes the
@@ -9436,6 +9471,7 @@ it doesn't break apart and make conversations incoherent."
   left to the system; both fixed); design on
   the contact sheets (no blocking issues; Not Now is a scroll away, peeking over the keyboard, where
   the form doesn't fit; Site Comments' "−12" over-limit count is left to that screen's lane).
+
 ## Messages test flakes: one test race, three engine races (2026-12-05, fix-history-flake lane)
 
 - **`aNewPhoneGetsTheHistory` was a test race, not a sync bug.** Ben's reply and Ana's next
@@ -9456,6 +9492,7 @@ it doesn't break apart and make conversations incoherent."
   another was still taken after Plain went to the background. It now waits for the queue.
 - **The convergence test waits for the end state** (Ben's Read on every phone), not the first
   moment Ana's phones agree, when Delivered could still be on its way.
+
 ## Messages: the Accept row (2026-12-06, fix-accept-row lane)
 
 A friend's key change (a new phone without the account key, a reset, a reinstall) held their
@@ -9687,6 +9724,7 @@ routing.
 - **The member list follows swaps (review §4):** it is read again whenever the group's row changes
   (size, admin, title, activity) or a new join or leave line shows in the history on screen, and a
   change during a read reads once more after it.
+
 ## Messages: abuse limits and privacy text (2026-12-06, r2-abuse-privacy lane, review round 2 package 8)
 
 - **Email sends reserve atomically (N18).** Each allowance of a send (the source's hour and day,
@@ -10192,6 +10230,7 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   minutes old in the made-up data (`MessagesFixtures`), and `testKeyboard5Chat` takes Edit there.
 - **Test faults from the ui-polish lane's last commits**: the intro's Not Now test waited for Not
   Now, which is out of the accessibility tree at the accessibility sizes; it waits for the code.
+
 ## People Nearby: Wi-Fi with Bonjour, not Bluetooth (2026-12-06, nearby-mpc lane)
 
 The owner chose to rebuild the transport without Bluetooth rather than leave People Nearby out
@@ -10243,6 +10282,7 @@ The owner chose to rebuild the transport without Bluetooth rather than leave Peo
   can linger, so the transport skips its last 8 names, kept across sessions. Without that, a
   phone could resolve its own old token (the server excludes the caller, so it would not list
   itself, but it would spend a request).
+
 ## App Store readiness: privacy manifests, the policy and terms pages, terms at sign-in (2026-12-06, store-ready lane)
 
 An audit of `messages` against Apple's current rules (`docs/app-store-readiness.md` has every
@@ -10409,6 +10449,58 @@ is back (`FixedChoices.profilePhotoToFriends` on; the screen is "Name and Photo"
   the server's copy is gone; the re-upload before expiry; a request's refusal; the snapshot and
   App Group copy. The fake server gained attachments (reserve, upload, finalize, download, expiry).
 
+## People Nearby, second build: why it found nobody, and finding people without Local Network (2026-12-07, nearby-v2 lane)
+
+The owner's first real test (two iPhones, TestFlight 2612062316, one home Wi-Fi) stayed on
+"Looking…" forever. Evidence and design: `docs/research/nearby.md`, "The owner's test" and the
+sections after it; wire §8A.
+
+- **Cause.** Production's log shows both phones published (`PUT /v1/nearby` 200, 43 s together
+  on the view, both fresh installs) and **never asked `resolve`**, so neither heard the other.
+  Two simulators on the same code found each other in a second. The difference is Local Network
+  privacy, which the simulator lacks: iOS may refuse Bonjour while its first alert is still up
+  (TN3179), and the first build never made a refused browser or listener again. The most likely
+  cause, not seen on a phone yet: the device plan's step 1 checks it on a fresh install.
+- **Fixes.** Advertise only after the browser is ready (Local Network proven allowed); remake a
+  refused browser every 2 s and a failed, refused or unregistered listener; after 20 s with
+  nobody, say "No one nearby yet." with what to try instead of a pulse that never ends. The
+  transport now runs on small protocols over Network.framework (`BonjourStack`), so these rules
+  are tested against scripted parts; each test fails without its fix.
+- **Matched by network, no permission.** On Wi-Fi or wired (never cellular), the app asks
+  `POST /v1/nearby/around` with its live id; the server answers the other live rows that asked
+  from the same network (IPv4 address or IPv6 /64) in the last 15 s. The row keeps an HMAC of the
+  network under the rate key, never the address, and forgets it when the row ends or expires.
+  Those people show by handle (their card needs their token). Chosen over doing nothing on a
+  refusal: it costs no prompt and no data the server did not already see. Migration 0023 adds
+  two nullable columns, safe during the deploy overlap; an older server's 404 stops the asks.
+- **Location: evaluated, not built.** A server match on coarse location would cover people on
+  different networks whose phones can't reach each other over peer-to-peer Wi-Fi, a small gap.
+  It costs a second prompt, the account's whereabouts at the server while the view is open, and
+  strangers in a dense city; Telegram removed its People Nearby in 2024 after abuse. Revisit only
+  if the device plan shows two phones on different networks don't meet.
+- **Live adds.** Add sends `met` with the person's meet code (from their published id); their
+  phone shows "Wants to add you" with Accept while People Nearby is shown. Add on someone who
+  already added you accepts, so two people who both tap Add are friends. The adder sees Friends
+  when `request_accepted` arrives (`MessagesService.accepts`). Never "verified".
+- **One API for any screen** (`PassportNearby`: `setShown`, `relation`, `incoming`, `add`,
+  `accept`, `open`; `NearbySession`: `phase`, `people`, `isQuiet`, `onLocalNetwork`), so the
+  add-friends redesign (`add-friends-ux` lane) can put People Nearby on Add a Friend and a
+  presence line on the Passport without touching the transport. The Passport's drop-down stays
+  as it was, with the new row states.
+- **Codex privacy round** (all taken): one public address is not one network (CGNAT, VPN exits),
+  so `around` also needs the phone's hash of its local subnet; a trigger forgets the network
+  whenever any build ends a row; `met` counts only in the DM between the two; live adds show
+  only while shown and only from someone found nearby (the server can compute a meet code);
+  "Friends" only once the server says they accepted; the browser's list is read once a second,
+  not on every change.
+- **A Messages race found on the way:** a DM reaches the other phone before its first message
+  makes it a request at the server, and a stored conversation never turns back into a request,
+  so the other phone lists the person as a friend and never shows a request. People Nearby asks
+  the server before offering Accept; the Messages list itself is not changed here (reported to
+  the lead).
+- **Two-simulator test**, `scripts/nearby-pair.sh`: two fresh dev accounts find each other, add
+  and accept. Debug only (the test sign-in is Debug only).
+
 ## The update intro shows on the first cold launch after an update (owner, 2026-12-07)
 
 The owner updated TestFlight build 2612062316 and never saw the Messages update intro: the "calm
@@ -10442,3 +10534,98 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
 - **A late check is waited for**, at most `FixedChoices.updateIntroCheckWait` (1 s): a `missed`
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
+
+## Glyphs and motion: one reference, `Glyph` and motion by kind (owner, 2026-12-07, design-system-motion)
+
+- **Chosen:** `docs/ui-motion.md` is the one reference for symbols and motion. `Glyph` (DesignSystem)
+  names one SF Symbol per meaning, as a `String`-backed enum, so Swift refuses a symbol with two
+  meanings; `GlyphSize` sizes a glyph by its place, following the text it sits in. `MotionKinds.swift`
+  adds motion by kind of change to `Motion` (`content`, `surfaceArrive`/`surfaceLeave`, `zoom`,
+  `zoomReturn`, `celebrate`, `pressScale`, `pulseScale`, `orCrossfade`), reusing `quick`, `reflow`,
+  `galleryZoom` and `cardReturn` rather than adding parallel springs.
+- **Why:** the owner asked that all UI fit the glyph design, with meaningful, performant motion.
+  The audit found the private-browsing hand also meaning Block, its slash meaning three things,
+  two symbols each for Requests, Open, Group, Send and Block, and a dozen spring literals.
+- **Block is `nosign`:** `hand.raised` is Plain's private mark across the shell, so Messages and
+  the Passport give it up; Site Comments already used `nosign`.
+- **One bounce without a flick:** `Motion.celebrate` (0.5 s, bounce 0.15), at most once per flow,
+  for a moment the user earned. Everything else a tap or the app drives has no bounce.
+
+## Messages, easy to find (2026-12-07)
+
+- **Asked:** TestFlight friends said "messages are too hidden"; the owner asked for a more
+  accessible, still elegant design and picked three entry points beside the page sheet's chip and
+  the pane's segment: a glyph in the pill, a start screen shortcut, and a red dot on More.
+- **Chosen:**
+  - **The pill's glyph** (`ControlRules.pillMessages`): `bubble.left.and.bubble.right` at the
+    resting pill's leading end, opposite Reload, sized and weighted as Reload. It shows to
+    everyone wherever the app has Messages, signed in or not (a tap signed out opens the
+    Passport: the owner wanted it visible to all), in private tabs, the reader and on the start
+    screen. Messages is a place, not a page, and the pill keeps one shape across states. It goes
+    with the open field and while Hide Items picks; the collapse fades it with Reload and keeps
+    its room, so a scroll changes alpha only. Page Appearance moves beside it toward the host,
+    and on the phone bar's narrow pill still yields first. On a pill too narrow for the host's
+    shortest form beside the glyph and Reload (the inner screen upright with the side pane open,
+    where it read "l…ost"), the glyph yields too, by measured width. Where Messages is the side pane's
+    section the glyph is selected and its tap hides the pane, as Safari's sidebar button does.
+  - **The start screen's shortcut,** second under the mark, in every mode, with the unread count
+    as an app icon's badge (red, white digits, "99+" past 99). The empty tabs' card pictures are
+    keyed by the count too, so a card never shows a stale badge.
+  - **More's dot,** the system's red indicator (8 pt). On the Duo's vertical bar it is the bar
+    item's own `UIBarButtonItem.Badge.indicator()`.
+  - **One count everywhere:** the app icon's (`MessagesService.unreadCount`, muted conversations
+    excluded), the chip's "2 new" included. `MessagesUnreadWatch` reads it through Observation;
+    the service sets it only when the number changes, so each window updates once per change,
+    off every scroll and layout path.
+  - **No pop-in at launch:** the app sets `MessagesEntry.isOffered` before any window, so the
+    glyph and the shortcut are there from the first frame; the service still comes after it, and
+    a tap in that moment makes it (`MessagesEntry.makeService`).
+- **Not chosen:** a glyph only when signed in or only with unread (it would come and go, and the
+  owner wants it found); a count on the pill (a dot reads at a glance and keeps the pill quiet).
+- **Concern noted:** with unread, the phone bar shows two red dots, the glyph's and More's. Both
+  are the owner's picks; dropping More's dot where the glyph shows is a one-line change if he
+  finds it noisy.
+
+## A link from a thread makes way for the page (2026-12-07)
+
+- **Asked:** "on the duo when I click a link on the thread it opens the page but if I'm full
+  screen chat I don't even realize it went. have the chat side lane collapse a bit so it's
+  obvious it navigated".
+- **Chosen:** a link or card opened from Messages in the side pane, with the pane wider than
+  Narrow or at the whole width, steps the pane down to Narrow on the divider's own spring
+  (`SidePaneDividerController.move(to:)`, so the saved width follows and the user's resize is the
+  undo). Already Narrow (or a split's single rest), the page arrives: it comes out from under the
+  pane, 28 pt and from 60 % opacity, on `Motion.pageArrival` (0.38 s, no bounce; Reduce Motion:
+  the fade alone). Signpost `messages.linkBeside` ("narrowed", "arrival").
+- **Not chosen:** closing the pane (the thread is what the user came from), or a toast saying a
+  tab opened (motion says it).
+
+## The side pane's picker (2026-12-07)
+
+- **Asked:** "in the duo the right side pane the tab switcher titles looks squished in portrait"
+  and "the animation in that tab switcher to transition is pretty messed up".
+- **Cause:** a `UISegmentedControl` with image segments and
+  `apportionsSegmentWidthsByContent`, stretched to the header's width: short of room it squeezed
+  the selected segment's word-and-glyph image into a glyph-sized slot and drew its thumb around
+  the glyph. Four segments at 44 pt don't fit the pane at its narrowest (157 pt beside Expand and
+  Close), so this happened at every Narrow pane in portrait. Swapping the selected segment's image
+  also snapped widths with no motion of its own.
+- **Chosen:** Plain's own control (`SidePanePicker`), its frames from a plain-value layout
+  (`SidePanePickerLayout`, tested on macOS). The selected segment wraps its glyph and word with
+  even padding; the others keep the glyph in a 44 pt segment. The word shows only where it fits
+  whole; otherwise it is left out, and at the narrowest the glyphs share the room equally,
+  about 37 pt each, never narrower than the glyph (the system's control packs the same way). A change runs one spring
+  (`Motion.segmentChange`, 0.32 s, no bounce) for the pill's slide and resize and every segment's
+  width and glyph position; the old word fades in 0.06 s, the new one fades in 0.18 s from 0.1 s in,
+  once the pill is most of the way there (riding the spring, it showed on the track ahead of the
+  pill); segments clip, so a word is cut by its shrinking segment, never narrowed. A tap
+  mid-flight retargets from where everything is, and the words' fades still running stop where
+  they are (a delayed fade-in never brings back a word whose segment is shrinking). The content crossfades 0.2 s with it. Reduce
+  Motion: a crossfade. Signpost `sidePane.picker` (tap to rest). The Messages segment wears the
+  unread dot while it is not the section on screen.
+- **Design review (Codex, 2026-12-07), not taken:** a second header row so the narrowest pane's
+  segments reach 44 pt wide (the segments keep the header's 44 pt height and share 157 pt at
+  37 pt each, as the system's segmented control packs; a second row costs every pane height);
+  the section's name in the content when the word can't show (VoiceOver names every segment, and
+  a long press shows it large); dropping More's dot where the pill's glyph shows (the owner's
+  pick; one line to change).

@@ -370,6 +370,7 @@ extension MessagesEngine {
             return r.conversationID
         case .requestAccepted(let r):
             acceptsWhileCreating.insert(r.conversationID)
+            acceptsWhileSending.insert(r.conversationID)
             // The other side accepted: held items go (api §14 `request_pending`).
             try await store.write { db in
                 if let id = try db.conversationRowID(r.conversationID) {

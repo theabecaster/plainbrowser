@@ -148,6 +148,7 @@ extension MessagesEngine {
                 await publishUnsent()
                 return
             }
+            acceptsWhileSending.remove(item.conversation)
             let outcome = await deliver(item)
             await settle(item, outcome)
             if case .stop = outcome { return }
@@ -393,8 +394,22 @@ extension MessagesEngine {
                 }
             }
         case .waitForAccept:
+            // The accept came while this was on its way: the refusal is older than it, so the
+            // item goes again now rather than wait for an accept that already came.
+            let acceptedMeanwhile = acceptsWhileSending.remove(item.conversation) != nil
             _ = try? await store.write { db in
-                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                if acceptedMeanwhile {
+                    try db.execute(
+                        sql: "UPDATE outbox SET state = 1, bundle = NULL, attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
+                        arguments: item.rowArguments(after: Int64(now))
+                    )
+                    return
+                }
+                // `last_error` marks it held for an accept, so each connect asks again
+                // (`requeueUnanswered`).
+                try db.execute(
+                    sql: "UPDATE outbox SET state = 0, bundle = NULL, last_error = 'request_pending' WHERE \(OutboxItem.row)", arguments: item.rowArguments()
+                )
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [item.conversationRow])
             }
         case .failed(let why):
@@ -597,7 +612,19 @@ extension MessagesEngine {
                 )
                 try db.execute(sql: "UPDATE message SET state = 0 WHERE state = 2 AND id = (SELECT message_id FROM outbox WHERE id = ? AND kind = 0)", arguments: [id])
             }
-            return ids.count
+            // Held for an accept: the server decides again at each connect. An accept this device
+            // missed, or a request the other side deleted (the next message starts a new one,
+            // api §8), would otherwise hold the conversation's sends for good; one still pending
+            // answers `request_pending` again and waits as before. Items held by a build without
+            // the mark are the conversation's own while it waits for an accept (2026-12-07 fix).
+            try db.execute(
+                sql: """
+                    UPDATE outbox SET state = 1, next_attempt_at = ? WHERE state = 0 AND kind IN (0, 1, 2, 3)
+                      AND (last_error = 'request_pending' OR conversation_id IN (SELECT id FROM conversation WHERE outgoing_request = 1))
+                    """,
+                arguments: [Int64(now)]
+            )
+            return ids.count + db.changesCount
         }) ?? 0
         guard moved > 0 else { return }
         await publishAll()

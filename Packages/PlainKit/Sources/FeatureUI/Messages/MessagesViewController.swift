@@ -31,8 +31,11 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onOpenPost: ((MessagesPost) -> Void)?
     /// A link in a message, or "Open on <platform>".
     public var onOpenLink: ((URL) -> Void)?
-    /// Add a Friend (the Passport's flow). Nil: the empty list has no button.
+    /// Add Friends (the Passport's flow), from the header, the empty list, New Message and Add
+    /// People. Nil: the empty list has no button.
     public var onAddFriend: (() -> Void)?
+    /// Add Friends with a typed username found (New Message's "Add @ben").
+    public var onFind: ((String) -> Void)?
     /// The Passport, from the list's header. Nil: the header has no Passport button.
     public var onShowPassport: (() -> Void)?
     /// A message sent from the conversation on screen has left (the moment for the one
@@ -185,12 +188,12 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// New Message: the people picker.
     public func showNewMessage() {
-        let addFriend: (() -> Void)? = onAddFriend == nil ? nil : { [weak self] in
-            self?.dismiss(animated: true) { self?.onAddFriend?() }
-        }
+        // Add Friends goes over the picker: closing it comes back here, picks and all.
+        let addFriend: (() -> Void)? = onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() }
+        let find: ((String) -> Void)? = onFind == nil ? nil : { [weak self] handle in self?.onFind?(handle) }
         weak var sheet: UIViewController?
         let picker = PeoplePickerView(
-            model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend,
+            model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend, onFind: find,
             onStart: { [weak self] people, name in
                 guard let self else { return false }
                 Signposts.signposter.emitEvent(Signposts.messagesNew, "\(people.count > 1 ? "group" : "conversation")")
@@ -210,21 +213,28 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The info sheet of the conversation on screen.
     public func showInfo() {
         guard let id = openConversation else { return }
-        let info = ChatInfoView(
+        var info = ChatInfoView(
             model: model, conversation: id, onDone: { [weak self] in self?.dismiss(animated: true) },
             onGone: { [weak self] in
                 self?.dismiss(animated: true)
                 self?.showList(animated: true)
             },
-            moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] }
+            moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] },
+            onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() }
         )
         // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
+        // A tall one opens it to the end of Mute's section, never through a row (half height
+        // cut Mute in two on an iPhone 17: design review, 2026-12-07).
         let height = view.window?.bounds.height ?? view.bounds.height
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        presentSheet(
-            info, detents: [.medium(), .large()],
+        let fold = InfoFold()
+        // The sheet's view holds the fold through this closure (the fold holds the sheet weakly).
+        info.onFold = { y in fold.measured(y) }
+        let host = presentSheet(
+            info, detents: [fold.detent, .large()],
             opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height, accessibilityText: largeText)
         )
+        fold.sheet = host.sheetPresentationController
     }
 
     @discardableResult
@@ -372,12 +382,64 @@ private final class NoticeLabel: UILabel {
         return CGSize(width: size.width + 28, height: size.height + 14)
     }
 }
+/// Info's first height: the end of Mute's section, measured as the sheet first lays out, plus a
+/// margin, never more than the screen allows; `InfoSheetHeight.foldBefore` until it is known.
+@MainActor
+final class InfoFold {
+    static let identifier = UISheetPresentationController.Detent.Identifier("chat.info.fold")
+    weak var sheet: UISheetPresentationController?
+    private(set) var height: CGFloat?
+
+    var detent: UISheetPresentationController.Detent {
+        .custom(identifier: Self.identifier) { [weak self] context in
+            InfoSheetHeight.fold(measured: self?.height, maximum: context.maximumDetentValue)
+        }
+    }
+
+    private var firstMeasured: CFTimeInterval?
+
+    /// Follows the list's first layouts (rows settle from estimates to their heights over a few
+    /// passes), then holds: once settled, a change is the list scrolling, not the content.
+    func measured(_ windowY: CGFloat) {
+        // From the window to the sheet's own top, both read now, so the sheet's rise cancels out.
+        guard let view = sheet?.presentedViewController.view, let window = view.window else { return }
+        let y = windowY - view.convert(CGPoint.zero, to: window).y
+        guard y > 0 else { return }
+        let now = CACurrentMediaTime()
+        if let firstMeasured, now - firstMeasured > Self.settle { return }
+        if firstMeasured == nil { firstMeasured = now }
+        guard height.map({ abs($0 - y) > 0.5 }) ?? true else { return }
+        height = y
+        sheet?.animateChanges { sheet?.invalidateDetents() }
+    }
+
+    /// How long the first layouts may still move the fold.
+    static let settle: CFTimeInterval = 0.6
+}
+
 /// How tall Info opens: at full height in a short window, where its half held only the avatar,
 /// and at the accessibility text sizes, where half held the avatar and the name's label (as Send
 /// in Plain does).
 nonisolated enum InfoSheetHeight {
     static func opensTall(inWindowOfHeight height: CGFloat, accessibilityText: Bool = false) -> Bool {
         accessibilityText || height < FixedChoices.messagesInfoTallBelowHeight
+    }
+
+    /// Room under Mute's section at the first height: inside the gap before the next section, so
+    /// the edge never cuts the Members heading either (16 pt showed its top half: captures,
+    /// 2026-12-07).
+    static let foldMargin: CGFloat = 6
+
+    /// The share of the largest height Info first opens to, before Mute's section is measured:
+    /// enough that the list lays Mute out (a list makes only the rows it shows, and at half
+    /// height Mute sat just under the edge on an iPhone 17), then it settles to the measure.
+    static let foldBefore: CGFloat = 0.62
+
+    /// The fitted height: `measured` (where Mute's section ends) and a margin, at most the
+    /// largest the sheet can be; `foldBefore` of that while nothing is measured.
+    static func fold(measured: CGFloat?, maximum: CGFloat) -> CGFloat {
+        guard let measured else { return (maximum * foldBefore).rounded() }
+        return min(maximum, (measured + foldMargin).rounded(.up))
     }
 }
 #endif

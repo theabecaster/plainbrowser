@@ -21,6 +21,26 @@ struct SidePanePickerLayoutTests {
         for i in 0..<3 { #expect(layout.spans[i].width == 44, "the others keep the glyph's 44 pt target") }
     }
 
+    /// The touch areas tile the whole track with no dead gap, at every width and selection: the
+    /// 37 pt segments of the narrowest pane meet their neighbours, and the first and last take
+    /// the track's end insets (design review, 2026-12-07). The picker gives them the header's full
+    /// 44 pt height.
+    @Test func touchAreasTileTheTrackEdgeToEdge() {
+        for selected in 0..<4 {
+            for available in stride(from: CGFloat(150), through: 600, by: 7) {
+                let layout = SidePanePickerLayout(available: available, glyph: Self.glyph, labels: Self.labels, selected: selected)
+                let touch = layout.touchSpans
+                #expect(touch.count == layout.spans.count)
+                #expect(touch.first?.x == 0)
+                #expect(touch.last?.maxX == layout.trackWidth)
+                for i in 1..<touch.count { #expect(touch[i].x == touch[i - 1].maxX, "no gap at \(available)") }
+                for (area, span) in zip(touch, layout.spans) {
+                    #expect(area.x <= span.x && area.maxX >= span.maxX, "each covers its own segment")
+                }
+            }
+        }
+    }
+
     @Test func segmentsSitEdgeToEdgeInsideTheTrack() {
         let layout = SidePanePickerLayout(available: 400, glyph: Self.glyph, labels: Self.labels, selected: 1)
         let inset = SidePanePickerLayout.inset

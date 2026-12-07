@@ -180,8 +180,8 @@ Composer (after a tap on Ana)             Signed out: chip → Passport screen
 | Name in the sheet | "Plain", with the app icon |
 | Accepts | 1 URL, text, up to 10 images, 1 video (`NSExtensionActivationRule`) |
 | People row | Conversations are donated with `INSendMessageIntent` after each send. iOS may show them in its people row; that is not guaranteed |
-| UI | A paper card with a pinned header, Cancel and Send, that never scroll away. Under it: the preview (card or thumbnail), "Add a message…", then the recipient picker: a search field first, then recents. With no recents, the search field has focus and the keyboard is up. The body scrolls, so at large text and with the keyboard up Cancel and Send stay reachable |
-| Picking several | Each pick shows as a named chip over the field. Send names the outcome: "Send to Ana", or "Send to 2" with VoiceOver "Send separately to Ana and Leo". Several picks send separate one-to-one messages and never create a group |
+| UI | A paper card with a pinned header, Cancel, that never scrolls away. Under it: the preview (card or thumbnail), a search field, then the people grid (owner, 2026-12-07): round faces with the name under each, three to a phone's row, most recent first, as Send in Plain shows them. Once someone is picked, "Add a message…" and Send rise from the bottom, above the keyboard. The body scrolls, so at large text and with the keyboard up Cancel and Send stay reachable |
+| Picking several | Each pick shows the accent ring and a check on its face. Send names the outcome: "Send to Ana", or "Send to 2" with VoiceOver "Send separately to Ana and Leo". Several picks send separate one-to-one messages and never create a group |
 | Card | Built in the extension: Open Graph over `URLSession`, no WebKit. It never gates Send; a card not ready at Send follows as an edit (`messages.md` §6) |
 | Sending | Writes one handoff record per recipient first (App Group), then seals and sends (`messages.md` §8, "The app") |
 | What it reports | Only what it knows before it closes: "Sent" when every recipient's send was acknowledged, else "Queued". It never promises a later delivery time |

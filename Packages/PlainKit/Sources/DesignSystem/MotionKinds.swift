@@ -37,10 +37,27 @@ extension Motion {
     public static let rowRise: CGFloat = 18
     // A row leaving: its ink goes first in `stepFadeOut`, then its room closes on `content`.
 
+    // MARK: Selection: a pill or a segment moving to the new choice
+
+    /// A selection pill sliding and resizing to the chosen segment (the side pane's picker), the
+    /// segments' widths and glyphs following on the same spring: `content`'s spring, since it is
+    /// content changing place in a control. No bounce: a tap, not a flick. A tap mid-flight
+    /// retargets from where it is.
+    public static let selectionSpring = contentSpring
+    public static let selection = content
+    /// The leaving word goes first and fast, so its shrinking segment never cuts it.
+    public static let selectionLabelOut: TimeInterval = 0.06
+    /// The arriving word waits until the pill has nearly its width, then fades in, so it is never
+    /// seen on the track ahead of the pill or against its moving end. At 0.1 s "History" showed
+    /// beside the pill (+102 ms); at 0.16 s the end of "Messages" still touched the growing
+    /// pill's round end (frame strips and design review, 2026-12-07).
+    public static let selectionLabelInDelay: TimeInterval = 0.2
+    public static let selectionLabelIn: TimeInterval = 0.12
+
     // MARK: Surfaces: screens and panes that cover the page
 
-    /// A screen rising over the page (Messages from the page sheet, a page out from under the
-    /// pane): no bounce, a touch longer than a sheet, since it covers the whole window.
+    /// A screen rising over the page (Messages from the page sheet, a page opened from a thread
+    /// coming out from under the pane): no bounce, a touch longer than a sheet, since it covers the whole window.
     public static let surfaceArriveSpring = Spring(duration: 0.38, bounce: 0)
     public static let surfaceArrive = Animation.spring(surfaceArriveSpring)
     /// The same screen going: quicker than it came. Leaving never keeps the user waiting.

@@ -101,7 +101,7 @@
 	<true/>
 	<!-- Asked only when a site needs them; Plain then remembers each site's answer. -->
 	<key>NSCameraUsageDescription</key>
-	<string>Websites you allow can use the camera for calls and photos. In Messages, Plain uses it to take photos and videos you send and to scan a friend's code.</string>
+	<string>Websites you allow can use the camera for calls and photos. In Messages, Plain uses it to take photos and videos you send, your profile photo, and to scan a friend's code.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your phone. In Messages, it records the sound of videos you take.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

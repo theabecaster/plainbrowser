@@ -26,6 +26,13 @@ extension Signposts {
     public static let passportOpenMail: StaticString = "passport.openMail"
     /// Interval: the profile saved.
     public static let passportProfileSave: StaticString = "passport.profileSave"
+    /// Interval: a photo picked or taken, until it shows in the crop circle (decoded off the
+    /// main thread).
+    public static let passportPhotoLoad: StaticString = "passport.photoLoad"
+    /// Interval: Choose in the crop circle, until the square shows on the profile.
+    public static let passportPhotoCrop: StaticString = "passport.photoCrop"
+    /// Event: the photo menu's Choose Photo, Take Photo or Remove Photo (message: which).
+    public static let passportPhotoMenu: StaticString = "passport.photoMenu"
     /// Interval: Sign Out or Delete Account confirmed, until the signed-out screen.
     public static let passportLeave: StaticString = "passport.leave"
     /// Setting up a phone without the account key (review B3): Keep Waiting (event) and Set Up

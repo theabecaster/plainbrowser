@@ -538,8 +538,11 @@ Client rules **[app]**:
 
 - The server keeps `accepted(a, b)`: account `a` accepted `b`. It is set when `a` creates a DM with
   `b`, sends a `message` bundle in their DM, or accepts a request from `b`.
-- **DM requests.** A DM message from `b` to `a` without `accepted(a, b)` makes the DM a request for
-  `a`. While it is one, `b` may have one `message` bundle in it (a unique row per conversation and
+- **DM requests.** A DM `b` creates with `a` without `accepted(a, b)` is a request for `a` from its
+  creation, generation 1, counted as one new request of `b` (2026-12-07, add-friends-redesign
+  §3.2: a phone that read the DM before its first message listed it as accepted, which nothing
+  turns back). Before that change, and for a DM whose request was deleted, a DM message from `b`
+  to `a` without `accepted(a, b)` makes the DM a request for `a`. While it is one, `b` may have one `message` bundle in it (a unique row per conversation and
   sender, inserted in the accepting transaction; a second is 403 `request_pending`) and may not
   reserve attachments (403 `request_pending`). `POST …/accept` sets `accepted(a, b)`, ends the
   request and enqueues `request_accepted` to `b`'s devices. `DELETE …/request` sets the state

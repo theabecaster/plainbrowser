@@ -16,6 +16,7 @@ actor Probe {
     private(set) var unsent = 0
     private(set) var changes = 0
     private(set) var profile = MessagesProfile()
+    private(set) var photos: [String: ProfilePhotoFile] = [:]
     private(set) var setupStep = MessagesSetupStep.publishing
     /// Every setup step seen, in order.
     private(set) var setupSteps: [MessagesSetupStep] = []
@@ -39,6 +40,7 @@ actor Probe {
             account = v
             if v.isReady, profileWhenReady == nil { profileWhenReady = profile }
         case .profile(let v): profile = v
+        case .photos(let v): photos = v
         case .setupStep(let v):
             setupStep = v
             if setupSteps.last != v { setupSteps.append(v) }
@@ -112,6 +114,13 @@ struct TestDevice: Sendable {
         get async { await probe.account.account?.id ?? "" }
     }
 
+    /// Accepts the request a DM someone else made arrives as (add-friends-redesign §3.2), once
+    /// it has arrived.
+    func acceptRequest(_ conversation: String) async throws {
+        try await eventually("the request arrives") { await probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
+        try await engine.accept(requestID: conversation)
+    }
+
     func texts(in conversation: String) async -> [String] {
         // A key change row is this device's own line, not a message (KeyChangeRowTests reads it).
         await engine.messages(conversationID: conversation, limit: 200).items.filter { !$0.isKeyChangeRow }.map { item in
@@ -126,6 +135,12 @@ struct TestDevice: Sendable {
             case .notice(let n): "<notice:\(n)>"
             }
         }
+    }
+
+    /// What people wrote, without this device's own lines: a group's notices ("Ana created the
+    /// group", a rename, an add) are lines like a key change row, not messages.
+    func said(in conversation: String) async -> [String] {
+        await texts(in: conversation).filter { !$0.hasPrefix("<notice:") }
     }
 
     func item(_ text: String, in conversation: String) async -> MessageItem? {

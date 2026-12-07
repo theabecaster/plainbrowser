@@ -32,7 +32,7 @@ extension MessagesEngine: HandoffOutbox {
         struct Read: Sendable {
             var generation: Int64 = 0
             var handle = ""
-            var contacts: [(account: String, handle: String, name: String)] = []
+            var contacts: [(account: String, handle: String, name: String, photo: String?)] = []
             var blocked: Set<String> = []
             var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?)] = []
         }
@@ -41,8 +41,14 @@ extension MessagesEngine: HandoffOutbox {
             out.generation = try db.int("SELECT generation FROM trust_state WHERE id = 1") ?? 0
             out.handle = try String.fetchOne(db, sql: "SELECT handle FROM account WHERE id = 1") ?? ""
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
-            out.contacts = try Row.fetchAll(db, sql: "SELECT account_id, handle, display_name FROM contact WHERE device_list IS NOT NULL AND state != 3")
-                .map { ($0["account_id"], $0["handle"] ?? "", $0["display_name"] ?? "") }
+            out.contacts = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.account_id, c.handle, c.display_name, a.file_name FROM contact c
+                    LEFT JOIN attachment a ON a.id = c.avatar_attachment_id AND a.state = 2
+                    WHERE c.device_list IS NOT NULL AND c.state != 3
+                    """
+            ).map { ($0["account_id"], $0["handle"] ?? "", $0["display_name"] ?? "", $0["file_name"]) }
             out.conversations = try Row.fetchAll(
                 db, sql: "SELECT server_id, kind, state, title, muted_until FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
             ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"]) }
@@ -50,10 +56,19 @@ extension MessagesEngine: HandoffOutbox {
         }), read.generation != snapshotGeneration else { return }
 
         var contacts = [TrustSnapshot.Contact]()
+        // A friend's photo is the notification's sender picture: its App Group copy, by name.
+        var avatars = [String: String]()
         for c in read.contacts {
             guard let account = ID16(uuidString: c.account), account != own.account, let pin = await pin(of: account) else { continue }
-            contacts.append(TrustSnapshot.Contact(pin, handle: c.handle, name: c.name, avatar: nil, blocked: read.blocked.contains(c.account)))
+            var avatar: String?
+            if let file = c.photo, file.hasPrefix("avatar-"), file.hasSuffix(".jpg") {
+                let name = String(file.dropFirst("avatar-".count).dropLast(".jpg".count))
+                avatars[name] = file
+                avatar = name
+            }
+            contacts.append(TrustSnapshot.Contact(pin, handle: c.handle, name: c.name, avatar: avatar, blocked: read.blocked.contains(c.account)))
         }
+        keepExtensionAvatars(avatars)
         var conversations = [TrustSnapshot.Conversation]()
         for c in read.conversations {
             guard let id = ID16(uuidString: c.id), let chain = await chain(of: id) else { continue }

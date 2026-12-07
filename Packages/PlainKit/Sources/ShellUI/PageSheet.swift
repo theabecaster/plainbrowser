@@ -488,9 +488,10 @@ final class PageSheetController: UIViewController {
         Pointer.highlight(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
         if chevron {
-            let mark = UIImageView(image: UIImage(systemName: "chevron.right"))
+            // `chevron.forward`, which turns around in right-to-left languages.
+            let mark = UIImageView(image: UIImage(glyph: .disclosure))
             mark.tintColor = Palette.inkSecondary
-            mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+            mark.preferredSymbolConfiguration = GlyphSize.disclosure.configuration
             mark.translatesAutoresizingMaskIntoConstraints = false
             mark.isUserInteractionEnabled = false
             button.addSubview(mark)

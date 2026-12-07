@@ -31,14 +31,14 @@ No open items (done 2026-11-28; what only the Duo can judge is under "Device pas
 
 Owns in WebEngine `WebViewPool.swift`, `UserScripts`, `LinkMenu`, `TabWebViewHandler`,
 `AccessRequestWatch`, `PageFind`; in ShellUI `ReaderPresenter`, `BrowserViewController+EngineHost`,
-`PageStateView`; `PlainUITests/TestServer.swift`, `PlainUITests/SystemAccessTests.swift`, WebEngineTests.
+`PageStateView`; `PlainUITests/Support/TestServer.swift`, `PlainUITests/Features/System/SystemAccessTests.swift`, WebEngineTests.
 
 ### B3: Translate and reader
 
 Owns `Reader/*` (including `reader.css`), WebEngine `PageTranslation`, `WebViewPool+Translation`,
 `WebViewPool+ContentMode`, `ContentModeRules`; ShellUI `PageTranslators`,
 `BrowserViewController+PageFeatures`, `PageSheet`; ReaderTests, TranslationTests,
-`PlainUITests/PageFeatureTests.swift`. A state-rules change (§4) goes to the lead with the hand-back
+`PlainUITests/Features/Pages/PageFeatureTests.swift`. A state-rules change (§4) goes to the lead with the hand-back
 (B5 owns docs/state-rules.md).
 
 All ten items done 2026-11-28 (B3 lane). What only the Duo can tell is under Device pass

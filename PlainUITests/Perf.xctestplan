@@ -32,7 +32,6 @@
         "PerfTests\/testNewTabToSearchField()",
         "PerfTests\/testMemoryWithTenTabs()",
         "PerfTests\/testHeavyPageScrollHitches()",
-        "PerfTests\/testSummaryStart()",
         "PerfTests\/testReferenceLaunch()",
         "PerfTests\/testReferenceLaunchUnfocused()",
         "PerfTests\/testReferenceFocus()",

@@ -277,7 +277,8 @@ trap 'exit 130' INT TERM
 keep_resized() {
   local udid=$1 size=$2 last="" pid session=""
   while true; do
-    pid=$(xcrun simctl spawn $udid launchctl list 2>/dev/null | awk '/UIKitApplication:dev\.abrahamgonzalez\.plainbrowser\[/ {print $1; exit}')
+    # awk reads to the end: an early exit can SIGPIPE simctl, and pipefail with set -e ends the loop.
+    pid=$(xcrun simctl spawn $udid launchctl list 2>/dev/null | awk '/UIKitApplication:dev\.abrahamgonzalez\.plainbrowser\[/ && !found {print $1; found = 1}')
     # A new app (the tests relaunched it), or a session that ended without taking the app.
     [[ -n $session ]] && ! kill -0 $session 2>/dev/null && last=""
     if [[ -n $pid && $pid != - && $pid != $last ]]; then

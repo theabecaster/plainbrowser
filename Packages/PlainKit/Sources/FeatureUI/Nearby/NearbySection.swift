@@ -14,6 +14,11 @@ struct NearbySection: View {
 
     private var session: NearbySession { nearby.session }
 
+    /// What changes the section's rows, for Reduce Motion's crossfade.
+    private var structure: String {
+        "\(nearby.isExpanded) \(session.phase) \(session.isQuiet) \(session.people.map(\.id)) \(nearby.incoming.map(\.id))"
+    }
+
     var body: some View {
         Section {
             Button { nearby.toggle() } label: {
@@ -43,11 +48,14 @@ struct NearbySection: View {
             }
         }
         .paperRows()
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.reflow, value: nearby.isExpanded)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.reflow, value: session.people.map(\.id))
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.reflow, value: session.phase)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.reflow, value: session.isQuiet)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.reflow, value: nearby.incoming.map(\.id))
+        // Under Reduce Motion the rows take their places at once inside a crossfade, and nothing
+        // slides (docs/ui-motion.md §4.4).
+        .animation(reduceMotion ? nil : Motion.reflow, value: nearby.isExpanded)
+        .animation(reduceMotion ? nil : Motion.reflow, value: session.people.map(\.id))
+        .animation(reduceMotion ? nil : Motion.reflow, value: session.phase)
+        .animation(reduceMotion ? nil : Motion.reflow, value: session.isQuiet)
+        .animation(reduceMotion ? nil : Motion.reflow, value: nearby.incoming.map(\.id))
+        .crossfadesUnderReduceMotion(structure)
         .onChange(of: session.people.map(\.id)) { old, new in
             // VoiceOver hears who arrived, in one line per change; focus stays where it is.
             guard UIAccessibility.isVoiceOverRunning else { return }
@@ -185,6 +193,7 @@ private struct NearbyPersonRow: View {
     var relation: PassportNearby.Relation
     var action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var shown: String { name.isEmpty ? "@" + handle : name }
 
@@ -216,7 +225,8 @@ private struct NearbyPersonRow: View {
         // A container: the row's own id never hides its button's.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("passportNearbyPerson")
-        .animation(Motion.reflow, value: relation)
+        .animation(reduceMotion ? nil : Motion.reflow, value: relation)
+        .crossfadesUnderReduceMotion(String(describing: relation))
     }
 
     /// Under the name: the handle, or what they did.

@@ -250,7 +250,34 @@ people appear.
 | iPad 13" | Yes (the app runs on iPad; 12.9" and 11" scale from it) | 2064x2752 portrait | iPad Pro 13-inch (M5) | `APP_IPAD_PRO_3GEN_129` |
 | iPhone Duo | Optional now, required from April 2027; adds the "made for iPhone Duo" badge | inner 2853x2007 landscape | iPhone Duo, opened in Device Hub | Asset Library, `APP_SCREENSHOT` / `IPHONE_DUO_PROFILE` |
 
-SHOTS_STATUS
+Uploaded 2026-12-07, all processed (`COMPLETE`, placements `ACTIVE`), in this order:
+
+| # | Headline | iPhone 6.9" | iPad 13" | Duo inner |
+|---|---|---|---|---|
+| 1 | Blocks ads and trackers. | Intro's blocking step (sample page, "9 blocked") | same | same |
+| 2 | Chat with friends, end-to-end encrypted. | Run club group chat | beside the privacy policy (side pane) | same |
+| 3 | The article, not the clutter. | Reader on the privacy policy | Reader in the side pane beside the page | same |
+| 4 | Private tabs, kept out of history. | New private tab | same | same |
+| 5 | Messages, right in your browser. | Messages list | beside a page | same |
+| 6 | Two pages, side by side. | (wide only) | privacy + terms split | same |
+| 7 | Every tab, at a glance. | Tab switcher | (phone only) | (phone only) |
+| 8 | The web, plainly. | The terms page | (phone only) | (phone only) |
+
+Counts: iPhone 7, iPad 6, Duo 6 (the Duo set also reads back as screenshot set `APP_IPHONE_DUO`,
+a type the published OpenAPI spec doesn't list yet). Contact sheets of this run are in the lead's
+scratchpad (`store-listing/sheet-*.png`); regenerate with the script.
+
+- The home page `plainbrowser.com` is left out on purpose: its hero has "Android · Coming soon",
+  and screenshots must not name other mobile platforms (Guideline 2.3.10). **Owner (optional):**
+  drop that line from the site and the home page can be shot 1 again (`StoreShotsTests.testStore1Browse`).
+- The Duo row opens the fold through Device Hub (`scripts/duo-fold.sh`), so it needs a test Mac
+  with Accessibility access for `sshd` (m6desk worked on 2026-12-07). Its inner capture comes in
+  the panel's portrait axes and is turned to landscape before framing.
+- Regenerate: `~/.claude/scripts/plain-remote.zsh macdesk store-listing 'scripts/store-shots.sh'`
+  (or `--only iphone,ipad` / `--only duo` on a host with Device Hub access), pull
+  `build/store-shots`, read every framed PNG, then `set -a; source scripts/local.env; set +a;
+  node scripts/store-upload.mjs build/store-shots/framed` (`--dry-run` first). Each set is
+  replaced, never added to.
 
 **App Preview video (recommended, not made).** One 15 to 30 second preview for the 6.9" set
 (886x1920 for Duo, 1290x2796 or similar for iPhone; App Store Connect Help, "App preview
@@ -274,4 +301,19 @@ private lock, a message arriving. Motion is Plain's strength and a still can't s
 
 ## Read back on 2026-12-07
 
-READBACK
+Every field above was read back through the API after it was set:
+
+- App: name "Plain: Web Browser", content rights `USES_THIRD_PARTY_CONTENT`, locale en-US.
+- App info (en-US): subtitle "Fast, calm, private browsing", privacy policy URL set; categories
+  `UTILITIES`, `PRODUCTIVITY`.
+- Age rating declaration: Yes only for Messaging and Chat, Social Media, Unrestricted Web Access,
+  User-Generated Content; every other answer No or None; computed `SEVENTEEN_PLUS` (see the table).
+- Version 1.0: Prepare for Submission, copyright "2026 Abraham Gonzalez", release `MANUAL`.
+- Version localization: description (1,981 characters), keywords, promotional text, support and
+  marketing URLs as above; What's New empty (not editable on a first version).
+- App Review detail: contact set (4 of 4 fields), demo account not required (yet), notes (1,499 characters).
+- Price: Free (USD 0.0 base). Availability: 174 of 175 territories, new territories automatic.
+- Accessibility declarations: iPhone and iPad, both `DRAFT`.
+- Screenshots: iPhone 6.9" 7, iPad 13" 6, iPhone Duo 6.
+- Build on the version: `2611261539` (0.1.0, `VALID`), attached before this work; nothing was
+  submitted, released or changed in TestFlight.

@@ -279,6 +279,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             Signposts.signposter.emitEvent(Signposts.reload, "pill stop")
             self?.currentTab?.stopLoading()
         }
+        // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
+        pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill") }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
             self?.reloadPageFromOrigin()
@@ -1941,7 +1943,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// long after it was asked for (a close mid-open for the frame strips).
     static let debugCloseAfter: TimeInterval? = debugNumber("-PlainPageSheetCloseAfter")
 
-    private static func debugNumber(_ flag: String) -> Double? {
+    static func debugNumber(_ flag: String) -> Double? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count,
               let value = Double(arguments[index + 1]), value > 0 else { return nil }

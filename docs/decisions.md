@@ -10350,6 +10350,57 @@ intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlo
 `PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
 release check: the update path's Messages entry showed the music glyph in Passport's header.
 
+## People Nearby, second build: why it found nobody, and finding people without Local Network (2026-12-07, nearby-v2 lane)
+
+The owner's first real test (two iPhones, TestFlight 2612062316, one home Wi-Fi) stayed on
+"Looking…" forever. Evidence and design: `docs/research/nearby.md`, "The owner's test" and the
+sections after it; wire §8A.
+
+- **Cause.** Production's log shows both phones published (`PUT /v1/nearby` 200, 43 s together
+  on the view, both fresh installs) and **never asked `resolve`**, so neither heard the other.
+  Two simulators on the same code found each other in a second. The difference is Local Network
+  privacy, which the simulator lacks: iOS may refuse Bonjour while its first alert is still up
+  (TN3179), and the first build never made a refused browser or listener again. The most likely
+  cause, not seen on a phone yet: the device plan's step 1 checks it on a fresh install.
+- **Fixes.** Advertise only after the browser is ready (Local Network proven allowed); remake a
+  refused browser every 2 s and a failed, refused or unregistered listener; after 20 s with
+  nobody, say "No one nearby yet." with what to try instead of a pulse that never ends. The
+  transport now runs on small protocols over Network.framework (`BonjourStack`), so these rules
+  are tested against scripted parts; each test fails without its fix.
+- **Matched by network, no permission.** On Wi-Fi or wired (never cellular), the app asks
+  `POST /v1/nearby/around` with its live id; the server answers the other live rows that asked
+  from the same network (IPv4 address or IPv6 /64) in the last 15 s. The row keeps an HMAC of the
+  network under the rate key, never the address, and forgets it when the row ends or expires.
+  Those people show by handle (their card needs their token). Chosen over doing nothing on a
+  refusal: it costs no prompt and no data the server did not already see. Migration 0023 adds
+  two nullable columns, safe during the deploy overlap; an older server's 404 stops the asks.
+- **Location: evaluated, not built.** A server match on coarse location would cover people on
+  different networks whose phones can't reach each other over peer-to-peer Wi-Fi, a small gap.
+  It costs a second prompt, the account's whereabouts at the server while the view is open, and
+  strangers in a dense city; Telegram removed its People Nearby in 2024 after abuse. Revisit only
+  if the device plan shows two phones on different networks don't meet.
+- **Live adds.** Add sends `met` with the person's meet code (from their published id); their
+  phone shows "Wants to add you" with Accept while People Nearby is shown. Add on someone who
+  already added you accepts, so two people who both tap Add are friends. The adder sees Friends
+  when `request_accepted` arrives (`MessagesService.accepts`). Never "verified".
+- **One API for any screen** (`PassportNearby`: `setShown`, `relation`, `incoming`, `add`,
+  `accept`, `open`; `NearbySession`: `phase`, `people`, `isQuiet`, `onLocalNetwork`), so the
+  add-friends redesign (`add-friends-ux` lane) can put People Nearby on Add a Friend and a
+  presence line on the Passport without touching the transport. The Passport's drop-down stays
+  as it was, with the new row states.
+- **Codex privacy round** (all taken): one public address is not one network (CGNAT, VPN exits),
+  so `around` also needs the phone's hash of its local subnet; a trigger forgets the network
+  whenever any build ends a row; `met` counts only in the DM between the two; live adds show
+  only while shown and only from someone found nearby (the server can compute a meet code);
+  "Friends" only once the server says they accepted; the browser's list is read once a second,
+  not on every change.
+- **A Messages race found on the way:** a DM reaches the other phone before its first message
+  makes it a request at the server, and a stored conversation never turns back into a request,
+  so the other phone lists the person as a friend and never shows a request. People Nearby asks
+  the server before offering Accept; the Messages list itself is not changed here (reported to
+  the lead).
+- **Two-simulator test**, `scripts/nearby-pair.sh`: two fresh dev accounts find each other, add
+  and accept. Debug only (the test sign-in is Debug only).
 ## The update intro shows on the first cold launch after an update (owner, 2026-12-07)
 
 The owner updated TestFlight build 2612062316 and never saw the Messages update intro: the "calm
@@ -10383,3 +10434,97 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
 - **A late check is waited for**, at most `FixedChoices.updateIntroCheckWait` (1 s): a `missed`
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
+
+## Glyphs and motion: one reference, `Glyph` and motion by kind (owner, 2026-12-07, design-system-motion)
+
+- **Chosen:** `docs/ui-motion.md` is the one reference for symbols and motion. `Glyph` (DesignSystem)
+  names one SF Symbol per meaning, as a `String`-backed enum, so Swift refuses a symbol with two
+  meanings; `GlyphSize` sizes a glyph by its place, following the text it sits in. `MotionKinds.swift`
+  adds motion by kind of change to `Motion` (`content`, `surfaceArrive`/`surfaceLeave`, `zoom`,
+  `zoomReturn`, `celebrate`, `pressScale`, `pulseScale`, `orCrossfade`), reusing `quick`, `reflow`,
+  `galleryZoom` and `cardReturn` rather than adding parallel springs.
+- **Why:** the owner asked that all UI fit the glyph design, with meaningful, performant motion.
+  The audit found the private-browsing hand also meaning Block, its slash meaning three things,
+  two symbols each for Requests, Open, Group, Send and Block, and a dozen spring literals.
+- **Block is `nosign`:** `hand.raised` is Plain's private mark across the shell, so Messages and
+  the Passport give it up; Site Comments already used `nosign`.
+- **One bounce without a flick:** `Motion.celebrate` (0.5 s, bounce 0.15), at most once per flow,
+  for a moment the user earned. Everything else a tap or the app drives has no bounce.
+## Messages, easy to find (2026-12-07)
+
+- **Asked:** TestFlight friends said "messages are too hidden"; the owner asked for a more
+  accessible, still elegant design and picked three entry points beside the page sheet's chip and
+  the pane's segment: a glyph in the pill, a start screen shortcut, and a red dot on More.
+- **Chosen:**
+  - **The pill's glyph** (`ControlRules.pillMessages`): `bubble.left.and.bubble.right` at the
+    resting pill's leading end, opposite Reload, sized and weighted as Reload. It shows to
+    everyone wherever the app has Messages, signed in or not (a tap signed out opens the
+    Passport: the owner wanted it visible to all), in private tabs, the reader and on the start
+    screen. Messages is a place, not a page, and the pill keeps one shape across states. It goes
+    with the open field and while Hide Items picks; the collapse fades it with Reload and keeps
+    its room, so a scroll changes alpha only. Page Appearance moves beside it toward the host,
+    and on the phone bar's narrow pill still yields first. On a pill too narrow for the host's
+    shortest form beside the glyph and Reload (the inner screen upright with the side pane open,
+    where it read "l…ost"), the glyph yields too, by measured width. Where Messages is the side pane's
+    section the glyph is selected and its tap hides the pane, as Safari's sidebar button does.
+  - **The start screen's shortcut,** second under the mark, in every mode, with the unread count
+    as an app icon's badge (red, white digits, "99+" past 99). The empty tabs' card pictures are
+    keyed by the count too, so a card never shows a stale badge.
+  - **More's dot,** the system's red indicator (8 pt). On the Duo's vertical bar it is the bar
+    item's own `UIBarButtonItem.Badge.indicator()`.
+  - **One count everywhere:** the app icon's (`MessagesService.unreadCount`, muted conversations
+    excluded), the chip's "2 new" included. `MessagesUnreadWatch` reads it through Observation;
+    the service sets it only when the number changes, so each window updates once per change,
+    off every scroll and layout path.
+  - **No pop-in at launch:** the app sets `MessagesEntry.isOffered` before any window, so the
+    glyph and the shortcut are there from the first frame; the service still comes after it, and
+    a tap in that moment makes it (`MessagesEntry.makeService`).
+- **Not chosen:** a glyph only when signed in or only with unread (it would come and go, and the
+  owner wants it found); a count on the pill (a dot reads at a glance and keeps the pill quiet).
+- **Concern noted:** with unread, the phone bar shows two red dots, the glyph's and More's. Both
+  are the owner's picks; dropping More's dot where the glyph shows is a one-line change if he
+  finds it noisy.
+
+## A link from a thread makes way for the page (2026-12-07)
+
+- **Asked:** "on the duo when I click a link on the thread it opens the page but if I'm full
+  screen chat I don't even realize it went. have the chat side lane collapse a bit so it's
+  obvious it navigated".
+- **Chosen:** a link or card opened from Messages in the side pane, with the pane wider than
+  Narrow or at the whole width, steps the pane down to Narrow on the divider's own spring
+  (`SidePaneDividerController.move(to:)`, so the saved width follows and the user's resize is the
+  undo). Already Narrow (or a split's single rest), the page arrives: it comes out from under the
+  pane, 28 pt and from 60 % opacity, on `Motion.pageArrival` (0.38 s, no bounce; Reduce Motion:
+  the fade alone). Signpost `messages.linkBeside` ("narrowed", "arrival").
+- **Not chosen:** closing the pane (the thread is what the user came from), or a toast saying a
+  tab opened (motion says it).
+
+## The side pane's picker (2026-12-07)
+
+- **Asked:** "in the duo the right side pane the tab switcher titles looks squished in portrait"
+  and "the animation in that tab switcher to transition is pretty messed up".
+- **Cause:** a `UISegmentedControl` with image segments and
+  `apportionsSegmentWidthsByContent`, stretched to the header's width: short of room it squeezed
+  the selected segment's word-and-glyph image into a glyph-sized slot and drew its thumb around
+  the glyph. Four segments at 44 pt don't fit the pane at its narrowest (157 pt beside Expand and
+  Close), so this happened at every Narrow pane in portrait. Swapping the selected segment's image
+  also snapped widths with no motion of its own.
+- **Chosen:** Plain's own control (`SidePanePicker`), its frames from a plain-value layout
+  (`SidePanePickerLayout`, tested on macOS). The selected segment wraps its glyph and word with
+  even padding; the others keep the glyph in a 44 pt segment. The word shows only where it fits
+  whole; otherwise it is left out, and at the narrowest the glyphs share the room equally,
+  about 37 pt each, never narrower than the glyph (the system's control packs the same way). A change runs one spring
+  (`Motion.segmentChange`, 0.32 s, no bounce) for the pill's slide and resize and every segment's
+  width and glyph position; the old word fades in 0.06 s, the new one fades in 0.18 s from 0.1 s in,
+  once the pill is most of the way there (riding the spring, it showed on the track ahead of the
+  pill); segments clip, so a word is cut by its shrinking segment, never narrowed. A tap
+  mid-flight retargets from where everything is, and the words' fades still running stop where
+  they are (a delayed fade-in never brings back a word whose segment is shrinking). The content crossfades 0.2 s with it. Reduce
+  Motion: a crossfade. Signpost `sidePane.picker` (tap to rest). The Messages segment wears the
+  unread dot while it is not the section on screen.
+- **Design review (Codex, 2026-12-07), not taken:** a second header row so the narrowest pane's
+  segments reach 44 pt wide (the segments keep the header's 44 pt height and share 157 pt at
+  37 pt each, as the system's segmented control packs; a second row costs every pane height);
+  the section's name in the content when the word can't show (VoiceOver names every segment, and
+  a long press shows it large); dropping More's dot where the pill's glyph shows (the owner's
+  pick; one line to change).

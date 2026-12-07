@@ -485,7 +485,7 @@ func (a *App) buildAuth() error {
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.
-	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth}
+	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth, RateKey: cfg.RateKey}
 	a.Jobs.Add(jobs.Job{Name: "expire_nearby", Interval: 10 * time.Minute, Run: a.Near.Expire})
 	if _, none := deps.Hooks.(auth.NoHooks); none {
 		// The devices layer is auth's hooks unless a test replaced them.

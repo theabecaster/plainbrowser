@@ -197,8 +197,10 @@ private struct NearbyPersonRow: View {
                     PassportAvatar(photo: nil, name: name.isEmpty ? handle : name, size: 40, accountID: accountID)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(shown).foregroundStyle(Style.ink).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        Text(subtitle).font(.footnote).foregroundStyle(Style.inkSecondary)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        if !subtitle.isEmpty {
+                            Text(subtitle).font(.footnote).foregroundStyle(Style.inkSecondary)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }

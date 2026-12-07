@@ -78,5 +78,20 @@ final class ProfilePhotoCaptureTests: XCTestCase {
         }
     }
 
+    /// Frame strips of the two transitions: the crop circle opening over the profile, and Choose
+    /// landing the new photo on the profile's avatar (`photo-frames-*`, about one every 0.1 s).
+    func testCapture5Frames() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "profile-crop", "-PlainFixturePhotos"]
+        app.launch()
+        for i in 0..<14 { shot(String(format: "photo-frames-open-%02d", i)) }
+        let choose = app.buttons["photoCropChoose"].firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 12))
+        pause(1)
+        choose.tap()
+        for i in 0..<12 { shot(String(format: "photo-frames-choose-%02d", i)) }
+        app.terminate()
+    }
+
     private func shot(_ name: String) { attachEveryScreen(name) }
 }

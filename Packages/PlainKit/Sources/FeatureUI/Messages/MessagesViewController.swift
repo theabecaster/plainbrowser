@@ -425,8 +425,10 @@ nonisolated enum InfoSheetHeight {
         accessibilityText || height < FixedChoices.messagesInfoTallBelowHeight
     }
 
-    /// Room under Mute's section at the first height (the sheets' `Spacing.l`).
-    static let foldMargin: CGFloat = 16
+    /// Room under Mute's section at the first height: inside the gap before the next section, so
+    /// the edge never cuts the Members heading either (16 pt showed its top half: captures,
+    /// 2026-12-07).
+    static let foldMargin: CGFloat = 6
 
     /// The share of the largest height Info first opens to, before Mute's section is measured:
     /// enough that the list lays Mute out (a list makes only the rows it shows, and at half

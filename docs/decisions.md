@@ -2958,6 +2958,12 @@ launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Spla
 - **Report:** in an isolated run the `plainLaunchSplash` value now says who drew the fold
   ("fold gpu", "fold ca") or "fold missed", "cut short" when a touch ended it before the dive,
   and the main thread's time in the splash's own steps.
+- **docs/ui-motion.md.** The fold's tap plays once, on the frame the corner lands (§4.5, "on the
+  frame it lands"); the splash keeps its own choreography, as the intro's does (§3), and its
+  Reduce Motion fade is `Motion.crossfadeDuration`. One difference, kept on purpose: §1.5 says
+  haptics stay under Reduce Motion, but these taps are the motion's own felt figure (the haptic
+  music's territory, not UI feedback), so with no fold and no dive there are none (lead's brief,
+  2026-12-07, and the first run's rule since 2026-12-05).
 - **The dive never waits for the fold's shaders.** The kit builds the dive's part first; when the
   fold's pictures missed the first frame it skips the fold's part (`SplashKit(wantsFold:)`), so a
   launch without the fold has the dive's renderer as soon as before (Codex review).

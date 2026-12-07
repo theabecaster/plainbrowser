@@ -719,9 +719,12 @@ extension BrowserViewController {
     /// material on the same curve (`setPrivateChrome`), so the pill and the field that rise
     /// from it never show twice. A render-server picture (`afterScreenUpdates: false`): no
     /// drawing on the main thread. Nil where nothing is seen to change: before the launch is
-    /// done, off screen, or under the switcher, whose own motion takes the screen.
+    /// done, off screen, or under the switcher, whose own motion takes the screen. Never while
+    /// the private shield is up (locked, or the cover): the panes under it are private, and the
+    /// shield's own fade is the change the user sees.
     func beginModeCrossfade() -> UIView? {
         guard tabsUI.isLaunchDone, view.window != nil, !isShowingGallery, !panes.view.isHidden,
+              privateLockUI.shield == nil,
               let cover = panes.view.snapshotView(afterScreenUpdates: false) else { return nil }
         cover.bounds = panes.view.bounds
         cover.center = panes.view.center
@@ -750,8 +753,10 @@ extension BrowserViewController {
         )
     }
 
-    /// The switcher takes the screen: a mode crossfade still running ends at once, so its picture
-    /// never lies over the cards.
+    /// A mode crossfade still running ends at once: the switcher takes the screen (its picture
+    /// must never lie over the cards), the window changes size (it would no longer fit), or the
+    /// app leaves the front (a private page's picture must never reach the app switcher's
+    /// snapshot after Leave Private).
     func dropModeCrossfades() {
         for cover in view.subviews where cover.tag == Self.modeCoverTag {
             cover.layer.removeAllAnimations()

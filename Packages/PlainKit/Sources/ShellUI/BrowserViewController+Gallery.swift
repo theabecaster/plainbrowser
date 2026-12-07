@@ -549,7 +549,8 @@ extension BrowserViewController: GalleryHost {
         } else {
             tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
         }
-        show(tab)
+        // The gallery's New Tab is a pick in the list it shows: the window may move to its profile.
+        show(tab, pickingProfile: true)
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
         beginAddressEditing()

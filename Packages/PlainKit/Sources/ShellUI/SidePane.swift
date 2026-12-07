@@ -91,6 +91,10 @@ final class SidePaneController: UIViewController {
         picker.setUnread(MessagesUnreadWatch.unread)
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold)), for: .normal)
         closeButton.tintColor = .secondaryLabel
+        // At the largest text sizes the symbols stop growing (their 44 pt targets stay), so they
+        // never crowd the picker (design review, 2026-12-07).
+        closeButton.maximumContentSizeCategory = .extraExtraExtraLarge
+        expandButton.maximumContentSizeCategory = .extraExtraExtraLarge
         closeButton.accessibilityLabel = String(localized: "Hide Side Pane")
         closeButton.accessibilityIdentifier = "sidePane.close"
         Pointer.highlight(closeButton, .circle)

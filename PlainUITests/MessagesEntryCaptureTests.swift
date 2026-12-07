@@ -85,7 +85,9 @@ final class MessagesEntryCaptureTests: XCTestCase {
         pause(2)
         shot("entry-glyph-opened")
         let pane = app.descendants(matching: .any)["sidePane"].firstMatch
-        guard pane.exists else { return }
+        // The inner screen upright: the pill beside the pane is too narrow, and the glyph gives
+        // the host its room (it yields).
+        guard pane.exists, glyph.exists else { return }
         XCTAssertTrue(glyph.isSelected, "the glyph is selected while Messages is the pane's section")
         glyph.tap()
         pause(1.5)

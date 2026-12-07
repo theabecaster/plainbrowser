@@ -17,5 +17,5 @@ extension FixedChoices {
     /// Already Narrow, the page that opened comes out from under the pane by this much, from
     /// this opacity: enough to catch the eye beside a thread, short of a page change's motion.
     public static let messagesPageArrivalTravel = 28.0
-    public static let messagesPageArrivalDim = 0.35
+    public static let messagesPageArrivalDim = 0.6
 }

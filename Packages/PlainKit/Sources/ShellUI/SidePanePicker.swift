@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import os
 import PerfSignposts
 import UIKit
 
@@ -136,11 +137,21 @@ final class SidePanePicker: UIControl {
         }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.sidePanePicker, id: signposter.makeSignpostID())
+        #if DEBUG
+        let meter = SidePanePickerMeter.start()
+        #endif
         if Motion.prefersCrossfade {
             Motion.crossfade(self, changes: { self.apply(layout, labels: true) }) {
                 signposter.endInterval(Signposts.sidePanePicker, interval)
             }
             return
+        }
+        // A change mid-flight: the words' fades still running (a delayed fade-in above all) stop
+        // where they are, so a word whose segment is now shrinking never comes back.
+        for segment in segments {
+            let shown = CGFloat(segment.label.layer.presentation()?.opacity ?? Float(segment.label.alpha))
+            segment.label.layer.removeAllAnimations()
+            segment.label.alpha = shown
         }
         // The leaving word goes first and fast, so it is never seen cut by its shrinking segment.
         UIView.animate(withDuration: Motion.segmentLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
@@ -150,6 +161,9 @@ final class SidePanePicker: UIControl {
             self.apply(layout, labels: false)
         }, completion: {
             signposter.endInterval(Signposts.sidePanePicker, interval)
+            #if DEBUG
+            meter?.report()
+            #endif
         })
         // The arriving word fades in once the pill is most of the way to it.
         UIView.animate(
@@ -299,4 +313,56 @@ final class SidePanePickerSegment: UIButton {
         dot?.setShown(shown, animated: true)
     }
 }
+
+#if DEBUG
+// MARK: - Measuring the motion (Debug builds, `-PlainPaneWalk`)
+
+/// Frame intervals while the picker moves, logged as one `[plain-measure]` line per change, for
+/// the motion's proof (as `SidePaneDividerMeter` does for the divider).
+@MainActor
+final class SidePanePickerMeter {
+    private static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainPaneWalk")
+    private static let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var intervals: [CFTimeInterval] = []
+    private var nominal: CFTimeInterval = 1 / 60
+
+    static func start() -> SidePanePickerMeter? {
+        guard isOn else { return nil }
+        let meter = SidePanePickerMeter()
+        let link = CADisplayLink(target: Proxy(meter), selector: #selector(Proxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        meter.link = link
+        return meter
+    }
+
+    fileprivate func tick(_ link: CADisplayLink) {
+        nominal = max(link.targetTimestamp - link.timestamp, 1 / 120)
+        if last > 0 { intervals.append(link.timestamp - last) }
+        last = link.timestamp
+    }
+
+    func report() {
+        link?.invalidate()
+        link = nil
+        guard !intervals.isEmpty else { return }
+        let long = intervals.filter { $0 > nominal * 1.5 }.count
+        let maxFrame = (intervals.max() ?? 0) * 1000
+        let total = intervals.reduce(0, +) * 1000
+        Self.logger.notice("""
+            [plain-measure] picker frames \(self.intervals.count) long \(long) \
+            maxFrameMs \(String(format: "%.1f", maxFrame), privacy: .public) \
+            totalMs \(String(format: "%.0f", total), privacy: .public) \
+            nominalMs \(String(format: "%.1f", self.nominal * 1000), privacy: .public)
+            """)
+    }
+
+    private final class Proxy: NSObject {
+        weak var meter: SidePanePickerMeter?
+        init(_ meter: SidePanePickerMeter) { self.meter = meter }
+        @objc func tick(_ link: CADisplayLink) { meter?.tick(link) }
+    }
+}
+#endif
 #endif

@@ -149,6 +149,8 @@ actor MessagesEngine: MessagesBackend {
     /// (several people nearby may add the same phone).
     var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] = []
     var scanContinuations: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
+    /// Told the account id of each person who accepts this account's request, live.
+    var acceptContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
 
     // The profile's photo, read once from its file (`MessagesEngine+Profile`).
     var profilePhoto: Data?

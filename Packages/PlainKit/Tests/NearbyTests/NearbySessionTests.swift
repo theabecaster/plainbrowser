@@ -296,6 +296,128 @@ import Testing
         #expect(await server.published.isEmpty)
         #expect(!radio.calls.contains { if case .advertise(_?) = $0 { true } else { false } })
     }
+
+    // MARK: Never "Looking…" forever (the owner's test, 2026-12-07)
+
+    @Test func nobodyFoundSaysSoAfterAWhileAndClearsWhenSomeoneComes() async {
+        let ana = await server.add(name: "Ana", handle: "ana")
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        await step(FixedChoices.nearbyQuietAfter - 1, s)
+        #expect(!s.isQuiet)
+        await step(1, s)
+        #expect(s.isQuiet, "nobody after 20 s: the view says so")
+        #expect(s.phase == .looking)
+        radio.emit(.heard(broadcast: ana))
+        await step(1, s)
+        #expect(s.people.count == 1)
+        #expect(!s.isQuiet)
+        // She leaves: quiet again only after another while.
+        await step(FixedChoices.nearbyForget + 1, s)
+        #expect(s.people.isEmpty)
+        #expect(!s.isQuiet)
+        await step(FixedChoices.nearbyQuietAfter, s)
+        #expect(s.isQuiet)
+    }
+
+    // MARK: Matched by network
+
+    @Test func peopleOnTheSameNetworkShowWithoutTheRadio() async {
+        await server.add(name: "Ana Ruiz", handle: "ana", accountID: "ana-id")
+        await server.setSameNetwork("ana-id", true)
+        let s = session()
+        s.open()
+        await settle()
+        // Local Network refused: the radio finds nobody, but the server matches the network.
+        radio.emit(.radio(.unauthorized))
+        radio.emit(.localNetwork(true))
+        await step(1, s)
+        await step(1, s)
+        #expect(s.phase == .denied)
+        #expect(s.people.map(\.handle) == ["ana"])
+        #expect(s.people.first?.via == .network)
+        // The server can't open her card for anyone: no name until her phone is heard.
+        #expect(s.people.first?.name == "")
+        let lastPublished = await server.published.last
+        #expect(await server.aroundAsked.allSatisfy { $0 == lastPublished })
+        // She closes the view: gone within seconds.
+        await server.setSameNetwork("ana-id", false)
+        for _ in 0..<Int(FixedChoices.nearbyAroundForget) + 3 { await step(1, s) }
+        #expect(s.people.isEmpty)
+    }
+
+    @Test func aPersonFoundBothWaysIsOneRowWithTheirName() async {
+        let ana = await server.add(name: "Ana Ruiz", handle: "ana", accountID: "ana-id")
+        await server.setSameNetwork("ana-id", true)
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        radio.emit(.localNetwork(true))
+        await step(1, s)
+        radio.emit(.heard(broadcast: ana))
+        await step(1, s)
+        await step(2, s)
+        #expect(s.people.count == 1)
+        #expect(s.people.first?.name == "Ana Ruiz")
+        #expect(s.people.first?.via == [.radio, .network])
+        // The radio goes (Wi-Fi off would end both; Local Network turned off ends the radio only).
+        radio.emit(.radio(.unauthorized))
+        #expect(s.people.first?.via == .network)
+    }
+
+    @Test func noNetworkMatchingOffWiFiOrOnAnOlderServer() async {
+        await server.add(name: "Ana", handle: "ana", accountID: "ana-id")
+        await server.setSameNetwork("ana-id", true)
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        radio.emit(.localNetwork(false))
+        await step(5, s)
+        #expect(await server.aroundAsked.isEmpty, "never asked on cellular")
+        await server.setAroundFailure(.unsupported)
+        radio.emit(.localNetwork(true))
+        await step(1, s)
+        await step(5, s)
+        await step(5, s)
+        #expect(await server.aroundAsked.count == 1, "an older server is asked once a session")
+        #expect(s.people.isEmpty)
+    }
+
+    @Test func networkAsksSlowDownAfterTheFirstMinute() async {
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        radio.emit(.localNetwork(true))
+        for _ in 0..<60 { await step(1, s) }
+        let fast = await server.aroundAsked.count
+        #expect(fast >= 25 && fast <= 31)
+        for _ in 0..<60 { await step(1, s) }
+        let slow = await server.aroundAsked.count - fast
+        #expect(slow >= 10 && slow <= 13)
+    }
+
+    // MARK: Live adds
+
+    @Test func eachPublishedTokenAllowsItsMeetCodeAndPeopleCarryTheirs() async {
+        let ana = await server.add(name: "Ana", handle: "ana", accountID: "ana-id")
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        await settle()
+        let mine = await server.published
+        #expect(await server.meetCodes == mine.map(NearbyCard.meetCode))
+        radio.emit(.heard(broadcast: ana))
+        await step(1, s)
+        let token = NearbyCard.token(fromBroadcast: ana)!
+        #expect(s.people.first?.meetCode == NearbyCard.meetCode(NearbyCard.id(token)))
+        #expect(s.people.first?.meetCode.utf8.count == 22)
+    }
 }
 
 extension TimeInterval {

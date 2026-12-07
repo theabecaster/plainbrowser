@@ -12,7 +12,8 @@ final class NearbyCaptureTests: XCTestCase {
     }
 
     func testCaptureNearby() throws {
-        for scene in ["nearby-ask", "nearby-looking", "nearby-found", "nearby-denied", "nearby-off", "nearby-offline"] {
+        for scene in ["nearby-ask", "nearby-looking", "nearby-found", "nearby-denied", "nearby-off", "nearby-offline",
+                      "nearby-network", "nearby-sent", "nearby-incoming", "nearby-matched", "nearby-quiet"] {
             capture(scene)
         }
     }
@@ -53,7 +54,9 @@ final class NearbyCaptureTests: XCTestCase {
             swipes += 1
         }
         if swipes > 0 { surface.swipeUp() }
-        pause(scene == "nearby-found" ? 4 : 2.5)
+        // The quiet line comes after `nearbyQuietAfter` (20 s) with nobody; the add scenes run a
+        // couple of seconds after the people arrive.
+        pause(scene == "nearby-quiet" ? 22 : ["nearby-sent", "nearby-incoming", "nearby-matched"].contains(scene) ? 5 : scene == "nearby-found" ? 4 : 2.5)
         shot(name)
         if scene == "nearby-found" {
             // Collapsed: the row alone, the people it found behind it. The row is brought back by

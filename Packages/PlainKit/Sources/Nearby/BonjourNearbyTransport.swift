@@ -197,7 +197,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
 
     /// Runs `work` after `delay` on the queue, unless the transport stopped (or stopped and
     /// started again) in between.
-    private func later(_ delay: TimeInterval, _ work: @escaping () -> Void) {
+    private func later(_ delay: TimeInterval, _ work: @escaping @Sendable () -> Void) {
         let run = runs
         queue.asyncAfter(deadline: .now() + delay * timeScale) { [weak self] in
             guard let self, self.runs == run, self.isStarted else { return }

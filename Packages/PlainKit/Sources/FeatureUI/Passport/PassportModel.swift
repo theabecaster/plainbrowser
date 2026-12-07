@@ -56,16 +56,21 @@ public nonisolated struct PassportCheck: Sendable, Equatable {
 
 /// "@ana scanned your code." (share-profile §5.4): a scan of a code this phone showed.
 public nonisolated struct PassportScan: Sendable, Equatable, Identifiable {
+    /// A code this phone showed, or an Add from People Nearby (its meet code).
+    public enum Via: Sendable, Equatable { case code, nearby }
+
     public var n: String
     public var from: Friend
     /// The request to accept, when the scanner is not accepted yet.
     public var requestID: String?
+    public var via: Via
     public var id: String { n }
 
-    public init(n: String, from: Friend, requestID: String?) {
+    public init(n: String, from: Friend, requestID: String?, via: Via = .code) {
         self.n = n
         self.from = from
         self.requestID = requestID
+        self.via = via
     }
 }
 
@@ -188,6 +193,8 @@ public protocol PassportService: AnyObject, Observable {
     var bannedRule: Int? { get }
     var profile: MessagesProfile { get }
     var requests: [FriendRequest] { get }
+    /// People with an accepted DM (not waiting for an accept either way).
+    var friends: [Friend] { get }
     /// `k` of this account's key (22 base64url characters); nil before the keys are published.
     var codeFingerprint: String? { get }
     var signInMethod: SignInMethod? { get }
@@ -223,9 +230,13 @@ public protocol PassportService: AnyObject, Observable {
     func check(_ code: PassportCode, scanned: Bool) async throws -> PassportCheck
     /// Pins, opens (or creates) the DM and returns its conversation id.
     func add(_ check: PassportCheck, n: String?) async throws -> String
+    /// Add from People Nearby: as `add`, and the person's phone shows it live (their meet code).
+    func addFromNearby(_ check: PassportCheck, meetCode: String) async throws -> String
     /// A live one-time number for a code about to be drawn.
     func makeCodeNonce() async -> String
     func scans() -> AsyncStream<PassportScan>
+    /// The account ids of people who accept this account's requests, live.
+    func accepts() -> AsyncStream<String>
 
     func accept(_ request: FriendRequest) async throws
     func delete(_ request: FriendRequest) async throws
@@ -333,6 +344,7 @@ public final class PassportFixtureService: PassportService {
     public var bannedRule: Int?
     public private(set) var profile = MessagesProfile()
     public private(set) var requests: [FriendRequest] = []
+    public var friends: [Friend] = []
     public private(set) var codeFingerprint: String?
     public private(set) var signInMethod: SignInMethod?
     public var unsentCount = 0
@@ -341,6 +353,7 @@ public final class PassportFixtureService: PassportService {
     public private(set) var calls: [String] = []
 
     @ObservationIgnored private var scanContinuations: [AsyncStream<PassportScan>.Continuation] = []
+    @ObservationIgnored private var acceptContinuations: [AsyncStream<String>.Continuation] = []
     @ObservationIgnored private var nonces = 0
 
     public static let fingerprint = "q83vEjRWeJCrze8SNFZ4kA"
@@ -522,6 +535,36 @@ public final class PassportFixtureService: PassportService {
         return "conversation-\(check.friend.handle)"
     }
 
+    public func addFromNearby(_ check: PassportCheck, meetCode: String) async throws -> String {
+        try await step("addNearby:\(check.friend.handle)")
+        requests.append(FriendRequest(id: "conversation-\(check.friend.handle)", direction: .outgoing, from: check.friend, preview: nil, receivedAt: Date()))
+        return "conversation-\(check.friend.handle)"
+    }
+
+    /// The other side accepted an outgoing request (tests and captures).
+    public func simulateAccepted(_ conversationID: String) {
+        guard let index = requests.firstIndex(where: { $0.id == conversationID }) else { return }
+        var friend = requests[index].from
+        friend.conversationID = conversationID
+        requests.remove(at: index)
+        friends.append(friend)
+        for continuation in acceptContinuations { continuation.yield(friend.id) }
+    }
+
+    public func accepts() -> AsyncStream<String> {
+        let (stream, continuation) = AsyncStream.makeStream(of: String.self)
+        acceptContinuations.append(continuation)
+        return stream
+    }
+
+    /// Someone nearby added this phone (tests and captures).
+    public func simulateNearbyAdd(by friend: Friend) {
+        let request = FriendRequest(id: "conversation-\(friend.handle)", direction: .incoming, from: friend, preview: nil, receivedAt: Date())
+        requests.append(request)
+        let scan = PassportScan(n: "nearby-\(friend.handle)", from: friend, requestID: request.id, via: .nearby)
+        for continuation in scanContinuations { continuation.yield(scan) }
+    }
+
     public func makeCodeNonce() async -> String {
         nonces += 1
         // Canonical base64url of 16 bytes, different for each draw.
@@ -544,6 +587,9 @@ public final class PassportFixtureService: PassportService {
     public func accept(_ request: FriendRequest) async throws {
         try await step("accept:\(request.id)")
         requests.removeAll { $0.id == request.id }
+        var friend = request.from
+        friend.conversationID = request.id
+        if !friends.contains(where: { $0.id == friend.id }) { friends.append(friend) }
     }
 
     public func delete(_ request: FriendRequest) async throws {

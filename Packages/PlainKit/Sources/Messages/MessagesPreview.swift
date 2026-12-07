@@ -425,6 +425,7 @@ actor PreviewBackend: MessagesBackend {
 
     nonisolated func scans() -> AsyncStream<CodeScan> { AsyncStream { _ in } }
     func allowNearbyMeetCode(_ code: String) {}
+    nonisolated func accepts() -> AsyncStream<String> { AsyncStream { _ in } }
     func addFromNearby(_ check: PersonCheck, meetCode: String) throws -> String { try add(check, n: nil) }
 
     func previewInvite(code: String) throws -> InvitePreview {

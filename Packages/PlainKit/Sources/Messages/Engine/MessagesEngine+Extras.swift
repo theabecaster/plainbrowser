@@ -236,6 +236,17 @@ extension MessagesEngine {
     }
 
     private func addScan(_ key: UUID, _ continuation: AsyncStream<CodeScan>.Continuation) { scanContinuations[key] = continuation }
+
+    /// The account ids of people who accept this account's requests, as they do.
+    nonisolated func accepts() -> AsyncStream<String> {
+        AsyncStream { continuation in
+            let key = UUID()
+            continuation.onTermination = { _ in Task { await self.setAccept(key, nil) } }
+            Task { await self.setAccept(key, continuation) }
+        }
+    }
+
+    private func setAccept(_ key: UUID, _ continuation: AsyncStream<String>.Continuation?) { acceptContinuations[key] = continuation }
     private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
     func allowNearbyMeetCode(_ code: String) async {

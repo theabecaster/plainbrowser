@@ -22,6 +22,8 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
     private var _around: [String] = []
     /// Beats on their own (Debug captures); tests deliver events themselves.
     public var runsByItself = false
+    /// Reported after `start` when the script runs by itself: on a local network or not.
+    public var localNetwork: Bool?
     private var loop: Task<Void, Never>?
 
     public init(authorization: NearbyAuthorization = .allowed, radioOnStart: NearbyRadio? = nil) {
@@ -44,10 +46,11 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
             if _authorization == .notDetermined { _authorization = .allowed }
         }
         guard runsByItself else { return }
-        let radio = radioOnStart
+        let radio = radioOnStart, local = localNetwork
         loop = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             if let radio { self?.emit(.radio(radio)) }
+            if let local { self?.emit(.localNetwork(local)) }
             while !Task.isCancelled, let self {
                 for broadcast in self.around { self.emit(.heard(broadcast: broadcast)) }
                 try? await Task.sleep(for: .seconds(1))

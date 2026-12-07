@@ -47,9 +47,29 @@ final class SidePaneMessagesLaunchTests: XCTestCase {
         pause(2)
         shot("pane-cold-launch")
         messages.tap()
+        XCTAssertTrue(messagesContent(app).waitFor(timeout: 10), "Messages' content in the pane")
         pause(2)
         shot("pane-cold-launch-messages")
+        XCUIApplication.leaveForAnotherApp()
+        app.waitForBackground()
         app.terminate()
+
+        // A cold launch with the pane on Messages: the section, shown before the service, fills
+        // once it arrives.
+        app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore"]
+        app.launch()
+        XCTAssertTrue(app.buttons["sidePane.section.messages"].firstMatch.waitFor(timeout: 15), "the pane comes back on Messages")
+        XCTAssertTrue(messagesContent(app).waitFor(timeout: 10), "Messages' content fills after a cold launch on it")
+        XCTAssertTrue(app.buttons["sidePane.section.messages"].firstMatch.isSelected)
+        pause(2)
+        shot("pane-cold-launch-on-messages")
+        app.terminate()
+    }
+
+    /// Messages' interface in the pane (its list, or its own view while the account loads).
+    private func messagesContent(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["messages", "messages.list"])).firstMatch
     }
 
     private func shot(_ name: String) {

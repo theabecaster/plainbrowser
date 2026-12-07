@@ -605,7 +605,18 @@ extension MessagesEngine {
             try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
         }
         let mine = info.members.first { $0.accountID == own.account }?.state ?? .accepted
-        let state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
+        var state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
+        // A DM the other side just made: the server lists this account as not having answered
+        // only once their first message lands (api §8), and a later state row never turns an
+        // accepted conversation into a request. So until this account accepted them (a contact
+        // marked accepted), the DM is a request from its first row, as their Add means it
+        // (docs/research/add-friends-redesign.md §3.2). Read before their message arrives, it was
+        // listed as an empty conversation instead.
+        let actor = commit.commit.actorAccount
+        if commit.commit.kind == .dm, commit.commit.op == .create, actor != own.account, state == .active {
+            let accepted = (try? await store.read { db in try db.int("SELECT state FROM contact WHERE account_id = ?", [actor.uuidString]) }) ?? nil
+            if accepted != 1 { state = .request }
+        }
         // A DM whose other member has not accepted yet is a request this account sent (on a new
         // phone too), not a friend.
         let outgoing = commit.commit.kind == .dm && mine == .accepted
@@ -618,9 +629,10 @@ extension MessagesEngine {
         let adder = chain.receive.last { e in
             (e.commit.commit.op == .create || e.commit.commit.targets.contains(account)) && e.commit.commit.actorAccount != account
         }?.commit.commit.actorAccount
+        let listed = state
         try await store.write { db in
             try self.insertConversation(
-                chain, state: chain.receiveState.role(of: account) == nil ? .left : state, mutedUntil: info.mutedUntil,
+                chain, state: chain.receiveState.role(of: account) == nil ? .left : listed, mutedUntil: info.mutedUntil,
                 generation: info.generation, in: db, nowMs: now, own: account
             )
             if let id = try db.conversationRowID(conversation) {

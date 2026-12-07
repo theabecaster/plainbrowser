@@ -273,7 +273,7 @@ Passport's Blocked row; the closed account's screen (a crossed-out person, not t
 Blocked Pages (`shield.slash`); X's mark (`quote.bubble`); the message menu's Open; the email
 step's Submit; the page sheet's chevron; Report's "not picked" and its chevron; the card's Play
 as a plate; the conversation's, the key change's, the print's and the notifications card's
-springs; Reduce Motion in the Blocked list and Report (a crossfade, nothing slides); Accept's
+springs; Reduce Motion in the Blocked list, Report and People Nearby (a crossfade, nothing slides); Accept's
 `success`, which now plays when the engine settles the row (`KeyChangeAccepts`). Items in files
 that add-friends-ux, media-send, share-grid, messages-entry and profile-photo are rewriting went
 to the lead per lane. Jump to Latest keeps its 15 pt glyph and 13 pt count: it is fixed chrome (a

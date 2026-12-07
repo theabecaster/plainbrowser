@@ -10414,6 +10414,10 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - **No row of actions under the grid** (Instagram's Copy Link, Share, other apps). Send in Plain
   opens from the page sheet and Site Comments, which already have Copy Link and Share beside it;
   the extension is itself inside the system's share sheet. A row there would repeat them.
+- **Motion:** a pick's ring and check spring in over 0.3 s with a little bounce, and the composer
+  rises over 0.3 s with none (`ShareGrid.pickDuration`, `pickBounce`, `composerDuration`), the same
+  springs in SwiftUI and UIKit; Reduce Motion fades instead. To move onto the motion tokens of
+  docs/ui-motion.md when they land.
 - **No people button beside the search** (Instagram's "new group"): a share never makes a group.
 - **Memory:** the extension keeps decoded faces in an `NSCache` capped at 16 MB
   (`ShareChoices.avatarCacheBytes`), decoded off the main thread at the grid's pixel size; a face

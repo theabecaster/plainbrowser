@@ -255,19 +255,26 @@ brands or real people appear.
 | iPad 13" | Yes (the app runs on iPad; 12.9" and 11" scale from it) | 2064x2752 portrait | iPad Pro 13-inch (M5) | `APP_IPAD_PRO_3GEN_129` |
 | iPhone Duo | Optional now, required from April 2027; adds the "made for iPhone Duo" badge | inner 2853x2007 landscape | iPhone Duo, opened in Device Hub | Asset Library, `APP_SCREENSHOT` / `IPHONE_DUO_PROFILE` |
 
-Uploaded 2026-12-07 (second pass), all processed (`COMPLETE`, placements `ACTIVE`), in this order:
+Uploaded 2026-12-07 (second pass, after a Codex design review against `docs/ui-motion.md`,
+`docs/ui-reference.md` and Brand/identity.md), all processed (`COMPLETE`, placements `ACTIVE`):
+iPhone 8, iPad 7, Duo 8, in this order:
 
 | # | Headline | iPhone 6.9" | iPad 13" | Duo inner |
 |---|---|---|---|---|
-| 1 | Blocks ads and *trackers*. | Intro's blocking step (sample page, "9 blocked") | same | same |
-| 2 | Chat with *friends*, end-to-end encrypted. | Run club group chat | beside the long read (side pane) | same |
-| 3 | Add friends by username, code or *nearby*. | Add Friends with requests and people nearby | (left out: a small sheet on an empty screen) | same as iPhone |
-| 4 | The *article*, not the clutter. | Reader on the long read | Reader in the side pane beside it | same |
-| 5 | Private tabs, kept out of *history*. | New private tab | same | same |
-| 6 | *Messages*, right in your browser. | Messages list | beside the long read | same |
-| 7 | Two pages, side by *side*. | (wide only) | long read + recipe split | same |
-| 8 | Every tab, at a *glance*. | Tab switcher, recipe in front | (phone only) | (phone only) |
-| 9 | The web, *plainly*. | The long read | same | same |
+| 1 | The web, *plainly*. | The long read | same | same |
+| 2 | Blocks ads and *trackers*. | Intro's blocking step (sample page, "9 blocked") | same | same |
+| 3 | Chat with *friends*, end-to-end encrypted. | Run club group chat | beside the long read (side pane) | same |
+| 4 | The *article*, not the clutter. | Reader on the long read | Reader in a half-width side pane | same |
+| 5 | *Messages*, right in your browser. | Messages list | beside the long read | same |
+| 6 | Add friends by username or *nearby*. | Add Friends, requests and people nearby | (left out: a small sheet on an empty screen) | same as iPhone |
+| 7 | Private tabs, kept out of *history*. | New private tab | same | same |
+| 8 | Two pages, side by *side*. | (wide only) | long read + recipe split | same |
+| 9 | Every tab, one *tap* away. | Tab switcher, recipe in front | (phone only) | (phone only) |
+
+Known, from the app itself (not the frames): the iPhone 27.2 runtime draws the status bar's
+override as "09:41" (the Duo's draws "9:41"); the phone's Reader pill reads "…ader —
+longwalk.example" (the Messages glyph squeezes "Reader"); on the Duo's inner screen the private
+start page's mark sits close under the tab strip.
 
 - No plainbrowser.com page appears: its home page has "Android · Coming soon", and screenshots
   must not name other mobile platforms (Guideline 2.3.10).

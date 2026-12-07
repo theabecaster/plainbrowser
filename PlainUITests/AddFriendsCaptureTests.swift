@@ -180,11 +180,41 @@ final class AddFriendsCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// Frame sequences of the key transitions, animations slowed 5x (`UIAnimationDragCoefficient`):
+    /// Add turning into Requested, Accept into Friends, people nearby arriving, and "scanned your
+    /// code" rising on My Code. The 17 row only.
+    func testCapture6Motion() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasSuffix("-17") ?? false, "the 17 row only")
+        var app = launch("find:ben", slow: true)
+        let add = app.descendants(matching: .any)["addFriends.add.ben"].firstMatch
+        if add.waitForExistence(timeout: 15) {
+            add.tap()
+            burst("mo-add")
+        }
+        app.terminate()
+        app = launch("add", slow: true)
+        let accept = app.descendants(matching: .any)["addFriends.requestAccept"].firstMatch
+        if accept.waitForExistence(timeout: 15) {
+            pause(2)
+            accept.tap()
+            burst("mo-accept")
+        }
+        app.terminate()
+        app = launch("add-live", slow: true)
+        burst("mo-nearby", count: 14, every: 0.25)
+        app.terminate()
+        app = launch("scanned", slow: true)
+        pause(1.2)
+        burst("mo-scanned", count: 14, every: 0.2)
+        app.terminate()
+    }
+
     // MARK: Pieces
 
-    private func launch(_ scene: String, textSize: String? = nil) -> XCUIApplication {
+    private func launch(_ scene: String, textSize: String? = nil, slow: Bool = false) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", scene]
+        if slow { app.launchArguments += ["-UIAnimationDragCoefficient", "5"] }
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         app.launch()
         return app
@@ -230,6 +260,14 @@ final class AddFriendsCaptureTests: XCTestCase {
             attachment.name = "\(name)\(suffix)"
             attachment.lifetime = .keepAlways
             add(attachment)
+        }
+    }
+
+    /// Quick screenshots in a row: a transition as frames.
+    private func burst(_ name: String, count: Int = 10, every: TimeInterval = 0.15) {
+        for index in 0..<count {
+            shot(String(format: "%@-%02d", name, index))
+            pause(every)
         }
     }
 

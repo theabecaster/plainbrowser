@@ -144,6 +144,8 @@ public final class PassportFlow {
     @ObservationIgnored let authorizer: any PassportAuthorizing
     @ObservationIgnored let environment: PassportEnvironment
     @ObservationIgnored private let music: (any PassportMusic)?
+    /// This sign-up plays music: its header shows the music glyph only then.
+    var hasMusic: Bool { music != nil }
     @ObservationIgnored private let isOnline: @Sendable () -> Bool
     /// The account whose print is showing; nil when none is.
     @ObservationIgnored private var printingAccount: String?

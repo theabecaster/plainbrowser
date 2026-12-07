@@ -93,9 +93,16 @@ public enum PassportNotifications {
         case off
     }
 
+    /// Only an app (or its extension) has a notification center. The package's own test runner
+    /// (`xctest`) is neither: UserNotifications throws there, which ended the whole FeatureUITests
+    /// run on iOS at the first flow that read it, and the tests after it never ran.
+    static func isAppBundle(_ url: URL) -> Bool {
+        ["app", "appex"].contains(url.pathExtension)
+    }
+
     public static func state() async -> State {
         if let debugState { return debugState }
-        guard !TestIsolation.isActive else { return .on }
+        guard !TestIsolation.isActive, isAppBundle(Bundle.main.bundleURL) else { return .on }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
         case .notDetermined: return .notAsked

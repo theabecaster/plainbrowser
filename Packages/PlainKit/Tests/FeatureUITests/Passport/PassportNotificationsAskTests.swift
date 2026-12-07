@@ -228,5 +228,13 @@ final class ScriptedIOS {
         #expect(PassportNotifications.rowValue(.off) == "Off")
         #expect(PassportNotifications.rowValue(.notAsked) == "Not set up")
     }
+
+    /// The system is read only in an app or its extension. This runner is neither: reading it
+    /// here threw, and the rest of FeatureUITests on iOS never ran.
+    @Test func onlyAnAppReadsTheSystem() {
+        #expect(PassportNotifications.isAppBundle(URL(fileURLWithPath: "/x/Plain.app")))
+        #expect(PassportNotifications.isAppBundle(URL(fileURLWithPath: "/x/Plain.app/PlugIns/PlainShare.appex")))
+        #expect(!PassportNotifications.isAppBundle(Bundle.main.bundleURL))
+    }
 }
 #endif

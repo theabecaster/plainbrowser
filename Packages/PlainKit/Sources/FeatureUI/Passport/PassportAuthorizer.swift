@@ -88,37 +88,4 @@ final class PassportFixtureAuthorizer: PassportAuthorizing {
     }
 
 }
-
-/// The sign-up's music (docs/research/intro-sound.md §7): the intro's soundtrack and its haptic
-/// companion, on the cues made for Passport. At most one run per launch, so a second visit is
-/// quiet; nothing plays when signed in.
-@MainActor
-final class PassportSoundtrack: PassportMusic {
-    private static var playedThisLaunch = false
-    private var run: IntroMusicRun?
-
-    func offer() {
-        if let run {
-            run.move(to: .messages)
-            return
-        }
-        guard !Self.playedThisLaunch || !FixedChoices.passportMusicOncePerLaunch else { return }
-        Self.playedThisLaunch = true
-        run = IntroMusic.begin(.messages)
-    }
-
-    func handle() { run?.move(to: .passportHandle) }
-    func print() { run?.move(to: .passportPrint) }
-    func stamp() { run?.accent(.stamp) }
-
-    func resolve() {
-        run?.end(.resolve)
-        run = nil
-    }
-
-    func fade() {
-        run?.end(.fade)
-        run = nil
-    }
-}
 #endif

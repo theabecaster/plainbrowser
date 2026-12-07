@@ -83,6 +83,24 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(UpdateIntro.messages.sequence == 1)
         #expect(UpdateIntro.messages.slides == [.messages])
     }
+
+    /// The Messages release (owner, 2026-12-06): the TestFlight app (the bundle id without `.dev`,
+    /// as under `swift test`) ships the update intro, so updaters meet Messages once.
+    @Test func messagesShipsInEveryBuild() {
+        #expect(UpdateIntro.messages.ships)
+        #expect(FixedChoices.updateIntroMessagesShips)
+    }
+
+    #if os(iOS)
+    /// Onboarding has the Messages step for a real user; an isolated test run only when asked.
+    @MainActor @Test func onboardingOffersMessagesOutsideTestRuns() {
+        #expect(IntroModel.offersMessagesStep(arguments: []))
+        #expect(!IntroModel.offersMessagesStep(arguments: ["-PlainInMemoryStore"]))
+        #if DEBUG
+        #expect(IntroModel.offersMessagesStep(arguments: ["-PlainInMemoryStore", "-PlainIntroMessages"]))
+        #endif
+    }
+    #endif
 }
 
 @Suite struct UpdateIntroOverrideTests {

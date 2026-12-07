@@ -133,7 +133,7 @@ struct PassportNotificationsPage: View {
         // No Done beside Not Now (design round): Not Now is the way on, and a swipe down still
         // closes the sheet without counting an answer.
         .sheetTitle("") { EmptyView() } trailing: {
-            MusicToggle(on: .paper)
+            if flow.hasMusic { MusicToggle(on: .paper) }
         }
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
         .accessibilityIdentifier("passportNotifications")

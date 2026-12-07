@@ -370,6 +370,7 @@ extension MessagesEngine {
             return r.conversationID
         case .requestAccepted(let r):
             acceptsWhileCreating.insert(r.conversationID)
+            acceptsWhileSending.insert(r.conversationID)
             // The other side accepted: held items go (api §14 `request_pending`).
             try await store.write { db in
                 if let id = try db.conversationRowID(r.conversationID) {
@@ -597,7 +598,7 @@ extension MessagesEngine {
         try await requirePins(actors)
         // An actor's old device may be in a list before the first one this device saw.
         for account in Set(actors) {
-            guard var t = trust[account], fetched.contains(where: { $0.commit.commit.actorAccount == account && t.historicalDeviceKey($0.commit.commit.actorDevice) == nil }) else { continue }
+            guard let t = trust[account], fetched.contains(where: { $0.commit.commit.actorAccount == account && t.historicalDeviceKey($0.commit.commit.actorDevice) == nil }) else { continue }
             let page: Wire.ListHistoryResponse
             do {
                 page = try await authed { token throws(APIError) in
@@ -607,7 +608,11 @@ extension MessagesEngine {
                 if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
                 continue
             }
-            if t.addHistory(page.lists.compactMap { try? $0.parsed() }) { trust[account] = t }
+            // Kept: the chain is rebuilt from these after Plain starts again (owner 2026-12-07: a
+            // reinstalled phone could not send into a DM its old phone had made).
+            // The pin as it is after the fetch: it may have moved meanwhile.
+            var current = trust[account] ?? t
+            if current.addHistory(page.lists.compactMap { try? $0.parsed() }) { await saveTrust(current) }
         }
         var chainToBuild = fetched
         // A DM holds only its create commits; the row is the one that counts.

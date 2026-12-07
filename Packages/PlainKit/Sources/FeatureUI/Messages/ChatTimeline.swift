@@ -28,6 +28,10 @@ nonisolated struct ChatTimeline: Sendable {
         case delivery(ChatDelivery)
         /// Not sent: the line carries Retry.
         case failed
+        /// Retry was tapped: "Sending…" at once, until the send settles.
+        case retrying
+        /// Retry was tapped and the send failed again: "Couldn't send · Try Again".
+        case failedAgain
         /// Sent, but not to these people yet: on every such message, not only the last.
         case notDelivered([String])
     }
@@ -51,7 +55,12 @@ nonisolated struct ChatTimeline: Sendable {
     var rows: [Row] = []
 
     /// - Parameter now: for "Today" and "Yesterday".
-    init(messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current) {
+    /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose
+    ///   Retry failed again.
+    init(
+        messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
+        retrying: Set<UUID> = [], failedAgain: Set<UUID> = []
+    ) {
         rows.reserveCapacity(messages.count + messages.count / 8)
         // The user's last message that left (or tried to): its state shows under it. A failed one
         // always shows its line.
@@ -82,8 +91,10 @@ nonisolated struct ChatTimeline: Sendable {
                 let endsRun = nextSeparated || !Self.continues(message, next)
                 var status: Status?
                 if message.isOwn, let delivery = message.delivery {
-                    if delivery == .failed {
-                        status = .failed
+                    if retrying.contains(message.id), delivery == .failed || delivery == .sending {
+                        status = .retrying
+                    } else if delivery == .failed {
+                        status = failedAgain.contains(message.id) ? .failedAgain : .failed
                     } else if !message.notDeliveredTo.isEmpty {
                         status = .notDelivered(message.notDeliveredTo)
                     } else if index == lastOwn {

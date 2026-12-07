@@ -152,6 +152,7 @@ extension MessagesEngine {
                 await publishUnsent()
                 return
             }
+            acceptsWhileSending.remove(item.conversation)
             let outcome = await deliver(item)
             await settle(item, outcome)
             if case .stop = outcome { return }
@@ -368,6 +369,16 @@ extension MessagesEngine {
                         )
                     }
                 }
+                // A send that was held for an accept went: the accept came, even if its row never
+                // reached this phone, and the conversation no longer waits. (A request the other
+                // side deleted takes this send as its new one; the next send held marks it again.)
+                try db.execute(
+                    sql: """
+                        UPDATE conversation SET outgoing_request = 0 WHERE id = ?
+                          AND EXISTS (SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND last_error = 'request_pending')
+                        """,
+                    arguments: item.rowArguments(after: item.conversationRow)
+                )
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
             }
             // The first message of a new DM is the request the other side sees.
@@ -398,8 +409,22 @@ extension MessagesEngine {
                 }
             }
         case .waitForAccept:
+            // The accept came while this was on its way: the refusal is older than it, so the
+            // item goes again now rather than wait for an accept that already came.
+            let acceptedMeanwhile = acceptsWhileSending.remove(item.conversation) != nil
             _ = try? await store.write { db in
-                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                if acceptedMeanwhile {
+                    try db.execute(
+                        sql: "UPDATE outbox SET state = 1, bundle = NULL, attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
+                        arguments: item.rowArguments(after: Int64(now))
+                    )
+                    return
+                }
+                // `last_error` marks it held for an accept, so each connect asks again
+                // (`requeueUnanswered`).
+                try db.execute(
+                    sql: "UPDATE outbox SET state = 0, bundle = NULL, last_error = 'request_pending' WHERE \(OutboxItem.row)", arguments: item.rowArguments()
+                )
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [item.conversationRow])
             }
         case .failed(let why):
@@ -578,7 +603,9 @@ extension MessagesEngine {
     }
 
     /// The connection is back: items that gave up for want of an answer try again by themselves,
-    /// with their stored bundle (the reseal rule), within a day of their send.
+    /// with their stored bundle (the reseal rule), within a day of their send. So do items that
+    /// failed because this device could not build the conversation's chain (`no_conversation`:
+    /// a DM a replaced phone made, before its earlier lists were kept; it may build now).
     func requeueUnanswered() async {
         guard let store else { return }
         let now = nowMs
@@ -588,7 +615,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT o.id FROM outbox o LEFT JOIN message m ON m.id = o.message_id
-                    WHERE o.state = 3 AND o.last_error = 'no_answer' AND o.kind != 4 AND coalesce(m.sent_at, o.created_at) >= ?
+                    WHERE o.state = 3 AND o.last_error IN ('no_answer', 'no_conversation') AND o.kind != 4 AND coalesce(m.sent_at, o.created_at) >= ?
                     """,
                 arguments: [since]
             )
@@ -620,7 +647,21 @@ extension MessagesEngine {
             try db.execute(
                 sql: "UPDATE attachment SET next_attempt_at = 0 WHERE next_attempt_at > 0 AND ((direction = 1 AND state IN (10, 11)) OR (auto = 1 AND state = 0))"
             )
-            return count
+            // Held for an accept: the server decides again at each connect. An accept this device
+            // missed, or a request the other side deleted (the next message starts a new one,
+            // api §8), would otherwise hold the conversation's sends for good; one still pending
+            // answers `request_pending` again and waits as before. Items held by a build without
+            // the mark are the conversation's own while it waits for an accept (2026-12-07 fix).
+            // Every kind: a control with a message envelope (`met`) is held the same way. Each
+            // item let go carries the mark, so its send ends the wait (`settle`).
+            try db.execute(
+                sql: """
+                    UPDATE outbox SET state = 1, next_attempt_at = ?, last_error = 'request_pending' WHERE state = 0
+                      AND (last_error = 'request_pending' OR conversation_id IN (SELECT id FROM conversation WHERE outgoing_request = 1))
+                    """,
+                arguments: [Int64(now)]
+            )
+            return count + db.changesCount
         }) ?? 0
         kickTransfers()
         guard moved > 0 else { return }

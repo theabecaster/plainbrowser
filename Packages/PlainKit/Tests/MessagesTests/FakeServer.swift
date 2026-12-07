@@ -37,6 +37,18 @@ actor FakeServer: MessagesTransport {
     /// `accepted(a, b)` as "a>b" (api §8). A DM's two members accept each other, unless
     /// `dmRequestsAtCreate`. A group add by someone not accepted makes the member's state a request.
     private var accepted: Set<String> = []
+    /// The one `message` bundle a DM request's sender may have in it (api §8), as conversation id
+    /// and sender.
+    private var requestMessages: Set<String> = []
+    /// True when `me` may not reserve attachments in `c` (api §8, §9): its own membership is a
+    /// request, or the DM is one for the other member, asked by `me`.
+    private func inRequest(_ c: Conversation, _ me: ID16) -> Bool {
+        c.requests[me] != nil || (!c.isGroup && c.requests.contains { $0.key != me && $0.value == me })
+    }
+    /// An accept whose `request_accepted` row never reaches the one who asked (a row lost, an
+    /// accept from before the build that reads it).
+    var losesRequestAccepted = false
+    func loseRequestAccepted(_ on: Bool) { losesRequestAccepted = on }
     private func hasAccepted(_ a: ID16, _ b: ID16) -> Bool { accepted.contains("\(a.uuidString)>\(b.uuidString)") }
     private func accept(_ a: ID16, _ b: ID16) { accepted.insert("\(a.uuidString)>\(b.uuidString)") }
     /// The requests a group create or add starts: added members that have not accepted the actor.
@@ -701,6 +713,7 @@ actor FakeServer: MessagesTransport {
             guard ["image", "video", "card_image"].contains(kind), (1...(kind == "video" ? 100 << 20 : 25 << 20)).contains(size)
             else { return error(400, "malformed") }
             guard let c = conversations[conversation], c.members.contains(me.id) else { return error(403, "not_member") }
+            if inRequest(c, me.id) { return error(403, "request_pending") }
             let id = ID16.random()
             reservedKinds.append(kind)
             attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)
@@ -747,6 +760,11 @@ actor FakeServer: MessagesTransport {
                 duplicateBundles += 1
                 first["duplicate"] = true
                 return (200, first)
+            }
+            // A DM request's sender has one `message` bundle in it until the other side accepts.
+            if !conversation.isGroup, conversation.requests.contains(where: { $0.key != me.id && $0.value == me.id }),
+               bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
+                guard requestMessages.insert(bundle.conversationID.uuidString + me.id.uuidString).inserted else { return error(403, "request_pending") }
             }
             conversation.seq += 1
             conversations[bundle.conversationID] = conversation
@@ -862,7 +880,7 @@ actor FakeServer: MessagesTransport {
                 if let by = conversation.requests[me.id] {
                     accept(me.id, by)
                     conversations[id]?.requests[me.id] = nil
-                    if !conversation.isGroup, let name = byID[by], let a = accounts[name] {
+                    if !conversation.isGroup, !losesRequestAccepted, let name = byID[by], let a = accounts[name] {
                         for device in a.devices.keys.sorted() {
                             enqueue([
                                 "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,

@@ -260,6 +260,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var footerRetries = false
     /// The footer's "Edited" (or "Hide Edits") opens and closes the earlier versions.
     var footerEdits = false
+    /// The footer shows a send on its way after Retry: a spinner beside "Sending…".
+    var footerBusy = false
     /// The footer says something went wrong, with no action ("Not delivered to Ana").
     var footerWarns = false
     /// The time at the row's trailing edge, pulled into view with the timestamps.
@@ -481,6 +483,13 @@ nonisolated enum ChatMeasurer {
             footerParts.append(MessagesWording.notSent)
             footerParts.append(MessagesWording.retry)
             layout.footerRetries = true
+        case .failedAgain:
+            footerParts.append(MessagesWording.couldNotSend)
+            footerParts.append(MessagesWording.tryAgain)
+            layout.footerRetries = true
+        case .retrying:
+            footerParts.append(MessagesWording.sendingAgain)
+            layout.footerBusy = true
         case .delivery(let delivery):
             // A message on its way says nothing: the bubble is there. It says so only when it waits.
             if delivery == .sending { break }

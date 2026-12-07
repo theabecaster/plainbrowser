@@ -157,6 +157,8 @@ final class ChatMessageCell: UICollectionViewCell {
     private let quoteText = UILabel()
     private let reactions = PillLabel()
     private let footerLabel = UILabel()
+    /// Beside "Sending…" after Retry: the send is moving (owner 2026-12-07: Retry "feels stuck").
+    private let footerSpinner = UIActivityIndicatorView(style: .medium)
     private let timeLabel = UILabel()
     private let replyGlyph = UIImageView(image: UIImage(systemName: "arrowshape.turn.up.left.circle.fill"))
 
@@ -353,8 +355,23 @@ final class ChatMessageCell: UICollectionViewCell {
                 layout.footerText ?? "", retries: layout.footerRetries, warns: layout.footerWarns, edits: layout.footerEdits, fonts: fonts
             )
         }
+        if layout.footerBusy, !footerLabel.isHidden {
+            if footerSpinner.superview == nil {
+                footerSpinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+                footerSpinner.hidesWhenStopped = true
+                contentView.addSubview(footerSpinner)
+            }
+            // Before the words, on the side they start from.
+            let text = footerLabel.frame
+            let words = ceil(footerLabel.attributedText?.size().width ?? 0)
+            let start = footerLabel.textAlignment == .right ? text.maxX - words : text.minX + words
+            footerSpinner.center = CGPoint(x: footerLabel.textAlignment == .right ? start - 9 : start + 9, y: text.midY)
+            footerSpinner.startAnimating()
+        } else {
+            footerSpinner.stopAnimating()
+        }
         // A message that did not leave is dimmed: it is not in the conversation yet.
-        let failed = bubble.status == .failed
+        let failed = bubble.status == .failed || bubble.status == .failedAgain
         // Lightly: its text keeps its contrast, and the red line under it says what happened.
         bubbleView.alpha = failed ? 0.82 : 1
         if hasCardView { cardView.alpha = failed ? 0.7 : 1 }
@@ -395,8 +412,10 @@ final class ChatMessageCell: UICollectionViewCell {
             }
         }
         if retries || warns {
-            // The footer's action: Retry on a failed send, Review on one held for a key change.
-            let range = (text as NSString).range(of: retries ? MessagesWording.retry : MessagesWording.review, options: .backwards)
+            // The footer's action: Retry (Try Again after a second failure) on a failed send,
+            // Review on one held for a key change.
+            var range = (text as NSString).range(of: retries ? MessagesWording.retry : MessagesWording.review, options: .backwards)
+            if retries, range.location == NSNotFound { range = (text as NSString).range(of: MessagesWording.tryAgain, options: .backwards) }
             if range.location != NSNotFound {
                 attributed.addAttributes([.font: fonts.footerStrong, .foregroundColor: Palette.accentOnPaper], range: range)
             }

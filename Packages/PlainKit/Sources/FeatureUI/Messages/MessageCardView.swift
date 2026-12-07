@@ -111,7 +111,9 @@ final class MessageCardView: UIView {
     private let captionLabel = UILabel()
     private let addressLabel = UILabel()
     private let playBadge = UIView()
-    private let playGlyph = UIImageView(image: UIImage(systemName: "play.fill"))
+    private let playGlyph = UIImageView(image: UIImage(glyph: .play))
+    /// The play disc's diameter: a tap target, its glyph a plate's share of it.
+    private static let playSide: CGFloat = 44
     private let durationLabel = UILabel()
     private var layout = ChatCardLayout(card: PostCard(url: URL(string: "https://plainbrowser.com")!, platform: nil), width: 0, fonts: ChatFonts(category: .large))
     private var hasPicturePlace = false
@@ -145,7 +147,7 @@ final class MessageCardView: UIView {
         playBadge.backgroundColor = UIColor(white: 0, alpha: 0.42)
         playGlyph.tintColor = .white
         playGlyph.contentMode = .center
-        playGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        playGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Self.playSide).configuration
         playBadge.addSubview(playGlyph)
         durationLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         durationLabel.textColor = .white
@@ -228,7 +230,7 @@ final class MessageCardView: UIView {
         platformLabel.textAlignment = rtl ? .left : .right
         if let image = layout.image {
             pictureView.frame = placed(image)
-            let side: CGFloat = 44
+            let side = Self.playSide
             playBadge.frame = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
             playBadge.layer.cornerRadius = side / 2
             playGlyph.frame = playBadge.bounds.offsetBy(dx: 1, dy: 0)

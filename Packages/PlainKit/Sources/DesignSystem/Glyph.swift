@@ -23,6 +23,10 @@ public enum Glyph: String, CaseIterable, Sendable {
     case privateMark = "hand.raised.fill"
     /// Leaving private browsing.
     case leavePrivate = "hand.raised.slash"
+    /// Content blocking (the page menu's toggle, the privacy report).
+    case contentBlocking = "shield.lefthalf.filled"
+    /// Open Blocked Pages: a site whose blocked pages the user chose to open.
+    case openBlockedPages = "shield.slash"
 
     // MARK: Actions on a message, a link or a page (menus, swipes, buttons)
 

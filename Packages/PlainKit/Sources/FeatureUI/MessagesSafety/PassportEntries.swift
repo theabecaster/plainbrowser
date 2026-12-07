@@ -33,7 +33,7 @@ extension MessagesSafety {
         Task { await model.load() }
         var entries = [
             MessagesSafetyEntry(
-                id: "messages.blocked", title: String(localized: "Blocked"), systemImage: "hand.raised",
+                id: "messages.blocked", title: String(localized: "Blocked"), systemImage: Glyph.block.rawValue,
                 value: { model.blocked.phase == .loaded ? (model.blocked.people.isEmpty ? String(localized: "None") : model.blocked.people.count.formatted()) : nil },
                 makeViewController: {
                     sheet { dismiss in BlockedPeopleView(model: model.blocked, onDone: dismiss) }

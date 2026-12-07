@@ -15,6 +15,8 @@ struct ReportView: View {
     /// The context messages are listed in full on a tap: the reported ones first, so the sheet
     /// opens on what was long-pressed.
     @State private var showsContext = false
+    /// Flips once when the answer lands, for its symbol's one bounce (never under Reduce Motion).
+    @State private var landed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -32,6 +34,8 @@ struct ReportView: View {
                 default: form
                 }
             }
+            // Under Reduce Motion the rows take their places at once inside a crossfade.
+            .crossfadesUnderReduceMotion(showsContext)
             .paperSheet()
             .sheetTitle(String(localized: "Report")) {
                 Button(String(localized: "Cancel")) { onClose() }
@@ -71,7 +75,9 @@ struct ReportView: View {
         return String(localized: "Report sent. Thank you.")
     }
 
-    private var motion: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3) }
+    /// Nearby messages opening: the reflow, or nothing under Reduce Motion, where the sheet
+    /// crossfades instead (`crossfadesUnderReduceMotion`).
+    private var motion: Animation? { reduceMotion ? nil : Motion.reflow }
 
     private var form: some View {
         ScrollViewReader { scroll in
@@ -94,7 +100,7 @@ struct ReportView: View {
                                     Text(showsContext ? String(localized: "Hide Nearby Messages") : String(localized: "Show Nearby Messages"))
                                         .foregroundStyle(Style.accent)
                                     Spacer(minLength: Spacing.s)
-                                    Image(systemName: "chevron.down")
+                                    Image(glyph: .expand)
                                         .font(.footnote.weight(.semibold))
                                         .foregroundStyle(Style.inkSecondary)
                                         .rotationEffect(.degrees(showsContext ? 180 : 0))
@@ -266,8 +272,9 @@ struct ReportView: View {
             Image(systemName: queued ? "clock" : "checkmark.circle.fill")
                 .font(.system(size: 44, weight: .regular))
                 .foregroundStyle(queued ? Style.inkSecondary : Style.accent)
-                .symbolEffect(.bounce, options: .nonRepeating, isActive: !reduceMotion)
+                .symbolEffect(.bounce, value: landed)
                 .accessibilityHidden(true)
+                .onAppear { if !reduceMotion { landed = true } }
             Text(queued ? String(localized: "The report sends when you're back online.") : String(localized: "Report sent. Thank you."))
                 .font(.headline)
                 .foregroundStyle(Style.ink)
@@ -309,15 +316,16 @@ private struct ReportMessageRow: View {
     let message: MessageItem
     let isChosen: Bool
     let toggle: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: toggle) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                // Both go; the plus reports a context message too.
-                Image(systemName: isChosen ? "checkmark.circle.fill" : "plus.circle")
+                // Picked or not, as every list of choices shows it (docs/ui-motion.md §2.1).
+                Image(glyph: isChosen ? .checked : .unchecked)
                     .foregroundStyle(isChosen ? Style.accent : Style.inkSecondary)
                     .font(.body)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
                     HStack(spacing: Spacing.xs) {
                         Text(message.sender.person.atHandle).font(.footnote.weight(.semibold)).foregroundStyle(Style.ink)

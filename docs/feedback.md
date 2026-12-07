@@ -4,13 +4,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
-- **The empty tab offered "Set as Default Browser" when Plain already was the default
-  (2026-12-07):** open, on branch `fix-default-card`. Owner: "I got the set default in the empty
-  tabs but plain was already default, when the button was pressed it opened default setting on the
-  phone and I didn't do anything since it was already default besides go back to plain and then the
-  set to default button went away". The system answers "is Plain the default?" four times a year,
-  so Plain keeps the answer: a stale "not the default", or a failed read with no answer, showed the
-  card.
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's
@@ -219,6 +212,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **The empty tab offered "Set as Default Browser" when Plain already was the default
+  (2026-12-07):** fixed on branch `fix-default-card`, ships in the hotfix with `pill-comments`.
+  Owner: "I got the set default in the empty tabs but plain was already default, when the button
+  was pressed it opened default setting on the phone and I didn't do anything since it was already
+  default besides go back to plain and then the set to default button went away". The system
+  answers "is Plain the default?" four times a year, so Plain keeps the answer: a stale "not the
+  default", or a failed read with no answer, showed the card. Now a web link another app opens in
+  Plain retires it (iOS sends those only to the default browser), a failed read shows no card, and
+  a "not the default" is asked again after 30 days while the year's answers leave two for the
+  return from Settings. Guarded by `DefaultBrowserStatusTests` and
+  `EmptyTabCardTests/testAWebLinkFromAnotherAppRetiresTheDefaultBrowserCard`. (docs/decisions.md,
+  "The default-browser card trusts a web link")
 <<<<<<< HEAD
 - **Send in Plain's people as a grid (2026-12-07):** done on branch `share-grid`, ships with
   Messages. Owner: "for share in plain the list of friends under should be more like instagram a

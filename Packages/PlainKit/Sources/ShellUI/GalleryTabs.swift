@@ -189,6 +189,11 @@ final class GalleryTabs: TabGalleryDataSource {
         !isShowingPrivateTabs && shownProfile != engineTabs.activeProfile
     }
 
+    var selectedIsListFallback: Bool {
+        guard let selected = engineTabs.selectedID else { return false }
+        return engineTabs.loneFallback(private: isShowingPrivateTabs, profile: shownProfile) == selected
+    }
+
     var listHoldsOnlyFallback: Bool {
         let entries = engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile)
         return entries.count == 1 && engineTabs.isFallback(entries[0].id)

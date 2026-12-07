@@ -277,6 +277,11 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(switcher, 0), "no regular tabs; found \(String(describing: switcher.value))")
         XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab")
         XCTAssertTrue(app.buttons["emptyNewTab"].exists)
+        // Done goes back to the screen with no tabs, as it was.
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(switcher.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address")
     }
 
     // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)

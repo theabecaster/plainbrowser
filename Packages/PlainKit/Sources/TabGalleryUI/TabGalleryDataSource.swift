@@ -171,6 +171,9 @@ public protocol TabGalleryDataSource: AnyObject {
     /// closed (the fallback, docs/state-rules.md principle 1). The gallery leaves as it does for
     /// an empty list.
     var listHoldsOnlyFallback: Bool { get }
+    /// The tab on screen is the shown list's fallback, all that list holds: the list has no
+    /// card, but Done still goes back to that screen (owner, 2026-12-07: "no tabs").
+    var selectedIsListFallback: Bool { get }
     /// The list shown is another profile's than the window's (picked in the switcher's capsule):
     /// when it empties, the gallery stays on it, with its empty state and its own Reopen, instead
     /// of leaving for the page (owner, 2026-12-01; F14 of the tab model).
@@ -192,6 +195,7 @@ public protocol TabGalleryDataSource: AnyObject {
 
 public extension TabGalleryDataSource {
     var listHoldsOnlyFallback: Bool { false }
+    var selectedIsListFallback: Bool { false }
     var staysOnEmptyList: Bool { false }
     var splits: [TabListSplit] { [] }
     func closeSplit(_ id: UUID) {}

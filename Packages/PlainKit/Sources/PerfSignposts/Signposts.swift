@@ -647,6 +647,9 @@ public enum Signposts {
     public static let sidePaneClose: StaticString = "sidePane.close"
     /// Event: the side pane switched what it shows (Reader, Find, History).
     public static let sidePaneSection: StaticString = "sidePane.section"
+    /// Interval: the side pane's picker moving to a new section, from the tap to the spring at
+    /// rest (or the Reduce Motion crossfade's end).
+    public static let sidePanePicker: StaticString = "sidePane.picker"
     /// Interval: Find in the side pane, from a query to its list of matches.
     public static let sidePaneFind: StaticString = "sidePane.find"
     /// Interval: a finger on the side pane's divider, from the drag's start until it lifts. The

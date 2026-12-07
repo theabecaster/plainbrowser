@@ -23,8 +23,6 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     public static let serviceType = "_plain-nearby._tcp"
     /// Set once the person has continued past the explanation: iOS has asked, or will on start.
     static let askedKey = "PlainNearbyLocalNetworkAsked"
-    /// kDNSServiceErr_PolicyDenied: Local Network is off for the app (TN3179).
-    static let policyDenied: Int32 = -65570
 
     /// True when this app may use the service: the Local Network usage string and the service
     /// in NSBonjourServices are both in its Info.plist.
@@ -46,7 +44,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         /// Where the browser found it: one per interface (Wi-Fi, peer-to-peer Wi-Fi).
         var endpoints: [NWEndpoint]
         var standing = Standing()
-        var probe: NWConnection?
+        var probe: (any BonjourProbing)?
         var attempt = 0
     }
 
@@ -73,27 +71,50 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     }
 
     private let defaults: UserDefaults
+    private let stack: BonjourStack
+    private let clock: @Sendable () -> TimeInterval
+    /// Every wait is multiplied by this (tests run the rules in milliseconds).
+    private let timeScale: Double
     // Everything below is confined to `queue`.
-    private let queue = DispatchQueue(label: "dev.abrahamgonzalez.plainbrowser.nearby", qos: .userInitiated)
+    let queue = DispatchQueue(label: "dev.abrahamgonzalez.plainbrowser.nearby", qos: .userInitiated)
     private var events: (@MainActor @Sendable (NearbyTransportEvent) -> Void)?
-    private var browser: NWBrowser?
-    private var listener: NWListener?
+    private var browser: (any BonjourBrowsing)?
+    /// The browser said ready: Local Network is allowed, so advertising can't be refused.
+    private var browserReady = false
+    private var listener: (any BonjourListening)?
+    /// The name the listener advertises, and whether the system said it is registered.
+    private var listenerName: String?
+    private var registered = false
+    private var listenerAttempt = 0
+    private var pathWatch: (any BonjourPathWatching)?
     private var broadcast: String?
     /// This phone's own last names, kept across sessions: the browser finds them too, and
     /// Bonjour can keep a rotated one, so they are never checked or heard.
     private var ownNames: [String] = []
     private var peers: [String: Peer] = [:]
-    /// The browser's latest list, read at most once a second.
-    private var results: Set<NWBrowser.Result>?
     private var lastIngest: TimeInterval = -.infinity
     private var ingestScheduled = false
     private var attempts = 0
     private var timer: DispatchSourceTimer?
     private var lastRadio: NearbyRadio?
+    private var runs = 0
 
     /// - Parameter defaults: where the "asked" mark lives.
-    public init(defaults: UserDefaults = .standard) {
+    public convenience init(defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, stack: .network)
+    }
+
+    /// - Parameters:
+    ///   - stack: the Network.framework parts (scripted in tests).
+    ///   - clock: monotonic seconds.
+    init(
+        defaults: UserDefaults, stack: BonjourStack,
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, timeScale: Double = 1
+    ) {
         self.defaults = defaults
+        self.stack = stack
+        self.clock = clock
+        self.timeScale = timeScale
     }
 
     /// iOS has no call that says whether Local Network is allowed (TN3179): the explanation shows
@@ -106,10 +127,14 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         defaults.set(true, forKey: Self.askedKey)
         queue.async { [self] in
             self.events = events
-            guard browser == nil else { return }
+            guard browser == nil, timer == nil else { return }
+            runs += 1
             lastRadio = nil
             startBrowser()
-            applyAdvertising()
+            let watch = stack.path()
+            watch.onChange = { [weak self] subnet in self?.emit(.localNetwork(subnet.map(NearbyCard.lanKey))) }
+            watch.start(queue: queue)
+            pathWatch = watch
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
             timer.setEventHandler { [weak self] in self?.tick() }
@@ -135,21 +160,23 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             timer = nil
             browser?.cancel()
             browser = nil
-            listener?.cancel()
-            listener = nil
+            browserReady = false
+            stopListener()
+            pathWatch?.cancel()
+            pathWatch = nil
             for peer in peers.values { peer.probe?.cancel() }
             peers.removeAll()
-            results = nil
             ingestScheduled = false
             events = nil
             broadcast = nil
             lastRadio = nil
+            runs += 1
         }
     }
 
     // MARK: On the queue
 
-    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var now: TimeInterval { clock() }
     private var isStarted: Bool { events != nil }
 
     private func emit(_ event: NearbyTransportEvent) {
@@ -165,93 +192,121 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         emit(.radio(radio))
     }
 
-    private static func isPolicyDenied(_ error: NWError) -> Bool {
-        if case .dns(let code) = error { code == policyDenied } else { false }
-    }
-
-    private static var parameters: NWParameters {
-        let parameters = NWParameters.tcp
-        // Apple's peer-to-peer Wi-Fi too: two phones find each other with no shared network.
-        parameters.includePeerToPeer = true
-        return parameters
+    /// Runs `work` after `delay` on the queue, unless the transport stopped (or stopped and
+    /// started again) in between.
+    private func later(_ delay: TimeInterval, _ work: @escaping @Sendable () -> Void) {
+        let run = runs
+        queue.asyncAfter(deadline: .now() + delay * timeScale) { [weak self] in
+            guard let self, self.runs == run, self.isStarted else { return }
+            work()
+        }
     }
 
     private func startBrowser() {
-        let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: Self.parameters)
-        browser.stateUpdateHandler = { [weak self, weak browser] state in
+        let browser = stack.browser()
+        browser.onState = { [weak self, weak browser] state in
             guard let self, let browser, browser === self.browser else { return }
             browserChanged(state)
         }
-        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+        browser.onResultsChanged = { [weak self, weak browser] in
             guard let self, let browser, browser === self.browser else { return }
-            self.results = results
             ingestSoon()
         }
         self.browser = browser
         browser.start(queue: queue)
     }
 
-    private func browserChanged(_ state: NWBrowser.State) {
-        switch state {
-        case .ready:
-            report(.ready)
-        case .waiting(let error):
-            // Waiting for a network: Wi-Fi is off, or Local Network was refused.
-            report(Self.isPolicyDenied(error) ? .unauthorized : .off)
-        case .failed(let error):
-            if Self.isPolicyDenied(error) { return report(.unauthorized) }
-            // Anything else (the network changed under it): a fresh browser a moment later.
-            browser?.cancel()
-            browser = nil
-            dropPeers()
-            queue.asyncAfter(deadline: .now() + FixedChoices.nearbyRestartDelay) { [weak self] in
-                guard let self, isStarted, browser == nil else { return }
-                startBrowser()
-            }
-        case .setup, .cancelled:
-            break
-        @unknown default:
-            break
+    /// A fresh browser after `delay`: a refused or failed one never comes back by itself.
+    private func restartBrowser(after delay: TimeInterval) {
+        browser?.cancel()
+        browser = nil
+        browserReady = false
+        applyAdvertising()
+        later(delay) { [weak self] in
+            guard let self, browser == nil else { return }
+            startBrowser()
         }
     }
 
+    private func browserChanged(_ state: BonjourPartState) {
+        switch state {
+        case .ready:
+            browserReady = true
+            report(.ready)
+            // Local Network is allowed now: advertising can't be refused any more.
+            applyAdvertising()
+        case .waiting(denied: true), .failed(denied: true):
+            // Local Network is off, or iOS's alert is still up and the system refused before the
+            // person answered (TN3179). Asked again every few seconds with a fresh browser, so an
+            // Allow (in the alert or in Settings) takes effect without closing the view; nothing
+            // is advertised meanwhile.
+            report(.unauthorized)
+            restartBrowser(after: FixedChoices.nearbyDeniedRetry)
+        case .waiting(denied: false):
+            // Waiting for a network (Wi-Fi is off): it goes on by itself when one comes.
+            browserReady = false
+            applyAdvertising()
+            report(.off)
+        case .failed(denied: false):
+            // The network changed under it: a fresh browser a moment later.
+            dropPeers()
+            restartBrowser(after: FixedChoices.nearbyRestartDelay)
+        }
+    }
+
+    private func stopListener() {
+        listener?.cancel()
+        listener = nil
+        listenerName = nil
+        registered = false
+    }
+
+    /// Advertises the current token once the browser has shown Local Network is allowed. A
+    /// listener made while iOS's alert was still up was refused and never retried by itself: the
+    /// phone listed nobody and nobody listed it (the owner's test, 2026-12-07).
     private func applyAdvertising() {
-        guard isStarted else { return }
-        guard let broadcast else {
-            listener?.cancel()
-            listener = nil
+        guard isStarted, browserReady, let broadcast else {
+            stopListener()
             return
         }
-        let service = NWListener.Service(name: broadcast, type: Self.serviceType)
-        if let listener {
-            guard listener.service != service else { return }
+        if listener != nil {
+            guard listenerName != broadcast else { return }
             // A rotated token gets a fresh listener, so a fresh port: the old name is withdrawn
             // with the old listener, and the two are not tied by a port.
-            listener.cancel()
-            self.listener = nil
+            stopListener()
         }
-        guard let listener = try? NWListener(using: Self.parameters) else { return report(.unsupported) }
-        listener.service = service
+        guard let listener = stack.listener(broadcast) else { return report(.unsupported) }
+        listenerAttempt += 1
+        let attempt = listenerAttempt
         // Topped up once a second (`tick`): a flood of connections can't keep this queue busy.
-        listener.newConnectionLimit = FixedChoices.nearbyConnectionsPerSecond
-        // A check only needs the handshake: every connection is closed at once, unread.
-        listener.newConnectionHandler = { connection in connection.cancel() }
-        listener.stateUpdateHandler = { [weak self, weak listener] state in
+        listener.connectionLimit = FixedChoices.nearbyConnectionsPerSecond
+        listener.onState = { [weak self, weak listener] state in
             guard let self, let listener, listener === self.listener else { return }
             switch state {
-            case .waiting(let error) where Self.isPolicyDenied(error), .failed(let error) where Self.isPolicyDenied(error):
-                report(.unauthorized)
-            case .failed:
-                // Advertised again a moment later, under the current token.
-                listener.cancel()
-                self.listener = nil
-                queue.asyncAfter(deadline: .now() + FixedChoices.nearbyRestartDelay) { [weak self] in self?.applyAdvertising() }
-            default:
-                break
+            case .ready:
+                // Registered within a few seconds, or made again.
+                later(FixedChoices.nearbyRegisterTimeout) { [weak self] in
+                    guard let self, listenerAttempt == attempt, !registered else { return }
+                    advertiseAgain(after: 0)
+                }
+            case .waiting(let denied), .failed(let denied):
+                advertiseAgain(after: denied ? FixedChoices.nearbyDeniedRetry : FixedChoices.nearbyRestartDelay)
             }
         }
+        listener.onRegistered = { [weak self, weak listener] in
+            guard let self, let listener, listener === self.listener else { return }
+            registered = true
+        }
         self.listener = listener
+        listenerName = broadcast
+        registered = false
         listener.start(queue: queue)
+    }
+
+    /// The listener is made again, under the current token.
+    private func advertiseAgain(after delay: TimeInterval) {
+        stopListener()
+        later(delay) { [weak self] in self?.applyAdvertising() }
     }
 
     /// Reads the browser's list now, or a second after the last read: a list that changes all the
@@ -260,7 +315,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         guard !ingestScheduled else { return }
         ingestScheduled = true
         let wait = max(0, 1 - (now - lastIngest))
-        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
+        later(wait) { [weak self] in
             guard let self, ingestScheduled else { return }
             ingestScheduled = false
             ingest()
@@ -270,16 +325,18 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     /// Follows the phones advertising Plain's service, each by its name: at most
     /// `nearbyPeersAtMost`, and a newcomer takes the place of one that keeps missing its checks.
     private func ingest() {
-        guard isStarted, let results else { return }
+        guard isStarted, let browser else { return }
         lastIngest = now
+        // Bounded: the followed phones' names and a few hundred more (each has up to a few ways in).
+        let results = browser.results(limit: FixedChoices.nearbyPeersAtMost * 8)
         var listed: [String: [NWEndpoint]] = [:]
         for result in results {
-            // Only a whole token counts: anything else on the service type is someone else's.
-            guard case .service(let name, _, _, _) = result.endpoint else { continue }
+            let name = result.name
             if listed[name] != nil {
                 if listed[name]!.count < 4 { listed[name]!.append(result.endpoint) }
                 continue
             }
+            // Only a whole token counts: anything else on the service type is someone else's.
             // Followed phones always; beyond them, a bounded number of new names per read.
             guard peers[name] != nil || listed.count < FixedChoices.nearbyPeersAtMost * 2, !ownNames.contains(name),
                   NearbyCard.token(fromBroadcast: name) != nil
@@ -292,7 +349,9 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         }
         for (name, endpoints) in listed {
             if peers[name] != nil {
-                peers[name]?.endpoints = endpoints
+                // The same ways in, kept in the order the misses turned them.
+                let kept = peers[name]!.endpoints.filter(endpoints.contains)
+                peers[name]?.endpoints = kept + endpoints.filter { !kept.contains($0) }
                 continue
             }
             if peers.count >= FixedChoices.nearbyPeersAtMost {
@@ -312,7 +371,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
 
     /// Once a second: tops up the listener's connection budget and runs the checks that are due.
     private func tick() {
-        listener?.newConnectionLimit = FixedChoices.nearbyConnectionsPerSecond
+        listener?.connectionLimit = FixedChoices.nearbyConnectionsPerSecond
         probeDue()
     }
 
@@ -330,25 +389,17 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         guard var peer = peers[name], let endpoint = peer.endpoints.first else { return }
         attempts += 1
         let attempt = attempts
-        let connection = NWConnection(to: endpoint, using: Self.parameters)
+        let connection = stack.probe(endpoint)
         peer.probe = connection
         peer.standing.probing = true
         peer.standing.lastProbe = now
         peer.attempt = attempt
         peers[name] = peer
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                finishProbe(name, attempt: attempt, answered: true)
-            case .waiting, .failed:
-                finishProbe(name, attempt: attempt, answered: false)
-            default:
-                break
-            }
+        connection.onAnswer = { [weak self] answered in
+            self?.finishProbe(name, attempt: attempt, answered: answered)
         }
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + FixedChoices.nearbyProbeTimeout) { [weak self] in
+        later(FixedChoices.nearbyProbeTimeout) { [weak self] in
             self?.finishProbe(name, attempt: attempt, answered: false)
         }
     }
@@ -367,7 +418,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             if peer.endpoints.count > 1 { peer.endpoints.append(peer.endpoints.removeFirst()) }
         }
         peers[name] = peer
-        connection.stateUpdateHandler = nil
+        connection.onAnswer = nil
         connection.cancel()
         if answered { emit(.heard(broadcast: name)) }
     }

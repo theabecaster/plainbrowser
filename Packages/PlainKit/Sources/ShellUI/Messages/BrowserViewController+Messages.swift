@@ -326,10 +326,12 @@ extension BrowserViewController {
     /// it; beside the page (the pane) it stays.
     private func messagesOpenLink(_ url: URL) {
         if messagesOpenSiteComment(url) { return }
+        let beside = isMessagesInPane
         hideMessagesSurface(animated: true)
         let tab = session.tabs.newTab(url: url)
         show(tab)
         if tab.url == nil { tab.load(url) }
+        if beside { messagesMakeWayForPage() }
     }
 
     // MARK: Launch
@@ -344,6 +346,7 @@ extension BrowserViewController {
         messagesUI.didStart = true
         loadMessagesOpeners()
         connectPassport()
+        MessagesUnreadWatch.add(self)
         guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
         let parts = request.split(separator: ":")
         let index = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
@@ -393,10 +396,12 @@ extension BrowserViewController {
         guard controller === state.surface, state.isSurfaceShown else {
             // Beside the page: the conversation stays where it is.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
+            let beside = isMessagesInPane
             let tab = session.tabs.newTab(url: url)
             openPost(post.card, in: tab)
             show(tab)
             if tab.url == nil { tab.load(url) }
+            if beside { messagesMakeWayForPage() }
             return
         }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesOpenPost)
@@ -719,10 +724,11 @@ extension BrowserViewController {
     // MARK: The page sheet
 
     /// The Messages chip, first among the app's places: for everyone, in every mode. Unread
-    /// shows as a second line ("2 new"), never as a dot or a count anywhere else.
+    /// shows as a second line ("2 new"), the same count as the red dots on the pill's glyph and
+    /// More, and the start screen's badge (`MessagesUnreadWatch`).
     func messagesMenuItem() -> UIAction? {
-        guard let model = messagesModel else { return nil }
-        let unread = model.conversations.reduce(0) { $0 + $1.unreadCount }
+        guard messagesModel != nil else { return nil }
+        let unread = MessagesUnreadWatch.unread.count
         let action = UIAction(
             title: "Messages", subtitle: unread > 0 ? String(localized: "\(unread) new") : nil,
             image: UIImage(systemName: "bubble.left.and.bubble.right")

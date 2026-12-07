@@ -47,6 +47,8 @@ enum MessagesDesign {
     static let bubbleRadius = ChatMetrics.bubbleRadius
     static let listAvatar: CGFloat = 48
     static let pinnedAvatar: CGFloat = 64
+    /// The user's own picture in the list's header (the Passport): a symbol's size, inside a 44-point target.
+    static let headerAvatar: CGFloat = 30
 
     static let ownBubble = Palette.messageOwnBubble
     static let ownText = Palette.messageOwnText

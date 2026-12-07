@@ -217,6 +217,27 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		// A new DM is a request for the other member from its creation, unless it accepted the
+		// creator before (wire §8): a phone that reads the DM before its first message then
+		// lists it as one, and never as an accepted conversation it can't take back
+		// (add-friends-redesign §3.2). The first message is the request's one allowed message.
+		if k.Kind == protocol.KindDM && k.Op == protocol.OpCreate && c == nil {
+			for _, m := range k.Members {
+				if m.Account == sess.Account {
+					continue
+				}
+				acc, err := hasAccepted(ctx, tx, m.Account, sess.Account)
+				if err != nil {
+					return err
+				}
+				if !acc {
+					if err := countNewRequest(ctx, tx, sess.Account, 1, now); err != nil {
+						return err
+					}
+					requests[m.Account] = true
+				}
+			}
+		}
 		// Apply: the next seq, the head, the members.
 		if c == nil {
 			// A new conversation starts at the restore floor (operations 7.4
@@ -253,12 +274,17 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 		for _, m := range k.Members {
 			// A member added by someone it has not accepted starts as a
 			// request (wire §8). An existing member keeps its state.
-			state, by := "accepted", (*ids.ID)(nil)
+			state, by, gen := "accepted", (*ids.ID)(nil), (*int64)(nil)
 			if requests[m.Account] {
 				state, by = "request", &sess.Account
+				// A DM request counts its generations from 1 (§8).
+				if k.Kind == protocol.KindDM {
+					one := int64(1)
+					gen = &one
+				}
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO conversation_members (conversation_id, account_id, role, state, requested_by) VALUES ($1, $2, $3, $4, $5)
-				ON CONFLICT (conversation_id, account_id) DO UPDATE SET role = $3`, conv, m.Account, roleNames[m.Role], state, by); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO conversation_members (conversation_id, account_id, role, state, requested_by, generation) VALUES ($1, $2, $3, $4, $5, $6)
+				ON CONFLICT (conversation_id, account_id) DO UPDATE SET role = $3`, conv, m.Account, roleNames[m.Role], state, by, gen); err != nil {
 				return err
 			}
 		}

@@ -63,6 +63,9 @@ extension FixedChoices {
     /// Decoded card pictures kept in memory, in bytes: about a screen and a half of cards at 3x.
     /// The rest decode again when scrolled back to (off the main thread).
     public static let messagesPictureCacheBytes = 48 * 1024 * 1024
+    /// Decoded avatars kept in memory: a long list's rows and a few headers (about 8 MB at
+    /// row size). The rest decode again when they show (off the main thread).
+    public static let messagesAvatarCacheCount = 120
     /// Send in Plain says "Sent" once its messages have left; this long without that (no
     /// network), it says "Waiting to send" instead. A send online takes well under a second.
     public static let messagesSendConfirmWait: Duration = .seconds(4)

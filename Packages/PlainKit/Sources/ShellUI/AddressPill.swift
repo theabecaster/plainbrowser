@@ -540,7 +540,7 @@ final class AddressPill: UIView {
     private func applyMessagesLook(_ button: UIButton) {
         let selected = messagesFace == .selected
         let color: UIColor = selected ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
-        button.configuration?.image = UIImage(systemName: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+        button.configuration?.image = UIImage(glyph: selected ? .messagesShown : .messages)
         button.configuration?.baseForegroundColor = color
         button.configuration?.imageColorTransformer = isPrivateTint || selected ? UIConfigurationColorTransformer { _ in color } : nil
     }

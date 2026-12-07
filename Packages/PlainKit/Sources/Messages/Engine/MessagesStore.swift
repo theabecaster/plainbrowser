@@ -158,6 +158,21 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN title_seq INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("m8.profile-photos") { db in
+            // Profile photos to and from friends (protocol §9 `profile`, docs/decisions.md
+            // "Messages: profile photos"). Sent: the ref this device last sent to a conversation,
+            // the photo it carries (SHA-256 of the JPEG) and when the server deletes it;
+            // `profile_sent` 2 means the name went and the photo is still owed. Received: the
+            // newest profile's server time that spoke about the photo (`photo_at`), the photo
+            // shown (`avatar_attachment_id`, an attachment row of kind 3) and the one on its way.
+            try db.execute(sql: """
+                ALTER TABLE conversation ADD COLUMN profile_photo_ref BLOB;
+                ALTER TABLE conversation ADD COLUMN profile_photo_hash BLOB;
+                ALTER TABLE conversation ADD COLUMN profile_photo_expires INTEGER;
+                ALTER TABLE contact ADD COLUMN photo_at INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE contact ADD COLUMN photo_pending_id INTEGER;
+                """)
+        }
         m.registerMigration("m8.media-send") { db in
             // Photos, videos and files (2026-12-07): a file's name, the inline stand-in, whether
             // an outgoing file is still the picked one (not yet downscaled or compressed), when a

@@ -152,6 +152,15 @@ extension FixedChoices {
     /// covers an event the phone missed while away, and it keeps quick app switching far inside
     /// the server's 120 reads an hour (review N9).
     public static let messagesProfileRecheck: TimeInterval = 30
+    /// A profile photo already sent to a conversation is sent again under the same attachment
+    /// (to a new member, a friend's new phone) while the server keeps it at least this long; past
+    /// it a fresh copy goes up, so whoever reads the ref later still finds the file (the server
+    /// deletes it 30 days after upload, docs/messages-api.md §9).
+    public static let messagesProfilePhotoMargin: TimeInterval = 7 * 86_400
+    /// How often a connect looks for photos to send again (one that expires within the margin,
+    /// one a refusal held back) and friends' photos still to fetch: often enough that a photo
+    /// is never a day late, rare enough to cost nothing on quick app switches.
+    public static let messagesProfilePhotoCheck: TimeInterval = 6 * 3_600
     /// Sign Out first sends what the account does not have yet (settings, history, a saved
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.

@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.media-send"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m8.media-send"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -79,7 +79,17 @@ import Testing
         #expect(try Body.parse(BodyEncoder.editText(target: a, text: "new")) == .editText(target: a, text: "new"))
         #expect(try Body.parse(BodyEncoder.unsend(target: a, targetSeq: 7)) == .unsend(target: a, targetSeq: 7, previous: nil))
         #expect(try Body.parse(BodyEncoder.receipt(.read, targets: [a, b])) == .receipt(state: .read, targets: [a, b]))
-        #expect(try Body.parse(BodyEncoder.profile(name: "Ana")) == .profile(name: "Ana", avatar: nil))
+        #expect(try Body.parse(BodyEncoder.profile(name: "Ana")) == .profile(name: "Ana", photo: .unchanged))
+        #expect(try Body.parse(BodyEncoder.profile(name: "Ana", photo: .none)) == .profile(name: "Ana", photo: .none))
+        let ref = try JSONSerialization.data(withJSONObject: [
+            "id": a.uuidString, "key": Base64URL.encode(Crypto.random32()), "sha256": Base64URL.encode(Crypto.random32()), "size": 1000,
+            "type": "image/jpeg", "w": 320, "h": 320, "expires_at": 1_900_000_000_000,
+        ])
+        guard case .profile("Ana", .photo(let avatar)) = try Body.parse(BodyEncoder.profile(name: "Ana", photo: .photo(ref))) else {
+            Issue.record("no photo")
+            return
+        }
+        #expect(avatar.id == a && avatar.w == 320 && avatar.type == .jpeg)
         #expect(try Body.parse(BodyEncoder.syncPrefs(readReceipts: false)) == .sync(.prefs(readReceipts: false)))
         #expect(try Body.parse(BodyEncoder.syncDeleteConversation(a, throughSeq: 9)) == .sync(.deleteConversation(conversation: a, throughSeq: 9)))
         guard case .card(let card, let text) = try Body.parse(

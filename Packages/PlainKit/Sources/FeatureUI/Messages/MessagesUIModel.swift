@@ -403,6 +403,8 @@ public protocol MessagesUIModel: AnyObject {
     var conversations: [ChatSummary] { get }
     /// People a new conversation can start with.
     var friends: [ChatPerson] { get }
+    /// People this account asked who have not accepted yet: a group can still invite them.
+    var requested: [ChatPerson] { get }
     /// First messages and group adds waiting for an answer.
     var requestCount: Int { get }
     var connection: ChatConnection { get }
@@ -492,6 +494,7 @@ extension ChatQuote {
 
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
+    public var requested: [ChatPerson] { [] }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }

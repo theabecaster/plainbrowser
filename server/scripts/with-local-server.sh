@@ -2,8 +2,8 @@
 # Runs a command against a local server: a throwaway Postgres (as scripts/test.sh) and the Go
 # server in the dev environment with dev sign-in on, both stopped and removed on exit.
 #   usage: scripts/with-local-server.sh <command...>
-# The command gets PLAIN_MESSAGES_TEST_URL and PLAIN_DEV_AUTH_SECRET (a fixed local value, not
-# a secret). The app's engine tests use it:
+# The command gets PLAIN_MESSAGES_TEST_URL and PLAIN_DEV_AUTH_SECRET (a fresh random value per run,
+# never the dev server's). The app's engine tests use it:
 #   scripts/with-local-server.sh sh -c 'cd ../Packages/PlainKit && swift test --filter MessagesTests'
 # APORT picks the port (default 18080); PG_BIN the Postgres binaries.
 set -u
@@ -28,7 +28,7 @@ trap 'exit 130' INT TERM HUP
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 "$PG/pg_ctl" -D "$DIR/data" -w -t 30 -l "$DIR/log" -o "-p $PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off" start >/dev/null || exit 1
 "$PG/createdb" -h 127.0.0.1 -p "$PORT" -U plain plain
-SECRET=local-dev-secret-0123456789abcdefghij
+SECRET=$(openssl rand -hex 24)
 KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 (cd "$SERVER" && go build -o "$DIR/plain-server" ./cmd/plain-server) || exit 1
 APORT=${APORT:-18080}

@@ -94,8 +94,24 @@ enum BodyEncoder {
         json(["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString)])
     }
 
-    static func profile(name: String) -> Data {
-        json(["t": "profile", "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))])
+    /// What a `profile` says about the photo (protocol §9 `profile`).
+    enum ProfilePhoto: Equatable, Sendable {
+        /// The photo's attachment ref, as the JSON object of protocol §9 ("Attachment ref").
+        case photo(Data)
+        /// No photo: friends drop the one they show (`no_avatar`).
+        case none
+        /// Nothing about it: a photo that could not go yet stays as friends have it.
+        case unchanged
+    }
+
+    static func profile(name: String, photo: ProfilePhoto = .unchanged) -> Data {
+        var o: [String: Any] = ["t": "profile", "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))]
+        switch photo {
+        case .photo(let ref): if let avatar = try? JSONSerialization.jsonObject(with: ref) { o["avatar"] = avatar }
+        case .none: o["no_avatar"] = true
+        case .unchanged: break
+        }
+        return json(o)
     }
 
     /// `commit` is the hash of the commit the name describes: the envelope's own membership hash.

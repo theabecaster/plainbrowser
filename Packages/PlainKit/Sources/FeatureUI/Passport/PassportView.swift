@@ -25,6 +25,8 @@ public struct PassportView: View {
         NavigationStack(path: $coordinator.path) {
             Group {
                 switch coordinator.flow.stage {
+                case .home where coordinator.root == .addFriends:
+                    AddFriendsView(coordinator: coordinator, onDone: onDone)
                 case .home:
                     PassportHomeView(coordinator: coordinator, onDone: onDone)
                 case .loading:
@@ -41,9 +43,8 @@ public struct PassportView: View {
             .animation(Motion.reveal, value: coordinator.flow.stage == .notifications)
             .navigationDestination(for: PassportCoordinator.Route.self) { route in
                 switch route {
-                case .addFriend: AddFriendView(coordinator: coordinator)
+                case .addFriends: AddFriendsView(coordinator: coordinator)
                 case .profile: ProfileEditView(coordinator: coordinator)
-                case .requests: RequestsView(coordinator: coordinator)
                 }
             }
         }
@@ -124,7 +125,6 @@ struct PassportHomeView: View {
 
     @State private var showsBack = false
     @State private var tilt = PassportTilt()
-    @State private var shareAnchor = PassportShareAnchor()
     @State private var confirmsSignOut = false
     @State private var confirmsDelete = false
     @State private var confirmsSetUp = false
@@ -147,7 +147,7 @@ struct PassportHomeView: View {
                     // My Code shows the same row while it is up: one scan, one row.
                     if let scan = home.scan, !coordinator.showsMyCode {
                         ScanRow(scan: scan, home: home).frame(width: cardWidth)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
+                            .transition(ScanRow.arrival(reduceMotion: reduceMotion))
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -173,7 +173,7 @@ struct PassportHomeView: View {
             // in type that grows and wraps.
             if typeSize.isAccessibilitySize, let account = home.account {
                 Section {
-                    LabeledContent("Handle", value: "@" + (account.handle ?? ""))
+                    LabeledContent("Username", value: "@" + (account.handle ?? ""))
                     LabeledContent("Member Since", value: PassportCardText.memberSince(account.createdAt).replacingOccurrences(of: "Member since ", with: ""))
                     LabeledContent("Number", value: PassportCardText.number(account.memberNumber))
                 }
@@ -194,32 +194,21 @@ struct PassportHomeView: View {
             }
             .paperRows()
 
-            // Sharing and adding friends need this phone's keys: hidden until setup is done.
-            if home.setup == nil { Section {
-                if PassportCamera.exists {
-                    Button { coordinator.scanTapped() } label: { row("Scan a Code", "qrcode.viewfinder") }
-                        .accessibilityIdentifier("passportScan")
-                }
-                Button {
-                    guard let link = home.myLink else { return }
-                    shareAnchor.share(link, title: "@" + (home.handle ?? ""), kind: "link")
-                } label: { row("Share My Link", "square.and.arrow.up") }
-                    .background { PassportShareAnchorView(anchor: shareAnchor) }
-                    .accessibilityIdentifier("passportShareLink")
-                NavigationLink(value: PassportCoordinator.Route.addFriend) { row("Add a Friend", "person.badge.plus") }
-                    .accessibilityIdentifier("passportAddFriend")
-                if !home.incomingRequests.isEmpty {
-                    NavigationLink(value: PassportCoordinator.Route.requests) {
-                        LabeledContent { Text("\(home.incomingRequests.count)").monospacedDigit() } label: { row("Requests", "tray") }
+            // Every way to add someone is one screen (docs/research/add-friends-redesign.md); it
+            // needs this phone's keys, so it waits for the setup above.
+            if home.setup == nil {
+                Section {
+                    NavigationLink(value: PassportCoordinator.Route.addFriends) {
+                        LabeledContent {
+                            if !home.incomingRequests.isEmpty {
+                                Text("\(home.incomingRequests.count)").monospacedDigit()
+                                    .accessibilityLabel(AddFriendsWording.requestCount(home.incomingRequests.count))
+                            }
+                        } label: { row(AddFriendsWording.title, Glyph.addFriend.rawValue) }
                     }
-                    .accessibilityIdentifier("passportRequests")
+                    .accessibilityIdentifier("passportAddFriends")
                 }
-            }
-            .paperRows() }
-
-            // People Nearby: one quiet row that opens in place (docs/research/nearby.md).
-            if home.setupStep == nil, let nearby = coordinator.nearby {
-                NearbySection(nearby: nearby, coordinator: coordinator)
+                .paperRows()
             }
 
             if !coordinator.entries.isEmpty || notificationsValue != nil {
@@ -229,7 +218,7 @@ struct PassportHomeView: View {
                             LabeledContent {
                                 HStack(spacing: Spacing.xs) {
                                     if let value = entry.value?() { Text(value) }
-                                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                    Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                                 }
                             } label: { row(entry.title, entry.systemImage) }
                         }
@@ -313,7 +302,6 @@ struct PassportHomeView: View {
         .onChange(of: home.scan) { _, scan in
             if let scan { UIAccessibility.post(notification: .announcement, argument: "@\(scan.from.handle) scanned your code.") }
         }
-        .nearbyLifecycle(coordinator.nearby)
         .onAppear { tilt.start() }
         .onDisappear {
             tilt.stop()
@@ -393,9 +381,20 @@ struct PassportHomeView: View {
     }
 }
 
-/// "@ana scanned your code." under the card (share-profile §6.2): a paper card that arrives
-/// from below. No haptic: the row is the feedback, and its reader started no task.
+/// "Leo scanned your code" under the card (share-profile §6.2, add-friends-redesign §3.4): their
+/// scan sent a request, so the row answers it with Accept (or Message once friends), and ✕ puts
+/// it away. No haptic: the row is the feedback, and its reader started no task.
 private struct ScanRow: View {
+    /// The row opens its room where it stands (what is under it moves down on the screen's
+    /// spring) and its ink comes in once the room is half open; it never slides over the button
+    /// under it (design review, 2026-12-07: it rose over Share My Link). Leaving, the ink goes
+    /// first. Reduce Motion: a fade.
+    static func arrival(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let arrive = Animation.linear(duration: Motion.suggestionFade).delay(Motion.contentSpring.duration / 2)
+        return .asymmetric(insertion: .opacity.animation(arrive), removal: .opacity.animation(.linear(duration: Motion.stepFadeOut)))
+    }
+
     var scan: PassportScan
     var home: PassportHomeModel
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -405,24 +404,32 @@ private struct ScanRow: View {
         layout {
             HStack(spacing: Spacing.m) {
                 PassportAvatar(photo: nil, name: scan.from.shownName, size: 44, accountID: scan.from.id)
-                Text("@\(scan.from.handle) scanned your code.")
-                    .font(.body)
-                    .foregroundStyle(Style.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack(spacing: Spacing.xs) {
-                if scan.requestID != nil {
-                    Button("Not Now") { home.dismissScan() }
-                        .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                        .accessibilityIdentifier("passportScanNotNow")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(AddFriendsWording.scannedYourCode(AddFriendsWording.name(scan.from.name, handle: scan.from.handle)))
+                        .font(.body)
+                        .foregroundStyle(Style.ink)
+                    if let line = AddFriendsWording.line(scan.from.name, handle: scan.from.handle) {
+                        Text(line).font(.footnote).foregroundStyle(Style.inkSecondary)
+                    }
                 }
-                Button(scan.requestID != nil ? "Add" : "Message") { Task { await home.answerScan() } }
-                    .fontWeight(.semibold)
-                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                    .accessibilityIdentifier("passportScanAdd")
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Style.accent)
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 0) {
+                RowButton(title: scan.requestID != nil ? AddFriendsWording.accept : AddFriendsWording.message,
+                          style: scan.requestID != nil ? .filled : .plain) { Task { await home.answerScan() } }
+                    .accessibilityIdentifier("passportScanAdd")
+                if scan.requestID != nil {
+                    Button { home.dismissScan() } label: {
+                        Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(Style.inkSecondary)
+                            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Not Now"))
+                    .accessibilityIdentifier("passportScanNotNow")
+                }
+            }
         }
         .padding(.horizontal, Spacing.l)
         .padding(.vertical, Spacing.s)
@@ -434,12 +441,14 @@ private struct ScanRow: View {
 
 // MARK: - My Code
 
-/// The card alone, back up, on a sheet as tall as its content (share-profile §6.4).
+/// The card's back, large, with what to do with it, who scanned it, and the two ways on: Scan
+/// Their Code and Share My Link (add-friends-redesign §3.4). As tall as its content.
 struct MyCodeView: View {
     @Bindable var coordinator: PassportCoordinator
-    @State private var height: CGFloat = 360
+    @State private var height: CGFloat = 480
     @State private var width: CGFloat = 354
     @State private var interval = Signposts.signposter.beginInterval(Signposts.passportMyCode)
+    @State private var linkAnchor = PassportShareAnchor()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -449,24 +458,48 @@ struct MyCodeView: View {
                 VStack(spacing: Spacing.m) {
                     PassportCardBack(code: coordinator.home.code, environment: coordinator.environment, width: width)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Your code")
+                        .accessibilityLabel(String(localized: "Your code"))
                         .accessibilityIdentifier("myCodeCard")
+                    Text(AddFriendsWording.myCodeHint)
+                        .font(.subheadline)
+                        .foregroundStyle(Style.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: width)
                     if let scan = coordinator.home.scan {
                         ScanRow(scan: scan, home: coordinator.home).frame(width: width)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
+                            .transition(ScanRow.arrival(reduceMotion: reduceMotion))
                     }
+                    VStack(spacing: Spacing.s) {
+                        if PassportCamera.exists {
+                            Button {
+                                dismiss()
+                                coordinator.scanTapped()
+                            } label: { PassportButtonLabel(title: AddFriendsWording.scanTheirCode, systemImage: Glyph.scanCode.rawValue) }
+                                .passportSecondButton()
+                                .accessibilityIdentifier("myCodeScan")
+                        }
+                        Button {
+                            guard let link = coordinator.home.myLink else { return }
+                            linkAnchor.share(link, title: "@" + (coordinator.home.handle ?? ""), kind: "link")
+                        } label: { PassportButtonLabel(title: AddFriendsWording.shareMyLink, systemImage: Glyph.share.rawValue) }
+                            .passportSecondButton()
+                            .background { PassportShareAnchorView(anchor: linkAnchor) }
+                            .accessibilityIdentifier("myCodeShare")
+                    }
+                    .frame(width: width)
                 }
                 .padding(.vertical, Spacing.l)
                 .frame(maxWidth: .infinity)
-                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: coordinator.home.scan)
+                .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: coordinator.home.scan)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { PassportCardMetrics.width(in: $0.size.width) } action: { width = $0 }
             .paperSheet()
-            .sheetTitle("My Code", onDone: { dismiss() })
+            .sheetTitle(String(localized: "My Code"), onDone: { dismiss() })
         }
-        .presentationDetents([.height(height + 64)])
+        .presentationDetents([.height(height + 64), .large])
         .onAppear {
             coordinator.home.codeAppeared()
             Signposts.signposter.endInterval(Signposts.passportMyCode, interval)
@@ -475,37 +508,42 @@ struct MyCodeView: View {
     }
 }
 
-// MARK: - Found card
+// MARK: - Person card
 
-/// The found card (share-profile §6.5): who the code is, the seal when the key matched, and one
-/// button for the next step, or one line when there is none.
+/// The person card (add-friends-redesign §3.4): a scanned code's or a link's person, big, and one
+/// button. Add answers on the card ("Requested", then Message). No seal: a scan verifies
+/// underneath, and a code that doesn't match never offers Add.
 struct FoundCardView: View {
     @Bindable var model: PassportFoundModel
     var coordinator: PassportCoordinator
     /// The scanned code's one-time number, sent back with the action (a scan only).
     var n: String?
+    /// Scan Again on a code that doesn't match: back to the camera.
+    var onScanAgain: (() -> Void)?
 
     @State private var height: CGFloat = 320
-    @State private var width: CGFloat = 320
-    @State private var inviteAnchor = PassportShareAnchor()
+    @State private var linkAnchor = PassportShareAnchor()
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Spacing.l) {
-                    if typeSize.isAccessibilitySize {
-                        // The card is left out; the handle grows and wraps.
-                        HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                            Text("@" + model.handle).font(.system(.title, design: .serif).weight(.semibold)).foregroundStyle(Style.ink)
-                            PassportSeal(size: 22).opacity(model.isVerified ? 1 : 0)
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(model.isVerified ? "@\(model.handle), verified" : "@\(model.handle)")
-                    } else {
-                        PassportMiniCard(handle: model.handle, isVerified: model.isVerified, width: width)
+                    VStack(spacing: Spacing.s) {
+                        PassportAvatar(photo: nil, name: model.shownName, size: 72, accountID: accountID)
+                        Text(model.shownName)
+                            .font(.system(.title, design: .serif).weight(.semibold))
+                            .foregroundStyle(Style.ink)
+                            .multilineTextAlignment(.center)
+                        Text(model.subtitle ?? " ")
+                            .font(.subheadline)
+                            .foregroundStyle(Style.inkSecondary)
+                            .opacity(model.subtitle == nil ? 0 : 1)
+                            .contentTransition(.opacity)
+                            .animation(Motion.quick, value: model.subtitle)
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("foundPerson")
                     VStack(spacing: Spacing.m) {
                         PassportLine(text: model.line)
                         controls
@@ -518,454 +556,71 @@ struct FoundCardView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .onGeometryChange(for: CGFloat.self) { min($0.size.width - 2 * Spacing.xl, 320) } action: { width = max(160, $0) }
             .paperSheet()
-            .sheetTitle(model.title, onDone: { dismiss() })
+            .sheetTitle("", onDone: { dismiss() })
         }
         .presentationDetents([.height(height + 64)])
         .onDisappear { model.dismissed() }
         .accessibilityIdentifier("foundCard")
     }
 
+    private var accountID: String? {
+        if case .found(let check) = model.phase { check.friend.id } else { nil }
+    }
+
     @ViewBuilder private var controls: some View {
         if let title = model.actionTitle {
             Button {
-                Task {
-                    if let conversation = await model.act(n: n) { coordinator.open(conversation: conversation) }
+                switch model.action {
+                case .scanAgain?:
+                    dismiss()
+                    onScanAgain?()
+                case .tryAgain?:
+                    Task { await model.check() }
+                default:
+                    Task {
+                        if let conversation = await model.act(n: n) { coordinator.open(conversation: conversation) }
+                    }
                 }
             } label: {
                 PassportButtonLabel(title: title, isBusy: model.isActing)
             }
-            .passportMainButton()
+            .modifier(FoundButtonStyle(isMain: model.action != .message))
             .disabled(model.isActing)
             .accessibilityIdentifier("foundAction")
         } else if model.phase == .checking {
-            Button {} label: { PassportButtonLabel(title: "Add") }
+            Button {} label: { PassportButtonLabel(title: AddFriendsWording.add) }
                 .passportMainButton()
                 .disabled(true)
-                .accessibilityLabel("Checking")
+                .accessibilityLabel(AddFriendsWording.checking)
         } else if model.canRetry {
-            Button("Try Again") { Task { await model.retry() } }
+            Button(AddFriendsWording.tryAgain) { Task { await model.retry() } }
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Style.accent)
                 .frame(minHeight: Metrics.tapTarget)
                 .accessibilityIdentifier("foundTryAgain")
         } else if model.offersInvite {
-            InviteButton(home: coordinator.home, anchor: inviteAnchor)
+            Button {
+                guard let link = coordinator.home.myLink else { return }
+                linkAnchor.share(link, title: "@" + (coordinator.home.handle ?? ""), kind: "link")
+            } label: {
+                Label(AddFriendsWording.shareMyLink, glyph: .share).font(.body.weight(.semibold))
+            }
+            .foregroundStyle(Style.accent)
+            .frame(minHeight: Metrics.tapTarget)
+            .background { PassportShareAnchorView(anchor: linkAnchor) }
+            .accessibilityIdentifier("foundInvite")
         }
     }
 }
 
-/// Invite a Friend as one quiet button, where a search found no one (share-plain §2).
-private struct InviteButton: View {
-    var home: PassportHomeModel
-    var anchor: PassportShareAnchor
+/// The card's button: filled for the step that starts something, bordered for Message.
+private struct FoundButtonStyle: ViewModifier {
+    var isMain: Bool
 
-    var body: some View {
-        Button {
-            anchor.share(home.inviteLink, title: "Plain", kind: "invite")
-        } label: {
-            Label("Invite a Friend", systemImage: "person.badge.plus")
-                .font(.body.weight(.semibold))
-        }
-        .foregroundStyle(Style.accent)
-        .frame(minHeight: Metrics.tapTarget)
-        .background { PassportShareAnchorView(anchor: anchor) }
-        .accessibilityIdentifier("foundInvite")
+    func body(content: Content) -> some View {
+        if isMain { content.passportMainButton() } else { content.passportSecondButton() }
     }
 }
 
-// MARK: - Add a Friend
-
-/// Add a Friend (share-profile §6.6, share-plain §2): in person, one scans and the other shows,
-/// so both are one tap away; then the link, the invite, and an exact handle.
-struct AddFriendView: View {
-    @Bindable var coordinator: PassportCoordinator
-    @State private var handle = ""
-    /// Return on a name that can't be one: the rule it breaks, under the field.
-    @State private var problem: HandleProblem?
-    @FocusState private var handleFocused: Bool
-    @State private var linkAnchor = PassportShareAnchor()
-    @State private var inviteAnchor = PassportShareAnchor()
-
-    private var home: PassportHomeModel { coordinator.home }
-
-    var body: some View {
-        List {
-            Section {
-                HStack(spacing: Spacing.m) {
-                    if PassportCamera.exists {
-                        tile("Scan a Code", "qrcode.viewfinder", id: "addFriendScan") { coordinator.scanTapped() }
-                    }
-                    tile("My Code", "qrcode", id: "addFriendMyCode") { coordinator.showsMyCode = true }
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-
-            Section {
-                HStack(spacing: 2) {
-                    Text("@").foregroundStyle(Style.inkSecondary)
-                    TextField("handle", text: $handle)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.asciiCapable)
-                        .submitLabel(.search)
-                        .focused($handleFocused)
-                        .onSubmit(find)
-                        .onChange(of: handle) { _, typed in
-                            problem = nil
-                            let normal = String(HandleRules.normalize(typed).prefix(FixedChoices.handleLength.upperBound))
-                            if normal != typed { handle = normal }
-                        }
-                        .accessibilityLabel("Handle")
-                        .accessibilityIdentifier("addFriendHandle")
-                    if HandleRules.problem(handle) == nil || HandleRules.problem(handle) == .digitsOnly {
-                        Button { coordinator.search(handle) } label: {
-                            Image(systemName: "arrow.forward.circle.fill").font(.title2).foregroundStyle(Style.accent)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Find")
-                        .accessibilityIdentifier("addFriendFind")
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                    }
-                }
-                .animation(Motion.quick, value: HandleRules.problem(handle) == nil)
-            } footer: {
-                if let problem {
-                    Text(problem.line)
-                        .foregroundStyle(Style.inkSecondary)
-                        .accessibilityIdentifier("addFriendProblem")
-                }
-            }
-            .paperRows()
-
-            Section {
-                Button {
-                    guard let link = home.myLink else { return }
-                    linkAnchor.share(link, title: "@" + (home.handle ?? ""), kind: "link")
-                } label: { label("Share My Link", "square.and.arrow.up") }
-                    .background { PassportShareAnchorView(anchor: linkAnchor) }
-                    .accessibilityIdentifier("addFriendShareLink")
-                Button {
-                    inviteAnchor.share(home.inviteLink, title: "Plain", kind: "invite")
-                } label: { label("Invite a Friend", "person.badge.plus") }
-                    .background { PassportShareAnchorView(anchor: inviteAnchor) }
-                    .accessibilityIdentifier("addFriendInvite")
-            }
-            .paperRows()
-        }
-        .tint(Style.ink)
-        .paperSheet()
-        .sheetTitle("Add a Friend")
-    }
-
-    /// Return: Find, when the name can be one; else the rule it breaks, keyboard still up.
-    private func find() {
-        switch HandleRules.searchReturn(handle) {
-        case .search(let name): coordinator.search(name)
-        case .explain(let rule):
-            problem = rule
-            Haptic.nothingThere.play()
-            handleFocused = true
-        case .nothing:
-            handleFocused = true
-        }
-    }
-
-    private func label(_ title: String, _ systemImage: String) -> some View {
-        Label {
-            Text(title).foregroundStyle(Style.ink)
-        } icon: {
-            Image(systemName: systemImage).foregroundStyle(Style.accent)
-        }
-    }
-
-    /// A captioned tile, in the page sheet's tile style: a lifted card, the symbol over its word.
-    private func tile(_ title: String, _ systemImage: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: Spacing.s) {
-                Image(systemName: systemImage).font(.system(size: 28, weight: .regular)).foregroundStyle(Style.accent)
-                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Style.ink).multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity, minHeight: 88)
-            .padding(.vertical, Spacing.s)
-            .background(Style.card, in: .rect(cornerRadius: 16, style: .continuous))
-            .contentShape(.rect(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(id)
-    }
-}
-
-// MARK: - Requests
-
-/// People who wrote first (docs/research/messages-placement.md §5, "Requests"): Accept or
-/// Delete, and in the row's menu Report and Block without accepting (review M17). A group invite
-/// reads "Ana added you to …". Nothing here marks anything read.
-struct RequestsView: View {
-    @Bindable var coordinator: PassportCoordinator
-
-    var body: some View {
-        Group {
-            if coordinator.home.incomingRequests.isEmpty {
-                PaperEmptyState(message: "No requests.", systemImage: "tray")
-            } else {
-                List {
-                    ForEach(coordinator.home.incomingRequests) { request in
-                        RequestRow(request: request, coordinator: coordinator)
-                    }
-                    .paperRows()
-                }
-            }
-        }
-        .paperSheet()
-        .sheetTitle("Requests")
-    }
-}
-
-/// One request: who, what they sent, Delete and Accept, and a menu with Report and Block.
-private struct RequestRow: View {
-    let request: FriendRequest
-    @Bindable var coordinator: PassportCoordinator
-
-    private var home: PassportHomeModel { coordinator.home }
-    private var work: PassportHomeModel.RequestAction? { home.requestWork[request.id] }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(alignment: .top, spacing: Spacing.m) {
-                PassportAvatar(photo: nil, name: request.from.shownName, size: 40, accountID: request.from.id)
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(PassportRequestText.title(request)).font(.body.weight(.semibold)).foregroundStyle(Style.ink)
-                    if let handleLine = PassportRequestText.handleLine(request) {
-                        Text(handleLine).font(.footnote).foregroundStyle(Style.inkSecondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if coordinator.onReportRequest != nil || coordinator.onBlockRequest != nil {
-                    more
-                }
-            }
-            if let preview = request.preview, !preview.isEmpty {
-                Text(preview).font(.subheadline).foregroundStyle(Style.inkSecondary).lineLimit(3)
-            }
-            HStack(spacing: Spacing.m) {
-                Button { Task { await home.delete(request) } } label: {
-                    PassportButtonLabel(title: "Delete", isBusy: work == .delete)
-                }
-                .passportSecondButton(role: .destructive)
-                .controlSize(.regular)
-                .accessibilityIdentifier("requestDelete")
-                Button {
-                    Task {
-                        if await home.accept(request) { coordinator.open(conversation: request.id) }
-                    }
-                } label: {
-                    PassportButtonLabel(title: "Accept", isBusy: work == .accept)
-                }
-                .passportMainButton()
-                .controlSize(.regular)
-                .accessibilityIdentifier("requestAccept")
-            }
-            .buttonStyle(.borderless)
-            .disabled(work != nil)
-            if let line = home.requestFailures[request.id] {
-                Text(line)
-                    .font(.footnote)
-                    .foregroundStyle(Style.ink)
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("requestFailure")
-            }
-        }
-        .padding(.vertical, Spacing.xs)
-        .animation(Motion.quick, value: home.requestFailures[request.id])
-    }
-
-    /// Report and Block, without accepting first (App Store 1.2).
-    private var more: some View {
-        Menu {
-            if let report = coordinator.onReportRequest {
-                Button { report(request) } label: { Label("Report…", systemImage: "flag") }
-                    .accessibilityIdentifier("requestReport")
-            }
-            if let block = coordinator.onBlockRequest {
-                Button(role: .destructive) { block(request) } label: {
-                    // The glyph in the label's red: the menu's tint would make it blue.
-                    Label {
-                        Text("Block @\(request.from.handle)")
-                    } icon: {
-                        Image(uiImage: UIImage(systemName: "hand.raised")?.withTintColor(UIColor(Style.destructive), renderingMode: .alwaysOriginal) ?? UIImage())
-                    }
-                }
-                    .accessibilityIdentifier("requestBlock")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Style.inkSecondary)
-                .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(work != nil)
-        .accessibilityLabel("More")
-        .accessibilityIdentifier("requestMore")
-    }
-}
-
-/// A request's words (review M17): a group invite names who added you and to what.
-nonisolated enum PassportRequestText {
-    static func title(_ request: FriendRequest) -> String {
-        let who = request.from.name.flatMap { $0.isEmpty ? nil : $0 } ?? "@" + request.from.handle
-        guard request.isGroup else { return who }
-        if let group = request.groupTitle, !group.isEmpty { return "\(who) added you to \(group)" }
-        return "\(who) added you to a group"
-    }
-
-    /// "@ana" under a name; nothing when the title already is the handle.
-    static func handleLine(_ request: FriendRequest) -> String? {
-        request.from.name?.isEmpty == false ? "@" + request.from.handle : nil
-    }
-}
-
-// MARK: - Profile
-
-/// The name and photo friends see (docs/messages-protocol.md §9, `profile`). Both optional; the
-/// handle is who you are without them.
-struct ProfileEditView: View {
-    /// The row's and the screen's name: what can be set here (review M26: "Name and Photo" while
-    /// no photo can be set).
-    static var title: String { FixedChoices.profilePhotoToFriends ? "Name and Photo" : "Name" }
-
-    @Bindable var coordinator: PassportCoordinator
-    @State private var name = ""
-    @State private var photo: Data?
-    @State private var picked: PhotosPickerItem?
-    @State private var isLoaded = false
-    @State private var photoLoad: Task<Void, Never>?
-    @Environment(\.dismiss) private var dismiss
-
-    private var profile: MessagesProfile { coordinator.service.profile }
-    private var hasChanges: Bool {
-        name.trimmingCharacters(in: .whitespacesAndNewlines) != profile.name || photo != profile.photoJPEG
-    }
-
-    var body: some View {
-        List {
-            Section {
-                VStack(spacing: Spacing.m) {
-                    PassportAvatar(photo: photo, name: name.isEmpty ? (coordinator.home.handle ?? "") : name, size: 96)
-                    HStack(spacing: Spacing.l) {
-                        // The system's picker: it runs out of process and asks for no permission.
-                        // Hidden until friends receive the photo (M26): a photo only this
-                        // account's own devices show would promise more than it does.
-                        if FixedChoices.profilePhotoToFriends {
-                            PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
-                                Text(photo == nil ? "Choose Photo" : "Change Photo")
-                            }
-                            .accessibilityIdentifier("profileChoosePhoto")
-                        }
-                        if photo != nil {
-                            Button("Remove") {
-                                // A photo still loading must not come back after this.
-                                photoLoad?.cancel()
-                                picked = nil
-                                photo = nil
-                            }
-                            .accessibilityIdentifier("profileRemovePhoto")
-                        }
-                    }
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(Style.accent)
-                    .buttonStyle(.plain)
-                }
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
-            }
-            Section {
-                TextField("Name", text: $name)
-                    .textContentType(.name)
-                    // Return is Save when there is something to save; otherwise it closes the keyboard.
-                    .submitLabel(.done)
-                    .onSubmit { if hasChanges { save() } }
-                    .onChange(of: name) { _, typed in
-                        if typed.count > FixedChoices.profileNameMax { name = String(typed.prefix(FixedChoices.profileNameMax)) }
-                    }
-                    .accessibilityIdentifier("profileName")
-            } footer: {
-                if let line = coordinator.home.profileFailure?.line { Text(line).foregroundStyle(Style.inkSecondary) }
-            }
-            .paperRows()
-        }
-        .tint(Style.ink)
-        .paperSheet()
-        .sheetTitle(Self.title) {
-            Button { dismiss() } label: { Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly) }
-                .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
-        } trailing: {
-            Button("Save", action: save)
-            .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
-            .disabled(!hasChanges || coordinator.home.isSavingProfile)
-            .accessibilityIdentifier("profileSave")
-        }
-        .onAppear {
-            guard !isLoaded else { return }
-            isLoaded = true
-            name = profile.name
-            photo = profile.photoJPEG
-        }
-        .onChange(of: picked) { _, item in
-            photoLoad?.cancel()
-            guard let item else { return }
-            // Only the newest pick's photo is shown: an older load that finishes late is dropped.
-            photoLoad = Task {
-                guard let data = try? await item.loadTransferable(type: Data.self), !Task.isCancelled else { return }
-                // Decoded and scaled off the main thread.
-                let square = await Task.detached(priority: .userInitiated) { PassportPhoto.square(data) }.value
-                guard !Task.isCancelled, let square else { return }
-                photo = square
-            }
-        }
-    }
-
-    private func save() {
-        guard !coordinator.home.isSavingProfile else { return }
-        Task {
-            if await coordinator.home.saveProfile(name: name, photoJPEG: photo) { dismiss() }
-        }
-    }
-}
-
-/// The profile photo as stored and sent: a centered square, `FixedChoices.profilePhotoSide`
-/// pixels, JPEG.
-nonisolated enum PassportPhoto {
-    static func square(_ data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let side = FixedChoices.profilePhotoSide
-        // A thumbnail big enough that the short side still covers the square after the crop.
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: side * 3,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        let short = min(image.width, image.height)
-        let crop = CGRect(x: (image.width - short) / 2, y: (image.height - short) / 2, width: short, height: short)
-        guard let cropped = image.cropping(to: crop),
-              let context = CGContext(
-                  data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-              )
-        else { return nil }
-        context.interpolationQuality = .high
-        context.draw(cropped, in: CGRect(x: 0, y: 0, width: side, height: side))
-        guard let scaled = context.makeImage() else { return nil }
-        let out = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, scaled, [kCGImageDestinationLossyCompressionQuality: FixedChoices.profilePhotoQuality] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? out as Data : nil
-    }
-}
 #endif

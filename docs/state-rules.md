@@ -376,7 +376,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Control | Rule | Why |
 |---|---|---|
 | The pane | Only where the top bar is (both size classes regular, page ≥ 640 pt). Folding to the outer screen hides it; unfolding brings it back. | Beside a phone-width page it would leave no page. |
-| Reader / Find / History / Messages picker | Always, in the pane's header: a capsule track of glyphs, the selected one in a pill with its word beside its glyph (`SidePanePicker`, 2026-12-07). The word shows only where it fits whole beside the others' 44 pt glyphs; otherwise the pill wraps the glyph alone (the pane at its narrowest, 250 pt, shares 157 pt between four glyphs, about 37 pt each, never narrower than the glyph). Never squeezed. A change slides and resizes the pill on one spring (`Motion.segmentChange`), the old word fades in 0.06 s, the new one fades in (0.18 s) once the pill is most of the way there (0.1 s in), the content crossfades in 0.2 s; Reduce Motion: a crossfade. Messages' segment wears the red dot while something is unread and it is not the section on screen; VoiceOver hears "Messages, 3 unread" | The pane's places, one tap apart; the word says where you are without a guess. Owner, 2026-12-07: the system's segmented control squeezed "History" into the glyph's slot and drew its pill around the glyph alone. |
+| Reader / Find / History / Messages picker | Always, in the pane's header: a capsule track of glyphs, the selected one in a pill with its word beside its glyph (`SidePanePicker`, 2026-12-07). The word shows only where it fits whole beside the others' 44 pt glyphs; otherwise the pill wraps the glyph alone (the pane at its narrowest, 250 pt, shares 157 pt between four glyphs, about 37 pt each, never narrower than the glyph). Never squeezed. A change slides and resizes the pill on one spring (`Motion.selection`), the old word fades in 0.06 s, the new one fades in (0.18 s) once the pill is most of the way there (0.1 s in), the content crossfades in 0.2 s; Reduce Motion: a crossfade. Messages' segment wears the red dot while something is unread and it is not the section on screen; VoiceOver hears "Messages, 3 unread" | The pane's places, one tap apart; the word says where you are without a guess. Owner, 2026-12-07: the system's segmented control squeezed "History" into the glyph's slot and drew its pill around the glyph alone. |
 | Close (×) | Always | The pane closes from itself too, not only from More. |
 | Reader | The focused page's article; "This page has no article to read." when the page's check says no; "Open a page to read it here." on Start | One sentence, no dead end. |
 | Find | Field, count ("12 matches"), list; "Type to find on this page." before typing; "No matches" | Return goes to the next match. Marks come off when the pane closes or the section changes. |
@@ -907,14 +907,37 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 | Test Sign-In | Debug builds of Plain Dev, or the fixtures | Not in the build's UI |
 | Music glyphs in the Passport's header | Never: Passport from the browser has no music (only an intro's own Messages step plays it, in place) | Not shown |
 | Invite field's Continue | The text is a code or this build's invite link | Disabled |
-| Handle's Continue | The server said the handle is available | Disabled |
-| Scan a Code (row, tile) | The device has a back camera | Left out |
-| Requests row | At least one incoming request | Left out |
+| Username's Continue | The server said the username is available | Disabled |
+| Add Friends row (Passport) | Signed in and this phone set up; its value is the incoming request count when there is one | Left out while setting up (the setup rows say why) |
 | Notifications row | Notifications are off ("Off", opens Plain's notification settings), delivered quietly, or never asked ("Not set up", asks) | Left out |
 | Turn On card (Notifications) | Right after a sign-up's print or a sign-in, on the sheet or the intro's Messages step, while iOS has never asked and the card was never answered on this device (`PassportNotificationsRules.offersStep`) | Not shown; the flow goes straight on |
 | Invite a Friend | The account may mint, or holds an unshared code | Disabled, with the reason and date in the footer |
-| "@ana scanned your code." row | A scan matched a code that is on screen now | Not shown; the request is an ordinary one |
-| Found card's button | The check gave an action (Add, Message, Accept, Unblock) | A line in its place; Try Again for a failure that can pass (at most 3) |
+| "Ana scanned your code" row (My Code) | A scan matched a code that is on screen now: Accept and ✕, or Message once friends | Not shown; the request is an ordinary one |
+| Person card's button | The check gave an action: Add, then Message (Requested); Accept (they asked); Message (friends; a link's key change); Accept (a scan that matched a new key); Unblock; Scan Again (a code that doesn't match); Try Again (not ready yet) | A line in its place; Try Again for a failure that can pass (at most 3) |
+
+## Add Friends (2026-12-07, add-friends-ux lane)
+
+| Control | Shows when | Otherwise |
+|---|---|---|
+| Messages header's Add Friends | The list can reach the Passport's flow | Left out |
+| Messages header's picture (Passport) | Signed in | Left out (the chip opens the Passport while signed out) |
+| Username result row | A valid username was looked up (after a 1 s pause, 3+ characters, at most 10 automatic lookups per screen, or Return), for the text in the field now | Nothing; Return on a name that breaks a rule shows the rule under the field |
+| Result's button | Add (new); Requested · Message (asked); Accept (they asked); Message (friend); Unblock (blocked); Try Again (not ready, a failure) | — |
+| "No account found for @x." with Share My Link | The lookup found nobody | — |
+| Friend Requests | At least one incoming request, or one accepted on this screen | Left out |
+| Show All (n) | More than three requests | Left out |
+| Nearby | The app can look for people nearby (Info.plist's Local Network string and Bonjour service) | Left out |
+| Nearby's Turn On row | Never asked, or turned off | People, Looking…, or one line (Wi-Fi off; Local Network off with Open Settings; a failure with Try Again) |
+| Nearby's ••• (Turn Off) and visibility footer | On | Left out |
+| "Looking…" with the pulse | On, nobody listed yet | Left out once someone is listed (the people are the answer) |
+| "No one nearby yet." / "Ask them to open Add Friends, on the same Wi-Fi or close by." (no symbol) | Looking a while with nobody (`NearbySession.isQuiet`) | — |
+| People with Local Network off | Matched on the same Wi-Fi by the server, with "To find more people nearby, allow Local Network." and Open Settings | — |
+| Scan Code tile, Scan Their Code | The device has a back camera | Left out |
+| Requested | Someone asked earlier has not answered (not counting rows added on this screen) | Left out |
+| Setup line | This phone is still setting up | The screen's parts |
+| New Message's "Add @x" | A typed valid username no friend has | Left out |
+| Add People's requested people | Someone asked has not answered: pickable, "@x · Requested" | — |
+| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend | Left out |
 | Share Plain (Settings > About) | Always | — |
 ## Site Comments (2026-12-05, site-comments lane)
 
@@ -970,11 +993,10 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 | Control | Rule | Why |
 |---|---|---|
 | Cancel | Always, pinned in the header; gone once the outcome shows | The way out never scrolls away. |
-| Send | Only with something to send and a conversation to send it to; dimmed until one is picked. Its title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | A button that says what it will do. |
 | The link (or text) | Always, first: its title and site | What is being sent. |
-| "Add a message…" | With the picker | A note with a link is optional. |
-| Search | With the picker; filters by name and handle | Past a screenful of conversations. |
-| A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
+| Search | With the grid; filters live by name and username, without case or accents ("lucia" finds Lucía); a group by its name or its people's. "No one matches “zz”." while it finds nobody. Its keyboard scrolls the link away (and grows Send in Plain to full height), so the field leads and the faces it finds stay above the keyboard | Past a screenful of faces. |
+| The grid (owner, 2026-12-07) | Accepted conversations, most recent first, as round faces with the name under each (one line cut with "…"; two lines at the accessibility sizes). Three to a phone's row, two at the accessibility sizes, up to six on a wide sheet (`ShareGrid`, from the grid's width). A photo, else the initial on the person's wash; a group with no photo as two of its people overlapping. A tap picks (the accent ring and a check on the face's edge) or unpicks; several picks are separate sends. VoiceOver: the name, then "@handle" or "4 people", and "Selected" | Who it goes to, recognized by face, as in the share sheets people know. |
+| "Add a message…" and Send | Rise from the bottom, above the keyboard, once someone is picked; go when nobody is. While the search field has the keyboard, Send alone. Send's title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | Nothing to fill in before there is someone to send to. |
 | "No conversations yet. Start one in Plain, then share this again." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
 | "Plain can send links and text." | The shared item holds neither | — |
 | "Open Plain and sign in to Messages to send this." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
@@ -983,7 +1005,8 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 | A sign-out during Send | The signed-out state above, nothing written | The real cause, not a guess. |
 | "Couldn't save this. Free up space on your iPhone, then try again." + Save for Later | Save for Later failed; nothing of it is left | A failed save never closes the sheet silently. |
 
-Signposts: `messages.share.open`, `messages.share.send` (intervals).
+Signposts: `messages.share.open`, `messages.share.send` (intervals); `messages.share.pick`,
+`messages.share.search` (events).
 
 ## Messages: the interface (msg-ui lane, 2026-12-05)
 
@@ -993,9 +1016,9 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 |---|---|---|
 | Messages chip (page sheet, first of the places) | The app has Messages (`MessagesEntry`), in every mode. Second line "2 new" while something is unread: the same count as the dots and the start screen's badge (the app icon's) | `messages.open` |
 | Messages glyph (pill), start screen shortcut | See "Every bar control" and the start screen's shortcuts. A tap: the Passport signed out, else Messages (the pane on wide screens) | `messages.entry` ("pill", "start"), then `messages.open` |
-| A link or card in a thread beside the page (the pane) | Opens in a new tab in the page. With the pane wider than Narrow or at the whole width, the pane steps down to Narrow on the divider's spring (the user's resize is the undo); already Narrow (or a split's one rest), the page comes out from under the pane: 28 pt and from 60 % opacity, `Motion.pageArrival` (Reduce Motion: the fade alone). Owner, 2026-12-07: "if I'm full screen chat I don't even realize it went" | `messages.linkBeside` ("narrowed", "arrival") |
+| A link or card in a thread beside the page (the pane) | Opens in a new tab in the page. With the pane wider than Narrow or at the whole width, the pane steps down to Narrow on the divider's spring (the user's resize is the undo); already Narrow (or a split's one rest), the page comes out from under the pane: 28 pt and from 60 % opacity, `Motion.surfaceArrive` (Reduce Motion: the fade alone). Owner, 2026-12-07: "if I'm full screen chat I don't even realize it went" | `messages.linkBeside` ("narrowed", "arrival") |
 | Messages section (side pane, fourth segment) | The side pane can show and the app has Messages | `messages.open` |
-| Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation | `messages.sendPage`, `messages.sendPage.sent` |
+| Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation. The sheet: the page's card, a search field, then the people grid of the share sheet above (the same faces, sizes and rules, most recent first, a pinned chat not moved up); "Add a message" and Send rise from the bottom once someone is picked. Opens at 72% of the screen's height (full at the accessibility sizes). No row of other actions under the grid: Copy Link and Share sit beside Send in Plain wherever it opens | `messages.sendPage`, `messages.sendPage.sent`, `messages.share.pick`, `messages.share.search` |
 | Done (list) | Full screen only; the pane has its own close | `messages.close` |
 | New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
 | New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |

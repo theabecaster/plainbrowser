@@ -100,6 +100,9 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     var friends: [ChatPerson] { service.friends.filter { !$0.isBlocked }.map(Self.person) }
+    var requested: [ChatPerson] {
+        service.requests.filter { $0.direction == .outgoing && !$0.isGroup && !$0.from.isBlocked }.map { Self.person($0.from) }
+    }
     var requestCount: Int { service.requests.filter { $0.direction == .incoming }.count }
 
     var connection: ChatConnection {

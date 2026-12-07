@@ -339,6 +339,11 @@ Each entry: what was chosen, and why. Newest last.
 - **Saved for relaunch continuously**, not only on discard: `interactionState` 1 s after each
   main-frame finish or detach (UI-process data, wakes nothing), and every tab with sessionStorage
   on `willResignActive` inside a background task. Writes are serialized per pool.
+- **Never saved while a navigation has not committed** (2026-12-07): `interactionState` carries
+  the address in flight as WebKit's provisional URL, and a restore loads that address instead of
+  the page. One that became a download after the save was downloaded again by the relaunch
+  (docs/feedback.md, 2026-12-06). The save waits and runs when the navigation commits, fails,
+  stops or becomes a download. A tab killed mid-navigation comes back on the page it showed.
 - **Every WebKit reply has a 400 ms timeout** (`fetchData`, `restoreData`, `takeSnapshot`): a
   frozen or killed process may never answer. A memory-warning discard skips the sessionStorage
   fetch so it wakes no suspended process.
@@ -1966,6 +1971,7 @@ routed to the lanes that own them.
 - **Start screen shortcuts use the page menu's captions** ("Reopen Tab", "Archive") in equal
   columns, full names for VoiceOver; an empty private tab's sentence says it is private ("A private
   tab: Plain keeps no history of it."), with no badge.
+
 ## Address focus and the page sheet: Arc's two intents (2026-11-27)
 
 Owner, on TestFlight: "When a user taps the URL bar it just looks empty still." On the Duo's
@@ -2112,6 +2118,7 @@ Research: docs/research/bookmarks.md.
 - **Signposts:** `readingList.save` (interval, "copy" or "link"), `readingList.remove`,
   `readingList.show`, `readingList.load` (interval), `readingList.open`, `readingList.edit`,
   `readingList.offlineCopy` (interval).
+
 ## Duo inner screen: the side pane (2026-11-27)
 
 Plan, section 6, item 4: a supporting pane (~30%, 250 pt min) with the reader, find results and
@@ -2422,6 +2429,7 @@ bar above every page. Research: docs/research/inset-fill.md.
   before, a red band filled 0–72.5 behind the controls at rest and the header jumped to the top
   edge in one frame at collapse; after, nothing above the header at rest, the header rides with
   the page, a fresh load and Back show the first line under the controls from the first frame.
+
 ## Tab cards follow the finger (2026-11-27)
 
 - **Chosen:** a gallery card is lifted by `LiftGestureRecognizer`, not a `UIPanGestureRecognizer`.
@@ -2568,6 +2576,7 @@ The shell and engine items left from docs/research/ux-audit.md.
   Plain is iPhone-only), never from the device model. An empty private tab's shortcut says
   "Regular Tab", since it leaves private browsing (later "Leave Private": "Private mode you can't miss").
 - **Sheets' empty states** are `PaperEmptyState`: symbol and sentence in ink secondary, body text.
+
 ## Duo inner screen: the strip runs under the status items, the buttons sit beside them (2026-11-27)
 
 Owner, on the device, inner screen, both orientations: "the tabs are getting cut. The tabs should
@@ -2613,6 +2622,7 @@ other indicators."
   geometry.
 - **Not verified:** the region's margins and the portrait region (Device Hub could not be driven
   from the test Macs: no UI scripting there). The logs above settle both.
+
 ## The archive clears itself after 30 days (2026-11-27)
 
 The owner worried that week-long archiving would make a mess of the archive. Plain keeps one
@@ -2711,6 +2721,7 @@ users have things turned off", "don't be too annoying", following credible sourc
 - **`decide` refuses a switched-off feature too.** On a simulator WebKit's stand-in cameras skip
   its authorization check and reach Plain's delegate; should WebKit ever ask first on a device,
   the same holds: no question of Plain's for a feature that is off, nothing remembered, one line.
+
 ## Launch splash: through the P (2026-11-27)
 
 Owner: "Look at the intro animation Pteron has. I want something unique for our app that's
@@ -2833,6 +2844,7 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   the splash is the flat art with its own soft shadows) and the tinted and clear icon
   appearances (the app cannot read which one the Home Screen uses; the splash shows the
   colorway's own art).
+
 ## Launch splash: the fold first (2026-12-05)
 
 Owner: "In the intro animation or splash thing, we should have the logo animate the fold before
@@ -3192,6 +3204,7 @@ field in the simulator, so Escape is unverified there; Command-period closes.
 ## A close button on every tab card (2026-11-27)
 
 The owner asked for a close button besides the swipe. Each card gets a × in its title row's trailing corner: a 24 pt plate inside a 44 pt target, drawn without a glass view (one per card would cost every scroll frame). It calls the card's existing close hook, so the motion, haptic, signpost and Reopen toast are the swipe's own. It lives in the card's body, outside the masked title row, so the mask never clips it; it sits at the edge of the part of the card that shows, so the focused cascade card (the next card over its trailing 22%) keeps one, and a card covered by more than half hides it. The gallery's scroll view cancels touches on it, so a sideways drag that starts on the × still scrolls.
+
 ## Haptics: abundant yet purposeful (2026-11-27)
 
 The owner asked for haptics "everywhere it makes sense to show the user a confirmation or a
@@ -3322,6 +3335,7 @@ modes: two visual cues, named modes, a labelled exit).
   colour for the focused search sheet (it belongs to the search-bar lane; the field there is
   violet with the mark, over a dark keyboard, and the row above it says private tabs keep no
   history; in the polish backlog).
+
 ## Perf pass 2: what moved off the first frame, and what stays (2026-11-27)
 
 Owner: "We need to meet our performance goals ... performance is the top priority." Measurements
@@ -3690,6 +3704,7 @@ before/after: docs/research/gestures.md; the table: docs/ui-reference.md, "Gestu
   interaction off there; turning it on needs SPI), drops onto the strip and rail (the strip
   lane's), and Safari's sideways card swipe (Plain's cards swipe up, Arc's way, decided
   earlier).
+
 ## App icons: the Home Screen shows the picker's art (2026-11-28)
 
 Owner, on TestFlight (iPhone Duo): "The icon picker is broken: the only icon that is accurate to
@@ -3735,6 +3750,7 @@ the selected icon properly."
 - **Rejected:** previews that change with the system's appearance (would change the app's
   design, and the owner asked for the opposite), and designed dark art for each alternate (four
   pictures per surface to keep in step for no gain the owner asked for).
+
 ## Fullscreen video: the native player, as Safari on iPhone (2026-11-28)
 
 - **Chosen:** element fullscreen (`WKPreferences.isElementFullscreenEnabled`, the Fullscreen API
@@ -3881,6 +3897,7 @@ limits: docs/research/perf-pass-3.md.
   the keystroke's rows are not moved ahead of the main queue's accessibility work (they would
   reach the screen in the same commit: a metric game); fewer kept web views and smaller pictures
   (little memory for a visible or felt loss).
+
 ## Private as a clear mode on wide screens, in Night and Horizon (2026-11-28)
 
 Owner, on TestFlight: "Private mode on regular phone screens and the Duo outer screen is great and
@@ -3991,6 +4008,7 @@ Focus (its brand), Brave, and the gradient-violet look the owner calls AI slop. 
 | Wide only: strip with 1 vs many tabs | the strip shows from two page tabs of either mode, so one private and one regular show it with the switch; one tab in all: no strip, the Tabs button's switcher is the way (as on the phone) | captures strip-1/2/5 |
 | Wide only: sidebar rail vs expanded | the rows and their plate work at 52 pt and 260 pt; titles and counts fade with the width | captures rail/expanded |
 | Wide only: portrait, landscape, narrower windows | layout from size classes and bounds only; the switch's counts never drop on the strip (it scrolls its tabs instead) | captures |
+
 ## Reload in the pill (2026-11-28)
 
 Owner, on TestFlight: "the resting address field should have a reload button that turns into an
@@ -4081,6 +4099,7 @@ a hamburger or a sliders-like settings glyph and says neither "more" nor "settin
   bar's own overflow is an ellipsis. More overflows first (`visibilityPriority`), so when it does,
   the system's "…" takes its place and holds it: there is still one ellipsis on screen. The
   circled form is the pre-glass style; inside a glass capsule it is a ring in a ring.
+
 ## Desktop or mobile across the fold (2026-11-27)
 
 **Replaced in part 2026-12-01** by "Duo inner screen: the site Safari gets" (below): on an iPhone,
@@ -4269,6 +4288,7 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
   them); a materialized table of every address prefix (tens of rows per page). Stale keystrokes
   were already cancelled: `queryChanged` cancels the previous task and GRDB interrupts its read
   (`SearchIndexTests.aStaleKeystrokesReadIsCancelled`).
+
 ## Switcher open and close keep one stacking order (2026-11-28)
 
 - **Chosen:** in the cascade, the cards later than the page's (on top of it at rest) are held above
@@ -4291,6 +4311,7 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
 - **Cost:** a center and a scale for the one or two held cards per run step, and moving them
   between views twice per run; no layout pass. The stand-aside clearance is
   `FixedChoices.switcherStandAsideClearance`.
+
 ## A dismissal never changes the mode (2026-11-28)
 
 Owner (TestFlight): "if I go to private mode, opens new tab but don't have it actually go
@@ -4415,6 +4436,7 @@ tests: docs/research/private-mode-edges.md, revision 2.
   light mode, it no longer lost its dark hairline while held.
 - **Rejected:** holding the later cards a turn late on the way in (they lie under the full-size
   page, so a late hold is invisible): measured no gain, the hold costs under a millisecond.
+
 ## Screen Time website limits: WebKit's own controller (2026-11-28)
 
 The backlog planned an `STWebpageController` per web view slot. Research (docs/research/notes.md,
@@ -4486,6 +4508,7 @@ spring, its held cards and the tap's turn are untouched; A/B below.
   Frames (6 and 12 tabs, both screens): no order swap, no pop, the bars never readable together.
   On the Duo simulator the camera sits in the vertical bar's lane, which the cards' clip already
   leaves out, so the cascade's top is unchanged there.
+
 ## The tab strip collapses with the address field (2026-11-28)
 
 Owner: "the tab bar in the Duo inner screen and iPad is great now, however the bar under it can
@@ -4520,6 +4543,7 @@ page." Research and the full design: docs/research/strip-collapse.md.
 - **Cost:** per frame, the strip's transform (as before) and the band's; no constraint or layout
   pass. While reading the strip's glass is not rendered at all (it sat at alpha 0 before).
   `scroll.step` now spans the whole scroll callback, the band and strip update included.
+
 ## Split focus: the other pane dims, no border (2026-11-29)
 
 Owner: replace the blue border on the focused pane with a subtle dim of the unfocused one, like
@@ -4566,6 +4590,7 @@ corner.
   the card's edge disappeared (captures, Duo inner and iPad). Clear content on the system's glass:
   changes the sheet from paper to glass, which the owner didn't ask for. No arrow: UIKit centers an
   arrowless popover on its source, covering the button, and nothing else in Plain floats unanchored.
+
 ## The lifted tab (2026-11-29)
 
 Owner (Duo inner and iPad): a tab dragged in the strip "has some weird black backgrounds as I
@@ -4750,6 +4775,7 @@ inner screen, iPad) came and went with the system's fade.
   one host, `dev` and this branch ran the same capture test with the same idle waits (~1.4 s per
   step, 41 s and 48 s in all), and every animation here is removed or the popover is gone when it
   ends; the slow run was the host.
+
 ## The phone bar is one row (2026-11-29)
 
 Owner: "on regular non-Duo iPhones the bottom bar is kind of crowded. Research and design a nicer
@@ -7552,6 +7578,7 @@ is used; a glyph is good enough". Research and plan: `docs/research/intro-haptic
   pass. Why: WebKit tells nothing of a cross-origin frame's media, and one device run has to
   settle why TikTok ran silent.
 - No dependency added.
+
 ## Links that belong to an app (2026-12-04, app-links lane)
 
 Owner's ask: do what Safari does. A link Plain opens that an installed app claims goes straight to
@@ -7732,6 +7759,7 @@ instance, `messages-2026-12`). Decisions taken building it:
   launch's one slot); on wide screens the top row stays over the dawn window, as onboarding's
   does, rather than in ink over the words; when a slide does not fit, the picture goes, then the
   step scrolls with its buttons pinned, as onboarding's steps do.
+
 ## Passport: sign-up, the card, friends and links (2026-12-05, msg-passport lane)
 
 Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-auth.md`,
@@ -7796,6 +7824,7 @@ Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-a
 
 - **The scanner follows the app's active state from `UIApplication` notifications, not `scenePhase`.** In a cover presented from a hosting controller `scenePhase` never turned `.active`, so the camera never started (found on the simulator with the scan fixture, 2026-12-05). The Passport's notifications row refreshes the same way.
 - **The print's button says Continue.** The header's Done closes the Passport; the button goes on to it. Two "Done" with two outcomes was the design review's finding.
+
 ## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
 
 The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
@@ -7908,6 +7937,7 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
 - **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
   removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
   change or a fork by itself, as a person tapping Accept would, and logs it.
+
 ## Messages: safety in the app (2026-12-05, msg-safety lane)
 
 Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:
@@ -7944,6 +7974,7 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   spec says (it was missing).
 - **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
   the sheet's model is tested against the preview engine with failures on demand.
+
 ## Intro music: always recoverable, one saved choice, fades, timing (2026-12-05, intro-glyph-fix lane)
 
 The owner's Duo, after the music glyph landed: one tap (Automatic to Off) silenced the music and
@@ -8034,6 +8065,7 @@ numbers: `docs/research/intro-sound.md` §9 and §11.
   bass's pluck now lands on its note (its samples were lined up by the finger's touch, up to
   60 ms early). The render fails when an attack has no note; the numbers are in
   `docs/research/intro-sound.md` §11.
+
 ## Site Comments: the shipping feature (2026-12-05, site-comments lane)
 
 Spec `docs/research/site-comments.md`; design `docs/research/site-comments-design.md`. The Debug
@@ -8290,6 +8322,7 @@ takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same acc
   included, never carries it and signs in with Apple.
 - `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
   server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).
+
 ## Messages engine: groups and what the extensions read (2026-12-05, msg-core lane)
 
 - **Groups on the seam** (`MessagesService+Groups.swift`): create with a name and members, add,
@@ -8671,6 +8704,7 @@ tokens or components:
 - **Large text**: paper under the Passport sign-up's buttons, so the words above scroll beneath
   them instead of showing through; the intro's Use a Passkey wraps instead of "Use a Pass…"; a
   reported comment shows whole at the accessibility sizes.
+
 ## Messages: Apple only, open sign-up (2026-12-05, msg-signup-simple lane)
 
 The owner, after testing sign-up on the Duo: "log in confusing, why do we need passkey if we have
@@ -8730,6 +8764,7 @@ disagree, it wins.
 - Delete Account for an email account confirms with a fresh code in an alert.
 - Not done: linking Apple and email to one account (phase 2); keeping the code step across a
   relaunch.
+
 ## Intro music: one glyph, on at every launch, never saved; the ringer does not matter (2026-12-05, ringer-fade lane)
 
 The owner, testing on the Duo: "by default play unless user toggles it, and it shouldn't save its
@@ -8784,6 +8819,7 @@ generated ... Don't change the idea; just make the sun more realistic."
   more gradient layer, built once). No images, no filters, no offscreen passes.
 - **Regenerated:** the four app icons, the icon picker previews, `Brand/preview.png`, the share
   image (`server/internal/web/get.png`) and the sign-in email's mark (`mark@2x.png`).
+
 ## Messages UX pass: report, block, Site Comments, the intro's line, Share (2026-12-05, msg-ux-rest lane)
 
 Owner, after the Duo test: "user friendly to all users, ... not to stick to rules that in the end
@@ -8831,6 +8867,7 @@ Site Comments gaps.
 - **Two links to one site** are named apart for VoiceOver by their path's last part as words
   ("nytimes.com, gift cookies", up to `FixedChoices.commentLinkSpokenWords`), or by their place
   ("nytimes.com 2") when that part has no letters or is the same. A single link keeps its host.
+
 ## Intro on wide screens: one composed spread (2026-12-05, intro-wide lane)
 
 Owner, on the Duo: "layouts on the open screen are a bit weird". The UX pass
@@ -9009,6 +9046,7 @@ four minors.
   member until they decline); "Decline" for Delete (the placement spec's word, kept across Plain);
   the privacy rows' look (a design-scene wrapper, not a screen people see); the ban link's
   wording (unchanged existing copy).
+
 ## The profile belongs to the account, not the device (2026-12-05, account-profile lane)
 
 The owner, after a reinstall lost the name: "we should have saved it for them. what kind of
@@ -9115,6 +9153,7 @@ Closes B3, M9, M10, M12, M13, M14, M15 and the account and sign-in minors of
   Not taken: naming both accounts in "This is a different account" (a signed-out phone no longer
   shows the old handle; left for the profile lane), and moving the session-end line above the
   sign-in buttons (the shared sign-in form's layout, owned by signup-reveal).
+
 ## Messages trust and delivery: what a key change leaves behind (2026-12-05, fix-trust lane)
 
 Review package 3 (docs/research/messages-review-2026-12-05.md): B4, M1, M2, M3, M6 and the six
@@ -9271,6 +9310,7 @@ M29 and the sending and interface minors).
   filtering entitlement (`com.apple.developer.usernotifications.filtering`), which Plain does not
   have; devices register with `filtering: false` and the server sends no clear pushes. Request the
   entitlement first.
+
 ## Messages: production server (2026-12-05, fix-prod-server lane)
 
 Package 1 of `docs/research/messages-review-2026-12-05.md`, server code only. The lead makes the
@@ -9380,7 +9420,8 @@ it doesn't break apart and make conversations incoherent."
   new version.
 - **The profile photo picker is hidden** (`FixedChoices.profilePhotoToFriends`, M26): friends do
   not receive the photo yet, and a photo only one's own devices show would mislead. A photo
-  already set can be removed.
+  already set can be removed. (Closed 2026-12-07: friends receive it, see "Messages: profile
+  photos".)
 - **Costs.** 64 MiB of log per account (oldest trimmed, `floor` reported), 8 GiB per server
   (507 `history_full`, sends unaffected), settings ≤ 64 KiB. About $2 a month at the worst case of
   the server cap; a tester base costs cents.
@@ -9435,6 +9476,7 @@ it doesn't break apart and make conversations incoherent."
   left to the system; both fixed); design on
   the contact sheets (no blocking issues; Not Now is a scroll away, peeking over the keyboard, where
   the form doesn't fit; Site Comments' "−12" over-limit count is left to that screen's lane).
+
 ## Messages test flakes: one test race, three engine races (2026-12-05, fix-history-flake lane)
 
 - **`aNewPhoneGetsTheHistory` was a test race, not a sync bug.** Ben's reply and Ana's next
@@ -9455,6 +9497,7 @@ it doesn't break apart and make conversations incoherent."
   another was still taken after Plain went to the background. It now waits for the queue.
 - **The convergence test waits for the end state** (Ben's Read on every phone), not the first
   moment Ana's phones agree, when Delivered could still be on its way.
+
 ## Messages: the Accept row (2026-12-06, fix-accept-row lane)
 
 A friend's key change (a new phone without the account key, a reset, a reinstall) held their
@@ -9662,7 +9705,8 @@ routing.
 - **Update Plain (review §4)** under "Update Plain to use Messages." opens TestFlight
   (`itms-beta://`), where every build comes from until the App Store release changes
   `FixedChoices.passportUpdateURL`; without TestFlight, its App Store page.
-- **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off.
+- **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off; "Name and
+  Photo" again since 2026-12-07.
 - **Site Comments on a phone setting up (review §4):** `SiteCommentsAccount.settingUp`, one line
   in the composer's place ("Messages is still setting up on this iPhone. You can comment once it's
   ready."), no Reply, Like or Report until then. A failed next page says so at the foot with Try
@@ -9685,6 +9729,7 @@ routing.
 - **The member list follows swaps (review §4):** it is read again whenever the group's row changes
   (size, admin, title, activity) or a new join or leave line shows in the history on screen, and a
   change during a read reads once more after it.
+
 ## Messages: abuse limits and privacy text (2026-12-06, r2-abuse-privacy lane, review round 2 package 8)
 
 - **Email sends reserve atomically (N18).** Each allowance of a send (the source's hour and day,
@@ -10190,6 +10235,7 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   minutes old in the made-up data (`MessagesFixtures`), and `testKeyboard5Chat` takes Edit there.
 - **Test faults from the ui-polish lane's last commits**: the intro's Not Now test waited for Not
   Now, which is out of the accessibility tree at the accessibility sizes; it waits for the code.
+
 ## People Nearby: Wi-Fi with Bonjour, not Bluetooth (2026-12-06, nearby-mpc lane)
 
 The owner chose to rebuild the transport without Bluetooth rather than leave People Nearby out
@@ -10241,6 +10287,7 @@ The owner chose to rebuild the transport without Bluetooth rather than leave Peo
   can linger, so the transport skips its last 8 names, kept across sessions. Without that, a
   phone could resolve its own old token (the server excludes the caller, so it would not list
   itself, but it would spend a request).
+
 ## App Store readiness: privacy manifests, the policy and terms pages, terms at sign-in (2026-12-06, store-ready lane)
 
 An audit of `messages` against Apple's current rules (`docs/app-store-readiness.md` has every
@@ -10345,6 +10392,128 @@ intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlo
 `PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
 release check: the update path's Messages entry showed the music glyph in Passport's header.
 
+## Add Friends: one screen for every way to add someone (2026-12-07, add-friends-ux lane)
+
+- **Owner (2026-12-07), after the TestFlight build:** "the adding friends is a bit cumbersome…
+  that whole adding friends part is a bit confusing", and People Nearby "more present". Audit,
+  research and proposal: `docs/research/add-friends-redesign.md`; mockups
+  `docs/research/add-friends-mockups.html`. Approved as proposed, with three choices: Add stays in
+  place ("Requested" with Message, no jump into the chat); the word is "Username" on screen
+  (`handle` in code); the Messages header has Add Friends and New Message leading and the user's
+  own picture (the Passport) trailing.
+- **One screen, opened the same way from everywhere** (`FeatureUI/AddFriends/`): the Username
+  field, its result row, Friend Requests, Nearby, In Person, Requested. It is the Passport sheet's
+  first screen when a Messages control opens it (`PassportCoordinator.root`), pushed from the
+  Passport's single Add Friends row. Folded into it: the Passport's Scan a Code, Share My Link, Add
+  a Friend, Requests and People Nearby rows, the Add a Friend screen, the Requests screen and the
+  typed-handle found card. Invite a Friend went: the link's page already offers Get Plain.
+- **Answered in the row, kept until the screen closes:** no timed removal, which would race a tap
+  and move VoiceOver's focus (Codex design round 1).
+- **Search budget:** exact usernames only (no directory of people). Automatic lookups after a 1 s
+  pause on 3+ characters, at most 10 per screen (`FixedChoices.addFriendsAutoLookups`); Return
+  always looks up; answers are cached for the screen. The server's 60-an-hour limit stays.
+- **The person card replaces the found card** for scans and links: no title, no seal. A scan still
+  pins `verified`. A code that doesn't match offers Scan Again, never Add. A key change shows only
+  in the conversation, except a scan that matched the new key (Check Code's path), which keeps
+  Accept.
+- **An Add sends one hidden message.** The server makes a DM a request only with its first message
+  bundle (api §8), so an Add with nothing sent reached no one (proved by the live test
+  `anAddWithNoMessageIsARequest`, which failed before). The Add now sends a `met` with a fresh
+  number no phone shows (protocol §9: renders as nothing, never notifies, grants no trust; a scan
+  sends its code's number as before), and a DM the Add created fresh lists at once as a request this
+  account sent (`createDM(asksFirst:)`; every way to accept needs that DM, whose id is fixed).
+  The request's one message is spent, so a typed "hi" waits for the accept, as after a scan.
+- **An online phone saw an Add as an empty conversation.** The server lists a DM's members as
+  accepted until the first message (api §8); a phone that read the DM's commit before the `met`
+  listed it as accepted, and a later request row never makes an accepted conversation a request.
+  Now a request row does move a DM the other side made that this account never answered (no
+  message of its own, its contact not accepted): nothing of the account's own is hidden by it
+  (`neverAnswered`). The same race hit any first message to an online phone (the live test
+  `twoAccountsTalk` failed on `messages` before). Replying in a DM request accepts it on the
+  device too, as the server does with that bundle.
+- **The server makes a new DM a request at its creation** (lead, 2026-12-07: "Add with no message,
+  or the DM's arrival, must always surface as a request until accepted"). A phone that read the
+  DM before the first message listed the creator as a friend, and the engine never turns a stored
+  conversation back into a request; the engine alone could not tell "accepted" from "no message
+  yet" (a second device of an account that accepted reads the same state). So
+  `POST …/commits` for a DM create puts the other member in `request` (generation 1, counted
+  against the creator's new-request limit, refused with `rate_limited` at the 21st of a day) unless
+  it accepted the creator before; the first message is the request's one message. Flow tests:
+  `TestDMRequests`, `TestRequestAndGroupLimits`. The engine's request-row rule stays as a backstop
+  for a server without this change. Needs the server deployed with the app.
+- **People Nearby moves into Add Friends** as a section, driven straight by `NearbySession`: off
+  until Turn On (once; kept in `plain.addFriends.nearbyOff`), then on whenever Add Friends is on top
+  and Plain in front, paused under a sheet over it (a person card, the scanner). The transport,
+  server and session are the nearby-v2 lane's; its live adds and accepts plug into the rows.
+- **Requested people can be invited to a group** (`MessagesUIModel.requested`): the group invite
+  reaches them as a request (api §8), and the engine already holds their pin from the Add.
+- **Site Comments:** "Add @leo" (Add Friends with Leo found) or "Message @leo" for a friend, in the
+  comment's menu, signed in.
+- **The `/@username` page** says "Message @abe on Plain." and "Have Plain? Open it. New here? Get
+  it, then come back to this page." It never claims the person "wants" anything: a link can be
+  forwarded.
+## Messages: profile photos (2026-12-07, profile-photo lane)
+
+The owner asked for profile pictures ("there isn't a way to add a picture now"). The photo was
+hidden (M26) because friends never received it. Now they do, end to end encrypted, and the picker
+is back (`FixedChoices.profilePhotoToFriends` on; the screen is "Name and Photo" again).
+
+- **Setting it.** The profile screen's avatar and its "Add Photo" / "Change Photo" button open one
+  menu: Choose Photo (the system's out-of-process picker: no permission, and no Photos usage
+  string, which WebKit would treat as prohibited and turn page scripts off), Take Photo (the
+  system camera, front first; `NSCameraUsageDescription` is not on WebKit's list, checked against
+  `DefaultWebBrowserChecks.mm` on main, 2026-12-07; its string now names the profile photo), and
+  Remove Photo. A photo opens in a crop circle (move and pinch, as Contacts does; the circle is
+  always covered, zoom up to 4x). The kept square is 320 px JPEG within 64 KiB (the quality steps
+  down until it fits). Decoding, cropping and encoding run off the main thread. The square is
+  drawn anew and written with no metadata, so the location and camera data a picked photo carries
+  (the picker says "Location Included") never leave the phone.
+- **Wording (Codex design round):** "Change Photo" once there is one (the menu replaces or
+  removes; it does not adjust), and the footer "Friends see your name and photo." The crop keeps
+  iOS's own "Move and Scale".
+- **Your own phones** get it through the account's sealed profile (ProfileSeal, protocol §9A),
+  which already carried the photo. Only the phone where the person saved it tells conversations;
+  the account's other phones show it (one upload per conversation, not one per phone).
+- **Friends** get it with the `profile` message (protocol §9): the photo is a sealed attachment
+  of that conversation (fresh key, ChaCha20-Poly1305 chunks, the card-picture path and bucket,
+  kind `image`); the body carries its ref. `no_avatar: true` says the photo was removed; a profile
+  without either says nothing about it (one sent before its photo could go, or by an older build),
+  and friends keep what they show. The newest word wins by the envelope's server time, as names do.
+- **Simplest design that outlives the server's 30 days: friends keep it, senders re-upload.** A
+  friend fetches the photo once, keeps it (an attachment row of kind 3, `contact.avatar_attachment_id`;
+  the shown photo stays until a newer one has arrived) and never needs the server's copy again.
+  A sender keeps, per conversation, the ref it sent, the photo's hash and the server's deletion
+  time. A profile sent again (a new member, a friend's new phone, M25) reuses that ref while it
+  has 7 days left (`messagesProfilePhotoMargin`) and uploads a fresh copy otherwise. A connect, at
+  most every 6 hours (`messagesProfilePhotoCheck`), sends the photo again to conversations whose
+  ref is inside the margin, so a ref read later (a friend's phone back from weeks away, the history
+  log) still finds a file. No server change and no per-account budget: the server's lifetime and
+  quotas stay as they are. Rejected: a per-account photo the server keeps (a new endpoint and
+  table, an authorization model for "who may read my photo" that conversations already give).
+- **A request** refuses attachments (`request_pending`): the name goes alone (`profile_sent` 2,
+  "photo owed"), and the photo follows the first message from the other side, or the next check.
+  So a stranger's request shows an initial, never an unsolicited picture.
+- **New members** of a group get every member's name and photo: a commit that adds people makes
+  each member's phones send their profile to the group again (the ref already sent, when it is
+  still good).
+- **Shown everywhere from one place.** `ProfilePhotos` (Messages) holds the photo file per
+  account, the user's own included; the engine publishes it with the lists. `ChatAvatarView` (the
+  list, the chat header, members, the people picker) and `PassportAvatar` (the Passport, requests,
+  People Nearby, Add Friends, scanned codes) look there by account, so a row that knows only an
+  account shows the photo. Their APIs did not change (the add-friends lane uses them). Pictures
+  decode off the main thread once per photo and size (`AvatarImages`, 120 kept), and a photo that
+  arrives while an avatar shows fades in. Without a photo: the initial on the person's wash, as
+  before. People not yet friends (Nearby, a found handle) have no photo here: none was sent.
+- **Notifications** show the friend's photo as the sender's picture: a copy of at most 64 KiB in
+  the App Group named by its SHA-256 (protocol §14), named in the trust snapshot; it leaves when
+  the photo is removed, and Sign Out deletes the folder.
+- **Privacy.** The server sees an attachment's size (to the byte) and when it was uploaded, as for
+  card pictures; never the photo or which profile it belongs to.
+- **Tests:** `ProfilePhotoTests` (fake server with attachments): a photo reaches a friend, the
+  friend's later phone and the sender's own second phone; change and remove; a member added after
+  the server's copy is gone; the re-upload before expiry; a request's refusal; the snapshot and
+  App Group copy. The fake server gained attachments (reserve, upload, finalize, download, expiry).
+
 ## People Nearby, second build: why it found nobody, and finding people without Local Network (2026-12-07, nearby-v2 lane)
 
 The owner's first real test (two iPhones, TestFlight 2612062316, one home Wi-Fi) stayed on
@@ -10396,6 +10565,7 @@ sections after it; wire §8A.
   the lead).
 - **Two-simulator test**, `scripts/nearby-pair.sh`: two fresh dev accounts find each other, add
   and accept. Debug only (the test sign-in is Debug only).
+
 ## The update intro shows on the first cold launch after an update (owner, 2026-12-07)
 
 The owner updated TestFlight build 2612062316 and never saw the Messages update intro: the "calm
@@ -10481,6 +10651,53 @@ unsent available time frame or however iMessage does this."
   up but whose body was never written is picked up again; rows left mid-transfer by a dead process
   reset at the next start; a message's items share one retry time; an edit that reaches a copy
   still on its way keeps the copy's photos and changes only its caption.
+
+## Send in Plain: a grid of people (owner, 2026-12-07)
+
+Owner: "for share in plain the list of friends under should be more like instagram a bubble and
+the name under in a grid style". Send in Plain (`SendPageView`) and the Share extension
+(`PlainShare`) now show who to send to as one grid, in Plain's paper and ink, not Instagram's
+look (docs/state-rules.md, the share sheet and Send in Plain rows):
+- **The grid.** Round faces, 64 pt, with the name under each: one line cut with "…", two at the
+  accessibility sizes. Three to a phone's row (every iPhone is 343 to 408 pt inside the
+  margins), two at the accessibility sizes, up to six on a wide sheet, from the grid's own width
+  (`ShareGrid` in DesignSystem, shared by both, since the extension has no `FixedChoices`). Most
+  recently active first; in Send in Plain a pinned chat is not moved up: here the order is who
+  the user talks to now. The two lists before it (recents as avatars over a list of rows in Send
+  in Plain, rows with circles in the extension) are gone.
+- **Faces.** Messages' own avatar (`ChatAvatarView`) in Send in Plain, so a friend's photo shows
+  as soon as the profile-photo work puts it on the phone, with the initial on the person's wash
+  until then. The extension cannot link FeatureUI (memory, and UIKit views it never shows), so it
+  draws the same face from the trust snapshot (`ShareTarget.faces`: account, initial, avatar
+  file) with the same wash (`ShareGrid.wash`, checked equal to `MessagesDesign.avatarTint` by a
+  test). A group with no picture of its own is two of its people overlapping, the front one cut
+  out of the back one by a paper ring.
+- **Picked:** the accent ring around the face and a white check on the accent at its edge, which
+  spring in (a crossfade under Reduce Motion). No haptic: the result is on screen. Picks keep their
+  tap order and stay picked while a search hides them (`SharePicks`); several picks are still
+  separate sends, all or nothing per chat as before.
+- **The note and Send rise from the bottom** once someone is picked and go when nobody is, above
+  the keyboard; while the search field has the keyboard only Send shows, so the faces keep the
+  room. Send left the header: one main button where the thumb is, titled with the outcome as before.
+- **Search** is live, by name or username, without case or accents ("lucia" finds Lucía), a group
+  by its name or its people's; never the last message's text (Send in Plain matched it before).
+  "No one matches “zz”." while it finds nobody. Its keyboard grows Send in Plain to full height
+  and scrolls the card away (the extension's sheet is already full): at 72% with the keyboard up,
+  one row of faces was left on an iPhone 17.
+- **The sheet's height.** Send in Plain opens at 72% of the screen
+  (`FixedChoices.sendInPlainSheetShare`), up from half, which held one row of faces on an SE.
+- **No row of actions under the grid** (Instagram's Copy Link, Share, other apps). Send in Plain
+  opens from the page sheet and Site Comments, which already have Copy Link and Share beside it;
+  the extension is itself inside the system's share sheet. A row there would repeat them.
+- **Motion** (docs/ui-motion.md tokens): a pick is a selection mark, the ring and check fading
+  on `Motion.quick`, no bounce on a tap; a press gives `Motion.pressScale` on `quick`; the note and
+  Send rise on `Motion.content`; Reduce Motion crossfades. The group glyph on a face is
+  `GlyphSize.plate`. The same in SwiftUI and UIKit (`UIView.animate` with the SwiftUI animation).
+- **No people button beside the search** (Instagram's "new group"): a share never makes a group.
+- **Memory:** the extension keeps decoded faces in an `NSCache` capped at 16 MB
+  (`ShareChoices.avatarCacheBytes`), decoded off the main thread at the grid's pixel size; a face
+  scrolled away is decoded again. `ShareSheetTests.testACrowdOfPhotosStaysLight` scrolls 300
+  faces with photos.
 ## Glyphs and motion: one reference, `Glyph` and motion by kind (owner, 2026-12-07, design-system-motion)
 
 - **Chosen:** `docs/ui-motion.md` is the one reference for symbols and motion. `Glyph` (DesignSystem)
@@ -10496,6 +10713,7 @@ unsent available time frame or however iMessage does this."
   the Passport give it up; Site Comments already used `nosign`.
 - **One bounce without a flick:** `Motion.celebrate` (0.5 s, bounce 0.15), at most once per flow,
   for a moment the user earned. Everything else a tap or the app drives has no bounce.
+
 ## Messages, easy to find (2026-12-07)
 
 - **Asked:** TestFlight friends said "messages are too hidden"; the owner asked for a more
@@ -10540,7 +10758,7 @@ unsent available time frame or however iMessage does this."
   Narrow or at the whole width, steps the pane down to Narrow on the divider's own spring
   (`SidePaneDividerController.move(to:)`, so the saved width follows and the user's resize is the
   undo). Already Narrow (or a split's single rest), the page arrives: it comes out from under the
-  pane, 28 pt and from 60 % opacity, on `Motion.pageArrival` (0.38 s, no bounce; Reduce Motion:
+  pane, 28 pt and from 60 % opacity, on `Motion.surfaceArrive` (was `pageArrival`; 0.38 s, no bounce; Reduce Motion:
   the fade alone). Signpost `messages.linkBeside` ("narrowed", "arrival").
 - **Not chosen:** closing the pane (the thread is what the user came from), or a toast saying a
   tab opened (motion says it).
@@ -10560,7 +10778,7 @@ unsent available time frame or however iMessage does this."
   even padding; the others keep the glyph in a 44 pt segment. The word shows only where it fits
   whole; otherwise it is left out, and at the narrowest the glyphs share the room equally,
   about 37 pt each, never narrower than the glyph (the system's control packs the same way). A change runs one spring
-  (`Motion.segmentChange`, 0.32 s, no bounce) for the pill's slide and resize and every segment's
+  (`Motion.selection`, was `segmentChange`; 0.32 s, no bounce) for the pill's slide and resize and every segment's
   width and glyph position; the old word fades in 0.06 s, the new one fades in 0.18 s from 0.1 s in,
   once the pill is most of the way there (riding the spring, it showed on the track ahead of the
   pill); segments clip, so a word is cut by its shrinking segment, never narrowed. A tap
@@ -10574,3 +10792,25 @@ unsent available time frame or however iMessage does this."
   the section's name in the content when the word can't show (VoiceOver names every segment, and
   a long press shows it large); dropping More's dot where the pill's glyph shows (the owner's
   pick; one line to change).
+
+## The live group test, and group requests on the scripted server (2026-12-07, fix-live-groups)
+
+- **Cause.** `LiveRoundTripTests.groupLifecycle` failed at "Ben reads it" against the local Go
+  server, on `messages` before the add-friends-ux lane too. Ben had the message. The test compared
+  the whole thread with `["Who is in?"]`, and a group's thread starts with its own lines
+  ("created", the rename) since the group notices landed (32ac55f5). A test bug: the client and
+  the server were right, and production users never saw it. The rest of the lifecycle (add,
+  promote, rename, remove, leave) passes on the real server.
+- **Fix.** `TestDevice.said(in:)` is what people wrote, without notice lines; the group scenario
+  reads that and pins the two notice lines once.
+- **Why only the live run caught it.** The scenario ran only there, and that run is skipped
+  normally. The scenario is now one function the live test and a scripted-server test
+  (`groupLifecycleOnTheFakeServer`) both run, so normal runs cover it.
+- **Fake gap closed (round 2 §8, "pending requests").** `FakeServer` keeps `accepted(a, b)` and
+  group requests (api §8): an add by someone the member has not accepted makes that member's
+  state `request`, `POST …/accept` ends it, and `GET /v1/conversations/{id}` answers the true kind,
+  roles and states. A DM's two members accept each other there, unless a test turns on
+  `dmRequestsAtCreate` (add-friends-ux), which shares the same request model.
+- `twoAccountsTalk` waited for "Hi Ben" to read exactly "sent"; against a local server it is
+  delivered within one 20 ms poll, so the check now takes sent, delivered or read.
+- `server/scripts/with-local-server.sh` makes a fresh random dev sign-in secret each run.

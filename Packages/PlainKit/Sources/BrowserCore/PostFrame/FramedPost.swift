@@ -148,7 +148,8 @@ extension SocialLink.Platform {
         case .instagram: "camera"
         case .tiktok: "music.note"
         case .youtube: "play.rectangle"
-        case .x: "text.bubble"
+        // Not `text.bubble`, which is Site Comments (docs/ui-motion.md §2.1).
+        case .x: "quote.bubble"
         }
     }
 }

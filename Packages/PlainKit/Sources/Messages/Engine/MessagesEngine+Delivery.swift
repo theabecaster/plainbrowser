@@ -23,6 +23,8 @@ extension MessagesEngine {
         await flushReports()
         // Notification replies that waited for their conversation become its draft (review N3).
         await adoptWaitingReplies()
+        // Profile photos owed or about to expire go again; friends' photos still to fetch come.
+        await checkProfilePhotos()
     }
 
     /// The account's data, read again and written where a write failed: the settings record (a

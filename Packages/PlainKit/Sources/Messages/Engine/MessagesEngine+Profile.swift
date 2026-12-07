@@ -23,21 +23,23 @@ extension MessagesEngine {
 
     // MARK: On this device
 
-    private var profilePhotoURL: URL? { config.directory?.appending(path: "profile-photo.jpg") }
+    var ownPhotoURL: URL? { config.directory?.appending(path: "profile-photo.jpg") }
 
     /// The photo, read from its file the first time it is asked for.
     func ownPhoto() -> Data? {
         if !profilePhotoLoaded {
             profilePhotoLoaded = true
-            profilePhoto = profilePhotoURL.flatMap { try? Data(contentsOf: $0) }
+            profilePhoto = ownPhotoURL.flatMap { try? Data(contentsOf: $0) }
         }
         return profilePhoto
     }
 
     func storePhoto(_ data: Data?) {
+        // One kept from before friends got photos may be larger than they take: made to fit.
+        let data = data.map { Self.fitPhoto($0) ?? $0 }
         profilePhoto = data
         profilePhotoLoaded = true
-        guard let url = profilePhotoURL, let directory = config.directory else { return }
+        guard let url = ownPhotoURL, let directory = config.directory else { return }
         guard let data else {
             try? FileManager.default.removeItem(at: url)
             return
@@ -70,14 +72,18 @@ extension MessagesEngine {
         if let photo = profile.photoJPEG, photo.count > ProfileSeal.maxPhotoBytes { throw MessagesError.tooLong }
         let name = Self.cleanName(profile.name)
         let renamed = name != session?.profileName
+        let rephotographed = profile.photoJPEG != ownPhoto()
         session?.profileName = name
         session?.profilePending = .saved
         session?.profileAsk = nil
         profileEdits += 1
         saveSession()
-        storePhoto(profile.photoJPEG)
+        if rephotographed { storePhoto(profile.photoJPEG) }
         emitProfile()
-        if renamed { await announceName() }
+        // The device where the person saved tells every conversation; the account's other
+        // devices only show it (one upload per conversation, not one per device).
+        if renamed || rephotographed { await announceProfile(removed: rephotographed && profile.photoJPEG == nil) }
+        if rephotographed { await publishAll() }
         if session?.enrolled == true, store != nil { await syncProfile() }
     }
 
@@ -90,13 +96,13 @@ extension MessagesEngine {
         emitProfile()
     }
 
-    /// Every accepted conversation hears the new name (names never reach the server in the
-    /// clear, protocol §9 `profile`).
-    func announceName() async {
+    /// Every accepted conversation hears the new name and photo (they never reach the server in
+    /// the clear, protocol §9 `profile`).
+    func announceProfile(removed: Bool = false) async {
         guard let store else { return }
         _ = try? await store.write { db in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }
         let conversations = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0") }) ?? []
-        for c in conversations.compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c) }
+        for c in conversations.compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c, removed: removed) }
     }
 
     // MARK: With the server (§9A "Writing")
@@ -219,8 +225,12 @@ extension MessagesEngine {
         session?.profilePending = nil
         session?.profileAsk = nil
         saveSession()
-        storePhoto(stored.photo)
+        let rephotographed = stored.photo != ownPhoto()
+        if rephotographed { storePhoto(stored.photo) }
         emitProfile()
-        if renamed { await announceName() }
+        // A new name restored is sent on (§9A "Writing"); a new photo was sent by the device
+        // that saved it, so this one only shows it.
+        if renamed { await announceProfile() }
+        if rephotographed { await publishAll() }
     }
 }

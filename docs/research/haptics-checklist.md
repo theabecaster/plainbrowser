@@ -96,6 +96,8 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 1]` Scroll a long page with the chrome collapsing and coming back: nothing.
 - [ ] `[run 2]` Hardware keyboard shortcuts (⌘T, ⌘W, ⌘L, ⌘R, ⌘⇧T, Control-Command-S): nothing.
 - [ ] `[run 1]` Turn System Haptics off: nothing anywhere.
+- [ ] `[run 1]` Accept a key change: one success when the card folds into its line, none on the tap itself.
+- [ ] `[run 1]` Share a page to two people from another app's share sheet: one success as "It sends the next time you open Plain." shows.
 
 ## Messages: photos, videos and files (media-ui lane, 2026-12-07)
 

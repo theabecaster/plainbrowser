@@ -118,5 +118,179 @@ struct SavedTabTests {
         #expect(harness.server.requests.filter { $0.path == "/slow.bin" }.count == 1)
         #expect(restored.url == page)
     }
+
+    /// The app leaves the screen while a tapped link is in flight, before the page's own save came
+    /// due, and is killed there: the file must hold the page, so the relaunch neither loads the
+    /// link nor finds no file.
+    @Test func leavingTheScreenDuringANavigationSavesThePageTheTabShows() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let harness = try await Harness(tabStates: true, route: Self.slowFile(gate))
+        defer { harness.cleanUp() }
+        let states = TabStateStore(directory: harness.directory.appending(path: "TabStates"))
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let page = harness.server.url("/a")
+        try await Self.startSlowFile(in: tab, harness)
+        await harness.pool.saveAllTabs()
+
+        // Killed here: the files as they are now are what the next launch finds.
+        let killed = FileManager.default.temporaryDirectory.appending(path: "plain-c-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: harness.directory, to: killed)
+        let file = try #require(try await states.read(for: tab.id), "nothing was saved for the tab")
+        #expect(try TabRestorationState(encoded: file).url == page)
+        #expect(tab.savedURL == page, "the tab's record must not name the navigation in flight")
+
+        gate.signal()
+        let relaunched = try await Harness(tabStates: true, directory: killed)
+        defer { relaunched.cleanUp() }
+        let restored = relaunched.pool.makeSavedTab(id: tab.id, url: page, title: "A")
+        relaunched.pool.attach(restored, to: relaunched.container)
+        try await Self.expectThePage(page, in: restored, relaunched, server: harness.server)
+    }
+
+    /// A tab closed while a tapped link is in flight keeps the page it showed: Reopen Closed Tab
+    /// must not load the link (and download its file).
+    @Test func closingDuringANavigationKeepsThePageTheTabShowed() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let harness = try await Harness(tabStates: true, route: Self.slowFile(gate))
+        defer { harness.cleanUp() }
+        let states = TabStateStore(directory: harness.directory.appending(path: "TabStates"))
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let page = harness.server.url("/a")
+        try await Self.startSlowFile(in: tab, harness)
+        #expect(tab.savedURL == page, "the tab's record must not name the navigation in flight")
+        harness.pool.close(tab, keepingSavedState: true)
+        await harness.pool.saveAllTabs()
+        let file = try #require(try await states.read(for: tab.id), "nothing was saved for the tab")
+        #expect(try TabRestorationState(encoded: file).url == page)
+
+        gate.signal()
+        let reopened = harness.pool.makeSavedTab(id: tab.id, url: page, title: "A")
+        harness.pool.attach(reopened, to: harness.container)
+        try await Self.expectThePage(page, in: reopened, harness, server: harness.server)
+    }
+
+    /// A hidden tab discarded (memory pressure) while a navigation is in flight comes back on the
+    /// page it showed.
+    @Test func discardingDuringANavigationKeepsThePageTheTabShowed() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let harness = try await Harness(tabStates: true, route: Self.slowFile(gate))
+        defer { harness.cleanUp() }
+        let states = TabStateStore(directory: harness.directory.appending(path: "TabStates"))
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let page = harness.server.url("/a")
+        try await Self.startSlowFile(in: tab, harness)
+        harness.pool.detach(tab)
+        // A tab just hidden is protected until WebKit says whether its media plays.
+        try await waitUntil("discarded") {
+            harness.pool.handleMemoryWarning()
+            return tab.tier == .discarded
+        }
+        #expect(tab.restoration?.url == page)
+        #expect(tab.url == page)
+        #expect(tab.savedURL == page, "the tab's record must not name the navigation in flight")
+        await harness.pool.saveAllTabs()
+        let file = try #require(try await states.read(for: tab.id), "nothing was saved for the tab")
+        #expect(try TabRestorationState(encoded: file).url == page)
+
+        gate.signal()
+        harness.pool.attach(tab, to: harness.container)
+        try await Self.expectThePage(page, in: tab, harness, server: harness.server)
+    }
+
+    /// `pushState` moves the tab without a navigation ending: the page kept for a navigation in
+    /// flight must be the one the tab moved to, with its history.
+    @Test func closingDuringANavigationKeepsWhereThePageMovedItself() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let harness = try await Harness(tabStates: true, route: Self.slowFile(gate))
+        defer { harness.cleanUp() }
+        let states = TabStateStore(directory: harness.directory.appending(path: "TabStates"))
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let moved = harness.server.url("/b")
+        _ = try await harness.evaluate("history.pushState({}, '', '/b'); 0", in: tab)
+        // The kept page follows a moment later (the save's debounce).
+        try await waitUntil("moved") {
+            tab.url == moved && tab.canGoBack && harness.pool.slot(for: tab)?.committed?.url == moved
+        }
+        try await Self.startSlowFile(in: tab, harness)
+        #expect(tab.savedURL == moved, "the tab's record must name where the page moved")
+        harness.pool.close(tab, keepingSavedState: true)
+        await harness.pool.saveAllTabs()
+        let file = try #require(try await states.read(for: tab.id), "nothing was saved for the tab")
+        #expect(try TabRestorationState(encoded: file).url == moved)
+
+        gate.signal()
+        let reopened = harness.pool.makeSavedTab(id: tab.id, url: moved, title: "A")
+        harness.pool.attach(reopened, to: harness.container)
+        try await Self.expectThePage(moved, title: "B", in: reopened, harness, server: harness.server)
+        #expect(reopened.canGoBack)
+    }
+
+    /// A page that moves itself many times in a row (a feed, a map) has its state read once, after
+    /// the last move: the read encodes the whole back-forward list on the main thread. A private
+    /// tab is never saved, so nothing else reads it.
+    @Test func aBurstOfMovesWithinThePageReadsItsStateOnce() async throws {
+        let harness = try await Harness(tabStates: true)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        // Past the read that follows the load.
+        let settle = EngineChoices.saveDebounce + .milliseconds(400)
+        try await Task.sleep(for: settle)
+        let before = harness.pool.keptStateReads
+        for step in 1...6 {
+            _ = try await harness.evaluate("history.pushState({}, '', '/a?step=\(step)'); 0", in: tab)
+        }
+        let last = harness.server.url("/a?step=6")
+        try await waitUntil("moved") { tab.url == last && harness.pool.slot(for: tab)?.committed?.url == last }
+        try await Task.sleep(for: settle)
+        #expect(harness.pool.keptStateReads == before + 1)
+    }
+
+    /// The test site, with a file whose answer waits for `gate`: a navigation to it stays in flight.
+    private static func slowFile(_ gate: DispatchSemaphore) -> @Sendable (TestServer.Request) -> TestServer.Response {
+        { request in
+            guard request.path == "/slow.bin" else { return Pages.route(request) }
+            _ = gate.wait(timeout: .now() + 10)
+            gate.signal()
+            return .data(Data(repeating: 7, count: 4096), type: "application/octet-stream",
+                         headers: ["Content-Disposition": "attachment; filename=\"slow.bin\""])
+        }
+    }
+
+    private static func startSlowFile(in tab: Tab, _ harness: Harness) async throws {
+        let file = harness.server.url("/slow.bin")
+        _ = try await harness.evaluate("location.href = '/slow.bin'; 0", in: tab)
+        // The request has reached the server: a tab closed before that never asks for the file.
+        try await waitUntil("the navigation is in flight") {
+            tab.url == file && harness.server.requests.contains { $0.path == "/slow.bin" }
+        }
+    }
+
+    /// `tab` comes back on `page`, and nothing asks for the file a second time.
+    private static func expectThePage(
+        _ page: URL, title: String = "A", in tab: Tab, _ harness: Harness, server: TestServer
+    ) async throws {
+        try await waitUntil("restored") {
+            !harness.host.startedDownloads.isEmpty || (tab.title == title && !tab.isLoading)
+        }
+        // Time for a download the restore should not start.
+        try await Task.sleep(for: .seconds(2))
+        #expect(harness.host.startedDownloads.isEmpty, "the restored tab downloaded the file")
+        #expect(server.requests.filter { $0.path == "/slow.bin" }.count == 1)
+        #expect(tab.url == page)
+    }
 }
 #endif

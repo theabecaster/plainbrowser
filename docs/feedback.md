@@ -62,6 +62,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `SavedTabTests/aNavigationThatBecameADownloadIsNotWhatARestoredTabLoads` and
   `DownloadsTests/testListIsKeptAcrossRelaunchAndClearListKeepsFiles`, which is off the
   quarantine list.
+  Follow-up (2026-12-07, from the review): three paths still wrote the navigation in flight, or
+  nothing. Leaving the screen before the page's own save had run wrote no file; closing a tab
+  (Reopen Closed Tab) and a memory-pressure discard wrote the web view's state as it was. The pool
+  now keeps each tab's page as it was when its last navigation ended or it was last saved, and
+  all three write that while a navigation has not committed. The tab's record keeps the page's
+  address until the commit too (`Tab.savedURL`). A page that moved itself (`pushState`) is kept
+  where it moved. Guarded by four more `SavedTabTests` (`leavingTheScreenDuringANavigation…`,
+  `closingDuringANavigationKeepsThePage…`, `closingDuringANavigationKeepsWhereThePageMovedItself`,
+  `discardingDuringANavigation…`).
 - **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
   tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations
   complete" (it gives up after 60 s, every step), so something in the link menu or its preview

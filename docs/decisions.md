@@ -10936,3 +10936,43 @@ background for a while and come back I'm not logged in anymore."
 - **Nothing before the tap, still:** the pill works out `CommentHost.key` from the address alone,
   once per address (`SiteCommentsUIState.pillKey`); no client, read or network before the tap.
 
+## Share sheet: the extensions' snapshot is always this run's (hotfix, 2026-12-07)
+
+TestFlight 2612070846, owner: sharing a Reel from Instagram, Plain's sheet said "No conversations
+yet. Start one in Plain, then share this again." He is signed in, with friends and chats.
+- **What the screen proves.** That line shows only when the sheet read the session file, read the
+  snapshot key from the shared Keychain and verified the snapshot's MAC, and then found nobody to
+  list (`ShareSession.State.ready([])`). So the App Group and the Keychain group work in the
+  TestFlight build (the App Store profiles of the app and `.share` both hold
+  `group.dev.abrahamgonzalez.plainbrowser`); the file it read listed no one.
+- **Why the file could be older than the friends.** The app wrote it again only when the trust
+  generation moved (pins, lists, members, conversation rows), and it kept the last generation it
+  wrote in memory. Three gaps: a write that awaited (pins, chains, a device-list fetch for a new
+  friend) could land after a newer one and leave the older file on disk until the next trust
+  change; a block changes no trust row, so a blocked person stayed in the file (and in the
+  notification extension's trust); a new message is not a trust change, so the order (most
+  recent first) froze. With the app in the background, the sheet reads whatever the last write
+  left. In tests, a stale file is never replaced on the old code
+  (`ShareSnapshotTests.aReturnToPlainReplacesAnOlderFile`, `aBlockReachesTheExtensionsAtOnce`,
+  `aNewMessageMovesItsChatFirst` fail before the fix).
+- **Chosen:** the snapshot is written when its inputs change: the trust generation, the
+  conversations' order and the blocks (`SnapshotInputs`). It is written again, whatever, at each
+  return to Plain and in the background refresh wake (one database read and one small file, on the
+  engine's actor, never the main thread). One write at a time: a request during a write runs once
+  it ends, so an older read never replaces a newer one. A write that finds the account signed out
+  or changed since its read puts nothing back.
+- **The empty sheet says what to do:** "Open Plain to load your friends, then share this again."
+  The extension cannot tell an account with no friends from a list Plain has not written yet, and
+  opening Plain fixes both. The sheet's title is the app's own name, so a screenshot says whether
+  it was Plain or Plain Dev.
+- **Friends with no chat yet are already there.** A friend is an accepted DM (Add and Accept make
+  the DM), so every friend is a conversation in the snapshot, with or without messages; no
+  separate "start a DM" path is needed. Key-changed and blocked people stay out (fail closed,
+  protocol §14).
+- **Review (Codex, security round, 2026-12-07): no blocking findings.** The extension reads the
+  App Group and the shared Keychain items it already could (device keys, prekeys, session token,
+  push secret, snapshot key); the account key stays app-only, and the snapshot holds public keys
+  and names, `0600`, until-first-unlock. The post-read check means no snapshot of an old session
+  is written after a sign-out. The distribution-signed export of the app, `.share` and
+  `.notifications` carries `group.dev.abrahamgonzalez.plainbrowser` and the `.shared` Keychain
+  group, matching their Info.plists.

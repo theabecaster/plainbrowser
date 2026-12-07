@@ -44,7 +44,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private let topBar = UIView()
     private let closeButton = ViewerButton(symbol: Glyph.close.rawValue, label: MessagesWording.close, identifier: "viewer.close")
     private let shareButton = ViewerButton(symbol: Glyph.share.rawValue, label: MessagesWording.share, identifier: "viewer.share")
-    private let saveButton = ViewerButton(symbol: "square.and.arrow.down", label: MessagesWording.save, identifier: "viewer.save")
+    private let saveButton = ViewerButton(symbol: Glyph.save.rawValue, label: MessagesWording.save, identifier: "viewer.save")
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
     private let pageGap: CGFloat = 20

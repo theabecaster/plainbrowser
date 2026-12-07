@@ -42,6 +42,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Private browsing (action / state / leave) | `privateBrowsing`, `privateMark`, `leavePrivate` | `hand.raised`, `hand.raised.fill`, `hand.raised.slash` |
 | Reply / replying (the composer's line) | `reply` | `arrowshape.turn.up.left` (`.fill` on the line) |
 | Copy, Copy Link, Share | `copy`, `copyLink`, `share` | `doc.on.doc`, `link`, `square.and.arrow.up` |
+| Save, Files | `save`, `files` | `square.and.arrow.down`, `folder` |
 | Open in a tab | `open` | `arrow.up.forward.app` |
 | Edit, Delete, Unsend | `edit`, `delete`, `unsend` | `pencil`, `trash`, `arrow.uturn.backward.circle` |
 | Try again, reload a part | `retry` | `arrow.clockwise` |

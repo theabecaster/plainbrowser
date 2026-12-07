@@ -37,7 +37,8 @@ final class PillMotionCaptureTests: XCTestCase {
             _ = field.waitFor(timeout: 10)
             pause(4)
             shot("\(layout)-editing")
-            field.typeText(server.address("/b") + "\n")
+            // A host of another length, so the resting label's width changes with the text.
+            field.typeText("http://a-longer-host-name.127.0.0.1.nip.io:\(server.port)/b\n")
             burst("\(layout)-go", seconds: 5)
             pause(3)
             // The sidebar's toggle (the tabs slot), shown and hidden, where the layout has one.
@@ -55,10 +56,15 @@ final class PillMotionCaptureTests: XCTestCase {
 
     /// Screenshots back to back for `seconds`, numbered.
     private func burst(_ name: String, seconds: TimeInterval) {
+        // The inner screen: the largest (on a Duo the main screen is the outer one, off when open).
+        let screen = XCUIScreen.screens.max { a, b in
+            let x = a.screenshot().image.size, y = b.screenshot().image.size
+            return x.width * x.height < y.width * y.height
+        } ?? XCUIScreen.main
         let end = Date().addingTimeInterval(seconds)
         var frame = 0
         while Date() < end {
-            let image = XCUIScreen.main.screenshot()
+            let image = screen.screenshot()
             let attachment = XCTAttachment(screenshot: image)
             attachment.name = String(format: "\(name)-%02d", frame)
             attachment.lifetime = .keepAlways

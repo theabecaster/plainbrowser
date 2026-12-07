@@ -65,6 +65,18 @@ final class PillMotionCaptureTests: XCTestCase {
         }
     }
 
+    /// The pill's Messages glyph opening the side pane and closing it, pressed by the app itself
+    /// at 10 s and 16 s (`-PlainMessagesGlyphAfter`), the window slowed.
+    func testCapture3MessagesPane() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainMessagesGlyphAfter", "10"]
+        app.launch()
+        _ = app.buttons["addressPill"].firstMatch.waitFor(timeout: 10)
+        _ = innerScreen
+        burst("default-pane", seconds: 26)
+        app.terminate()
+    }
+
     /// Screenshots back to back for `seconds`, numbered.
     private func burst(_ name: String, seconds: TimeInterval) {
         let screen = innerScreen ?? XCUIScreen.main

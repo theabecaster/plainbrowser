@@ -521,6 +521,18 @@ extension BrowserViewController {
         }
     }
 
+    /// `-PlainMessagesGlyphAfter <seconds>`: the pill's Messages glyph pressed by the app itself
+    /// (the side pane opens on Messages), then again 6 s later (it closes), the window slowed.
+    public func debugMessagesGlyph(after delay: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
+            self?.pill.onMessages()
+            try? await Task.sleep(for: .seconds(6))
+            self?.pill.onMessages()
+        }
+    }
+
     public func debugSidebarWalk(after delay: Double) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))

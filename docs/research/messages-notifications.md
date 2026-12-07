@@ -171,7 +171,9 @@ without it the server never sends them.
 | Unnamed group | "Ana, Ben and 2 more" (system) | as group | |
 | Mentions row | Trip | "Ana: @you are you in?" | "2 mentions" |
 | Reaction | Ana | "Reacted ❤️ to your message" (the reaction names its target by id only, and the extension holds no history to quote) | — |
-| Card, photo, video | Ana | caption's first line, else "Sent a link"; "Photo"; "Video" | — |
+| Card, photo, video | Ana | caption's first line, else "Sent a link"; "Photo", "3 Photos"; "Video"; "2 Photos, 1 Video" | — |
+| File | Ana | caption's first line, else the file's name ("Packing list.pdf") | — |
+| Photo's picture (2026-12-07) | | The first photo of a `media` message shows as the row's picture: the extension fetches its object (`GET /v1/attachments/{id}`, then the presigned URL; not on Low Data Mode, not with Show Previews: Never), checks its length and SHA-256, opens it chunk by chunk to a file and hands iOS a JPEG of at most 1,024 px made by ImageIO's thumbnail path. Only up to 4 MiB sealed and 8 s (`NotificationChoices.picture*`); else, and for videos and files, text only | |
 | Unverified or not decrypted | Plain | "New message" | — |
 
 No exclamation marks, no "You have", no emoji added by Plain. No haptics of Plain's: the

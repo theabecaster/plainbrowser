@@ -672,6 +672,10 @@ reserves again. A transient failure (network, 5xx, 429, `not_uploaded`) retries 
 Delivered" with Retry. Downloads stream to a file with the ref's sealed `size` as the limit,
 check the SHA-256 over the whole object before opening a chunk, and refuse the object whole on any
 mismatch.
+The notification extension makes the same two calls for a photo's picture (2026-12-07,
+media-polish): `GET /v1/attachments/{id}` with the shared session token, then the presigned URL,
+for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
+one more download, from a device it already pushed to; nothing else changes.
 
 **Download.** A presigned GET valid 5 minutes (authorization in §3). Past 30 days or never final:
 410 `gone` ("No longer available").

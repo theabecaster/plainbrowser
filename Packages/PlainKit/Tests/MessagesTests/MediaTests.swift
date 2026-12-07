@@ -263,6 +263,30 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
+    /// A removal record stays until its file is really gone (security round 3, 2026-12-07): an
+    /// unlink that fails is tried again at the next sweep instead of being forgotten.
+    @Test func aRemovalRecordStaysUntilItsFileIsGone() async throws {
+        let pair = try await Pair.make(activate: false)
+        let engine = pair.ana.engine
+        let folder = try #require(await engine.attachmentsFolder())
+        let locked = folder.appending(path: "Outgoing")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        let file = locked.appending(path: "left.jpg")
+        try Data([1, 2, 3]).write(to: file)
+        let store = try #require(await engine.store)
+        try await store.write { db in try db.execute(sql: "INSERT INTO file_removal (name) VALUES ('Outgoing/left.jpg')") }
+        func records() async throws -> Int { try await store.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM file_removal") ?? 0 } }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        await engine.sweepAttachmentFiles()
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(try await records() == 1)
+        await engine.sweepAttachmentFiles()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try await records() == 0)
+        await pair.stop()
+    }
+
     @Test func receiverTakesALegacyUnsendInsideADay() async throws {
         // A build before 2026-12-07 offers Unsend for 24 hours; a newer recipient still takes it,
         // so the sender's phone and the friend's never disagree (protocol §9 `unsend`).

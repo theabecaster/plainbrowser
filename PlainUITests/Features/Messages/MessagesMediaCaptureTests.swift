@@ -74,10 +74,33 @@ final class MessagesMediaCaptureTests: XCTestCase {
             pause(1.2)
         }
 
-        // A photo's menu: the reactions on top, then Reply, Save.
-        let single = message(app, containing: "Photo")
-        if single.exists {
-            single.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.8)
+        // A photo's menu: the reactions on top, then Reply, Save. The press lands on the part of
+        // the picture that is on screen, once the list is still: the run that missed this menu
+        // pressed the middle of a row half under the header, on the header (media-polish, 2026-12-07).
+        let single = message(app, containing: "Trail this morning")
+        if single.waitFor(timeout: 5) {
+            // The list may still be moving after the viewer: a long press on a moving list is a
+            // scroll, never a menu. Wait until the row holds still.
+            var waits = 0
+            var last = single.frame
+            while waits < 12 {
+                pause(0.5)
+                let now = single.frame
+                if now == last { break }
+                last = now
+                waits += 1
+            }
+            print("media-menu: row \(last), still after \(waits) waits")
+            photoPress(single, in: app).press(forDuration: 0.8)
+            let opened = app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 3)
+            if !opened {
+                // Diagnosis: where the row is now, and whether a second press opens it.
+                print("media-menu: no menu; row now \(single.frame)")
+                pause(2)
+                photoPress(single, in: app).press(forDuration: 0.8)
+                print("media-menu: second press opened: \(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 3))")
+            }
+            XCTAssertTrue(opened, "a single photo's menu opens, with Save")
             pause(1.2)
             shot("media-menu")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
@@ -132,17 +155,28 @@ final class MessagesMediaCaptureTests: XCTestCase {
     /// Frame strips: the stack opening as a grid, a photo zooming into the viewer, the carousel,
     /// the swipe down back into the bubble, and the grid closing (animations at 12% speed).
     func testCapture3MotionStrips() throws {
-        let app = launch(extra: ["-PlainMediaWalk", "-PlainAnimationSpeed", "0.12"])
+        // The walk waits 30 s, so a runner slow to its first query still sees all of it.
+        let app = launch(extra: ["-PlainMediaWalk", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
         XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitFor(timeout: 30))
         // The walk's own start, which the app writes on its conversation (same wall clock).
         let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
         let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
-        let start = began ?? Date()
+        let start = began ?? Date().addingTimeInterval(30)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the walk's strips start after the runner is ready")
         func strip(_ name: String, from: Double, to: Double) {
             while Date().timeIntervalSince(start) < from { pause(0.05) }
             var frame = 0
             while Date().timeIntervalSince(start) < to {
-                shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                // An open Duo's main screen is the outer one, which is off (black): the strip
+                // is Plain's own window, on whichever screen shows it.
+                if XCUIScreen.screens.count > 1 {
+                    let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                    attachment.name = String(format: "strip-\(name)-%02d", frame)
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                } else {
+                    shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                }
                 frame += 1
             }
         }
@@ -163,6 +197,19 @@ final class MessagesMediaCaptureTests: XCTestCase {
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
         return app
+    }
+
+    /// A point on a row's picture that is on screen: the leading side of someone else's, the
+    /// trailing side of the user's own (a row is as wide as the conversation; its bubble keeps to
+    /// one side), in the visible part of the row's top three quarters (the caption is below).
+    private func photoPress(_ row: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {
+        let own = row.identifier == "chat.bubble.own"
+        let frame = row.frame
+        let picture = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height * 0.75)
+        let visible = picture.intersection(app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110))
+        let y = visible.isNull || visible.isEmpty ? picture.midY : visible.midY
+        return row.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.width * (own ? 0.85 : 0.2), dy: y - frame.minY))
     }
 
     /// The on-screen row whose spoken label holds `text`.

@@ -5,7 +5,10 @@ import XCTest
 /// (stacks, single photos, videos) on the made-up data, flicked through. It measures the hitch
 /// ratio and the conversation's own scroll interval (`messages.mediaScroll`); pictures decode off
 /// the main thread, so a regression shows here first. Not in the perf gate's plan yet (no budget):
-/// run it by name, on a device for numbers that mean something.
+/// run it by name, on a device for numbers that mean something. Simulator reference
+/// (media-polish, 2026-12-07, iPhone 17 simulator on a test Mac): `messages.mediaScroll` 2.573 s
+/// for two fast flicks with their deceleration, RSD 0.5%; the hitch metric reports nothing on a
+/// simulator. perf/budgets.json holds device budgets only, so it gets one at the device pass.
 @MainActor
 final class MessagesMediaPerfTests: XCTestCase {
     func testChatMediaScroll() throws {

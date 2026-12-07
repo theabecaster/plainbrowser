@@ -381,6 +381,11 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [r.accountID.uuidString])
                 try self.commitQueue(r.q, in: db)
             }
+            // Friends now: the friend who accepted sent their name with the accept, and this
+            // account's name and photo go back (owner 2026-12-07: "I should get their name once
+            // they accept"). Off this row's processing: the queue does not wait for an upload.
+            let conversation = r.conversationID
+            Task { await self.sendProfileIfNeeded(conversation) }
             // People Nearby shows the match live.
             let accepted = r.accountID.uuidString.lowercased()
             for c in acceptContinuations.values { c.yield(accepted) }
@@ -647,6 +652,12 @@ extension MessagesEngine {
             }
             try self.commitQueue(row.q, in: db)
         }
+        // A group someone else put this account in, as a member (not a request): the others
+        // hear its name and photo now, not only at its first message, as it hears theirs. A group
+        // request waits for Accept (`accept(requestID:)` sends it); a DM waits for a message or
+        // Accept, so a DM the server still lists as accepted before its first message (api §8)
+        // never tells the one who asked.
+        if commit.commit.kind == .group, adder != nil { await sendProfileIfNeeded(conversation) }
         // The account's pins, marks and deletions for it, and history records that waited for it.
         Task {
             await self.reapplySettings()

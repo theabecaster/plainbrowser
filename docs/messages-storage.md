@@ -560,9 +560,9 @@ END;
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
 | `member.role` | 0 member, 1 admin |
-| `message.kind` | 0 text, 1 media, 2 card, 3 system (a group's new name, written when its `group_meta` applies, the name in `card_data` as `{"renamed": …}`; joins and leaves are read from `membership_change` and not stored as rows; system rows are never counted, never the list's preview, never given receipts), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim) |
+| `message.kind` | 0 text, 1 media, 2 card, 3 system (a group's new name, written when its `group_meta` applies, the name in `card_data` as `{"renamed": …}`; joins and leaves are read from `membership_change` and not stored as rows; system rows are never counted, never the list's preview, never given receipts), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim), 5 a kind this build does not know (engine), 6 file (2026-12-07). A `media` or `file` row keeps its caption in `body` and its list line in `card_title` ("2 Photos", the file's name), which search indexes |
 | `message.state` | 0 queued, 1 sent, 2 failed, 3 received, 4 unsent |
-| `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar |
+| `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar, 4 file (2026-12-07). Engine migration `m8.media-send` adds `title` (a file's name), `thumb` (the ref's stand-in), `prepared` (0 while an outgoing photo or video is still as picked), `next_attempt_at` and `auto` (an incoming item that loads by itself: photos, and videos up to 25 MiB) |
 | `attachment.direction` | 0 incoming, 1 outgoing |
 | `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing until accepted: 10 local, 11 uploading, 12 finalized, 14 cancelled; once accepted an outgoing row uses 0 to 5 like an incoming one (S12.4) |
 | `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership) |
@@ -1413,7 +1413,14 @@ and the session token are this-device-only Keychain items.
   commit leaves a file with no row, which S13.1 deletes once it is an hour old; the engine keeps an
   in-memory set of names being installed, which S13.1 never deletes.
 - **S12.3** Larger photos and videos download on arrival over Wi-Fi, otherwise on tap (plan §8).
-  At most 3 downloads at once.
+  At most 3 downloads at once. **Built (2026-12-07, media-send):** photos and videos up to 25 MiB load
+  on arrival on any network, after their batch commits (as card pictures do, not before the
+  acknowledgement: S6.4's hold is not built); larger videos and every file load on a tap. A load that
+  fails for the network goes back to `remote` and, if it loads by itself, retries on
+  `messagesTransferRetries`; a tap asks again at any time. Outgoing files live in
+  `Attachments/Outgoing/` (`file_name` "Outgoing/<name>") from the pick until the message is
+  unsent or deleted; on acceptance the finalized row becomes `stored` in place (S12.4 without the
+  copy). Sealed objects in flight are in `Transfers/`, removed after each try and swept at an hour.
 - **S12.4 Sent media is kept.** (Not for a message already unsent, state 4: its acceptance fills
   delivery fields only, its attachment rows stay `deleted`, nothing is installed, and any copy
   already made is removed by S12.5.) Acceptance acts once per attachment: only on rows still in an outgoing state (10 to 12); a row already accepted keeps its state and file, so the second of answer and copy changes nothing. When a message is accepted (by its POST answer, `id_reused` or

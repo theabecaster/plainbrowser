@@ -13,9 +13,18 @@ extension MessagesEngine {
         switch StoredMessageKind(rawValue: kind) {
         case .text: return body ?? ""
         case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? "Link"
+        case .media: return body ?? cardTitle ?? "Photo"
+        case .file: return body ?? cardTitle.map { "📎 " + $0 } ?? "File"
         case .undecryptable: return "Message could not be decrypted"
         default: return "Update Plain to see this message."
         }
+    }
+
+    /// Undo Send: 2 minutes from the send (`unsendWindowMs`); a message the server never
+    /// confirmed (still going up, or "Not Delivered" though it may have arrived) can be taken back
+    /// for as long as a recipient takes an unsend (`unsendAcceptWindowMs`).
+    nonisolated static func canUnsend(age: UInt64, confirmed: Bool) -> Bool {
+        age <= MessagesRules.unsendWindowMs || (!confirmed && age <= MessagesRules.unsendAcceptWindowMs)
     }
 
     private nonisolated static func delivery(state: Int64, delivered: Bool, read: Bool, waiting: Bool) -> MessageItem.Delivery {
@@ -44,7 +53,7 @@ extension MessagesEngine {
             // Others' Read shows only while this account sends its own (plan §5, M18).
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
-            out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") ?? 0)
+            out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2, 6)") ?? 0)
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -203,7 +212,7 @@ extension MessagesEngine {
         guard let store, let own else { return ([], false, 0) }
         let me = own.account.uuidString
         let now = nowMs
-        let attachments = store.directory?.appending(path: "Attachments")
+        let attachments = attachmentsFolder()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
             guard let conversation = try Row.fetchOne(
                 db, sql: "SELECT id, kind, outgoing_request, max(ingest_seq, last_seq) AS ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [conversationID]
@@ -273,6 +282,7 @@ extension MessagesEngine {
             ) {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
+            let media = try Self.attachments(of: ids, directory: attachments, in: db)
             var files = [Int64: (name: String?, state: Int64)]()
             for r in try Row.fetchAll(
                 db, sql: "SELECT message_id, file_name, state FROM attachment WHERE kind = 2 AND message_id IN (\(marks))", arguments: idArguments
@@ -351,6 +361,11 @@ extension MessagesEngine {
                             ),
                             text: body
                         )
+                    case .media:
+                        let items = media[rowID] ?? []
+                        content = items.isEmpty ? .unsupported : .media(items, text: body)
+                    case .file:
+                        if let file = media[rowID]?.first { content = .file(file, text: body) } else { content = .unsupported }
                     case .undecryptable: content = .unreadable
                     default: content = .unsupported
                     }
@@ -393,9 +408,10 @@ extension MessagesEngine {
                         : nil,
                     notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
                     editCount: editCount, editHistory: edits[rowID] ?? [],
-                    canEdit: isMe && kind == .text && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
+                    canEdit: isMe && (kind == .text || ((kind == .media || kind == .file) && !(body ?? "").isEmpty))
+                        && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,
-                    canUnsend: isMe && state != .unsent && now - min(now, sentAt) <= MessagesRules.unsendWindowMs
+                    canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
                 sortKeys.append(r["sort_key"])
             }

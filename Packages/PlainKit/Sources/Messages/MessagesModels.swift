@@ -243,12 +243,101 @@ public struct MessageCard: Hashable, Sendable {
     }
 }
 
+/// A photo, video or file of a message (protocol §9 `media` and `file`).
+public struct MessageAttachment: Hashable, Sendable {
+    public enum Kind: Int, Hashable, Sendable { case photo = 0, video = 1, file = 4 }
+
+    public enum State: Hashable, Sendable {
+        /// On this device (`file`).
+        case ready
+        /// On the server; it loads by itself (photos, small videos) or on a tap.
+        case remote
+        case loading
+        /// The user's own, going up.
+        case uploading
+        /// Gone from the server or failed for good: "No longer available".
+        case unavailable
+    }
+
+    public var index: Int
+    public var kind: Kind
+    public var width: Int
+    public var height: Int
+    public var durationMs: UInt64?
+    /// The inline stand-in (≤ 2 KB JPEG).
+    public var thumb: Data?
+    public var file: URL?
+    public var state: State
+    /// A file's name, as its sender gave it.
+    public var name: String?
+    public var mimeType: String
+    /// The file's own size (decrypted), in bytes.
+    public var byteSize: Int64
+
+    public init(
+        index: Int, kind: Kind, width: Int = 0, height: Int = 0, durationMs: UInt64? = nil, thumb: Data? = nil, file: URL? = nil,
+        state: State, name: String? = nil, mimeType: String, byteSize: Int64 = 0
+    ) {
+        self.index = index
+        self.kind = kind
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.thumb = thumb
+        self.file = file
+        self.state = state
+        self.name = name
+        self.mimeType = mimeType
+        self.byteSize = byteSize
+    }
+}
+
+/// A photo, video or file the composer hands over. `file` is the picked copy: the engine copies
+/// it into its own folder before `send` returns, then prepares it off the main thread (a photo
+/// downscaled and re-encoded as JPEG without its location, a video compressed to MP4).
+public struct OutgoingAttachment: Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case photo, video, file }
+
+    public var kind: Kind
+    public var file: URL
+    /// A file's name as the other side sees it.
+    public var name: String?
+    public var mimeType: String?
+    /// The composer's small picture, shown in the bubble until the upload's own is made.
+    public var thumb: Data?
+    public var width: Int?
+    public var height: Int?
+    public var durationMs: UInt64?
+    /// Already in its final form (tests, a re-send): no preparing. `width`, `height` and, for a
+    /// video, `durationMs` must be set.
+    public var isPrepared: Bool
+
+    public init(
+        kind: Kind, file: URL, name: String? = nil, mimeType: String? = nil, thumb: Data? = nil, width: Int? = nil, height: Int? = nil,
+        durationMs: UInt64? = nil, isPrepared: Bool = false
+    ) {
+        self.kind = kind
+        self.file = file
+        self.name = name
+        self.mimeType = mimeType
+        self.thumb = thumb
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.isPrepared = isPrepared
+    }
+}
+
 /// One message as the conversation shows it.
 public struct MessageItem: Identifiable, Hashable, Sendable {
     public enum Content: Hashable, Sendable {
         case text(String)
         /// A card, with the text sent along with it, if any.
         case card(MessageCard, text: String?)
+        /// Photos and videos (1 to 10), with a caption.
+        case media([MessageAttachment], text: String?)
+        /// A document, with a caption.
+        case file(MessageAttachment, text: String?)
         /// "Message unsent".
         case unsent
         /// It reached this device and could not be read ("Message could not be decrypted").
@@ -368,9 +457,9 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var editCount: Int
     /// Earlier texts, oldest first, for "Edited" on tap.
     public var editHistory: [String]
-    /// The rules of plan §5 already applied (own, text, inside 15 minutes, under 5 edits).
+    /// The rules of plan §5 already applied (own, text or a caption, inside 15 minutes, under 5 edits).
     public var canEdit: Bool
-    /// Own, inside 24 hours, accepted by the server.
+    /// Own, inside 2 minutes (`MessagesRules.unsendWindowMs`).
     public var canUnsend: Bool
 
     public init(
@@ -400,6 +489,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         switch content {
         case .text(let t): t
         case .card(_, let t): t
+        case .media(_, let t): t
+        case .file(_, let t): t
         default: nil
         }
     }
@@ -413,12 +504,16 @@ public struct OutgoingMessage: Hashable, Sendable {
     public var cardImage: Data?
     /// The id of the message this one answers.
     public var replyTo: String?
+    /// Photos and videos (one `media` message, `text` its caption), or one file (a `file`
+    /// message). Never with a card.
+    public var attachments: [OutgoingAttachment]
 
-    public init(text: String, card: MessageCard? = nil, cardImage: Data? = nil, replyTo: String? = nil) {
+    public init(text: String, card: MessageCard? = nil, cardImage: Data? = nil, replyTo: String? = nil, attachments: [OutgoingAttachment] = []) {
         self.text = text
         self.card = card
         self.cardImage = cardImage
         self.replyTo = replyTo
+        self.attachments = attachments
     }
 }
 

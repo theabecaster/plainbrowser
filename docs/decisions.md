@@ -10430,6 +10430,57 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
 
+## Messages: photos, videos and files; Undo Send for 2 minutes (media-send, owner 2026-12-07)
+
+Owner: "there's no way to send images or files or videos right? we should have this as well as
+reactions, reply, unsend within a certain amount of time, and edit sent messages within the same
+unsent available time frame or however iMessage does this."
+
+- **Windows, as in iMessage.** Undo Send for 2 minutes (was 24 hours); Edit for 15 minutes, up to 5
+  times, with "Edited" opening the earlier versions (unchanged rules, made visible). The sender's
+  window and the recipient's are separate rules (protocol §9 `unsend`): a sender offers and sends
+  an unsend only within 2 minutes (`MessagesRules.unsendWindowMs`); a recipient still applies one
+  within 24 hours (`unsendAcceptWindowMs`). Why not 2 minutes on both sides: builds before this one
+  offer Unsend for 24 hours, and a recipient that dropped their unsends would leave the words on
+  the friend's phone while the sender's phone says they are gone. A modified client could unsend
+  its own message for up to a day, as every build could before. The interface reads the same values
+  from `FixedChoices.messagesUnsendWindow`/`messagesEditWindow`, which a test keeps equal.
+  One exception: a message the server never confirmed (still going up, or "Not Delivered"
+  though it may have arrived, review N5) can be taken back for the recipient's 24 hours, so a
+  send that may have reached someone is never stuck there.
+- **Captions are editable** (a `media` or `file` message's `text`, protocol §9 `edit`), only where
+  one was sent: the edit body cannot clear text, and adding text later is a new message.
+- **Files are a new kind, `file`, not a new `media` type.** An older build refuses a `media` body
+  whose item has a type it doesn't know (the whole message `malformed`, "Couldn't be verified");
+  an unknown kind is stored and shown as "This message needs a newer version of Plain." So a file
+  degrades to the update line, never to an error. One file a message, as iMessage does.
+- **The server learns no types.** Photos reserve in the `image` size class, videos and files in
+  `video` (100 MiB). No server change and no migration: the Go service is untouched.
+- **What is sent.** Photos: downscaled to 2,048 px on the long side, re-encoded as JPEG at 0.82
+  (PNG only for a PNG with transparency), which drops the location and every other tag. Videos:
+  H.264 MP4 at 720p, then 540p and 480p until under 100 MiB, metadata filtered for sharing; one that
+  can't fit fails with "Not Delivered". Files: as they are, up to 100 MiB, refused at the pick past it.
+- **Received files are stored under an extension from their type, never their name**, and types a
+  viewer would run as a page (HTML, XML, SVG, scripts) are stored as text, so a name or type can't
+  make Quick Look render active content.
+- **Loading.** Photos and videos up to 25 MiB load on arrival after their batch commits; larger
+  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement (S6.4's hold
+  is not built, as for card pictures): a message is never held back by its picture.
+- **Permissions.** Photos come from the system picker, which needs no photo library access;
+  `NSPhotoLibraryUsageDescription` stays out for good (WebKit's prohibited list). Save to Photos is
+  add-only (`NSPhotoLibraryAddUsageDescription`, not on the list, checked against WebKit main
+  2026-12-07). The camera and microphone strings, which websites already use, now also name
+  Messages' photos and videos.
+- **Codex security round (2026-12-07), 4 blocking and 4 should-fix, all fixed:** downloads stream
+  through a bounded writer (a byte past the ref's sealed size is never written; a longer length
+  header is refused before the body); upload and download writes name their row by its file name
+  or server id too, since SQLite reuses a deleted row's number; a send's rows are written before
+  the picked files are copied, so Undo Send or a delete during the copy finds it and the order
+  holds; files of rows that go are queued by a trigger (`file_removal`) and removed right after
+  the commit, whatever their age, and again after a crash (S12.5); a message whose items are all
+  up but whose body was never written is picked up again; rows left mid-transfer by a dead process
+  reset at the next start; a message's items share one retry time; an edit that reaches a copy
+  still on its way keeps the copy's photos and changes only its caption.
 ## Glyphs and motion: one reference, `Glyph` and motion by kind (owner, 2026-12-07, design-system-motion)
 
 - **Chosen:** `docs/ui-motion.md` is the one reference for symbols and motion. `Glyph` (DesignSystem)

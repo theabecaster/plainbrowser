@@ -88,6 +88,56 @@ public struct AttachmentRef: Equatable, Sendable {
     }
 }
 
+/// A file ref (protocol §9 `file`): an attachment of any type, with the name the sender gave it.
+/// The same encryption and framing as an attachment ref; no picture members.
+public struct FileRef: Equatable, Sendable {
+    public let id: ID16
+    public let key: Data
+    public let sha256: Bytes32
+    /// Encrypted bytes, as in an attachment ref.
+    public let size: UInt64
+    /// A MIME type, `type/subtype`, lowercase, ≤ 127 bytes. Only ever a hint for the icon and the
+    /// viewer: the recipient never runs or renders a file by it.
+    public let type: String
+    /// The file's name, sanitized (§9 text rules), with no `/`, `\` or `:` and no leading dot.
+    public let name: String
+    public let expiresAt: UInt64
+
+    public static func isMIMETypeString(_ s: String) -> Bool {
+        let bytes = Array(s.utf8)
+        guard (3...MessagesRules.maxMimeTypeBytes).contains(bytes.count), let slash = bytes.firstIndex(of: UInt8(ascii: "/")),
+              slash > 0, slash < bytes.count - 1, bytes.filter({ $0 == UInt8(ascii: "/") }).count == 1
+        else { return false }
+        // RFC 6838 restricted names, lowercase.
+        return bytes.allSatisfy { b in
+            (b >= UInt8(ascii: "a") && b <= UInt8(ascii: "z")) || (b >= UInt8(ascii: "0") && b <= UInt8(ascii: "9"))
+                || "/!#$&-^_.+".utf8.contains(b)
+        }
+    }
+
+    /// Whether a sanitized name is one a recipient can show and save as it is.
+    public static func isFileName(_ name: String) -> Bool {
+        guard (1...MessagesRules.maxFileNameScalars).contains(name.unicodeScalars.count), !name.hasPrefix("."),
+              name.trimmingCharacters(in: .whitespaces) == name
+        else { return false }
+        return !name.contains(where: { $0 == "/" || $0 == "\\" || $0 == ":" || $0 == "\n" })
+    }
+
+    init(_ o: JSONObjectReader) throws {
+        id = try o.id("id")
+        key = try o.bytes32("key").raw
+        sha256 = try o.bytes32("sha256")
+        size = try o.int("size")
+        let type = try o.string("type")
+        guard Self.isMIMETypeString(type) else { throw BodyError.malformed }
+        self.type = type
+        let name = MessageText.sanitized(try o.string("name"))
+        guard Self.isFileName(name) else { throw BodyError.malformed }
+        self.name = name
+        expiresAt = try o.int("expires_at")
+    }
+}
+
 public struct CardData: Equatable, Sendable {
     public let url: String
     public let title: String?
@@ -125,14 +175,14 @@ public enum BodyError: Error, Equatable, Sendable { case malformed }
 
 /// The kinds of protocol §9, by the member `t`.
 public enum BodyKind: String, Sendable, CaseIterable {
-    case text, card, media, reaction, edit, unsend, receipt
+    case text, card, media, file, reaction, edit, unsend, receipt
     case groupMeta = "group_meta"
     case profile
     case resendRequest = "resend_request"
     case resend, sync, typing
 
     /// A kind that is a message of its own, as opposed to an effect on one or a control.
-    public var isMessage: Bool { self == .text || self == .card || self == .media }
+    public var isMessage: Bool { self == .text || self == .card || self == .media || self == .file }
 }
 
 /// A parsed body (protocol §9). Parsing applies the JSON rules and each kind's member table; a
@@ -141,6 +191,9 @@ public enum Body: Equatable, Sendable {
     case text(text: String, mentions: [ID16])
     case card(CardData, text: String?)
     case media(items: [AttachmentRef], text: String?)
+    /// A document (2026-12-07). A build before it shows "This message needs a newer version of
+    /// Plain." (§9: an unknown `t` in class `message`).
+    case file(FileRef, text: String?)
     case reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool)
     case editText(target: ID16, text: String)
     case editCard(target: ID16, CardData)
@@ -185,6 +238,7 @@ public enum Body: Equatable, Sendable {
         case .text: .text
         case .card: .card
         case .media: .media
+        case .file: .file
         case .reaction: .reaction
         case .editText, .editCard: .edit
         case .unsend: .unsend
@@ -240,6 +294,10 @@ public enum Body: Equatable, Sendable {
             let items = try o.array("items").map { try AttachmentRef(try JSONObjectReader($0)) }
             guard (1...10).contains(items.count) else { throw BodyError.malformed }
             return .media(items: items, text: try o.optional("text") { try text(o, $0, max: MessagesRules.maxTextScalars, min: 0) })
+        case .file:
+            return .file(
+                try FileRef(try o.object("file")), text: try o.optional("text") { try text(o, $0, max: MessagesRules.maxTextScalars, min: 0) }
+            )
         case .reaction:
             let raw = MessageText.sanitized(try o.string("emoji"))
             // "One grapheme, ≤ 32 bytes"; a recipient that sees more than one shows the first.
@@ -334,7 +392,7 @@ public enum EnvelopeMatrix {
         case (.resendRequest, .control), (.resend, .control): return n == .none
         case (.resendRequest, _), (.resend, _): return false
         case (_, .selfCopy): return n == .none
-        case (.text, .message), (.card, .message), (.media, .message): return n == .normal || n == .ping
+        case (.text, .message), (.card, .message), (.media, .message), (.file, .message): return n == .normal || n == .ping
         case (.reaction, .message): return n == .quiet || n == .none
         case (.unsend, .control): return n == .retract || n == .none
         case (.edit, .control), (.receipt, .control), (.groupMeta, .control), (.profile, .control): return n == .none

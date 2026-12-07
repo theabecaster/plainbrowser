@@ -158,6 +158,28 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN title_seq INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("m8.media-send") { db in
+            // Photos, videos and files (2026-12-07): a file's name, the inline stand-in, whether
+            // an outgoing file is still the picked one (not yet downscaled or compressed), when a
+            // transfer tries next, and whether an incoming one loads by itself (storage §12).
+            try db.execute(sql: """
+                ALTER TABLE attachment ADD COLUMN title TEXT;
+                ALTER TABLE attachment ADD COLUMN thumb BLOB;
+                ALTER TABLE attachment ADD COLUMN prepared INTEGER NOT NULL DEFAULT 1;
+                ALTER TABLE attachment ADD COLUMN next_attempt_at INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE attachment ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+                CREATE TABLE file_removal (name TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
+                CREATE TRIGGER attachment_file_ad AFTER DELETE ON attachment WHEN old.file_name IS NOT NULL BEGIN
+                  INSERT OR IGNORE INTO file_removal (name) VALUES (old.file_name);
+                END;
+                CREATE TRIGGER attachment_file_au AFTER UPDATE OF file_name ON attachment
+                  WHEN old.file_name IS NOT NULL AND (new.file_name IS NULL OR new.file_name != old.file_name) BEGIN
+                  INSERT OR IGNORE INTO file_removal (name) VALUES (old.file_name);
+                END;
+                """)
+            // S12.5: a file whose row went (an unsend, a delete, a cancelled send) is removed after
+            // the commit by `sweepAttachmentFiles`, whatever its age, and again after a crash.
+        }
         return m
     }
 
@@ -220,13 +242,29 @@ enum StoredMessageKind: Int64 {
     case text = 0, media = 1, card = 2, system = 3, undecryptable = 4
     /// The engine's own: a kind this build does not know (protocol §9, "needs a newer version").
     case unsupported = 5
+    /// A document (`file`, 2026-12-07).
+    case file = 6
 }
+
+/// `attachment.state` (storage §12).
+enum StoredAttachmentState: Int64 {
+    case remote = 0, downloading = 1, stored = 2, failed = 3, expired = 4, deleted = 5
+    case local = 10, uploading = 11, finalized = 12, cancelled = 14
+}
+
+/// `attachment.kind` (storage §5): 4 is a file (2026-12-07).
+enum StoredAttachmentKind: Int64 { case photo = 0, video = 1, cardImage = 2, avatar = 3, file = 4 }
 
 enum StoredMessageState: Int64 { case queued = 0, sent = 1, failed = 2, received = 3, unsent = 4 }
 
 enum StoredOutboxKind: Int64 { case message = 0, edit = 1, unsend = 2, reaction = 3, receipt = 4, control = 5 }
 
-enum StoredOutboxState: Int64 { case waiting = 0, ready = 1, sealed = 2, failed = 3, expired = 4, accepted = 5 }
+enum StoredOutboxState: Int64 {
+    case waiting = 0, ready = 1, sealed = 2, failed = 3, expired = 4, accepted = 5
+    /// A photo or file message whose items are still going up (2026-12-07): its body is written,
+    /// and it becomes `ready`, once every one is finalized. Never released by an accept.
+    case uploading = 6
+}
 
 enum StoredContactState: Int64 { case known = 0, accepted = 1, blocked = 2, deleted = 3 }
 

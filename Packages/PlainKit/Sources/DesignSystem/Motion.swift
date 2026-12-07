@@ -116,6 +116,14 @@ public enum Motion {
     /// The gallery bar's controls gliding to a re-centred row after one leaves or arrives (UX
     /// audit, 2026-11-27): short, no bounce, after the leaving control has faded.
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
+    /// The side pane's picker changing section: the selection's pill slides and resizes to the
+    /// new segment, the segments' widths and glyphs follow, all on this one spring (no bounce: a
+    /// tap, not a flick). The leaving word fades in `segmentLabelOut`; the arriving one follows
+    /// the spring as its segment grows. A tap mid-flight retargets from where it is.
+    public static let segmentChange = Animation.spring(duration: 0.32, bounce: 0)
+    public static let segmentLabelOut: TimeInterval = 0.1
+    /// A page opened from a thread beside the pane comes out from under it (no bounce).
+    public static let pageArrival = Animation.spring(duration: 0.38, bounce: 0)
     /// Cards reflowing after a close (M2).
     public static let reflow = Animation.snappy(duration: 0.3)
     /// Sign-in opening its next part in place (the email field, the code, the profile): the room

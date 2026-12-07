@@ -44,7 +44,7 @@ enum SidePaneSection: String, CaseIterable {
 final class SidePaneController: UIViewController {
     weak var browser: BrowserViewController?
     private(set) var section: SidePaneSection = .reader
-    private let picker = UISegmentedControl()
+    private lazy var picker = SidePanePicker(sections: SidePaneSection.shown)
     private let closeButton = UIButton(type: .system)
     /// Full Width / Show Page: the visible way to the pane taking the whole width and back, beside
     /// the divider's drag (docs/ui-reference.md: a gesture is never the only way).
@@ -82,22 +82,13 @@ final class SidePaneController: UIViewController {
         Paper.apply(to: view)
         view.accessibilityIdentifier = "sidePane"
         view.clipsToBounds = true
-        for item in SidePaneSection.shown {
-            let image = UIImage(systemName: item.symbol)
-            image?.accessibilityLabel = item.title
-            picker.insertSegment(with: image, at: picker.numberOfSegments, animated: false)
+        // The selected segment carries its word beside its glyph, the others the glyph alone
+        // (clarity audit 26); the picker moves on one spring (`SidePanePicker`).
+        picker.onSelect = { [weak self] index in
+            guard let self, picker.sections.indices.contains(index) else { return }
+            browser?.showSidePaneSection(picker.sections[index])
         }
-        // The selected segment is wider: it carries its word.
-        picker.apportionsSegmentWidthsByContent = true
-        picker.accessibilityIdentifier = "sidePane.picker"
-        picker.addAction(UIAction { [weak self] _ in
-            guard let self, SidePaneSection.shown.indices.contains(picker.selectedSegmentIndex) else { return }
-            applySegmentFaces()
-            browser?.showSidePaneSection(SidePaneSection.shown[picker.selectedSegmentIndex])
-        }, for: .valueChanged)
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) {
-            (pane: SidePaneController, _) in pane.applySegmentFaces()
-        }
+        picker.setUnread(MessagesUnreadWatch.unread)
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold)), for: .normal)
         closeButton.tintColor = .secondaryLabel
         closeButton.accessibilityLabel = String(localized: "Hide Side Pane")
@@ -140,7 +131,8 @@ final class SidePaneController: UIViewController {
             header.widthAnchor.constraint(greaterThanOrEqualToConstant: SidePaneMetrics.minimumHeaderWidth),
             header.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
             picker.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            picker.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            picker.topAnchor.constraint(equalTo: header.topAnchor),
+            picker.bottomAnchor.constraint(equalTo: header.bottomAnchor),
             // The two 44 pt targets overlap by `buttonOverlap`, so their symbols sit as one group
             // at the trailing edge and the picker gets the room (at Narrow the picker was packed
             // tight beside a wide gap).
@@ -263,45 +255,19 @@ final class SidePaneController: UIViewController {
         if separator.isHidden != hidden { separator.isHidden = hidden }
     }
 
-    /// The selected segment says its name beside its symbol ("Reader"); the others keep the
-    /// symbol alone, so the picker stays one short row (clarity audit 26: three bare symbols left
-    /// people guessing which was which). VoiceOver hears every segment's name.
-    private func applySegmentFaces() {
-        for (index, item) in SidePaneSection.shown.enumerated() {
-            let image = index == picker.selectedSegmentIndex
-                ? Self.labelledSymbol(item, traits: traitCollection) : UIImage(systemName: item.symbol)
-            image?.accessibilityLabel = item.title
-            picker.setImage(image, forSegmentAt: index)
-        }
-    }
-
-    /// The symbol and the word in one template image, as a segment holds one or the other.
-    private static func labelledSymbol(_ section: SidePaneSection, traits: UITraitCollection) -> UIImage? {
-        // The segmented control's own title size, growing with Dynamic Type to the pill's cap.
-        let size = min(traits.preferredContentSizeCategory, .extraExtraExtraLarge)
-        let font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
-            for: .systemFont(ofSize: 13, weight: .semibold), compatibleWith: UITraitCollection(preferredContentSizeCategory: size)
-        )
-        guard let symbol = UIImage(systemName: section.symbol, withConfiguration: UIImage.SymbolConfiguration(font: font))?
-            .withTintColor(.black, renderingMode: .alwaysOriginal) else { return nil }
-        let attachment = NSTextAttachment(image: symbol)
-        attachment.bounds = CGRect(
-            x: 0, y: ((font.capHeight - symbol.size.height) / 2).rounded(), width: symbol.size.width, height: symbol.size.height
-        )
-        let text = NSMutableAttributedString(attachment: attachment)
-        text.append(NSAttributedString(string: " " + section.title, attributes: [.font: font, .foregroundColor: UIColor.black]))
-        let bounds = text.boundingRect(with: CGSize(width: 400, height: 100), options: [.usesLineFragmentOrigin], context: nil)
-        let format = UIGraphicsImageRendererFormat(for: traits)
-        let image = UIGraphicsImageRenderer(size: CGSize(width: ceil(bounds.width), height: ceil(bounds.height)), format: format)
-            .image { _ in text.draw(with: CGRect(origin: .zero, size: bounds.size), options: [.usesLineFragmentOrigin], context: nil) }
-        return image.withRenderingMode(.alwaysTemplate)
+    /// Messages' unread count on its segment (a red dot while it is not the section on screen).
+    func setMessagesUnread(_ unread: MessagesUnread) {
+        guard isViewLoaded else { return }
+        picker.setUnread(unread)
     }
 
     /// Shows `section`, building it the first time.
     func show(_ section: SidePaneSection) {
         loadViewIfNeeded()
-        picker.selectedSegmentIndex = SidePaneSection.shown.firstIndex(of: section) ?? 0
-        applySegmentFaces()
+        // On screen, the picker moves on its spring and the content crossfades with it; opening
+        // on a section, both are simply there.
+        let animated = view.window != nil && !view.isHidden && section != self.section
+        picker.select(picker.sections.firstIndex(of: section) ?? 0, animated: animated)
         let previous = sections[self.section]
         self.section = section
         let controller = sections[section] ?? makeSection(section)
@@ -313,8 +279,20 @@ final class SidePaneController: UIViewController {
             content.addSubview(controller.view)
             controller.didMove(toParent: self)
         }
-        if previous !== controller { previous?.view.isHidden = true }
-        controller.view.isHidden = false
+        let swap = {
+            if previous !== controller { previous?.view.isHidden = true }
+            controller.view.isHidden = false
+        }
+        if animated, previous !== controller {
+            // A quiet crossfade of the content, started with the picker's spring (Reduce Motion:
+            // the same crossfade, the picker's own too).
+            UIView.transition(
+                with: content, duration: Motion.crossfadeDuration,
+                options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState], animations: swap
+            )
+        } else {
+            swap()
+        }
         controller.sectionDidShow()
     }
 
@@ -331,6 +309,19 @@ final class SidePaneController: UIViewController {
     }
 
     #if DEBUG
+    /// `-PlainPaneWalk <seconds>`, Debug builds: the picker walks Reader, History, Messages, Find
+    /// as taps would (1.2 s apart), then two taps 0.1 s apart (History, then Reader mid-flight),
+    /// for a screen recording of its motion.
+    func debugWalkPicker() async {
+        for section in [SidePaneSection.reader, .history, .messages, .find] {
+            picker.debugTap(section)
+            try? await Task.sleep(for: .seconds(1.2))
+        }
+        picker.debugTap(.history)
+        try? await Task.sleep(for: .seconds(0.1))
+        picker.debugTap(.reader)
+    }
+
     /// Types `query` into Find (captures).
     func debugFind(_ query: String) {
         (sections[.find] as? SidePaneFind)?.debugSearch(query)

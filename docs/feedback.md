@@ -4,6 +4,21 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Messages are too hidden (2026-12-07):** in progress on `messages-entry`. TestFlight friends:
+  "messages are too hidden". Owner: "feel free to better design the chat feature to be more
+  accessible ... keep any redesign elegant and fitting to our app". His picks: a Messages
+  shortcut on the start screen with the unread count, a red dot on "…" with unread, and "a message
+  bubbles glyph ... in the actual address text field opposite of the reload button", with a red
+  dot when anything is unread.
+- **Duo: a link from a thread opens unseen behind a wide chat (2026-12-07):** in progress on
+  `messages-entry`. Owner: "on the duo when I click a link on the thread it opens the page but if
+  I'm full screen chat I don't even realize it went. have the chat side lane collapse a bit so
+  it's obvious it navigated".
+- **Duo: the side pane's section titles look squished, and its switch animation is messy
+  (2026-12-07):** in progress on `messages-entry`. Owner: "in the duo the right side pane the tab
+  switcher titles looks squished in portrait at least, not sure if anywhere else" and "the
+  animation in that tab switcher to transition is pretty messed up".
+
 - **A relaunch downloads a finished download again (2026-12-06):** found by the tests, not yet
   fixed; on dev too. Relaunching soon after a download finished downloads the same file again by
   itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right after the

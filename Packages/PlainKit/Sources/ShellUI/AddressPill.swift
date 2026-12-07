@@ -193,6 +193,8 @@ final class AddressPill: UIView {
     /// tests of the narrow pill's fit.
     var restingHostText: NSAttributedString? { hostLabel.attributedText }
     var restingHostFits: Bool { ceil(hostLabel.intrinsicContentSize.width) <= ceil(hostLabel.bounds.width) + 0.5 }
+    /// The host's label, for the tests of the search sheet's morph (`setMorphScale`).
+    var hostLabelView: UILabel { hostLabel }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

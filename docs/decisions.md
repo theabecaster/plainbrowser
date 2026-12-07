@@ -10403,6 +10403,7 @@ is back (`FixedChoices.profilePhotoToFriends` on; the screen is "Name and Photo"
   friend's later phone and the sender's own second phone; change and remove; a member added after
   the server's copy is gone; the re-upload before expiry; a request's refusal; the snapshot and
   App Group copy. The fake server gained attachments (reserve, upload, finalize, download, expiry).
+
 ## The update intro shows on the first cold launch after an update (owner, 2026-12-07)
 
 The owner updated TestFlight build 2612062316 and never saw the Messages update intro: the "calm

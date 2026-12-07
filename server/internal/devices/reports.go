@@ -345,6 +345,11 @@ func (s *Service) ExpireReports(ctx context.Context) error {
 		OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = g.requester)`); err != nil {
 		return err
 	}
+	// The same for request pushes' pairs (request_push.go).
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM request_pushes r WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.recipient)
+		OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.sender)`); err != nil {
+		return err
+	}
 	// A case's handle is kept only as its keyed hash: a row an older build
 	// wrote with the text is hashed here.
 	rows, err := s.Pool.Query(ctx, `SELECT account_id, handle FROM pending_cases WHERE handle IS NOT NULL`)

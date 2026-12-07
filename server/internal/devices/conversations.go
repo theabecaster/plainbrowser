@@ -287,6 +287,12 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				ON CONFLICT (conversation_id, account_id) DO UPDATE SET role = $3`, conv, m.Account, roleNames[m.Role], state, by, gen); err != nil {
 				return err
 			}
+			// A new request's one notification (request_push.go).
+			if requests[m.Account] {
+				if err := s.pushRequest(ctx, tx, conv, m.Account, sess.Account, now); err != nil {
+					return err
+				}
+			}
 		}
 		if k.Kind == protocol.KindDM && k.Op == protocol.OpCreate {
 			// Creating a DM with someone accepts them.

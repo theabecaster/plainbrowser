@@ -808,6 +808,7 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM blocks WHERE blocker = $1 OR blocked = $1`,
 		`DELETE FROM accepted WHERE a = $1 OR b = $1`,
 		`DELETE FROM group_declines WHERE account_id = $1 OR requester = $1`,
+		`DELETE FROM request_pushes WHERE recipient = $1 OR sender = $1`,
 		`DELETE FROM request_messages WHERE sender = $1 OR conversation_id IN (
 			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
 			WHERE m.account_id = $1 AND c.kind = 'dm')`,

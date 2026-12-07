@@ -11578,3 +11578,48 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   stays in the log. "Sending…" shows on the retried message wherever it is in the conversation,
   not only the last one.
 
+## Wallet passes from pages (2026-12-07, wallet-passes)
+
+Owner (TestFlight): "I pressed the add to wallet button on a page and it just downloaded the file
+and didn't add it to my wallet at all."
+
+- **Cause.** A page's "Add to Apple Wallet" serves a pass (`application/vnd.apple.pkpass`,
+  `.pkpass`) or a bundle (`application/vnd.apple.pkpasses`, `.pkpasses`, a zip of passes).
+  WebKit can't show either, so `NavigationRules.responseDecision` made it a download like any
+  other file, and nothing offered it to Wallet. Safari offers the system's Add sheet.
+- **Detection (`WalletPassRules`).** A pass by its type; behind a type that says only "a file"
+  (`application/octet-stream`, `binary/octet-stream`, zip types, none), by the `.pkpass` or
+  `.pkpasses` name: `Content-Disposition`'s (RFC 6266, `filename*` first) or a link's `download`
+  name, else the address's. A page of another type at a pass's address (an HTML error page) stays
+  a page. Checked on the navigation's response and again on every `WKDownload` (a `download`
+  link, `blob:` and `data:` links, Download File), and on the blob fallback.
+- **The pass still downloads, then goes to Wallet.** A main-frame pass becomes a `WKDownload`
+  (even where WebKit could show it), so it is fetched in the page's own session: its cookies and a
+  POST's answer, which a separate fetch would lose. The navigation stops there, so the page stays
+  where it was. The download writes to the staging folder (never Files) and has no Downloads row.
+  When it ends, its bytes are read and decoded off the main thread (`WalletPassReader`, at most
+  `FixedChoices.walletMaxBytes`; a bundle is unzipped with `ZipReader`, moved from BrowserImport
+  to BrowserCore for this, at most `walletMaxPassesPerBundle` passes, and every pass must read).
+  Only the sheet runs on the main thread: `PKAddPassesViewController(passes:)`, presented over
+  whatever is on screen; the staging file is deleted. iOS 27's `PKAddPassesViewController(
+  passesArchiveData:)` reads a bundle itself, but on the main thread, so it is not used.
+- **When Wallet can't take it** (PassKit can't read it, it is too big, or the sheet can't show):
+  it is saved as a normal download, and its toast says so: "ticket.pkpass is in Downloads. Wallet
+  couldn't read it." with Show. A device that can't add passes (`canAddPasses()` false) gets
+  the normal download from the start.
+- **A tab opened only for the pass** (`target=_blank`, `window.open`) never shows a page: it
+  closes after the sheet (or the fallback's download), and its opener shows again, as after a
+  page's `window.close()` (`WebViewPool.closeIfBlankPopup`; no Reopen toast).
+- **Private tabs:** the same; nothing is kept (no row, no file).
+- **No entitlement.** Adding passes through `PKAddPassesViewController` needs none; the Pass
+  Type ID entitlement is only for reading the app's own passes from `PKPassLibrary`.
+- **Testing.** PassKit refuses any pass not signed through Apple: in the iOS 27.2 simulator an
+  unsigned pass and one signed with a throwaway self-signed certificate both fail with
+  PKPassKitError 1 ("isn't valid"), and Apple's sample passes are not ours to ship. So the tests
+  read the test passes (`tools/wallet-test-passes/make.py`) with a stand-in reader that checks
+  their structure only (`WalletPassReader.standIn`; `-PlainTestWalletPasses` in UI tests, Debug
+  only), and the UI tests see a stand-in sheet where the system's would be. Detection, the
+  download, the fallback with the real reader, the blank tab and private tabs are tested for
+  real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
+  checked on the device.
+- **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).

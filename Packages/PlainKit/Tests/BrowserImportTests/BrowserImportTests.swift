@@ -201,15 +201,15 @@ import Testing
         let good = ZipBuilder.zip([("Bookmarks.html", body, true)])
         let reader = try ZipReader(good)
         #expect(try reader.contents(of: reader.entries[0], limit: 1_000) == body)
-        #expect(throws: ImportFailure.tooLarge) { try reader.contents(of: reader.entries[0], limit: 10) }
+        #expect(throws: ZipReader.Failure.tooLarge) { try reader.contents(of: reader.entries[0], limit: 10) }
 
         let badCRC = ZipBuilder.zip([("Bookmarks.html", body, false)], crc: { _ in 0x1234 })
         let crcReader = try ZipReader(badCRC)
-        #expect(throws: ImportFailure.unreadable) { try crcReader.contents(of: crcReader.entries[0], limit: 1_000) }
+        #expect(throws: ZipReader.Failure.unreadable) { try crcReader.contents(of: crcReader.entries[0], limit: 1_000) }
 
         let encrypted = ZipBuilder.zip([("Bookmarks.html", body, false)], flags: 0x1)
         let encryptedReader = try ZipReader(encrypted)
-        #expect(throws: ImportFailure.unreadable) { try encryptedReader.contents(of: encryptedReader.entries[0], limit: 1_000) }
+        #expect(throws: ZipReader.Failure.unreadable) { try encryptedReader.contents(of: encryptedReader.entries[0], limit: 1_000) }
     }
 
     @Test func zip64SizesAreRead() throws {

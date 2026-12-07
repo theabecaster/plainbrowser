@@ -1839,6 +1839,15 @@ public final class WebViewPool {
         host?.pool(self, tabRequestsClose: tab)
     }
 
+    /// A tab a page opened only for a file it sent (a Wallet pass): it never showed a page and
+    /// loads nothing now, so it closes and the shell shows its opener again, as `window.close()`.
+    func closeIfBlankPopup(_ tab: Tab) {
+        guard tab.openerID != nil, let webView = slot(for: tab)?.webView,
+              webView.backForwardList.currentItem == nil, !webView.isLoading
+        else { return }
+        host?.pool(self, tabRequestsClose: tab)
+    }
+
     /// Dialogs only for the tab on screen, and at most `dialogLimit` per window.
     func mayShowDialog(for tab: Tab) -> Bool {
         isAttached(tab) && dialogLimiter.allow(tab.id)

@@ -167,14 +167,15 @@ final class MessagesMediaCaptureTests: XCTestCase {
 
     /// The on-screen row whose spoken label holds `text`.
     private func message(_ app: XCUIApplication, containing text: String) -> XCUIElement {
-        onScreen(app.cells.matching(NSPredicate(format: "label CONTAINS %@", text)), timeout: 3)
+        onScreen(app.cells.matching(NSPredicate(format: "label CONTAINS %@", text)), in: app, timeout: 3)
     }
 
     /// The copy of an element whose frame is inside the screen's message area (cells scrolled
     /// out of view have no hit point, and asking them for one fails the test).
-    private func onScreen(_ query: XCUIElementQuery, timeout: TimeInterval = 10) -> XCUIElement {
+    private func onScreen(_ query: XCUIElementQuery, in app: XCUIApplication? = nil, timeout: TimeInterval = 10) -> XCUIElement {
         _ = query.firstMatch.waitForExistence(timeout: timeout)
-        let screen = XCUIApplication().windows.firstMatch.frame
+        guard let app else { return query.firstMatch }
+        let screen = app.windows.firstMatch.frame
         let visible = screen.insetBy(dx: 0, dy: 110)
         if let element = query.allElementsBoundByIndex.first(where: { $0.exists && visible.intersects($0.frame) && !$0.frame.isEmpty }) {
             return element

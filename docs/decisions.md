@@ -10912,3 +10912,33 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
   longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
   nothing. The symbol keeps the mode said in the room there is.
+
+## Haptics under Reduce Motion: what reports stays, what is scored to motion goes (2026-12-07)
+
+- **Ruling (UI and motion lead):** under Reduce Motion, haptics that report something (an
+  outcome, a threshold, a touch: `success`, `failed`, `close`, `nothingThere`, `threshold`) still
+  play, timed with the crossfade. Haptics scored to a motion (the splash's fold and dive taps,
+  `SplashHaptics`) go with the motion: no fold, no taps. splash-fold-all's "no taps" stands.
+- **Why:** a reporting haptic carries meaning the crossfade no longer shows, so it matters more
+  with motion reduced. A scored haptic is the motion's own felt figure (the haptic music's
+  territory): with nothing moving it describes nothing, which is decoration (ui-motion §4.5), and
+  someone who asked for less movement should not feel the movement instead. Test: if the haptic
+  would still make sense with the screen off, it stays.
+- **Docs and code agree:** ui-motion §1.5 and §4.4, research/haptics.md "Accessibility";
+  `LaunchSplash` makes no `HapticCuePlayer` under Reduce Motion (`SplashPlan`), the only scored
+  haptics Plain has. No code change.
+
+## Splash polish: the status bar and the keyboard arrive with the app (2026-12-07, splash-polish)
+
+- **Status bar.** The splash's window holds the icon field's status bar (dark text over Dawn's
+  mint). It now hands over to the app's style as the opening clears the top of the screen
+  (`FixedChoices.splashStatusBarAt`, 0.45 s into the dive), with the crossfade on the Reduce
+  Motion and no-art paths, on a skip, and before the window goes on every path. Before, iOS kept
+  the dark text over a dark app for ~0.3 s after the splash (captures, 17 dark mode).
+- **Keyboard.** `FixedChoices.splashKeyboardAt` 0.6 to 0.45 s: the keyboard shows its first rows
+  ~0.1 s (device) to ~0.25 s (simulator) after it is asked for, so at 0.6 it rose a beat after
+  the dive had cleared. Simulator captures: first rows ~0.15 s after the clear, from ~0.3 s.
+  The device pass confirms the device timing.
+- **The crease sliver** in splash-fold-all's strip did not reproduce at 6x slow, before or after
+  (the fold already renders with 4x MSAA); the dark stair-step in that frame reads as the video's
+  compression on a hard diagonal. No change.

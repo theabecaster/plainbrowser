@@ -352,7 +352,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .sending?, .waitingForAccept?:
                 retrySawSending.insert(id)
             case .failed?:
-                guard retrySawSending.contains(id) else { continue }
+                // "Sending…" stays readable: a failure that comes back at once shows when the
+                // settle wait ends (`retry`), never as a flicker.
+                guard retrySawSending.contains(id), let since = retrying[id],
+                      Date().timeIntervalSince(since) >= FixedChoices.messagesRetrySettle else { continue }
                 endRetry(id, failed: true)
                 moved = true
             default:
@@ -920,11 +923,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         failedAgain.remove(id)
         measure(model.messages(in: conversationID), width: columnWidth)
         model.retry(id, in: conversationID)
-        // A send refused on the phone itself can fail again before "Sending" is ever published:
-        // after a moment, a message still "Not sent" failed again and says so.
+        // "Sending…" shows at least this long; a message still "Not sent" then failed again and
+        // says so (a send refused on the phone itself may never publish "Sending" at all).
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.messagesRetrySettle))
-            guard let self, self.retrying[id] != nil, !self.retrySawSending.contains(id) else { return }
+            guard let self, self.retrying[id] != nil else { return }
             let messages = self.model.messages(in: self.conversationID)
             guard messages.first(where: { $0.id == id })?.delivery == .failed else { return }
             self.endRetry(id, failed: true)

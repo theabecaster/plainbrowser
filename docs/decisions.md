@@ -11570,9 +11570,10 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
 - **Choice:** the tap is answered by the conversation itself: a light tap haptic and "Sending…"
   with a small spinner in place of "Not sent · Retry", at once, before the engine answers. It stays
   until the send settles: Sent/Delivered as usual, or, when it fails again, "Couldn't send · Try
-  Again" (red, Try Again tappable) with the failure haptic. A send refused on the phone before
-  "Sending" is ever published counts as failed again after `messagesRetrySettle` (1.2 s), so a
-  tap is never left without an answer. A second tap while it goes again does nothing more.
+  Again" (red, Try Again tappable) with the failure haptic. "Sending…" shows at least
+  `messagesRetrySettle` (1.2 s), so a refusal that comes back at once never flickers; a message
+  still "Not sent" then counts as failed again, also when "Sending" was never published, so a
+  tap is never left without an answer. A send that goes shows Sent at once. A second tap while it goes again does nothing more.
 - **Kept:** the words stay short (docs/ui-reference.md): no error codes; the reason a send failed
   stays in the log. "Sending…" shows on the retried message wherever it is in the conversation,
   not only the last one.

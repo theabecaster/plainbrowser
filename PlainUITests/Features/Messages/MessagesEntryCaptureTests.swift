@@ -193,6 +193,24 @@ final class MessagesEntryCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// The phone bar with somewhere forward: on a narrow phone (the SE) no Forward in the row,
+    /// and Back's long press lists the page forward after the pages back.
+    func testCapture6ForwardOnANarrowPhone() throws {
+        let app = launch("standard", [])
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.go(to: server.address("/b"), heading: "Page B")
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 5))
+        back.tap()
+        app.waitForPage("Page A")
+        pause(2)
+        shot("forward-bar")
+        back.press(forDuration: 1.0)
+        pause(1.5)
+        shot("forward-back-menu")
+        app.terminate()
+    }
+
     // MARK: Helpers
 
     private func launch(_ scenario: String, _ extra: [String]) -> XCUIApplication {

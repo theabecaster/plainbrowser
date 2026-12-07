@@ -1,0 +1,21 @@
+import Foundation
+
+/// Messages' entry points (owner, 2026-12-07: "messages are too hidden"; docs/decisions.md,
+/// "Messages, easy to find"). Sizes are points.
+extension FixedChoices {
+    /// The start screen's count stops at this and reads "99+": a badge stays one short capsule,
+    /// as the system's do.
+    public static let messagesBadgeCap = 99
+    /// The red dot on the pill's glyph and on More: the size of the system's indicator badge on a
+    /// bar button (`UIBarButtonItem.Badge.indicator()`), so it reads as the iOS dot it is.
+    public static let messagesDotDiameter = 8.0
+    /// A link opened from a thread while the side pane is wider than Narrow (or has the whole
+    /// width): the pane steps down to Narrow, so the page that just opened is plainly in sight
+    /// (owner, 2026-12-07: "if I'm full screen chat I don't even realize it went"). The user's
+    /// own resize is the undo.
+    public static let messagesLinkNarrowsPane = true
+    /// Already Narrow, the page that opened comes out from under the pane by this much, from
+    /// this opacity: enough to catch the eye beside a thread, short of a page change's motion.
+    public static let messagesPageArrivalTravel = 28.0
+    public static let messagesPageArrivalDim = 0.6
+}

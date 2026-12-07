@@ -21,6 +21,7 @@ public final class MessagesPassportService: PassportService {
     public var bannedRule: Int? { messages.bannedRule }
     public var profile: MessagesProfile { messages.profile }
     public var requests: [FriendRequest] { messages.requests }
+    public var friends: [Friend] { messages.friends }
     public var codeFingerprint: String? { messages.codeFingerprint }
     public var signInMethod: SignInMethod? { messages.signInMethod }
     public var unsentCount: Int { messages.unsentCount }
@@ -80,6 +81,11 @@ public final class MessagesPassportService: PassportService {
         return try await messages.add(source, n: n)
     }
 
+    public func addFromNearby(_ check: PassportCheck, meetCode: String) async throws -> String {
+        guard let source = check.source else { throw MessagesError.notAllowed }
+        return try await messages.addFromNearby(source, meetCode: meetCode)
+    }
+
     public func makeCodeNonce() async -> String { await messages.makeCodeNonce() }
 
     public func scans() -> AsyncStream<PassportScan> {
@@ -87,13 +93,16 @@ public final class MessagesPassportService: PassportService {
         return AsyncStream { continuation in
             let task = Task {
                 for await scan in scans {
-                    continuation.yield(PassportScan(n: scan.n, from: scan.from, requestID: scan.requestID))
+                    continuation.yield(PassportScan(n: scan.n, from: scan.from, requestID: scan.requestID, via: scan.via == .nearby ? .nearby : .code))
                 }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+
+    public func accepts() -> AsyncStream<String> { messages.accepts }
+    public func peerAccepted(accountID: String) async -> Bool? { await messages.peerAccepted(accountID: accountID) }
 
     public func accept(_ request: FriendRequest) async throws { try await messages.accept(request) }
     public func delete(_ request: FriendRequest) async throws { try await messages.delete(request) }

@@ -10,6 +10,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         SceneState.destroyTestSessions()
         // A notification that launched Plain reaches Messages, which is made after the first frame.
         MessagesLaunchReceiver.install { AppServices.shared.startMessages() }
+        // Messages' entry points (the pill's glyph, the start screen's shortcut) are there from
+        // the first frame; the service itself is made after it (`startMessages`).
+        MessagesEntry.isOffered = true
+        MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
         #if DEBUG
         IdleProbe.startIfRequested()

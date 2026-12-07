@@ -261,7 +261,7 @@ final class PageFeatureTests: XCTestCase {
         let sidePane = app.buttons["menu.sidePane"]
         if sidePane.waitFor(timeout: 2) {
             sidePane.tap()
-            let picker = app.segmentedControls["sidePane.picker"]
+            let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
             XCTAssertTrue(picker.waitFor(timeout: 3))
             picker.buttons.element(boundBy: 0).tap()
             XCTAssertTrue(app.webViews["sidePane.readerView"].waitFor(timeout: 10))

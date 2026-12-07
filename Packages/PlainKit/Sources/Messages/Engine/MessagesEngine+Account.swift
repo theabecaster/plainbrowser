@@ -1321,6 +1321,7 @@ extension MessagesEngine {
         dataKeys = nil
         lastSettings = nil
         liveCodes = []
+        nearbyCodes = []
         signupTicket = nil
         pendingSwitch = nil
         endNotice = notice

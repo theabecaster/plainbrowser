@@ -15,4 +15,9 @@ extension FixedChoices {
     /// most of a second; only a `missed` splash ends before it starts. Past this the person is
     /// already in the page or the search, and the intro waits for the next cold launch.
     public static let updateIntroCheckWait: Duration = .seconds(1)
+
+    /// A touch reached the app during the splash's fade: once every finger is up, this long for
+    /// what it started to show (a tapped link's load is decided in the page's process, a few
+    /// frames later) before the update intro judges the launch screen.
+    public static let updateIntroTouchSettle: Duration = .milliseconds(300)
 }

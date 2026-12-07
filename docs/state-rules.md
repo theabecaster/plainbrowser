@@ -500,7 +500,8 @@ feature (rarely a few), with "New in Plain" in the rings' place, and Done. The f
 | The first cold launch after the update, to a search | Yes, as the splash ends; the keyboard waits under it | Owner, 2026-12-07: the first launch of the new build |
 | The first cold launch after the update, to the last tab | Yes, over the page; closing it leaves the page as it was, the bar resting, no keyboard | The same: the page only waits behind it |
 | A touch during the splash | Yes: the splash keeps the touch that ends it, so it starts nothing | The touch did nothing |
-| Typing during the splash, a touch that reached the app (a second one during its fade), a changed screen | No, next time | The person started something |
+| A second touch during the splash's fade that starts nothing (a tap on nothing, a scroll) | Yes, once the finger is up | Nothing started |
+| Typing or a key command during the splash, a tapped link, a closed or opened search, another tab, a sheet | No, next time | The person started something |
 | A fold or rotation during the splash, the splash missed (its pictures late) | Yes | Nothing the person started |
 | The app left during the splash | No, next time | They went elsewhere |
 | A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time, whatever that launch opens to | A link always wins |

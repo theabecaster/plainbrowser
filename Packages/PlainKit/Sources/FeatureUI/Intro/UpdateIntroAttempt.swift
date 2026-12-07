@@ -33,10 +33,10 @@ public nonisolated enum UpdateIntroRules {
     }
 
     /// The splash ended before the check answered (a `missed` splash always does: it ends before
-    /// the first frame, and the check starts after it): validation waits for the answer, at most
-    /// `FixedChoices.updateIntroCheckWait`.
-    public static func waitsForCheck(ending: String, check: UpdateIntroCheck?, override: UpdateIntroOverride) -> Bool {
-        showingEndings.contains(ending) && check == nil && !override.scriptsCheck
+    /// the first frame, and the check starts after it; a scripted check answers as it starts):
+    /// validation waits for the answer, at most `FixedChoices.updateIntroCheckWait`.
+    public static func waitsForCheck(ending: String, check: UpdateIntroCheck?) -> Bool {
+        showingEndings.contains(ending) && check == nil
     }
 
     /// The splash's end, or the check's answer after it (§3.4 validation, steps 1 to 6): nil to
@@ -144,6 +144,7 @@ public final class UpdateIntroAttempt {
         guard phase == .pending, let intro, answer == nil, checkTask == nil else { return }
         if override.scriptsCheck {
             answer = .show
+            if let ending = waitingEnding { decide(ending) }
             return
         }
         let generation = generation
@@ -180,7 +181,7 @@ public final class UpdateIntroAttempt {
     /// `FixedChoices.updateIntroCheckWait`.
     public func splashEnded(_ ending: String, checkWait: Duration = FixedChoices.updateIntroCheckWait) {
         guard phase == .pending, waitingEnding == nil else { return }
-        if UpdateIntroRules.waitsForCheck(ending: ending, check: answer, override: override) {
+        if UpdateIntroRules.waitsForCheck(ending: ending, check: answer) {
             waitingEnding = ending
             let generation = generation
             waitTask = Task { [weak self] in
@@ -267,6 +268,14 @@ public final class UpdateIntroAttempt {
         case .shown, .closing: close(.command)
         case .idle, .abandoned, .closed: break
         }
+    }
+
+    /// The owner scene left the foreground (resigned active or went to the background): a pending
+    /// attempt is over, for the next cold launch, even after its splash is gone (waiting for the
+    /// check). A shown intro stays: it is there when the person comes back.
+    public func sceneLeft(_ host: any UpdateIntroHost) {
+        guard host === self.host, phase == .pending else { return }
+        abandon("left")
     }
 
     /// A scene went away: only the owner scene's matters.

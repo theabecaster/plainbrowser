@@ -215,19 +215,21 @@ updater who reopened Plain within hours (TestFlight build 2612062316) never saw 
 | VoiceOver, Switch Control, a hardware keyboard | As above | — |
 
 **A touch or typing during the splash.** The splash keeps the touch that ends it: that touch acts
-on nothing (state rules, "Launch splash"), so it never stops the intro. What stops it is
-something the person started:
+on nothing (state rules, "Launch splash"), so it never stops the intro. Touches after it reach the
+app during the splash's 0.12 s fade (a double tap's second, say). Such a touch is judged by what it
+started, once every finger is up and `FixedChoices.updateIntroTouchSettle` (0.3 s) has passed, so
+a tapped link's load has begun. The intro waits for the next cold launch when the person started
+something:
 
-- **typing**, which ends the splash and lands in the launch search: a typed search;
-- **a touch that reached the app**, which can only be a second touch during the splash's 0.12 s
-  fade (or any touch when the splash missed): a tapped link, a scroll, a tap on the bar
-  (`BrowserWindow.hasBeenTouched`, the `touched` reason);
-- **a changed screen**, from a key command or anything else: the search closed or typed into, the
-  bar opened over the last tab, another tab, a sheet, the gallery or a menu (the `busy` reason,
-  `BrowserViewController.isOnUntouchedLaunchScreen`).
+- **typing**, which ends the splash and lands in the launch search (a typed search), or any other
+  hardware key, such as a key command (`BrowserWindow.hasBeenPressed`, the `keys` reason);
+- **a tapped link or form** in the page (`WebViewPool.tappedNavigations`, the `busy` reason);
+- **a changed launch screen:** the search closed or typed into, the bar opened over the last tab,
+  another tab, a sheet, the gallery or a menu (`BrowserViewController.isOnUntouchedLaunchScreen`,
+  `busy`).
 
-Each defers it to the next cold launch. A resize or a fold changes nothing the person started: the
-intro lays out for the new size.
+A tap on nothing, or a scroll, starts nothing: the intro still comes in. A resize or a fold
+changes nothing the person started: the intro lays out for the new size.
 
 At most one update intro per launch, and never onboarding and an update intro in one launch
 (onboarding marks the id).
@@ -292,7 +294,10 @@ page from a link never opens under the chord or the pluck.
 turn. When the check has not answered yet (always so after a `.missed` splash, which ends before
 the first frame; the check starts after it), validation waits for the answer instead, at most
 `FixedChoices.updateIntroCheckWait` (1 s), and runs in the turn the answer arrives
-(`UpdateIntroRules.waitsForCheck`). Past the wait: `abandon("late")`.
+(`UpdateIntroRules.waitsForCheck`). Past the wait: `abandon("late")`. The scene hands the ending
+on only once it is foreground active (a `.missed` splash ends before it is). The owner scene
+resigning active or going to the background while the attempt is pending, before or after its
+splash ended, abandons it (`sceneLeft`, reason `left`).
 
 1. The phase is `pending` and the ending is any but `.left` (`UpdateIntroRules.showingEndings`:
    `.metal`, `.iris`, `.crossfade`, `.skipped`, `.missed`; owner, 2026-12-07).
@@ -301,10 +306,11 @@ the first frame; the check starts after it), validation waits for the answer ins
 3. Read again now: the intro is still not seen, and its `stillDue()` is true. This catches an
    action in another window during the splash (Messages: a sign-in).
 4. The owner scene is foreground active.
-5. No touch reached the app (`BrowserWindow.hasBeenTouched`; the splash keeps the one that ends
-   it): else `touched`. Its browser is still on its launch screen as the launch left it
-   (`isOnUntouchedLaunchScreen`), with no sheet, gallery or menu up and no pending command,
-   import or new-window request: else `busy`. The launch screen is the search open and empty (a
+5. No hardware key reached the app (else `keys`) and no finger is down (else `touching`; a touch
+   during the splash's fade delays this turn until it lifts, §3.1). Its browser is still on its
+   launch screen as the launch left it (`isOnUntouchedLaunchScreen`), with no sheet, gallery or
+   menu up, no page load a tapped link or form started, and no pending command, import or
+   new-window request: else `busy`. The launch screen is the search open and empty (a
    search opening, or the empty search a gone last tab fell back to), or, on `.lastTab`, the
    last tab (or its stand-in until the saved session is back) with the bar resting. Restoring the
    saved session behind it does not count as a change. (Read as state, not a token: decisions,
@@ -555,7 +561,8 @@ Reused, not added: `freshSearchAfter`, `splashHandoff`, `splashDive`, every `Int
 > | The first cold launch after the update, to a search | Yes, as the splash ends; the keyboard waits under it | Owner, 2026-12-07: the first launch of the new build |
 > | The first cold launch after the update, to the last tab | Yes, over the page; closing it leaves the page as it was, the bar resting, no keyboard | The same: the page only waits behind it |
 > | A touch during the splash | Yes: the splash keeps the touch that ends it, so it starts nothing | The touch did nothing |
-> | Typing during the splash, a touch that reached the app (a second one during its fade), a changed screen | No, next time | The person started something |
+> | A second touch during the splash's fade that starts nothing (a tap on nothing, a scroll) | Yes, once the finger is up | Nothing started |
+> | Typing or a key command during the splash, a tapped link, a closed or opened search, another tab, a sheet | No, next time | The person started something |
 > | A fold or rotation during the splash, the splash missed (its pictures late) | Yes | Nothing the person started |
 > | The app left during the splash | No, next time | They went elsewhere |
 > | A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time, whatever that launch opens to | A link always wins |

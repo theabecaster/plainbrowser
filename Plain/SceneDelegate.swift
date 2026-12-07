@@ -190,6 +190,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// (docs/research/update-intro.md; `SceneDelegate+UpdateIntro`).
     var updateIntroWindow: UIWindow?
     var updateIntroController: IntroViewController?
+    /// A splash that ended before the scene was active (a missed one, before the first frame):
+    /// the update intro hears of it once the scene is.
+    var updateIntroEndingWaitsForActive: String?
     var replayObserver: (any NSObjectProtocol)?
     var showedUpdateIntro = false
 
@@ -251,7 +254,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
             // The update intro comes in as the splash goes (§3.4).
-            UpdateIntroAttempt.shared.splashEnded(ending.rawValue)
+            self?.updateIntroSplashEnded(ending.rawValue)
         }
         observeUpdateIntroReplay(in: windowScene)
         if showsIntro {
@@ -349,7 +352,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             browser.holdLaunchKeyboard()
             launchSplash.onOpening = { [weak browser] in browser?.releaseLaunchKeyboard() }
             // A second hold when an update intro might come in as the splash ends.
-            beginUpdateIntroAttempt(browser: browser)
+            beginUpdateIntroAttempt(browser: browser, window: window)
         }
         let navigation = UINavigationController(rootViewController: browser)
         navigation.setNavigationBarHidden(true, animated: false)
@@ -441,6 +444,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
+        updateIntroSceneBecameActive()
         browser?.sceneDidBecomeActive()
         browser?.privateSceneDidBecomeActive()
     }
@@ -569,6 +573,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
+        updateIntroSceneLeft()
         // Private tabs are covered before the system's snapshot (the app switcher).
         browser?.privateSceneWillResignActive()
         // Final once the saved tabs are in; written each time so the next launch finds it.
@@ -589,6 +594,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Also a scene that goes to the background without ever becoming active (a launch the
         // system made in the background): its splash never played, and never will.
         launchSplash?.sceneDidLeave()
+        updateIntroSceneLeft()
         // Nothing to save while the intro is up: the browser (and its engine) is not built yet.
         guard browserShown else { return }
         // This device's open tabs and anything waiting go to iCloud now.

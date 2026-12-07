@@ -204,7 +204,7 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(validate(check: nil, override: .due(scriptedCheck: false)) == "late")
         #expect(validate(override: .due(scriptedCheck: false), seen: true) == nil)
         #expect(validate(ending: "left", override: .show) == "splash:left")
-        #expect(validate(blocker: "touched") == "touched")
+        #expect(validate(blocker: "keys") == "keys")
         #expect(validate(override: .show, blocker: "busy") == "busy")
     }
 
@@ -220,14 +220,12 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
     }
 
     /// A splash that ends before the check answered waits for it (a `missed` splash always
-    /// does); the app leaving never waits, and a scripted check has its answer already.
+    /// does); the app leaving never waits.
     @Test func waitsForTheCheck() {
-        #expect(UpdateIntroRules.waitsForCheck(ending: "missed", check: nil, override: .none))
-        #expect(UpdateIntroRules.waitsForCheck(ending: "skipped", check: nil, override: .none))
-        #expect(UpdateIntroRules.waitsForCheck(ending: "metal", check: nil, override: .due(scriptedCheck: false)))
-        #expect(!UpdateIntroRules.waitsForCheck(ending: "metal", check: .show, override: .none))
-        #expect(!UpdateIntroRules.waitsForCheck(ending: "left", check: nil, override: .none))
-        #expect(!UpdateIntroRules.waitsForCheck(ending: "missed", check: nil, override: .show))
+        #expect(UpdateIntroRules.waitsForCheck(ending: "missed", check: nil))
+        #expect(UpdateIntroRules.waitsForCheck(ending: "skipped", check: nil))
+        #expect(!UpdateIntroRules.waitsForCheck(ending: "metal", check: .show))
+        #expect(!UpdateIntroRules.waitsForCheck(ending: "left", check: nil))
     }
 }
 
@@ -313,6 +311,37 @@ private final class FakeHost: UpdateIntroHost {
         #expect(UpdateIntroGate.isSeen(intro(), defaults: neededDefaults))
     }
 
+    /// A forced run's scripted check answers as the check starts, after the first frame: a
+    /// `missed` splash (before the first frame) waits for it, as in a real launch.
+    @Test func aMissedSplashWaitsForTheFirstFrame() {
+        let (attempt, host, _) = pending(override: .show)
+        attempt.splashEnded("missed", checkWait: .seconds(60))
+        #expect(attempt.phase == .pending)
+        #expect(host.presented.isEmpty)
+        attempt.startCheck()
+        #expect(attempt.phase == .shown)
+    }
+
+    /// The app leaves the foreground while the attempt waits (for the check, or before its
+    /// splash ended): next cold launch. A shown intro stays.
+    @Test func leavingEndsAPendingAttempt() {
+        let (waiting, waitingHost, defaults) = pending()
+        waiting.splashEnded("missed", checkWait: .seconds(60))
+        waiting.sceneLeft(FakeHost())
+        #expect(waiting.phase == .pending, "only the owner scene's leaving")
+        waiting.sceneLeft(waitingHost)
+        #expect(waiting.phase == .abandoned)
+        waiting.checkAnswered(.show, generation: waiting.generation)
+        #expect(waitingHost.presented.isEmpty)
+        #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
+
+        let (shown, shownHost, _) = pending(override: .show)
+        shown.startCheck()
+        shown.splashEnded("metal")
+        shown.sceneLeft(shownHost)
+        #expect(shown.phase == .shown)
+    }
+
     /// A check that does not answer within the wait: abandoned, nothing written; its answer
     /// arriving later is ignored.
     @Test func checkPastTheWaitIsLate() async throws {
@@ -342,10 +371,11 @@ private final class FakeHost: UpdateIntroHost {
         #expect(host.releases == [true])
     }
 
-    /// A touch that reached the app under the splash, or a screen the person changed (typed,
-    /// closed the search, opened the bar or another tab): the next cold launch.
-    @Test func aTouchOrAChangeDefersIt() {
-        for blocker in ["touched", "busy"] {
+    /// A key that reached the app, a finger still down, or a launch screen the person changed
+    /// (typed, closed the search, opened the bar or another tab, tapped a link): the next cold
+    /// launch.
+    @Test func aKeyOrAChangeDefersIt() {
+        for blocker in ["keys", "touching", "busy"] {
             let (attempt, host, defaults) = pending(override: .show)
             host.blocker = blocker
             attempt.startCheck()
@@ -361,6 +391,7 @@ private final class FakeHost: UpdateIntroHost {
         let (attempt, host, _) = pending(override: .show)
         host.searchUnchanged = false
         host.blocker = "busy"
+        attempt.startCheck()
         attempt.splashEnded("skipped")
         #expect(host.releases == [true])
         let (gone, goneHost, _) = pending(override: .show)

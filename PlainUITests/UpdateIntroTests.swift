@@ -115,15 +115,9 @@ final class UpdateIntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// The first cold launch after an update shows it even when the launch reopens the last tab
-    /// (owner, 2026-12-07): the page waits behind it, and closing it returns to the page as it
-    /// was, the bar resting with no keyboard. The real keys and check decide
-    /// (`-PlainRespectUpdateIntroSeen`), so a later launch never shows it again.
-    func testShowsOverTheLastTabAndClosesToThePage() throws {
-        let server = try startTestServer()
-        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen"]
-        // The build before: a page left open (no splash, so no update intro).
-        var app = XCUIApplication.isolated()
+    /// The build before: a page left open (no splash, so no update intro).
+    private func leaveAPage(_ server: TestServer, _ arguments: [String]) {
+        let app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainResetStore"]
         app.launch()
         let field = app.textFields["searchField"]
@@ -134,9 +128,37 @@ final class UpdateIntroTests: XCTestCase {
         // The app saves its tabs and launch picture on leaving; nothing shows that from outside.
         pause(3)
         app.terminate()
+    }
+
+    /// A double tap on the last tab's page during the splash: the splash keeps the first, the
+    /// second reaches the page and starts nothing, so the intro still comes in over the page.
+    func testADoubleTapOnThePageDuringTheSplashStillShowsIt() throws {
+        let server = try startTestServer()
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro"]
+        leaveAPage(server, arguments)
+        let app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash", "-PlainSplashHold", "20"]
+        app.launch()
+        pause(1.5)
+        app.windowPoint(CGVector(dx: 0.5, dy: 0.45)).doubleTap()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 5), "a double tap that started nothing deferred the update intro")
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the last tab")
+    }
+
+    /// The first cold launch after an update shows it even when the launch reopens the last tab
+    /// (owner, 2026-12-07): the page waits behind it, and closing it returns to the page as it
+    /// was, the bar resting with no keyboard. The real keys and check decide
+    /// (`-PlainRespectUpdateIntroSeen`), so a later launch never shows it again.
+    func testShowsOverTheLastTabAndClosesToThePage() throws {
+        let server = try startTestServer()
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen"]
+        leaveAPage(server, arguments)
 
         // The update's first cold launch opens the last tab, under the intro.
-        app = XCUIApplication.isolated()
+        var app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 15), "the update intro did not show over the last tab")
@@ -149,6 +171,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10), "the page is not back")
         XCTAssertEqual(app.buttons["addressPill"].firstMatch.value as? String, "http://" + server.address("/launch"))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab comes back with the bar resting, no keyboard")
+        let field = app.textFields["searchField"]
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the search took focus over the last tab")
         shot("update-over-last-tab-closed-\(tag)")
         app.terminate()

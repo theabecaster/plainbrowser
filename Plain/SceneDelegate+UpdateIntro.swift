@@ -11,7 +11,7 @@ extension SceneDelegate: UpdateIntroHost {
     /// Before the first frame, from values in memory (§3.2): when an update intro might show, the
     /// browser takes a second keyboard hold, which stays until the attempt ends. Whatever the
     /// launch opens to: on the last tab the page waits behind the intro (owner, 2026-12-07).
-    func beginUpdateIntroAttempt(browser: BrowserViewController) {
+    func beginUpdateIntroAttempt(browser: BrowserViewController, window: BrowserWindow) {
         guard let current = UpdateIntros.current else { return }
         let override = UpdateIntroOverride.from(ProcessInfo.processInfo.arguments)
         let defaults = TestIsolation.defaults
@@ -24,6 +24,41 @@ extension SceneDelegate: UpdateIntroHost {
         )
         guard might, UpdateIntroAttempt.shared.begin(current, override: override, host: self) else { return }
         browser.holdLaunchKeyboard(.updateIntro)
+        // What a touch or a key during the splash started decides whether it still shows (§3.1).
+        window.watchesLaunchInput = true
+    }
+
+    /// The launch splash ended. The attempt hears of it once the scene is active (a missed
+    /// splash ends before it is) and, when a touch reached the app during the splash's fade,
+    /// once every finger is up and what the touch started has had a moment to show (§3.1).
+    func updateIntroSplashEnded(_ ending: String) {
+        guard UpdateIntroAttempt.shared.phase == .pending else { return }
+        guard ending != "left" else { return UpdateIntroAttempt.shared.splashEnded(ending) }
+        guard window?.windowScene?.activationState == .foregroundActive else {
+            updateIntroEndingWaitsForActive = ending
+            return
+        }
+        guard let browserWindow = window as? BrowserWindow, browserWindow.hasBeenTouched else {
+            return UpdateIntroAttempt.shared.splashEnded(ending)
+        }
+        browserWindow.whenTouchesLift {
+            Task { @MainActor in
+                try? await Task.sleep(for: FixedChoices.updateIntroTouchSettle)
+                UpdateIntroAttempt.shared.splashEnded(ending)
+            }
+        }
+    }
+
+    func updateIntroSceneBecameActive() {
+        guard let ending = updateIntroEndingWaitsForActive else { return }
+        updateIntroEndingWaitsForActive = nil
+        updateIntroSplashEnded(ending)
+    }
+
+    /// The scene left the foreground: a pending attempt waits for the next cold launch.
+    func updateIntroSceneLeft() {
+        updateIntroEndingWaitsForActive = nil
+        UpdateIntroAttempt.shared.sceneLeft(self)
     }
 
     /// After the first frame: the check starts off the main thread, and the newest intro this
@@ -38,9 +73,12 @@ extension SceneDelegate: UpdateIntroHost {
 
     func updateIntroBlocker() -> String? {
         guard window?.windowScene?.activationState == .foregroundActive else { return "inactive" }
-        // A touch reached the app: the person is already at work (the splash kept the touch that
-        // ended it, so that one never counts).
-        if (window as? BrowserWindow)?.hasBeenTouched == true { return "touched" }
+        // A key reached the app (a key command, or typing), or a finger is still down: the person
+        // is at work. A touch that lifted counts only for what it started (`busy`).
+        if let browserWindow = window as? BrowserWindow {
+            if browserWindow.hasBeenPressed { return "keys" }
+            if browserWindow.isTouching { return "touching" }
+        }
         guard let browser, browser.isOnUntouchedLaunchScreen, pendingCommands.isEmpty, pendingImportToken == nil,
               newWindowRequest == nil else { return "busy" }
         return nil
@@ -55,10 +93,12 @@ extension SceneDelegate: UpdateIntroHost {
     }
 
     func releaseUpdateIntroHold(reload: Bool) {
+        (window as? BrowserWindow)?.watchesLaunchInput = false
         browser?.releaseLaunchKeyboard(.updateIntro, reload: reload)
     }
 
     func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) {
+        (window as? BrowserWindow)?.watchesLaunchInput = false
         guard let windowScene = window?.windowScene else { return }
         let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(of: intro))
         controller.messagesEngine = messagesEngine

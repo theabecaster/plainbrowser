@@ -11,7 +11,8 @@ Status words: **Done (API)** set through the App Store Connect API and read back
 **Owner** only the owner can do it (web UI, an agreement, a decision); **At submit** happens when
 the build is chosen.
 
-Sources (read 2026-12-07): App Store Connect Help "Screenshot specifications", "Age ratings values
+Sources (read 2026-12-07): App Store Connect Help "Screenshot specifications", "Creative assets
+specifications", "Manage your App Store assets", "Age ratings values
 and definitions", "Manage app privacy", "Manage European Union Digital Services Act trader
 requirements", "Overview of Accessibility Nutrition Labels"; developer news `kkphp5qo` (iPhone Duo
 screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12), `sg176nne` and
@@ -319,6 +320,80 @@ start page's mark sits close under the tab strip.
 specifications"): the address bar's search, a swipe between tabs, the switcher's zoom, the
 private lock, a message arriving. Motion is Plain's strength and a still can't show it. Optional.
 
+## Header and search results (creative assets)
+
+New on 2026-10-05 (developer news `ljpl7kyn`, "Showcase your apps with new assets on the App
+Store"): optional images or videos for the **product page header** and **search results**, shown
+on iOS 27 and iPadOS 27 and later. App Store Connect: the version page > Product Page Information >
+**Header and Search Results** tab, or the **Asset Library**. Without a search results asset, search
+shows In-App Events, app previews and screenshots, as before.
+
+Sources (read 2026-12-07): App Store Connect Help "Manage your App Store assets" and "Creative
+assets specifications"; "App Store asset best practices" (developer.apple.com/app-store/asset-best-practices)
+and its Photoshop templates; the App Store Connect OpenAPI spec 4.6.1 and the live
+`GET /v1/appAssetLibraryRefData` for these two placements.
+
+| | Header | Search results | Universal (either or both) |
+|---|---|---|---|
+| Aspect, size (px) | 21:9, exactly 3840x1646 | 3:2, 1920x1280 to 3840x2560 | 16:9, exactly 5244x2950 |
+| Art safe area (w x h at x, y) | 1646x661 at 1097, 493 (centered) | max 2168x1030 at 836, 765 (centered) | 1402x962 at 1921, 660 |
+| Image files | PNG | PNG or JPEG | PNG |
+| Video | 3840x1646, 30 or 60 fps, 5-30 s, .mov/.m4v/.mp4, muted by default (people can unmute), loops | 3:2 as above, 30 or 60 fps, 5-30 s, muted, can't be unmuted, loops | images only |
+| API spec id (shortName) | `i3840x1646a0` | `i3x2w1920~3840a0` | `i5244x2950a0` |
+| Max file size | 500 MB | 500 MB | 500 MB |
+
+- **No alpha** (`alphaAllowed: false`). One asset per placement per localization (API: placement
+  group `DEFAULT_PROFILE`, `maxCount: 1`). No separate dark, iPhone or iPad variant exists: one image
+  serves Light and Dark Mode, every device and orientation, cropped toward the safe area. App
+  Store Connect's Preview shows each case.
+- **Universal:** one 16:9 asset can fill both slots ("Use header asset in search results"); a
+  dedicated header and search asset can't be shared.
+- **Content rules** (best practices): key art and all text inside the safe area, atmosphere
+  across the full canvas; one clear idea; text a short phrase that enhances the picture, legible,
+  **localized for every language the app supports**; no prices, discounts, website URLs,
+  copyright symbols, unverifiable claims, Apple recognitions, or other platforms' logos; 4+
+  content even for a 16+ app. Header: brand, for a first-time visitor. Search: "state the
+  obvious", show the firsthand experience.
+- **Review:** reviewed with the version it is placed on (or alone, as a standalone Asset Library
+  submission, against the latest version); goes live when that version is released. On a live
+  version, an approved asset can be swapped in without a new version.
+- Roles: Account Holder, Admin, App Manager or Marketing.
+
+**What Plain has (Done, API, 2026-12-07).** Two dedicated assets, made by
+`scripts/store-creative.swift` (copy in `scripts/store-creative.json`), read in full and through
+one Codex design round:
+
+| Placement | File | Design | Image / placement id | State |
+|---|---|---|---|---|
+| Header | `header.png` 3840x1646 | The mark's dawn, full bleed: the sky from night violet to peach, the sun just risen over the deep-blue planet's thin mint rim; "The web, *plainly*." in New York on Paper, Coral underline | `40c00019-7ace-8d55-803b-90f173291268` / `cbc00019-7ace-8d55-8f29-33c96dafc53c` | image `PREPARE_FOR_SUBMISSION` (processed, spec `i3840x1646a0`), placement `ACTIVE` on 1.0 en-US |
+| Search results | `search.png` 3840x2560 | Paper; "Browse without the *clutter*." in ink; the Duo's inner screen on the long read, from the tab strip down (the page title in the tab, then the page), in the safe area, dissolving into the paper below it | `f8c00019-7ace-8d55-801a-05c424e327e5` / `0bc00019-7ace-8d55-8f1a-00bfce74ca5d` | image `PREPARE_FOR_SUBMISSION` (processed, spec `i3x2w1920~3840a0`), placement `ACTIVE` on 1.0 en-US |
+
+- No website text and no screen chrome: the capture's toolbar row is cut off
+  (`captureTop` in `scripts/store-creative.json`), so neither the field's host
+  (`longwalk.example`, which reads as a URL under Apple's rule) nor the Duo inner screen's status
+  time and Wi-Fi ring show. The tab strip carries the page title. Replaced the first search
+  asset (which showed the toolbar) the same day; that image was never submitted and is deleted.
+- Regenerate: `scripts/store-shots.sh --only duo` on a host with Device Hub access, then
+  `swift scripts/store-creative.swift build/store-creative/creative build/store-shots/raw/duo/store-1-browse-turned.png --guides`
+  (`--guides` also writes `*-guides.png` with the safe area drawn, for review only). With a new
+  capture, set `captureTop` again (the line under the field, above the tab strip). Read both, then
+  `node scripts/store-upload.mjs build/store-creative creative --dry-run` and without `--dry-run`.
+  Only the files present are uploaded; each placement is replaced, and the old image is archived
+  if approved or deleted if never submitted (Apple allows nothing else).
+
+## Other product page items, empty on purpose
+
+| Item | State | Why |
+|---|---|---|
+| App Preview video | none | Optional. Recommended (see Screenshots); needs a recorded run of the app. |
+| In-App Events | none | Optional; Plain has no events. Event card 16:9 (1920x1080 to 3840x2160), details 9:16. |
+| Custom product pages, product page tests | none | Optional marketing tools. |
+| What's New | empty | Not editable on a first version. |
+| Privacy Choices URL | none | Optional; Plain has no privacy choices page beyond the policy. |
+| Accessibility URL (app) | none | Optional, goes with Accessibility Nutrition Labels; plainbrowser.com has no accessibility page (`/accessibility` answers 404). |
+| Demo account | none | Owner decision (above). |
+| App Privacy, DSA trader status | web UI only | Owner items 3 and 4. |
+
 ## When a shippable build exists: swap in the build
 
 1. Make sure `project.yml` `MARKETING_VERSION` equals the ASC version (`1.0`; owner item 1).
@@ -351,6 +426,8 @@ Every field above was read back through the API after it was set:
 - App Review detail: contact set (4 of 4 fields), demo account not required (yet), notes (1,499 characters).
 - Price: Free (USD 0.0 base). Availability: 174 of 175 territories, new territories automatic.
 - Accessibility declarations: iPhone and iPad, both `DRAFT`.
-- Screenshots: iPhone 6.9" 7, iPad 13" 6, iPhone Duo 6.
-- Build on the version: `2611261539` (0.1.0, `VALID`), attached before this work; nothing was
-  submitted, released or changed in TestFlight.
+- Screenshots: iPhone 6.9" 8, iPad 13" 7, iPhone Duo 8 (second pass).
+- Creative assets (read back later the same day): header and search results placed, as above;
+  no app previews, In-App Events or custom product pages.
+- Build on the version, as read later the same day: `2612070846`. This work never changes it;
+  nothing was submitted, released or changed in TestFlight.

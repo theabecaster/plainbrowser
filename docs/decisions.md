@@ -10775,7 +10775,10 @@ background for a while and come back I'm not logged in anymore."
   (a session cookie, a persistent cookie, localStorage, sessionStorage, an IndexedDB record): after
   the app was ended and launched again, only the session cookie was lost. The rest already came
   back (one persistent default store, `interactionState` plus sessionStorage per tab). Safari loses
-  the session cookie the same way, and its tab's sessionStorage too. Ruled out: a non-persistent or
+  the session cookie the same way, and its tab's sessionStorage too. Killing each process of a
+  backgrounded Plain (by PID, in the simulator) split the cause: the page's WebContent process
+  alone lost nothing (the page reloads with all five); the network process lost the session
+  cookie and the page's sessionStorage, which WebKit also keeps there. Ruled out: a non-persistent or
   per-tab store (Personal's is `.default()`, each profile's `forIdentifier:`), the process pool
   (one, WebKit's), content blocking (no `block-cookies` rule in the lists), the fresh search after
   4 hours and the archive (both restore the saved tab, never a new one).
@@ -10805,6 +10808,10 @@ background for a while and come back I'm not logged in anymore."
   `EngineChoices.sessionCookiesWait` (2 s), as is each reply of the network process: a frozen
   process never leaves a page blank. The check runs off the main thread except WebKit's own
   replies (`sessionCookies.check` signpost); reading and writing the file run on the vault's actor.
+- **sessionStorage after the network process ended.** When the check found the marker gone,
+  a visible page whose process ended too gets the sessionStorage saved as the app left
+  (`willResignActive`) back before its reload. Hidden pages that kept their web view are not
+  reloaded and do without it; discarded and saved tabs restore theirs as before.
 - **At rest.** One binary plist per store (the whole cookie jar: a few hundred KB at most) in Application Support/Plain/SessionCookies (an
   isolated run's own folder in tests), written with `NSFileProtectionCompleteUnlessOpen`: it can be
   written as the app leaves after the device locked, is unreadable while the device is locked and

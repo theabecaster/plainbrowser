@@ -385,7 +385,9 @@ times slower, for frame strips), `-PlainSplashHold <seconds>` (the still splash 
 and `-PlainSplashPath iris` (Core Animation's iris instead of the GPU dive). Debug builds also take `-PlainIntroSplashHold`: the intro's own splash waits for a tap instead of ending when the mark has assembled, so a UI test can tell the tap's work from the clock's. How it ended is in
 the `launch.splash` signpost's message and, in an isolated run, in the value of the
 `plainLaunchSplash` accessibility element in the app's window ("metal", "iris", "crossfade",
-"skipped", "left", "missed"), followed after a GPU dive by its frame timing. The same timing goes to the
+"skipped", "left", "missed"), then who drew the fold ("fold gpu", "fold ca") or "fold missed" ("cut short" added when a touch
+ended it before the dive), the main thread's time in the splash's own steps,
+followed after a GPU dive by its frame timing. The same timing goes to the
 log: `log stream --level debug --predicate 'subsystem == "dev.abrahamgonzalez.plainbrowser" AND
 category == "launch"'` (on a simulator: `xcrun simctl spawn <udid> log stream ...`).
 Debug builds take `-PlainOpen <url>,<url>`, `-PlainOpenPrivate <url>,<url>`, `-PlainSplit`,

@@ -745,13 +745,19 @@ extension BrowserViewController {
         #if DEBUG
         let started = CACurrentMediaTime()
         #endif
+        // The clock turns once, halfway, when the new mode is most of what shows.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Motion.modeChangeDuration / 2))
+            UIView.animate(withDuration: Motion.modeChangeDuration / 2) { self?.updateStatusBarForStart() }
+        }
         let state = signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out")")
         UIView.animate(
             withDuration: Motion.modeChangeDuration, delay: 0,
             options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState],
             animations: { cover.alpha = 0 },
-            completion: { _ in
+            completion: { [weak self] _ in
                 cover.removeFromSuperview()
+                self?.updateStatusBarForStart()
                 signposter.endInterval(Signposts.privateModeSwitch, state)
                 #if DEBUG
                 Logger(subsystem: Signposts.subsystem, category: "measure").log(
@@ -760,6 +766,12 @@ extension BrowserViewController {
                 #endif
             }
         )
+    }
+
+    /// A mode crossfade is running (its picture is over the panes).
+    var isChangingMode: Bool {
+        // Its model alpha is already 0 once the fade is set: what shows is the presentation's.
+        view.subviews.contains { $0.tag == Self.modeCoverTag && ($0.layer.presentation()?.opacity ?? 1) > 0.5 }
     }
 
     /// A mode crossfade still running ends at once: the switcher takes the screen (its picture
@@ -771,6 +783,7 @@ extension BrowserViewController {
             cover.layer.removeAllAnimations()
             cover.removeFromSuperview()
         }
+        updateStatusBarForStart()
     }
 
     static let modeCoverTag = 0x6D6F6465

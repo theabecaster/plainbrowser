@@ -788,6 +788,9 @@ extension BrowserViewController: GalleryHost {
     /// The clock and battery stay light while the dark private start screen is what shows under
     /// them; once it recedes for suggestions the sheet's paper is, and the system's style returns.
     func updateStatusBarForStart() {
+        // A change of mode holds the clock's color until halfway through its crossfade, then
+        // fades it once (`endModeCrossfade`): it never flips over the picture of the mode left.
+        guard !isChangingMode else { return }
         let start = tabsUI.start
         // Not where the system's vertical bar holds the status items (the Duo's outer screen):
         // they sit on that bar's own light strip there, not over the start screen.

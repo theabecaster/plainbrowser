@@ -1,0 +1,75 @@
+import XCTest
+
+/// Frame strips of the top bar's motion on the inner screen (owner, 2026-12-07: after Go the
+/// host's text "looks stretched weird for a slight second", and the sidebar toggle's transition
+/// "stutters"): Go from the open field back to the resting pill, then the sidebar shown and
+/// hidden, for the default layout and Tab Layout Left, animations at 12% speed. Skips itself
+/// unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --rows duo-inner-portrait -only-testing:PlainUITests/PillMotionCaptureTests`.
+@MainActor
+final class PillMotionCaptureTests: XCTestCase {
+    private var server: TestServer!
+
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+        server = try TestServer()
+        try server.start()
+    }
+
+    override func tearDown() async throws {
+        server?.stop()
+    }
+
+    func testCaptureGoAndSidebar() throws {
+        for layout in ["default", "left"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainAnimationSpeed", "0.12"] + (layout == "default" ? [] : ["-PlainTabLayout", layout])
+            app.launch()
+            app.submit(server.address("/a"))
+            app.waitForPage("Page A", timeout: 30)
+            pause(4)
+            shot("\(layout)-resting")
+            // Go: the open field back to the resting pill.
+            let pill = app.buttons["addressPill"].firstMatch
+            pill.tap()
+            let field = app.textFields["searchField"]
+            _ = field.waitFor(timeout: 10)
+            pause(4)
+            shot("\(layout)-editing")
+            field.typeText(server.address("/b") + "\n")
+            burst("\(layout)-go", seconds: 5)
+            pause(3)
+            // The sidebar's toggle (the tabs slot), shown and hidden, where the layout has one.
+            let toggle = app.buttons["tabs"].firstMatch
+            if layout != "default", toggle.waitFor(timeout: 3) {
+                toggle.tap()
+                burst("\(layout)-toggle-a", seconds: 4)
+                pause(2)
+                toggle.tap()
+                burst("\(layout)-toggle-b", seconds: 4)
+            }
+            app.terminate()
+        }
+    }
+
+    /// Screenshots back to back for `seconds`, numbered.
+    private func burst(_ name: String, seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        var frame = 0
+        while Date() < end {
+            let image = XCUIScreen.main.screenshot()
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = String(format: "\(name)-%02d", frame)
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            frame += 1
+        }
+    }
+
+    private func shot(_ name: String) { attachEveryScreen(name) }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}

@@ -63,9 +63,11 @@ extension XCUIApplication {
     /// side pane's seam. A tap at the list's middle landed on the row's own Mute or Delete where
     /// the first row sits there (the Duo's inner screen, 2026-12-06).
     func putRowActionsAway(_ row: XCUIElement, in list: XCUIElement, leading: Bool) {
+        // From the list's own corner: an offset from the app's lands elsewhere in landscape (the
+        // Duo's inner screen), and the tap never reached the row.
         let frame = list.frame
-        let x = leading ? frame.maxX - 40 : frame.minX + 40
-        coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: row.frame.midY)).tap()
+        let x = leading ? frame.width - 40 : 40
+        list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: row.frame.midY - frame.minY)).tap()
         // Back in place before the next swipe: XCUITest places a swipe from the row's frame, and
         // one still read as moved started on the side pane's seam (the divider's strip).
         let back = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in

@@ -700,7 +700,11 @@ struct PassportSignInForm: View {
                 let top: PassportFormField = field == .code && fit.tailFits(from: .email) ? .email : field
                 try? await Task.sleep(for: .milliseconds(30))
                 guard !Task.isCancelled else { return }
-                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: top), anchor: .top) }
+                // A small gap under the header or the dawn window, never the field's border against
+                // it (design round, 2026-12-06): the spacing over a field is at least as much, so
+                // what is over it stays wholly out of view.
+                let inset = UnitPoint(x: 0.5, y: Spacing.s / max(fit.room, 1))
+                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: top), anchor: inset) }
                 return
             }
             slack = 0

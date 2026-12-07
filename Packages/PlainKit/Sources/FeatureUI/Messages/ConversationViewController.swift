@@ -927,7 +927,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The row lifts, cut to the bubble's shape: the text and the quote are the row's own
         // views over the bubble, so the bubble's view alone would lift empty.
         let frame = view.convert(view.bounds, to: cell.contentView)
-        parameters.visiblePath = UIBezierPath(roundedRect: frame, cornerRadius: view.layer.cornerRadius)
+        let path = UIBezierPath(roundedRect: frame, cornerRadius: view.layer.cornerRadius)
+        if let pill = cell.reactionsView {
+            let pillFrame = pill.convert(pill.bounds, to: cell.contentView)
+            path.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
+        }
+        parameters.visiblePath = path
         return UITargetedPreview(view: cell.contentView, parameters: parameters)
     }
 

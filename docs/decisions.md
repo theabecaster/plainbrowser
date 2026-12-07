@@ -11003,3 +11003,39 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   too. An identity change's hold (`waitForKey`, also state 0) in a conversation that waits for an
   accept is resealed at the connect and held again without a POST.
 
+## A reinstalled phone keeps the old phone's lists (2026-12-07, fix-pending-outbox, hotfix)
+
+- **Why:** owner, TestFlight 2612071607: after Plain was installed again, every message to a
+  friend he had talked with before failed on the phone ("Not sent"), and Retry did nothing. The
+  server saw no send. The DM's create commit was signed by the old install's device, which the new
+  enrollment removed from the account's list. A new phone's own pin starts at its own enrollment
+  list, so to check that commit it fetched the account's earlier lists (api §4
+  `devices/history`) at the DM's bootstrap, but kept them in memory only. After a relaunch,
+  `chain(of:)` rebuilt the DM from stored commits, found no key for that device and gave up:
+  `no_conversation`, a local refusal, on every send and every Retry.
+- **Choice:** the earlier lists a bootstrap fetches are saved with the pin (the trust record
+  already holds them). `chain(of:)` fetches them itself, once a run per account, when a stored
+  commit's actor device is unknown, so a phone already in that state rebuilds the chain at its
+  next send. Items that failed with `no_conversation` in the last day go again at each connect,
+  like those that had no answer, so the owner's failed message goes after the update without a
+  tap.
+- **Kept:** the lists are checked as before (`addHistory`: each walks back from the first held
+  list by `prev_hash`, signed by its own key); nothing is trusted that was not before. The fetch
+  reads the pin again after it answers, so a pin that moved meanwhile is not overwritten.
+
+## Retry answers at once (2026-12-07, fix-pending-outbox, hotfix)
+
+- **Why:** owner: "the ui for retry needs to feel more responsive. feels stuck to me now like it
+  does nothing". Retry handed the message back to the engine and waited for its next published
+  state; a send refused on the phone itself came back "Not sent" within milliseconds, so the
+  line never changed and the tap looked dead.
+- **Choice:** the tap is answered by the conversation itself: a light tap haptic and "Sending…"
+  with a small spinner in place of "Not sent · Retry", at once, before the engine answers. It stays
+  until the send settles: Sent/Delivered as usual, or, when it fails again, "Couldn't send · Try
+  Again" (red, Try Again tappable) with the failure haptic. A send refused on the phone before
+  "Sending" is ever published counts as failed again after `messagesRetrySettle` (1.2 s), so a
+  tap is never left without an answer. A second tap while it goes again does nothing more.
+- **Kept:** the words stay short (docs/ui-reference.md): no error codes; the reason a send failed
+  stays in the log. "Sending…" shows on the retried message wherever it is in the conversation,
+  not only the last one.
+

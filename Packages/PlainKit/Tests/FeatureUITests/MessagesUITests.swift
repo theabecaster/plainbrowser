@@ -70,6 +70,28 @@ import Testing
         #expect(bubbles.map(\.status) == [.failed, nil, .delivery(.delivered), nil])
     }
 
+    /// Retry answers at once: "Sending…" on a failed message whose Retry was tapped, wherever it
+    /// is, while it is not sent; "Couldn't send · Try Again" after it failed again (owner
+    /// 2026-12-07: Retry "feels stuck").
+    @Test func retryShowsSendingAtOnceThenFailedAgain() {
+        let messages = [
+            Self.message(1, own: true, at: 0, delivery: .failed), Self.message(2, own: true, at: 10, delivery: .sending),
+            Self.message(3, own: true, at: 20, delivery: .failed), Self.message(4, own: true, at: 30, delivery: .delivered),
+        ]
+        let bubbles = Self.bubbles(ChatTimeline(
+            messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar,
+            retrying: [messages[0].id, messages[1].id], failedAgain: [messages[2].id]
+        ))
+        #expect(bubbles.map(\.status) == [.retrying, .retrying, .failedAgain, .delivery(.delivered)])
+        let measured = ChatMeasurer.measure(
+            ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar, retrying: [messages[0].id], failedAgain: [messages[2].id]).rows,
+            width: 390, isGroup: false, fonts: ChatFonts(category: .large)
+        )
+        let footers = measured.compactMap(\.footerText)
+        #expect(footers.contains("Sending…"))
+        #expect(footers.contains("Couldn't send · Try Again"))
+    }
+
     @Test func aNoticeIsALineAndBreaksARun() {
         let messages = [
             Self.message(1, own: false, at: 0), Self.message(2, own: false, at: 5, kind: .notice), Self.message(3, own: false, at: 10),

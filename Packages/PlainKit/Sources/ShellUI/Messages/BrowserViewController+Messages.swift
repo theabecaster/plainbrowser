@@ -275,7 +275,7 @@ extension BrowserViewController {
         // It rises from the bottom edge, where the page sheet that opened it was.
         surface.view.alpha = Motion.prefersCrossfade ? 0 : 1
         surface.view.transform = Motion.prefersCrossfade ? .identity : CGAffineTransform(translationX: 0, y: view.bounds.height)
-        Motion.animate(.spring(duration: 0.38, bounce: 0), crossfading: view, changes: {
+        Motion.animate(Motion.surfaceArrive, crossfading: view, changes: {
             surface.view.alpha = 1
             surface.view.transform = .identity
         }, completion: done)
@@ -297,7 +297,7 @@ extension BrowserViewController {
             UIAccessibility.post(notification: .screenChanged, argument: nil)
         }
         guard animated else { return finish() }
-        Motion.animate(.spring(duration: 0.32, bounce: 0), crossfading: view, changes: {
+        Motion.animate(Motion.surfaceLeave, crossfading: view, changes: {
             if Motion.prefersCrossfade {
                 surface.view.alpha = 0
             } else {

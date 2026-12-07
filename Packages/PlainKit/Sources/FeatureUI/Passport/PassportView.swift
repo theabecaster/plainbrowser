@@ -204,7 +204,7 @@ struct PassportHomeView: View {
                                 Text("\(home.incomingRequests.count)").monospacedDigit()
                                     .accessibilityLabel(AddFriendsWording.requestCount(home.incomingRequests.count))
                             }
-                        } label: { row(AddFriendsWording.title, "person.badge.plus") }
+                        } label: { row(AddFriendsWording.title, Glyph.addFriend.rawValue) }
                     }
                     .accessibilityIdentifier("passportAddFriends")
                 }
@@ -218,7 +218,7 @@ struct PassportHomeView: View {
                             LabeledContent {
                                 HStack(spacing: Spacing.xs) {
                                     if let value = entry.value?() { Text(value) }
-                                    Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                    Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                                 }
                             } label: { row(entry.title, entry.systemImage) }
                         }
@@ -458,7 +458,7 @@ struct MyCodeView: View {
                         .frame(width: width)
                     if let scan = coordinator.home.scan {
                         ScanRow(scan: scan, home: coordinator.home).frame(width: width)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.rowRise)))
                     }
                     VStack(spacing: Spacing.s) {
                         if PassportCamera.exists {
@@ -472,7 +472,7 @@ struct MyCodeView: View {
                         Button {
                             guard let link = coordinator.home.myLink else { return }
                             linkAnchor.share(link, title: "@" + (coordinator.home.handle ?? ""), kind: "link")
-                        } label: { PassportButtonLabel(title: AddFriendsWording.shareMyLink, systemImage: "square.and.arrow.up") }
+                        } label: { PassportButtonLabel(title: AddFriendsWording.shareMyLink, systemImage: Glyph.share.rawValue) }
                             .passportSecondButton()
                             .background { PassportShareAnchorView(anchor: linkAnchor) }
                             .accessibilityIdentifier("myCodeShare")
@@ -481,7 +481,7 @@ struct MyCodeView: View {
                 }
                 .padding(.vertical, Spacing.l)
                 .frame(maxWidth: .infinity)
-                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: coordinator.home.scan)
+                .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: coordinator.home.scan)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -594,7 +594,7 @@ struct FoundCardView: View {
                 guard let link = coordinator.home.myLink else { return }
                 linkAnchor.share(link, title: "@" + (coordinator.home.handle ?? ""), kind: "link")
             } label: {
-                Label(AddFriendsWording.shareMyLink, systemImage: "square.and.arrow.up").font(.body.weight(.semibold))
+                Label(AddFriendsWording.shareMyLink, glyph: .share).font(.body.weight(.semibold))
             }
             .foregroundStyle(Style.accent)
             .frame(minHeight: Metrics.tapTarget)

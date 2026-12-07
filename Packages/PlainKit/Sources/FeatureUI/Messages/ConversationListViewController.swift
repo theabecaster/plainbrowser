@@ -258,7 +258,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
         // Add Friends beside New Message, always (docs/research/add-friends-redesign.md §3.5).
         if host?.listCanAddFriend == true {
-            header.addLeading(symbol: "person.badge.plus", label: MessagesWording.addFriend, identifier: "messages.addFriends") { [weak self] in
+            header.addLeading(symbol: Glyph.addFriend.rawValue, label: MessagesWording.addFriend, identifier: "messages.addFriends") { [weak self] in
                 self?.host?.listAddFriend()
             }
         }
@@ -818,7 +818,7 @@ final class ListSearchCell: UICollectionViewListCell {
 final class ListLineCell: UICollectionViewListCell {
     private let symbol = UIImageView()
     private let label = UILabel()
-    private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
+    private let chevron = UIImageView(image: UIImage(glyph: .disclosure))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -829,7 +829,7 @@ final class ListLineCell: UICollectionViewListCell {
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         chevron.tintColor = Palette.inkSecondary
-        chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .small)
+        chevron.preferredSymbolConfiguration = GlyphSize.disclosure.configuration
         chevron.setContentHuggingPriority(.required, for: .horizontal)
         let row = UIStackView(arrangedSubviews: [symbol, label, chevron])
         row.spacing = Spacing.s
@@ -997,12 +997,12 @@ final class PinnedTile: UIControl {
         // The row's two marks that ask something of the user, in the row's order: a send that
         // failed, then a key change waiting for Accept.
         if summary.hasFailed {
-            mark.image = UIImage(systemName: "exclamationmark.circle.fill")
-            mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
+            mark.image = UIImage(glyph: .notSent)
+            mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
             mark.tintColor = MessagesDesign.failed
         } else if !summary.keyChanged.isEmpty {
-            mark.image = UIImage(systemName: "person.badge.key.fill")
-            mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            mark.image = UIImage(glyph: .keyChanged)
+            mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
             mark.tintColor = Palette.accentOnPaper
         }
         mark.isHidden = !summary.hasFailed && summary.keyChanged.isEmpty

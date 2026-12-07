@@ -455,17 +455,17 @@ struct PeoplePickerView: View {
                     if picking.offersGroup, model.friends.count >= 2 {
                         Button {
                             Signposts.signposter.emitEvent(Signposts.messagesNew, "group")
-                            withAnimation(Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : .snappy(duration: 0.25)) {
+                            withAnimation(Motion.orCrossfade(Motion.content)) {
                                 picking.startGroup()
                             }
-                        } label: { actionLabel(MessagesWording.newGroup, "person.3") }
+                        } label: { actionLabel(MessagesWording.newGroup, Glyph.group.rawValue) }
                         .accessibilityIdentifier("messages.people.newGroup")
                     }
                     if let onAddFriend {
                         Button {
                             Signposts.signposter.emitEvent(Signposts.messagesNew, "addFriend")
                             onAddFriend()
-                        } label: { actionLabel(MessagesWording.addFriend, "person.badge.plus") }
+                        } label: { actionLabel(MessagesWording.addFriend, Glyph.addFriend.rawValue) }
                         .accessibilityIdentifier("messages.people.addFriend")
                     }
                 }
@@ -476,7 +476,7 @@ struct PeoplePickerView: View {
                     Button {
                         Signposts.signposter.emitEvent(Signposts.messagesNew, "find")
                         onFind(handle)
-                    } label: { actionLabel(AddFriendsWording.addHandle(handle), "person.badge.plus") }
+                    } label: { actionLabel(AddFriendsWording.addHandle(handle), Glyph.addFriend.rawValue) }
                     .accessibilityIdentifier("messages.people.find")
                 }
                 .paperRows()
@@ -507,7 +507,7 @@ struct PeoplePickerView: View {
             if picking.isGroup {
                 // Back to New Message: one tap on a person opens their conversation again.
                 Button {
-                    withAnimation(Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : .snappy(duration: 0.25)) {
+                    withAnimation(Motion.orCrossfade(Motion.content)) {
                         picking.leaveGroup()
                         groupName = ""
                     }
@@ -821,7 +821,7 @@ public struct SendPageView: View {
             .frame(width: 72)
         }
         .buttonStyle(.plain)
-        .animation(.snappy(duration: 0.2), value: isPicked)
+        .animation(Motion.quick, value: isPicked)
         .accessibilityLabel(MessagesWording.sendToName(summary.title))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
         .accessibilityIdentifier("sendPage.recent")

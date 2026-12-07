@@ -39,9 +39,9 @@ struct AddFriendsView: View {
         .tint(Style.ink)
         .paperSheet()
         .modifier(AddFriendsTitle(onDone: onDone))
-        .animation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : Motion.reflow, value: model.search)
-        .animation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : Motion.reflow, value: model.nearbyPeople.map(\.id))
-        .animation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : Motion.reflow, value: model.requests.map(\.id))
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: model.search)
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: model.nearbyPeople.map(\.id))
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: model.requests.map(\.id))
         .onAppear {
             Signposts.signposter.endInterval(Signposts.addFriendsOpen, interval)
             text = model.query
@@ -96,7 +96,7 @@ struct AddFriendsView: View {
                         text = ""
                         fieldFocused = true
                     } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(Style.inkSecondary)
+                        Image(glyph: .dismiss).foregroundStyle(Style.inkSecondary)
                     }
                     .buttonStyle(.plain)
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
@@ -222,7 +222,7 @@ struct AddFriendsView: View {
                     Spacer(minLength: Spacing.s)
                     if !model.nearbyAsks {
                         Menu {
-                            Button(AddFriendsWording.turnOff, systemImage: "wifi.slash") { model.turnOffNearby() }
+                            Button(AddFriendsWording.turnOff) { model.turnOffNearby() }
                                 .accessibilityIdentifier("addFriends.nearbyOff")
                         } label: {
                             Image(systemName: "ellipsis")
@@ -303,7 +303,7 @@ struct AddFriendsView: View {
                 Label {
                     Text(AddFriendsWording.shareMyLink).foregroundStyle(Style.ink)
                 } icon: {
-                    Image(systemName: "square.and.arrow.up").foregroundStyle(Style.accent)
+                    Image(glyph: .share).foregroundStyle(Style.accent)
                 }
                 .frame(minHeight: Metrics.tapTarget)
             }
@@ -582,7 +582,7 @@ private struct RequestRow: View {
                     .lineLimit(isExpanded || typeSize.isAccessibilitySize ? nil : 2)
                     .padding(.leading, 40 + Spacing.m)
                     .contentShape(.rect)
-                    .onTapGesture { withAnimation(Motion.reflow) { isExpanded.toggle() } }
+                    .onTapGesture { withAnimation(Motion.orCrossfade(Motion.content)) { isExpanded.toggle() } }
                     .accessibilityIdentifier("addFriends.requestPreview")
             }
             if let line = model.home.requestFailures[request.id] {
@@ -598,16 +598,16 @@ private struct RequestRow: View {
     private var menu: some View {
         Menu {
             Button(role: .destructive) { Task { await model.delete(request) } } label: {
-                Label(AddFriendsWording.delete, systemImage: "trash")
+                Label(AddFriendsWording.delete, glyph: .delete)
             }
             .accessibilityIdentifier("addFriends.requestDelete")
             if let report = coordinator.onReportRequest {
-                Button { report(request) } label: { Label(AddFriendsWording.report, systemImage: "flag") }
+                Button { report(request) } label: { Label(AddFriendsWording.report, glyph: .report) }
                     .accessibilityIdentifier("addFriends.requestReport")
             }
             if let block = coordinator.onBlockRequest {
                 Button(role: .destructive) { block(request) } label: {
-                    Label(AddFriendsWording.block(request.from.handle), systemImage: "hand.raised")
+                    Label(AddFriendsWording.block(request.from.handle), glyph: .block)
                 }
                 .accessibilityIdentifier("addFriends.requestBlock")
             }
@@ -634,7 +634,7 @@ private struct NearbyAskRow: View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s)) : AnyLayout(HStackLayout(spacing: Spacing.m))
         layout {
             HStack(spacing: Spacing.m) {
-                Image(systemName: "person.wave.2")
+                Image(glyph: .nearby)
                     .font(.title3)
                     .foregroundStyle(Style.accent)
                     .frame(width: 40)
@@ -666,7 +666,7 @@ private struct LookingRow: View {
 
     var body: some View {
         HStack(spacing: Spacing.m) {
-            Image(systemName: "dot.radiowaves.left.and.right")
+            Image(glyph: .looking)
                 .foregroundStyle(Style.accent)
                 .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 40)
@@ -732,7 +732,7 @@ private struct Tile: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: Spacing.s) {
-                Image(systemName: systemImage).font(.system(size: 26, weight: .regular)).foregroundStyle(Style.accent)
+                Image(systemName: systemImage).font(.title).foregroundStyle(Style.accent)
                     .accessibilityHidden(true)
                 Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Style.ink).multilineTextAlignment(.center)
             }

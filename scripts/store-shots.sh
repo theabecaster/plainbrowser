@@ -49,6 +49,7 @@ cleanup() {
 trap cleanup EXIT
 
 failed=0
+nl=$'\n'
 for key in ${(s:,:)only}; do
   [[ -n ${devices[$key]:-} ]] || { print -u2 "unknown size: $key"; exit 2; }
   read -r type runtime fw fh corner wide <<<"${devices[$key]}"
@@ -60,7 +61,7 @@ for key in ${(s:,:)only}; do
   xcrun simctl ui $udid appearance light
   # Apple's own screenshots' status bar: 9:41, full signal, a full battery.
   xcrun simctl status_bar $udid override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
-    --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100
+    --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
   if [[ $key == duo ]]; then
     scripts/duo-fold.sh $name Open > $out/raw/duo-fold.log 2>&1 \
       || { print -u2 "duo: Device Hub could not open the fold (see $out/raw/duo-fold.log); skipped"; failed=1; continue; }
@@ -99,7 +100,7 @@ for key in ${(s:,:)only}; do
       if [[ -z $src ]] || (( w > h )); then src=$f; fi
     done
     [[ -n $src ]] || continue
-    swift scripts/store-frame.swift $src $out/framed/$key/$id.png $fw $fh "${headline//\\n/$'\n'}" $corner
+    swift scripts/store-frame.swift $src $out/framed/$key/$id.png $fw $fh "${headline//\\n/$nl}" $corner
   done
 done
 print "store shots: $out/framed ($( ls $out/framed/*/*.png 2>/dev/null | wc -l | tr -d ' ') framed)"

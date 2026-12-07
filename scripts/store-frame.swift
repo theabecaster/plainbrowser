@@ -47,7 +47,7 @@ context.drawLinearGradient(fall, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, 
 
 // The headline: New York semibold, centered, up to two lines.
 let short = min(W, H)
-let fontSize = (landscape ? 0.060 : 0.074) * short
+let fontSize = (landscape ? 0.056 : 0.068) * short
 let base = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
 let font = base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: fontSize) } ?? base
 let style = NSMutableParagraphStyle()

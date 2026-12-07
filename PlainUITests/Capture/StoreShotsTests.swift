@@ -30,10 +30,22 @@ final class StoreShotsTests: XCTestCase {
     /// Set by the script for the iPad and the Duo's inner screen.
     private var isWide: Bool { ProcessInfo.processInfo.environment["PLAIN_STORE_WIDE"] == "1" }
 
-    /// 1. Plain's home page in Plain: the page gets the screen.
-    func testStore1Browse() {
+    /// 1. Plain's home page in Plain, on a phone: the page gets the screen. Scrolled to its notes,
+    /// past the hero's download row, which names another platform (App Review 2.3.10). Wide
+    /// screens skip it: there the notes sit beside empty paper.
+    func testStore1Browse() throws {
+        try XCTSkipIf(isWide, "the phone's shot only")
         let app = launch(["-PlainOpen", Self.site])
         settle(app)
+        // An exact drag (held, so no fling): the notes' first card under the status bar, then a
+        // little back down, which brings the bar back as a reader would.
+        let web = app.webViews.firstMatch
+        let start = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -590)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        pause(1)
+        let again = web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        again.press(forDuration: 0.05, thenDragTo: again.withOffset(CGVector(dx: 0, dy: 40)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        pause(2)
         attachEveryScreen("store-1-browse")
     }
 
@@ -63,9 +75,13 @@ final class StoreShotsTests: XCTestCase {
         attachEveryScreen("store-3-reader")
     }
 
+    /// Wide screens show Messages in the side pane, beside a page (an empty tab would raise the
+    /// keyboard).
+    private var besidePage: [String] { isWide ? ["-PlainOpen", Self.site + "privacy"] : [] }
+
     /// 4. A group chat in Messages.
     func testStore4Chat() {
-        let app = launch(["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "conversation:0"])
+        let app = launch(besidePage + ["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "conversation:0"])
         _ = app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 30)
         pause(3)
         attachEveryScreen("store-4-chat")
@@ -73,14 +89,16 @@ final class StoreShotsTests: XCTestCase {
 
     /// 5. The Messages list.
     func testStore5Messages() {
-        let app = launch(["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "list"])
+        let app = launch(besidePage + ["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "list"])
         _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30)
         pause(3)
         attachEveryScreen("store-5-messages")
     }
 
-    /// 6. The tab switcher over a few of Plain's pages.
-    func testStore6Tabs() {
+    /// 6. The tab switcher over a few of Plain's pages, on a phone (a wide grid shows the tabs not
+    /// yet opened as blank cards).
+    func testStore6Tabs() throws {
+        try XCTSkipIf(isWide, "the phone's shot only")
         let pages = ["", "privacy", "support", "terms"].map { Self.site + $0 }
         let app = launch(["-PlainOpen", pages.joined(separator: ",")])
         settle(app, 10)
@@ -100,7 +118,7 @@ final class StoreShotsTests: XCTestCase {
 
     /// 8. Two pages side by side (wide screens: the Duo open, iPad).
     func testStore8Split() throws {
-        let app = launch(["-PlainOpen", [Self.site, Self.site + "support"].joined(separator: ","), "-PlainSplit"])
+        let app = launch(["-PlainOpen", [Self.site + "privacy", Self.site + "terms"].joined(separator: ","), "-PlainSplit"])
         settle(app, 8)
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "a split needs a wide window")
         attachEveryScreen("store-8-split")

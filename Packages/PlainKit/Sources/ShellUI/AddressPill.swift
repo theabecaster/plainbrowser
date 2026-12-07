@@ -773,10 +773,14 @@ final class AddressPill: UIView {
             ? Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
             : nil
         if let compact = privateCompactUnmarked {
-            // A private page that is not secure: its short form, the host cut behind the symbol.
+            // A private page with a lead word: its short form, the host cut behind the symbol.
             shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
+        } else if let compact = compactText, privateUnmarked == nil {
+            // A lead word's short form, the host cut behind its symbol: what the Messages glyph and
+            // Page Appearance measure their room against, as a plain host's head cut is.
+            shortestKept = Self.headCut(compact, keeping: Self.warningPrefixLength(compact))
         } else {
-            shortestKept = lead != nil ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
+            shortestKept = privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
                 ?? Self.headCut(text)
         }
         hostLabel.attributedText = text

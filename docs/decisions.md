@@ -10762,3 +10762,58 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - `twoAccountsTalk` waited for "Hi Ben" to read exactly "sent"; against a local server it is
   delivered within one 20 ms poll, so the check now takes sent, delivered or read.
 - `server/scripts/with-local-server.sh` makes a fresh random dev sign-in secret each run.
+
+## Logins survive the app being ended (2026-12-07, keep-logins)
+
+Owner (TestFlight): "I am using App Store Connect in this app but when I leave it in the
+background for a while and come back I'm not logged in anymore."
+
+- **Cause.** WebKit keeps session cookies (cookies with no expiry, which most sign-ins use,
+  Apple's among them) in the memory of its network process only, never on disk. When iOS ends a
+  suspended Plain, or ends the network process alone, they are gone, and the site signs the user
+  out. Reproduced on an iPhone 17 simulator with a local page holding all five kinds of site data
+  (a session cookie, a persistent cookie, localStorage, sessionStorage, an IndexedDB record): after
+  the app was ended and launched again, only the session cookie was lost. The rest already came
+  back (one persistent default store, `interactionState` plus sessionStorage per tab). Safari loses
+  the session cookie the same way, and its tab's sessionStorage too. Ruled out: a non-persistent or
+  per-tab store (Personal's is `.default()`, each profile's `forIdentifier:`), the process pool
+  (one, WebKit's), content blocking (no `block-cookies` rule in the lists), the fresh search after
+  4 hours and the archive (both restore the saved tab, never a new one).
+- **Fix: Plain keeps session cookies itself** (`SessionCookieKeeper`, one per persistent store,
+  owned by `AppWebsiteData`; never a private tab's store, a hidden page's or a link preview's own).
+  When the app enters the background, the store's session cookies are written to a file of its
+  own (`SessionCookieVault`, in a background task). At launch and on every return from the
+  background, a marker session cookie of Plain's (on `session.plain.invalid`, a reserved name that
+  never resolves, so it is never sent anywhere) tells whether the network process still has them:
+  it goes with them. When it is missing, the saved cookies the store does not have are put back,
+  then the marker. A cookie a site set since is never replaced, and while the process lives (the
+  marker is there) nothing is put back, so a site's sign-out is never undone. Chrome on iOS
+  restores session cookies across restarts too (`CookieStoreConfig::RESTORED_SESSION_COOKIES`,
+  ios/components/cookie_util); desktop browsers do on "continue where you left off". Apple's DTS:
+  "the application is responsible for any cookie state that needs to survive a NetworkProcess
+  restart."
+- **Pages wait for them, the screen does not.** `WebViewPool` holds every page load of the store
+  until the check has settled: a new tab's loads (`whenRestored`), a restore (after its
+  sessionStorage, before `interactionState`), and the reload of a page whose process was ended.
+  The first frame (the saved picture) never waits. The wait is capped at
+  `EngineChoices.sessionCookiesWait` (2 s), as is each reply of the network process: a frozen
+  process never leaves a page blank. The check runs off the main thread except WebKit's own
+  replies (`sessionCookies.check` signpost); reading and writing the file run on the vault's actor.
+- **At rest.** One binary plist per store in Application Support/Plain/SessionCookies (an
+  isolated run's own folder in tests), written with `NSFileProtectionCompleteUnlessOpen`: it can be
+  written as the app leaves after the device locked, is unreadable while the device is locked and
+  by a backup restored elsewhere, and is excluded from backups. Only name, value, domain, path,
+  Secure, HttpOnly and SameSite are kept. A launch while the device is locked (in the background)
+  loads without them and checks again on `protectedDataDidBecomeAvailable`; nothing is saved over
+  the file before a check has run.
+- **Clear History and Data and deleting a profile** remove the store's file before its website
+  data, and drop any save already on its way (`SessionCookieVault.epoch`), so nothing is written
+  back or put back afterwards.
+- **Private tabs never persist**: their store has no keeper, and nothing of theirs is written.
+- **Tests.** `SessionCookieTests` (WebEngineTests, iPhone simulator): a launch after the app
+  ended, the network and page processes ended in the background (WebKit's
+  `_terminateNetworkProcess` and `_killWebContentProcessAndResetState`, tests only), a discarded
+  tab restored after the network process ended, an archived (saved) tab reopened in a new launch,
+  a sign-out and a clear never undone, private tabs never saved, and the vault's format and late
+  saves. `StaySignedInTests` (UI, launch): the five kinds of site data after the app left and was
+  ended; on dev it came back "Kept 4 of 5", the session cookie lost.

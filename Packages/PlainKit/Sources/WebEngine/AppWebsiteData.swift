@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import Storage
 import UIKit
 import WebKit
 

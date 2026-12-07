@@ -345,7 +345,12 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     /// Moves the divider to `outcome` (a release, a double tap, the menu, a key, VoiceOver, the
     /// expand button): one spring from where it is, with `velocity` (pt/s along x). The growing
     /// side gets its new frame as it starts, the shrinking side as it ends.
-    func settle(to outcome: SidePaneDividerOutcome, velocity: CGFloat = 0, flicked: Bool = false) {
+    /// `contentFirst`: the pane's content takes its width at the start even when the pane narrows
+    /// (a move no finger holds); a drag's release keeps it frozen until the rest.
+    func settle(
+        to outcome: SidePaneDividerOutcome, velocity: CGFloat = 0, flicked: Bool = false, spring chosen: Spring? = nil,
+        contentFirst: Bool = false
+    ) {
         guard let browser, let geometry, let pane else { return }
         // A settle from the menu, a double tap or a key moves the panes too: the desktop or mobile
         // check waits for its rest (`endMove`), as a drag's does.
@@ -379,10 +384,10 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         } else if pageGrows {
             commitPage(outcome)
         }
-        if paneGrows, outcome != .close { commitPane(width: span.upperBound - targetX - pixelInset) }
+        if paneGrows || contentFirst, outcome != .close { commitPane(width: span.upperBound - targetX - pixelInset) }
         handle.state = .resting
         setArmed(close: false, takeOver: outcome == .takeOver && armedTakeOver)
-        let spring = Motion.sidePaneSettle(flicked: flicked)
+        let spring = chosen ?? Motion.sidePaneSettle(flicked: flicked)
         let finish: () -> Void = { [weak self] in self?.finish() }
         let frame = { [weak self] (x: CGFloat) in
             guard let self else { return }
@@ -556,7 +561,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     }
 
     /// Moves to `outcome` from rest, without a finger (the menu, a key, VoiceOver, the button).
-    func move(to outcome: SidePaneDividerOutcome) {
+    /// `spring`: the settle's spring when the move is part of another (a link from a thread makes
+    /// way for its page on `Motion.surfaceArriveSpring`); the divider's own otherwise.
+    func move(to outcome: SidePaneDividerOutcome, spring: Spring? = nil) {
         guard let browser, let layout = browser.duo.layout, layout.sidePaneDivider != nil else { return }
         if driver.isRunning {
             driver.stop()
@@ -566,7 +573,10 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         }
         prepareMove(layout: layout)
         if outcome == .takeOver { setArmed(close: false, takeOver: true) }
-        settle(to: outcome)
+        // Not a finger: the content takes its new width at the start and rides the move, so
+        // nothing lays out again once it rests (design review, 2026-12-07: a link from a thread
+        // narrowed the pane, then the conversation snapped to Narrow ~0.5 s after it).
+        settle(to: outcome, spring: spring, contentFirst: true)
     }
 
     /// One step wider or narrower (VoiceOver's adjust, the keyboard). false at the end.

@@ -79,6 +79,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     // The swipe in progress.
     private enum Swipe { case reply(IndexPath), times }
     private var swipe: Swipe?
+    /// Key changes accepted here, waiting for the engine to settle them: their `success` plays
+    /// then, not on the tap.
+    private var keyAccepts = KeyChangeAccepts<UUID>()
     private var replyLatch = ThresholdLatch(threshold: CGFloat(FixedChoices.messagesReplySwipeArm), hysteresis: FixedChoices.hapticThresholdHysteresis)
     private let pan = UIPanGestureRecognizer()
 
@@ -343,6 +346,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.contentOffset.y = min(limit, max(0, frame.minY + anchor.offset))
         }
         rows = new
+        // Accept worked once the engine shows its row settled: the haptic says so then.
+        if keyAccepts.confirm(new.compactMap { row in row.keyChange.map { (row.id.message, $0.isPending) } }) {
+            Haptic.success.play(in: view)
+        }
         indexByMessage = [:]
         for (index, row) in new.enumerated() where row.id.part == .message { indexByMessage[row.id.message] = index }
         let heights = new.map(\.height)
@@ -364,7 +371,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let settles = zip(old, new).contains { $0.keyChange?.isPending == true && $1.keyChange?.isPending == false }
             if settles, !Motion.prefersCrossfade {
                 reconfigureVisible()
-                Motion.animate(.spring(duration: 0.32, bounce: 0)) {
+                Motion.animate(Motion.content) {
                     self.collectionView.layoutIfNeeded()
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                 }
@@ -399,9 +406,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 for cell in cells {
                     let isNew = collectionView.indexPath(for: cell).map(fresh.contains) ?? false
                     if isNew { cell.alpha = 0 }
-                    if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? 18 : 0)) }
+                    if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? Motion.rowRise : 0)) }
                 }
-                Motion.animate(.spring(duration: 0.32, bounce: 0.05)) {
+                // No bounce: nothing threw the new message (docs/ui-motion.md §3).
+                Motion.animate(Motion.content) {
                     for cell in cells {
                         cell.alpha = 1
                         cell.transform = .identity
@@ -448,14 +456,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ChatKeyChangeCell.reuseID, for: indexPath)
         guard let cell = cell as? ChatKeyChangeCell else { return cell }
         if let frame = layout.frame(at: indexPath.item) { cell.bounds.size = frame.size }
-        cell.onAccept = { [weak self] person, change in self?.acceptKeyChange(of: person, change: change) }
+        let message = rows[indexPath.item].id.message
+        cell.onAccept = { [weak self] person, change in self?.acceptKeyChange(of: person, change: change, message: message) }
         cell.onCheckCode = host?.conversationCanCheckCode == true ? { [weak self] person in self?.checkCode(of: person) } : nil
         cell.configure(rows[indexPath.item], fonts: fonts)
         return cell
     }
 
-    private func acceptKeyChange(of person: ChatPerson, change: ChatKeyChange) {
+    func acceptKeyChange(of person: ChatPerson, change: ChatKeyChange, message: UUID) {
         Signposts.signposter.emitEvent(Signposts.messagesAcceptKey)
+        keyAccepts.accept(message)
         model.acceptKeyChange(of: person.id, change: change, in: conversationID)
     }
 
@@ -786,7 +796,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             })
         }
         if let card = message.card {
-            actions.append(UIAction(title: MessagesWording.open, image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in
+            actions.append(UIAction(title: MessagesWording.open, image: UIImage(glyph: .open)) { [weak self] _ in
                 guard let self else { return }
                 self.menuLeftConversation = true
                 self.host?.conversation(self, openPost: message)
@@ -1035,7 +1045,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell {
                 replyTo = cell.message
             }
-            Motion.animate(.spring(duration: 0.32, bounce: 0.1), crossfading: collectionView) {
+            // The finger let go: a swipe that did not commit springs back with its slight give.
+            Motion.animate(Motion.zoomReturn, crossfading: collectionView) {
                 for case let cell as ChatMessageCell in self.collectionView.visibleCells {
                     cell.setSwipe(reply: 0, armed: false, times: 0)
                 }

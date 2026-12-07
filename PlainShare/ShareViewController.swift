@@ -440,7 +440,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         shown.removeAll { gone.contains($0.id) }
         notice.show(text)
         // Some picks did not go: the outcome of a wait, said with its line (docs/ui-motion.md §4.5).
-        Haptic.failed.play(in: view)
+        Haptic.failed.playOutcome(in: view)
         grid.reloadData()
         grid.scrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
         render()
@@ -479,7 +479,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         status.show(.init(symbol: symbol, text: text, action: nil), tinted: tinted)
         // The sheet closes on its own, so the outcome is felt as it shows: `success` when all
         // went (or was saved), `failed` when some did not (docs/ui-motion.md §4.5).
-        (tinted ? Haptic.success : Haptic.failed).play(in: view)
+        (tinted ? Haptic.success : Haptic.failed).playOutcome(in: view)
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
             let hold = UIAccessibility.isVoiceOverRunning

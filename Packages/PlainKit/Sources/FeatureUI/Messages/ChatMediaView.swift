@@ -174,7 +174,7 @@ final class ChatProgressRing: UIView {
 final class ChatMediaTile: UIView {
     let imageView = UIImageView()
     private let playPlate = UIView()
-    private let playGlyph = UIImageView(image: UIImage(systemName: "play.fill"))
+    private let playGlyph = UIImageView(image: UIImage(glyph: .play))
     private let duration = PaddedLabel()
     private let badge = PaddedLabel()
     private(set) var item: ChatMedia?
@@ -258,7 +258,7 @@ final class ChatMediaTile: UIView {
         playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
         playPlate.layer.cornerRadius = plate / 2
         playGlyph.frame = playPlate.bounds
-        playGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: plate * 0.4, weight: .semibold)
+        playGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(plate)).configuration
         duration.sizeToFit()
         duration.frame.origin = CGPoint(x: bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
         duration.layer.cornerRadius = duration.bounds.height / 2
@@ -447,7 +447,7 @@ final class ChatMediaView: UIView {
         }
         bringSubviewToFront(collapseButton)
         collapseButton.alpha = 0
-        Motion.animate(.spring(duration: 0.32, bounce: 0)) {
+        Motion.animate(Motion.content) {
             for (index, tile) in self.tiles.prefix(count).enumerated() {
                 tile.transform = .identity
                 tile.frame = targets[index]
@@ -472,7 +472,7 @@ final class ChatMediaView: UIView {
             card.transform = CGAffineTransform(scaleX: from.width / max(1, card.bounds.width), y: from.height / max(1, card.bounds.height))
             card.center = CGPoint(x: from.midX, y: from.midY)
         }
-        Motion.animate(.spring(duration: 0.32, bounce: 0)) {
+        Motion.animate(Motion.content) {
             for (slot, card) in self.cards.prefix(3).enumerated() {
                 card.center = landing[slot].0
                 card.transform = landing[slot].1
@@ -510,7 +510,7 @@ final class ChatMediaView: UIView {
     func endStackDrag(commit direction: Int?, pictures: ChatMediaPictures, onChange: @escaping (Int) -> Void) {
         guard layout?.style == .stack, let message, let layout else { return }
         guard let direction, cards.count > 1 else {
-            Motion.animate(Motion.cardReturn, crossfading: self) {
+            Motion.animate(Motion.zoomReturn, crossfading: self) {
                 for (slot, card) in self.cards.enumerated() where !card.isHidden { card.transform = Self.stackTransform(slot: slot) }
                 self.countBadge.alpha = 1
             }
@@ -534,7 +534,7 @@ final class ChatMediaView: UIView {
             if self.cards.count > 1 { self.cards[0].transform = Self.stackTransform(slot: 1) }
             if let last = self.cards.prefix(3).last { last.transform = CGAffineTransform(translationX: away * 0.5, y: 6) }
             self.countBadge.alpha = 0
-            Motion.animate(Motion.cardReturn) {
+            Motion.animate(Motion.zoomReturn) {
                 for (slot, card) in self.cards.prefix(3).enumerated() { card.transform = landing[slot] }
                 self.countBadge.alpha = 1
             }

@@ -94,8 +94,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         placeholder.minimumScaleFactor = 0.75
 
         var configuration = UIButton.Configuration.filled()
-        configuration.image = UIImage(systemName: "arrow.up")
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
+        configuration.image = UIImage(glyph: .send)
+        configuration.preferredSymbolConfigurationForImage = GlyphSize.plate(diameter: 30).configuration
         configuration.baseBackgroundColor = Palette.ink
         configuration.baseForegroundColor = MessagesDesign.ownText
         configuration.cornerStyle = .capsule
@@ -359,10 +359,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// The + menu: where to add from. Camera only where there is one (not on a simulator).
     private func attachMenu() -> UIMenu {
         var actions: [UIAction] = [
-            UIAction(title: MessagesWording.photos, image: UIImage(systemName: "photo")) { [weak self] _ in self?.onAttach(.photos) },
+            UIAction(title: MessagesWording.photos, image: UIImage(glyph: .photo)) { [weak self] _ in self?.onAttach(.photos) },
         ]
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
-            actions.append(UIAction(title: MessagesWording.camera, image: UIImage(systemName: "camera")) { [weak self] _ in self?.onAttach(.camera) })
+            actions.append(UIAction(title: MessagesWording.camera, image: UIImage(glyph: .camera)) { [weak self] _ in self?.onAttach(.camera) })
         }
         actions.append(UIAction(title: MessagesWording.files, image: UIImage(systemName: "folder")) { [weak self] _ in self?.onAttach(.files) })
         for action in actions { action.accessibilityIdentifier = "chat.attach.\(action.title.lowercased())" }
@@ -428,7 +428,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     func clearContext() {
         isEditingMessage = false
-        sendButton.configuration?.image = UIImage(systemName: "arrow.up")
+        sendButton.configuration?.image = UIImage(glyph: .send)
         attachButton.isHidden = isReadOnly
         tray.isHidden = attachments.isEmpty
         setContext(shown: false)
@@ -689,7 +689,7 @@ private final class ComposerTrayItem: UIView {
             }
         }
         var close = UIButton.Configuration.plain()
-        close.image = UIImage(systemName: "xmark.circle.fill")
+        close.image = UIImage(glyph: .dismiss)
         close.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
             .applying(UIImage.SymbolConfiguration(hierarchicalColor: draft.kind == .file ? Palette.inkSecondary : .white))
         close.contentInsets = .zero

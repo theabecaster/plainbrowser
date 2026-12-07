@@ -39,8 +39,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private let layout = UICollectionViewFlowLayout()
     private lazy var pages = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private let topBar = UIView()
-    private let closeButton = ViewerButton(symbol: "xmark", label: MessagesWording.close, identifier: "viewer.close")
-    private let shareButton = ViewerButton(symbol: "square.and.arrow.up", label: MessagesWording.share, identifier: "viewer.share")
+    private let closeButton = ViewerButton(symbol: Glyph.close.rawValue, label: MessagesWording.close, identifier: "viewer.close")
+    private let shareButton = ViewerButton(symbol: Glyph.share.rawValue, label: MessagesWording.share, identifier: "viewer.share")
     private let saveButton = ViewerButton(symbol: "square.and.arrow.down", label: MessagesWording.save, identifier: "viewer.save")
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
@@ -202,12 +202,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         source?.viewerHide(item)
         let target = Self.fit(aspect: item.media.aspect, in: view.bounds)
         // The backdrop over the first part of the travel; the chrome once it is nearly home.
-        UIView.animate(withDuration: 0.2) { self.backdrop.alpha = 1 }
+        let spring = Motion.zoomSpring
+        UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 1 }
         UIView.animate(Motion.galleryChromeArrive) { self.topBar.alpha = 1 }
-        Motion.animate(Motion.galleryZoom) {
+        UIView.animate(springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState, .allowUserInteraction]) {
             flight.frame = target
             flight.layer.cornerRadius = 0
-        } completion: {
+        } completion: { _ in
             // At rest the live page takes the flight's place in the same frame.
             self.pages.alpha = 1
             flight.removeFromSuperview()
@@ -246,20 +247,29 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         view.insertSubview(flight, belowSubview: topBar)
         pages.alpha = 0
         UIView.animate(Motion.galleryChromeLeave) { self.topBar.alpha = 0 }
-        UIView.animate(withDuration: 0.22) { self.backdrop.alpha = 0 }
+        let spring = Motion.zoomSpring
+        UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 0 }
         if let tile, let item, tile.window != nil {
             source?.viewerHide(item)
             let target = tile.convert(tile.bounds, to: view)
-            Motion.animate(Motion.galleryZoom) {
+            let land = {
                 flight.frame = target
                 flight.layer.cornerRadius = tile.layer.cornerRadius
-            } completion: {
+            }
+            let done = {
                 flight.removeFromSuperview()
                 finish()
             }
+            if velocity != 0 {
+                // A swipe's release: the finger's speed carries into the flight (`Motion.zoom`).
+                Motion.animate(Motion.zoom, changes: land, completion: done)
+            } else {
+                // A tap on Close: a Core Animation spring that starts on the next frame.
+                UIView.animate(springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState], animations: land) { _ in done() }
+            }
         } else {
             // The bubble scrolled away or is not the stack's top card: away in place.
-            Motion.animate(Motion.backToOpener) {
+            Motion.animate(Motion.surfaceLeave) {
                 flight.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
                 flight.alpha = 0
             } completion: {
@@ -419,7 +429,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             if commits {
                 close(velocity: velocity)
             } else {
-                Motion.animate(Motion.cardReturn) {
+                Motion.animate(Motion.zoomReturn) {
                     page.content.transform = .identity
                     self.backdrop.alpha = 1
                     self.topBar.alpha = self.chromeHidden ? 0 : 1
@@ -460,7 +470,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         imageView.accessibilityTraits = .image
         zoom.addSubview(imageView)
         var play = UIButton.Configuration.filled()
-        play.image = UIImage(systemName: "play.fill")
+        play.image = UIImage(glyph: .play)
         play.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 26, weight: .semibold)
         play.baseBackgroundColor = UIColor.black.withAlphaComponent(0.45)
         play.baseForegroundColor = .white

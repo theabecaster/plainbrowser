@@ -420,7 +420,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             animateNextLayout = false
             if settles, !Motion.prefersCrossfade {
                 reconfigureVisible()
-                Motion.animate(.spring(duration: 0.32, bounce: 0), crossfading: collectionView) {
+                Motion.animate(Motion.content, crossfading: collectionView) {
                     self.collectionView.layoutIfNeeded()
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                 }
@@ -455,9 +455,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 for cell in cells {
                     let isNew = collectionView.indexPath(for: cell).map(fresh.contains) ?? false
                     if isNew { cell.alpha = 0 }
-                    if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? 18 : 0)) }
+                    if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? Motion.rowRise : 0)) }
                 }
-                Motion.animate(.spring(duration: 0.32, bounce: 0.05)) {
+                Motion.animate(Motion.content) {
                     for cell in cells {
                         cell.alpha = 1
                         cell.transform = .identity
@@ -931,12 +931,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         var actions: [UIMenuElement] = []
         if failed {
-            actions.append(UIAction(title: MessagesWording.retry, image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            actions.append(UIAction(title: MessagesWording.retry, image: UIImage(glyph: .retry)) { [weak self] _ in
                 self?.retry(message)
             })
         }
         if let card = message.card {
-            actions.append(UIAction(title: MessagesWording.open, image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in
+            actions.append(UIAction(title: MessagesWording.open, image: UIImage(glyph: .open)) { [weak self] _ in
                 guard let self else { return }
                 self.menuLeftConversation = true
                 self.host?.conversation(self, openPost: message)
@@ -948,27 +948,27 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.host?.conversation(self, openLink: card.url)
                 })
             }
-            actions.append(UIAction(title: MessagesWording.copyLink, image: UIImage(systemName: "link")) { [weak self] _ in
+            actions.append(UIAction(title: MessagesWording.copyLink, image: UIImage(glyph: .copyLink)) { [weak self] _ in
                 UIPasteboard.plain.url = card.url
                 Signposts.signposter.emitEvent(Signposts.messagesCopy)
                 Haptic.success.play(in: self?.view)
             })
         }
         if message.kind == .message, !failed {
-            let reply = UIAction(title: MessagesWording.reply, image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
+            let reply = UIAction(title: MessagesWording.reply, image: UIImage(glyph: .reply)) { [weak self] _ in
                 self?.startReply(to: message, by: "menu")
             }
             reply.accessibilityIdentifier = "chat.menu.reply"
             actions.append(reply)
         }
         if !message.text.isEmpty {
-            actions.append(UIAction(title: MessagesWording.copy, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            actions.append(UIAction(title: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in
                 self?.copy(message)
             })
         }
         if let save = saveAction(for: message) { actions.append(save) }
         if message.canEdit, Date().timeIntervalSince(message.date) < FixedChoices.messagesEditWindow {
-            let edit = UIAction(title: MessagesWording.edit, image: UIImage(systemName: "pencil")) { [weak self] _ in
+            let edit = UIAction(title: MessagesWording.edit, image: UIImage(glyph: .edit)) { [weak self] _ in
                 self?.startEdit(message)
             }
             edit.accessibilityIdentifier = "chat.menu.edit"
@@ -977,14 +977,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sections.append(UIMenu(options: .displayInline, children: actions))
         if failed {
             sections.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: MessagesWording.delete, image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
                     self.model.discard(message.id, in: self.conversationID)
                 },
             ]))
         } else if message.canUnsend, message.isOwn, Date().timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
             let unsend = UIAction(
-                title: MessagesWording.unsend, subtitle: nil, image: UIImage(systemName: "arrow.uturn.backward.circle"), attributes: .destructive
+                title: MessagesWording.unsend, subtitle: nil, image: UIImage(glyph: .unsend), attributes: .destructive
             ) { [weak self] _ in
                 guard let self else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesUnsend)
@@ -1361,7 +1361,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell {
                 replyTo = cell.message
             }
-            Motion.animate(.spring(duration: 0.32, bounce: 0.1), crossfading: collectionView) {
+            Motion.animate(Motion.zoomReturn, crossfading: collectionView) {
                 for case let cell as ChatMessageCell in self.collectionView.visibleCells {
                     cell.setSwipe(reply: 0, armed: false, times: 0)
                 }

@@ -62,7 +62,7 @@ final class ChatAvatarView: UIView {
         layer.cornerRadius = bounds.width / 2
         for view in [label, glyph, imageView] { view.frame = bounds }
         label.font = MessagesDesign.avatarInitialFont(side: bounds.width)
-        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: bounds.width * 0.36, weight: .semibold)
+        glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(bounds.width)).configuration
     }
 }
 
@@ -316,7 +316,8 @@ final class ChatMessageCell: UICollectionViewCell {
         timeLabel.sizeToFit()
         let focus = layout.focus ?? layout.text ?? .zero
         timeLabel.center = CGPoint(x: rtl ? -timeLabel.bounds.width / 2 - 4 : width + timeLabel.bounds.width / 2 + 4, y: focus.midY)
-        replyGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        // Grows with the text, as every glyph beside messages does (ui-motion §2.2).
+        replyGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
         replyGlyph.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
         replyGlyph.center = CGPoint(x: rtl ? width - 24 : 24, y: focus.midY)
 
@@ -491,10 +492,12 @@ final class ChatMessageCell: UICollectionViewCell {
     /// A short pulse on the bubble a quote jumped to.
     func flash() {
         guard let view = focusView else { return }
-        UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction]) {
-            view.transform = CGAffineTransform(scaleX: 1.04, y: 1.04)
-        } completion: { _ in
-            UIView.animate(withDuration: 0.3, delay: 0, options: [.allowUserInteraction]) { view.transform = .identity }
+        // Out on `quick`, back on `zoomReturn` (ui-motion §3, the pulse): once, never a loop.
+        guard !Motion.prefersCrossfade else { return }
+        Motion.animate(Motion.quick) {
+            view.transform = CGAffineTransform(scaleX: Motion.pulseScale, y: Motion.pulseScale)
+        } completion: {
+            Motion.animate(Motion.zoomReturn) { view.transform = .identity }
         }
     }
 }

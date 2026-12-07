@@ -458,7 +458,7 @@ final class AddressPill: UIView {
         // A private page that is not secure, on a pill so narrow the host would still be cut below
         // ten characters (the SE's phone bar since the bar's Messages button): the warning's
         // symbol gives its room to the host, which says where the user is. Not Secure stays in
-        // the page sheet's address row and in what VoiceOver reads; a pill that is not private
+        // the page sheet's address row; a pill that is not private
         // never drops it (docs/decisions.md, "The SE's phone bar"; the lead's call, 2026-12-07).
         if result.kept < enough, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
             let bare = fitted(host, keep: 0, word: false)

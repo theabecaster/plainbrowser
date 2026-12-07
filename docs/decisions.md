@@ -11553,6 +11553,6 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   characters, the symbol goes and the host keeps that room. Acceptable because the warning
   protects the user from typing into an unprotected page they think is someone else's; a host cut
   to five letters is itself the bigger risk (the user can no longer tell where they are). Not
-  Secure is still in the page sheet's address row and in the pill's VoiceOver value, and the
-  private glass and mark stay. A pill that is not private never drops it: there the symbol stays
+  Secure is still in the page sheet's address row (VoiceOver hears the address itself, http://),
+  and the private glass and mark stay. A pill that is not private never drops it: there the symbol stays
   and the host is cut, as before.

@@ -10,9 +10,12 @@ import UIKit
 final class ChatTapbackView: UIView {
     var onPick: (String) -> Void = { _ in }
     var onDismiss: () -> Void = {}
-    private let card = UIView()
+    let card = UIView()
     private let row = UIStackView()
     private let catcher = UIControl()
+    /// Each reaction's width: a full tap target, narrowed only where the row would not fit
+    /// (the Duo's side pane: the heart was cut at the pane's edge, design review 2026-12-07).
+    private var widths: [NSLayoutConstraint] = []
 
     init(emojis: [String], selected: String?) {
         super.init(frame: .zero)
@@ -51,10 +54,9 @@ final class ChatTapbackView: UIView {
                 self?.dismiss(animated: true)
             }, for: .primaryActionTriggered)
             button.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
-                button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
-            ])
+            let width = button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget)
+            widths.append(width)
+            NSLayoutConstraint.activate([width, button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget)])
             row.addArrangedSubview(button)
         }
         NSLayoutConstraint.activate([
@@ -81,10 +83,21 @@ final class ChatTapbackView: UIView {
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
         catcher.frame = bounds
         container.addSubview(self)
-        let size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        let anchor = focus.convert(focus.bounds, to: container)
-        let margin = Spacing.m
         let safe = container.safeAreaLayoutGuide.layoutFrame
+        var size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        // A narrow pane: the margins tighten, then each reaction narrows (never below 36 pt) so
+        // the whole row shows inside the container.
+        var margin = Spacing.m
+        if size.width > safe.width - 2 * margin {
+            margin = Spacing.s
+            let over = size.width - (safe.width - 2 * margin)
+            if over > 0, !widths.isEmpty {
+                let side = max(36, (Metrics.tapTarget - over / CGFloat(widths.count)).rounded(.down))
+                for width in widths { width.constant = side }
+                size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            }
+        }
+        let anchor = focus.convert(focus.bounds, to: container)
         var x = own ? anchor.maxX - size.width : anchor.minX
         x = min(max(safe.minX + margin, x), safe.maxX - margin - size.width)
         var y = anchor.minY - size.height - Spacing.s

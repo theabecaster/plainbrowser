@@ -34,8 +34,8 @@ public final class SessionCookieKeeper {
     private var observers: [any NSObjectProtocol] = []
     /// The check and restore under way; nil once settled. The pool's loads wait for it.
     public private(set) var ready: Task<Void, Never>?
-    /// Set once a restore has run this launch: a save before it would write over the saved
-    /// cookies with none (the device stayed locked since launch).
+    /// Set once a check found the marker, or put the saved cookies back and set it: a save before
+    /// that would write over the saved cookies with fewer (the device stayed locked since launch).
     private var hasChecked = false
     /// Restores run, and cookies put back (tests and the log).
     public private(set) var restores = 0
@@ -85,14 +85,25 @@ public final class SessionCookieKeeper {
     @discardableResult
     public func check() -> Task<Void, Never> {
         if let ready { return ready }
-        let task = Task { [weak self] in
-            guard let self else { return }
-            await self.checkNow()
-            self.ready = nil
+        let work = running ?? Task { [weak self] in
+            await self?.checkNow()
+            self?.running = nil
         }
-        ready = task
-        return task
+        running = work
+        // Loads wait for the check, but never longer than `sessionCookiesWait`: a network process
+        // slow to start must not leave the page blank. The check goes on after that.
+        let gate = Task { [weak self] in
+            await withWebKitTimeout(fallback: (), timeout: EngineChoices.sessionCookiesWait) { done in
+                Task { await work.value; done(()) }
+            }
+            self?.ready = nil
+        }
+        ready = gate
+        return gate
     }
+
+    /// The check itself, which the gate (`ready`) may stop waiting for.
+    private var running: Task<Void, Never>?
 
     private func checkNow() async {
         let signposter = Signposts.signposter
@@ -101,16 +112,19 @@ public final class SessionCookieKeeper {
         // Locked (a launch in the background): the file can't be read yet. Loads go ahead
         // without the saved cookies; `protectedDataDidBecomeAvailable` checks again.
         guard isProtectedDataAvailable() else { return }
-        let marker = await cookies.cookies(for: Self.markerURL)
-        guard !marker.contains(where: { $0.name == Self.markerName }) else {
+        // No answer: the network process is frozen. Nothing is put back, and the next return
+        // checks again.
+        guard let hasMarker = await webKit({ [cookies] in
+            await cookies.cookies(for: Self.markerURL).contains { $0.name == Self.markerName }
+        }) else { return }
+        guard !hasMarker else {
             hasChecked = true
             return
         }
-        let read = await vault.read()
-        guard case .cookies(let saved) = read else { return }
-        hasChecked = true
+        guard case .cookies(let saved) = await vault.read() else { return }
         await restore(saved)
-        if let marker = Self.makeMarker() { await cookies.setCookie(marker) }
+        guard let marker = Self.makeMarker(), await webKit({ [cookies] in await cookies.setCookie(marker) }) != nil else { return }
+        hasChecked = true
     }
 
     /// Puts back the saved cookies the store does not have.
@@ -118,11 +132,17 @@ public final class SessionCookieKeeper {
         guard !saved.isEmpty else { return }
         let start = ContinuousClock.now
         // The network process just started: only cookies a page set since are here.
-        let present = Set(await cookies.allCookies().map { "\($0.name)\u{1}\($0.domain)\u{1}\($0.path)" })
+        guard let present = await webKit({ [cookies] in Set(await cookies.allCookies().map { SavedCookie(keyOf: $0).key }) }) else {
+            return
+        }
         let missing = saved.filter { !present.contains($0.key) }.compactMap(\.cookie)
-        await withTaskGroup(of: Void.self) { group in
-            for cookie in missing {
-                group.addTask { @MainActor in await self.cookies.setCookie(cookie) }
+        // All at once: each is a message to the network process, answered in order.
+        _ = await webKit { [cookies] in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let left = Countdown(missing.count) { continuation.resume() }
+                for cookie in missing {
+                    cookies.setCookie(cookie) { MainActor.assumeIsolated { left.tick() } }
+                }
             }
         }
         restores += 1
@@ -130,6 +150,14 @@ public final class SessionCookieKeeper {
         let took = ContinuousClock.now - start
         let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
         Self.logger.notice("restored \(missing.count) session cookies of \(saved.count) in \(ms, format: .fixed(precision: 1)) ms")
+    }
+
+    /// A call into WebKit's network process, or nil when it has not answered within
+    /// `EngineChoices.sessionCookiesWait` (a frozen process may never answer).
+    private func webKit<Value: Sendable>(_ call: @escaping @MainActor () async -> Value) async -> Value? {
+        await withWebKitTimeout(fallback: nil, timeout: EngineChoices.sessionCookiesWait) { done in
+            Task { done(await call()) }
+        }
     }
 
     /// Saves the session cookies inside a background task, so the write ends before iOS
@@ -141,26 +169,28 @@ public final class SessionCookieKeeper {
     }
 
     /// Writes the store's session cookies (and sets the marker, so a later check can tell the
-    /// process ended). Waits for a check under way, and saves nothing before the first one ran:
-    /// the store would have none of the saved cookies yet.
+    /// process ended). Waits for a check under way, and saves nothing before one has run: the
+    /// store would not have the saved cookies yet, and the file would lose them.
     public func save() async {
         await save(checkingFirst: true)
     }
 
     private func save(checkingFirst: Bool) async {
-        await ready?.value
+        await running?.value
         guard hasChecked else { return }
         let epoch = await vault.epoch
-        let all = await cookies.allCookies()
+        guard let all = await webKit({ [cookies] in await cookies.allCookies().compactMap(SavedCookie.init) }) else {
+            return
+        }
         // The marker went with the session cookies (the process ended while Plain was active):
-        // what the store has now is not the whole session. Put the saved ones back first.
-        if !all.contains(where: { $0.name == Self.markerName && $0.domain == Self.markerURL.host() }) {
+        // what the store has now is not the whole session. Put the saved ones back first. The
+        // marker is a session cookie too, so it is in `all` when it is there.
+        if !all.contains(where: \.isMarker) {
             guard checkingFirst else { return }
             await check().value
             return await save(checkingFirst: false)
         }
-        let saved = all.filter { $0.domain != Self.markerURL.host() }.compactMap(SavedCookie.init)
-        await vault.write(saved, epoch: epoch)
+        await vault.write(all.filter { !$0.isMarker }, epoch: epoch)
     }
 
     /// Clear History and Data or the profile's deletion: the saved cookies go, and a save on its
@@ -169,10 +199,38 @@ public final class SessionCookieKeeper {
         await vault.remove()
     }
 
+    nonisolated static var markerDomain: String { markerURL.host()! }
+
     nonisolated static func makeMarker() -> HTTPCookie? {
         HTTPCookie(properties: [
-            .name: markerName, .value: "1", .domain: markerURL.host()!, .path: "/", .secure: "TRUE", .discard: "TRUE",
+            .name: markerName, .value: "1", .domain: markerDomain, .path: "/", .secure: "TRUE", .discard: "TRUE",
         ])
     }
+}
+/// Calls `done` once `tick()` has been called `count` times (at once for none).
+@MainActor
+private final class Countdown {
+    private var left: Int
+    private let done: () -> Void
+
+    init(_ count: Int, done: @escaping () -> Void) {
+        left = count
+        self.done = done
+        if count == 0 { done() }
+    }
+
+    func tick() {
+        left -= 1
+        if left == 0 { done() }
+    }
+}
+
+private extension SavedCookie {
+    /// Only what identifies a cookie (`key`), of any cookie, for the presence check.
+    init(keyOf cookie: HTTPCookie) {
+        self.init(name: cookie.name, value: "", domain: cookie.domain, path: cookie.path, isSecure: false, isHTTPOnly: false, sameSite: nil)
+    }
+
+    var isMarker: Bool { name == SessionCookieKeeper.markerName && domain == SessionCookieKeeper.markerDomain }
 }
 #endif

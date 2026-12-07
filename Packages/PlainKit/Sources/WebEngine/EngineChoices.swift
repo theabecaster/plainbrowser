@@ -43,6 +43,13 @@ nonisolated public enum EngineChoices {
     /// kept between launches (`SessionCookieVault`), in Application Support/Plain.
     public static let sessionCookiesFolderName = "SessionCookies"
 
+    /// The longest a page load waits for a store's saved session cookies to be put back (at
+    /// launch, on a return from the background), and the longest the keeper waits for one reply
+    /// of WebKit's network process. The check takes a few ms; a network process that is still
+    /// starting on a loaded phone can take far longer, and past this the page loads without them
+    /// rather than stay blank.
+    public static let sessionCookiesWait: Duration = .seconds(2)
+
     // MARK: Saving tabs
 
     /// A tab is saved this long after its last main-frame load or detach, so a burst of loads

@@ -1055,6 +1055,9 @@ public final class WebViewPool {
         }
     }
 
+    /// How many times a kept page (`Slot.committed`) was read from its web view, for tests.
+    var keptStateReads = 0
+
     /// How many tabs hold a web view, for tests and debugging.
     var liveWebViewCount: Int { slots.count }
 
@@ -1302,13 +1305,22 @@ public final class WebViewPool {
 
     /// Saves the tab a second after its last main-frame load or detach, so a burst of loads
     /// writes once. `interactionState` is UI-process data: reading it wakes nothing.
+    ///
+    /// A tab that is never saved (a private tab) has only its kept page read again, for a close
+    /// or discard during its next navigation (`currentState`).
     func scheduleSave(_ slot: Slot) {
-        guard tabStates != nil, slot.tab?.isPrivate == false else { return }
+        guard let tab = slot.tab else { return }
+        let saves = tabStates != nil && !tab.isPrivate
         slot.pendingSave?.cancel()
         slot.pendingSave = Task { [weak self, weak slot] in
             try? await Task.sleep(for: EngineChoices.saveDebounce)
             guard !Task.isCancelled, let self, let slot else { return }
-            await self.save(slot, fetchingSessionStorage: false)
+            if saves {
+                await self.save(slot, fetchingSessionStorage: false)
+            } else if !slot.isNavigationProvisional, !slot.webView.isLoading, slot.pendingRestore == nil {
+                // Only while nothing loads: a navigation on its way would be in what is read.
+                self.keepCommittedState(of: slot)
+            }
         }
     }
 
@@ -1363,15 +1375,18 @@ public final class WebViewPool {
     /// only while none is: at a commit, and when a navigation ended another way.
     private func keepCommittedState(of slot: Slot, interactionState: Data? = nil) {
         // No address: no page (a fresh tab, or its process died). The web view's state stands.
+        if interactionState == nil { keptStateReads += 1 }
         slot.committed = slot.webView.url.map { ($0, interactionState ?? slot.webView.interactionState as? Data) }
         slot.committedIsSaved = false
     }
 
     /// `pushState`, `replaceState` or a move within the document changed the address: no
-    /// navigation ends, so the kept page is read again here. The address only changes this way
-    /// while nothing loads, so the web view's state has no provisional URL.
+    /// navigation ends, so the kept page is read again by the save this schedules, once after
+    /// the last of a burst (a feed or a map moves many times a second, and each read encodes the
+    /// whole back-forward list on the main thread). Until then the kept page, address and
+    /// history together, is the one before the moves.
     func pageMovedWithinDocument(_ slot: Slot) {
-        keepCommittedState(of: slot)
+        scheduleSave(slot)
     }
 
     func navigationBecameProvisional(_ slot: Slot, _ navigation: WKNavigation?) {

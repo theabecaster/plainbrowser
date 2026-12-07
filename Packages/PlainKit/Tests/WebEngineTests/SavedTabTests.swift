@@ -219,7 +219,10 @@ struct SavedTabTests {
         try await harness.load("/a", in: tab)
         let moved = harness.server.url("/b")
         _ = try await harness.evaluate("history.pushState({}, '', '/b'); 0", in: tab)
-        try await waitUntil("moved") { tab.url == moved && tab.canGoBack }
+        // The kept page follows a moment later (the save's debounce).
+        try await waitUntil("moved") {
+            tab.url == moved && tab.canGoBack && harness.pool.slot(for: tab)?.committed?.url == moved
+        }
         try await Self.startSlowFile(in: tab, harness)
         #expect(tab.savedURL == moved, "the tab's record must name where the page moved")
         harness.pool.close(tab, keepingSavedState: true)
@@ -232,6 +235,28 @@ struct SavedTabTests {
         harness.pool.attach(reopened, to: harness.container)
         try await Self.expectThePage(moved, title: "B", in: reopened, harness, server: harness.server)
         #expect(reopened.canGoBack)
+    }
+
+    /// A page that moves itself many times in a row (a feed, a map) has its state read once, after
+    /// the last move: the read encodes the whole back-forward list on the main thread. A private
+    /// tab is never saved, so nothing else reads it.
+    @Test func aBurstOfMovesWithinThePageReadsItsStateOnce() async throws {
+        let harness = try await Harness(tabStates: true)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        // Past the read that follows the load.
+        let settle = EngineChoices.saveDebounce + .milliseconds(400)
+        try await Task.sleep(for: settle)
+        let before = harness.pool.keptStateReads
+        for step in 1...6 {
+            _ = try await harness.evaluate("history.pushState({}, '', '/a?step=\(step)'); 0", in: tab)
+        }
+        let last = harness.server.url("/a?step=6")
+        try await waitUntil("moved") { tab.url == last && harness.pool.slot(for: tab)?.committed?.url == last }
+        try await Task.sleep(for: settle)
+        #expect(harness.pool.keptStateReads == before + 1)
     }
 
     /// The test site, with a file whose answer waits for `gate`: a navigation to it stays in flight.

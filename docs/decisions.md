@@ -352,11 +352,16 @@ Each entry: what was chosen, and why. Newest last.
   close with saved state, discard, the private tabs keeper) gets the kept page; the save writes
   it only when the file does not hold it yet. The tab's record takes `Tab.savedURL`, the page's
   address until the commit. Cost: one `interactionState` read per navigation on the main thread
-  (UI-process data), and one each time `pushState`, `replaceState` or a move within the document
-  changes the address (no navigation ends then, and private tabs have no save to refresh the
-  copy). Limits: scroll since the last save, and a `pushState` that keeps the address or runs
-  while the page still loads, are not in the kept page; they are lost only when the tab is
-  closed, discarded or killed mid-navigation. A tab with no page yet (a fresh tab's first
+  (UI-process data). `pushState`, `replaceState` or a move within the document ends no
+  navigation, so a change of address that way schedules the tab's save (`saveDebounce`, one
+  second after the last of a burst), and the save reads the kept page again; a private tab,
+  which is never saved, has only the kept page read then. Not read on each change: the read
+  encodes the whole back-forward list on the main thread, and feeds and maps move many times a
+  second. The address and `interactionState` are always read together, so they cannot name
+  different pages. When the second ends during a provisional navigation, nothing is read and
+  the older kept page stands. Limits: a tab closed, discarded or killed mid-navigation within
+  that second after a `pushState` comes back on the page before it; so do scroll since the
+  last save and a `pushState` that keeps the address. A tab with no page yet (a fresh tab's first
   navigation) has nothing kept, so its provisional address is saved, on purpose: a slow typed
   address comes back after a relaunch.
 - **Every WebKit reply has a 400 ms timeout** (`fetchData`, `restoreData`, `takeSnapshot`): a

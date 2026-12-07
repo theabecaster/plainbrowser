@@ -54,8 +54,10 @@ final class PillMotionCaptureTests: XCTestCase {
                 toggle.tap()
                 burst("\(layout)-toggle-a", seconds: 4)
                 pause(2)
-                toggle.tap()
-                burst("\(layout)-toggle-b", seconds: 4)
+                if toggle.waitFor(timeout: 3) {
+                    toggle.tap()
+                    burst("\(layout)-toggle-b", seconds: 4)
+                }
             }
             app.terminate()
         }

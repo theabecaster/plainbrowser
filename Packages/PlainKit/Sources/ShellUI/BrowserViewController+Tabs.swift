@@ -494,4 +494,38 @@ extension BrowserViewController {
         }
     }
 }
+
+#if DEBUG
+extension BrowserViewController {
+    /// Debug builds only (`-PlainPrivateWalk <seconds>`): after `delay`, walks into private and
+    /// out again the ways a person does, with pauses, for frame strips of the mode change
+    /// (docs/state-rules.md, "Leave Private"): New Private Tab from a page, its field closed,
+    /// Leave Private from the private start screen; a private page opened, then Leave Private
+    /// from it. `page` is the address the private page loads (`-PlainPrivateWalkPage`).
+    public func debugPrivateWalk(after delay: Double, page: URL?) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
+            func pause(_ seconds: Double = 1.8) async { try? await Task.sleep(for: .seconds(seconds)) }
+            guard let self else { return }
+            openNewTab(private: true)
+            await pause()
+            endAddressEditing()
+            await pause()
+            leavePrivate()
+            await pause()
+            endAddressEditing()
+            await pause()
+            guard let page else { return }
+            let tab = session.tabs.newTab(isPrivate: true)
+            tab.load(page)
+            show(tab)
+            await pause(3)
+            leavePrivate()
+            await pause()
+            endAddressEditing()
+        }
+    }
+}
+#endif
 #endif

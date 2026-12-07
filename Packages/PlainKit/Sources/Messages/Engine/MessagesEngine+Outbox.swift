@@ -598,7 +598,9 @@ extension MessagesEngine {
     }
 
     /// The connection is back: items that gave up for want of an answer try again by themselves,
-    /// with their stored bundle (the reseal rule), within a day of their send.
+    /// with their stored bundle (the reseal rule), within a day of their send. So do items that
+    /// failed because this device could not build the conversation's chain (`no_conversation`:
+    /// a DM a replaced phone made, before its earlier lists were kept; it may build now).
     func requeueUnanswered() async {
         guard let store else { return }
         let now = nowMs
@@ -608,7 +610,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT o.id FROM outbox o LEFT JOIN message m ON m.id = o.message_id
-                    WHERE o.state = 3 AND o.last_error = 'no_answer' AND o.kind != 4 AND coalesce(m.sent_at, o.created_at) >= ?
+                    WHERE o.state = 3 AND o.last_error IN ('no_answer', 'no_conversation') AND o.kind != 4 AND coalesce(m.sent_at, o.created_at) >= ?
                     """,
                 arguments: [since]
             )

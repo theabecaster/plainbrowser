@@ -242,6 +242,10 @@ actor MessagesEngine: MessagesBackend {
     /// once instead of waiting for an accept that already came (owner 2026-12-07: messages to
     /// Gabriela stopped going).
     var acceptsWhileSending: Set<ID16> = []
+    /// Accounts whose earlier device lists this run fetched to check an old commit (`chain(of:)`),
+    /// and the fetches on their way, which a second caller waits for.
+    var listHistoryDone: Set<ID16> = []
+    var listHistoryFetches: [ID16: Task<Bool, Never>] = [:]
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 

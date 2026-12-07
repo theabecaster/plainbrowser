@@ -214,7 +214,11 @@ public struct SendPageView: View {
         let names = picked
         return VStack(spacing: Spacing.s) {
             if !searching {
-                TextField(MessagesWording.addMessage, text: $text, axis: .vertical)
+                // The placeholder in the secondary ink: the system's fainter one read as disabled
+                // on the tinted field (design review, 2026-12-07).
+                TextField(text: $text, prompt: Text(MessagesWording.addMessage).foregroundStyle(Style.inkSecondary), axis: .vertical) {
+                    Text(MessagesWording.addMessage)
+                }
                     .lineLimit(accessible ? 1...2 : 1...4)
                     .padding(.horizontal, Spacing.m)
                     .padding(.vertical, 10)

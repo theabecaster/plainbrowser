@@ -28,7 +28,7 @@ final class DidYouMeanCaptureTests: XCTestCase {
         app.submit("developer.apple.co")
         let page = app.otherElements["didYouMean"]
         XCTAssertTrue(page.waitFor(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Plain can't find developer.apple.co."].exists)
+        XCTAssertTrue(app.staticTexts["Plain can't find \u{201C}developer.apple.co\u{201D}."].exists)
         XCTAssertEqual(app.buttons["didYouMean.suggestion.0"].label, "developer.apple.com")
         XCTAssertTrue(app.buttons["didYouMean.search"].label.contains("developer.apple.co"))
         XCTAssertTrue(app.buttons["didYouMean.tryAgain"].exists)

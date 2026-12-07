@@ -141,7 +141,8 @@ final class DidYouMeanView: UIView {
 
     private func apply(_ content: Content) {
         self.content = content
-        caption.text = String(localized: "Plain can't find \(content.tried).")
+        // Quoted, so the sentence's period never reads as part of the address.
+        caption.text = String(localized: "Plain can't find \u{201C}\(content.tried)\u{201D}.")
         for row in suggestionRows.arrangedSubviews {
             suggestionRows.removeArrangedSubview(row)
             row.removeFromSuperview()
@@ -267,13 +268,14 @@ final class DidYouMeanRow: UIControl {
         accessibilityLabel = host
     }
 
-    /// An action row: its glyph and title in the accent.
+    /// An action row: its glyph in the accent, its title in the ink (a sheet's row), so the
+    /// site offered above stays the first thing the eye lands on.
     func configure(glyph symbol: Glyph, title text: String, isAction: Bool) {
         glyph.image = UIImage(glyph: symbol)
         glyph.isHidden = false
         chevron.isHidden = true
         title.font = .preferredFont(forTextStyle: .body)
-        title.textColor = Palette.accentOnPaper
+        title.textColor = Palette.ink
         setTitle(text)
     }
 

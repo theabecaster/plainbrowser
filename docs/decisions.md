@@ -10813,11 +10813,12 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   "not d…" in the toast's two lines on an iPhone 17 (capture): the pill already shows the new
   address, so the note names only where Plain went.
 - **Otherwise: the "Did you mean" page** (`DidYouMeanView`, over the page like the error page):
-  paper, "Plain can't find developer.apple.co." in the ink's secondary step, "Did you mean" in New
+  paper, "Plain can't find “developer.apple.co”." in the ink's secondary step, "Did you mean" in New
   York (title 2, semibold, as the sheets' titles), up to three sites as large rows on a paper card
   (the host semibold, the characters Plain changed in the accent, the disclosure chevron), then a
   second card with Search for "developer.apple.co" (`Glyph.search`) and Try Again
-  (`Glyph.retry`). It crossfades in (`Motion.crossfadeDuration`); rows press with `Palette.pressed`
+  (`Glyph.retry`), their glyphs in the accent and titles in the ink, as a sheet's rows, so the
+  site offered stays the first thing seen. It crossfades in (`Motion.crossfadeDuration`); rows press with `Palette.pressed`
   on `Motion.quick`. A 440 pt column, centered a little above the middle, scrolling at large text.
   Try Again keeps the address typed, so the page comes back if it still can't be found.
 - **Nothing likely: search at once, not a page with a Search button.** What was typed goes to the
@@ -10840,6 +10841,10 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   page, only on phones with Apple Intelligence on, and its answer is a summary, not the site.
   The results page already puts the site first for a misspelled name. Revisit only if a
   "find the page you meant" needs the page's content, not its name.
+- **Codex design round (1), taken:** the action titles in the ink, not the accent (Search drew
+  the eye from the site offered); the address in the caption quoted, so its period never reads as
+  part of it. Not taken: "Search for this address" in place of the typed text (the row says
+  exactly what goes to the engine; a long one wraps).
 - **Every retry goes one way** (`reloadFailedPage`: Try Again, back online, cellular data back
   on), so a typed address stays typed across it, and a reconnect that also changed a cellular
   switch reloads once (the monitor reports one or the other).

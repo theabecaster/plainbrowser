@@ -167,7 +167,16 @@ final class MessagesMediaCaptureTests: XCTestCase {
             while Date().timeIntervalSince(start) < from { pause(0.05) }
             var frame = 0
             while Date().timeIntervalSince(start) < to {
-                shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                // An open Duo's main screen is the outer one, which is off (black): the strip
+                // is Plain's own window, on whichever screen shows it.
+                if XCUIScreen.screens.count > 1 {
+                    let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                    attachment.name = String(format: "strip-\(name)-%02d", frame)
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                } else {
+                    shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                }
                 frame += 1
             }
         }

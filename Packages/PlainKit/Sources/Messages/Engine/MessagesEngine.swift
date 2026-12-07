@@ -157,6 +157,16 @@ actor MessagesEngine: MessagesBackend {
     var profileReadAt: UInt64?
     /// Counts the person's saves, so a write or read that was out during one never settles it.
     var profileEdits = 0
+    // Profile photos to and from friends (`MessagesEngine+Photos`).
+    /// Conversations whose profile waits for its photo's upload, in order; one worker at a time.
+    var photoUploadQueue: [ID16] = []
+    var photoUploading = false
+    /// Friends' photos being fetched now, by attachment row.
+    var photoFetches: Set<Int64> = []
+    /// The photos last published to the interface, by account id.
+    var photosPublished: [String: ProfilePhotoFile]?
+    /// When the last pass over expiring and owed photos ran.
+    var photoCheckAt: UInt64?
 
     // Account data (docs/messages-account-data.md): the keys, the settings record as last
     // applied, and the loops that keep the settings and the history log in step.

@@ -1335,6 +1335,10 @@ extension MessagesEngine {
         emit(.requests([]))
         emit(.friends([]))
         emit(.blocked([]))
+        photoUploadQueue = []
+        photoCheckAt = nil
+        photosPublished = [:]
+        emit(.photos([:]))
     }
 
     func banRule() async throws -> Int? {

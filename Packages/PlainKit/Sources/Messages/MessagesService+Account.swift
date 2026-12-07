@@ -1,4 +1,5 @@
 import Foundation
+import MessagesCore
 
 // Sign-in methods, Delete Account, the profile and the share-profile checks
 // (docs/messages-auth.md §5, §8; docs/research/messages-share-profile.md §3 to §5).
@@ -57,6 +58,10 @@ public struct MessagesProfile: Hashable, Sendable {
     /// The account has no profile this device can read (a replaced account key, or none ever
     /// saved) and nothing here to save: ask for the name once. Saving or declining clears it.
     public var needsName: Bool
+
+    /// The largest photo friends take (protocol §9 `profile`): the profile screen makes its JPEG
+    /// fit.
+    public static let photoMaxBytes = MessagesRules.profilePhotoMaxBytes
 
     public init(name: String = "", photoJPEG: Data? = nil, needsName: Bool = false) {
         self.name = name

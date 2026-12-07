@@ -68,6 +68,11 @@ extension MessagesEngine {
             let author = try db.contactID(fields.senderAccount, nowMs: now)
             let fromMe = fields.senderAccount == own.account
             let fromThisDevice = fromMe && fields.senderDevice == own.device
+            // Someone else spoke here while this account's photo is still owed (a request that
+            // held it back may be accepted now): it goes again.
+            if !fromMe, history == nil, try db.int("SELECT profile_sent FROM conversation WHERE id = ?", [conversationID]) == 2 {
+                result.photoOwed = true
+            }
 
             func target(_ client: ID16, author targetAuthor: ID16) throws -> Row? {
                 let contact = try db.contactID(targetAuthor, nowMs: now)
@@ -431,7 +436,7 @@ extension MessagesEngine {
                 }
                 result.changed = true
 
-            case .profile(let name, _):
+            case .profile(let name, let photo):
                 guard !fromMe else {
                     // The account's own name from another of its phones: a cue to read the
                     // account's profile (a rename made there, review N9).
@@ -444,6 +449,8 @@ extension MessagesEngine {
                     sql: "UPDATE contact SET display_name = ?, name_at = ? WHERE id = ? AND name_at <= ?",
                     arguments: [name.isEmpty ? nil : name, Int64(fields.at), author, Int64(fields.at)]
                 )
+                // The photo the same way: the newest word about it wins.
+                result.photoFetch = try Self.applyProfilePhoto(photo, contact: author, at: fields.at, now: now, in: db)
                 result.changed = true
 
             case .groupMeta(_, let name, _):
@@ -509,6 +516,8 @@ extension MessagesEngine {
 
         if !result.forget.isEmpty { await forget(result.forget) }
         if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
+        if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
+        if result.photoOwed { retryOwedPhoto(fields.conversationID) }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
             // Read as it landed in the conversation on screen: `read` goes with the batch's
@@ -594,6 +603,10 @@ extension MessagesEngine {
 
     struct ApplyResult: Sendable {
         var changed = false
+        /// A friend's new photo to fetch (an attachment row).
+        var photoFetch: Int64?
+        /// This account's photo is owed to the conversation: try it again.
+        var photoOwed = false
         var deliveredTo: ID16?
         var metFrom: ID16?
         var readNow = false

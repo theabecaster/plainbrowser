@@ -77,6 +77,24 @@ actor FakeServer: MessagesTransport {
     /// Every sealed envelope's bytes, to show no plaintext leaves a device.
     private(set) var ciphertexts: [Data] = []
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
+    /// The server's clock follows the test's (an attachment's 30 days pass with it).
+    func useClock(_ clock: TestClock) { nowMs = { clock.now } }
+
+    /// Attachments (api §9): reserved by a member of their conversation, uploaded to a staging
+    /// URL, final for 30 days. The server sees only the sealed bytes.
+    struct Attachment {
+        var conversation: ID16
+        var owner: String
+        var size: Int
+        var sha256: String
+        var bytes: Data?
+        var expiresAt: UInt64?
+    }
+    private(set) var attachments: [ID16: Attachment] = [:]
+    /// Every attachment's bytes as uploaded, to show no plaintext photo reaches the server.
+    var uploadedBytes: [Data] { attachments.values.compactMap(\.bytes) }
+    /// Downloads served, by attachment.
+    private(set) var downloads: [ID16: Int] = [:]
 
     /// What `GET /v1/unread` answers, by account name (api §7); unscripted: 404.
     var unreadSummaries: [String: [String: Any]] = [:]
@@ -284,6 +302,24 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        // The bucket's own URLs: no session, the signed URL is the permission.
+        if path.hasPrefix("/bucket/"), let id = ID16(uuidString: String(path.dropFirst("/bucket/".count))) {
+            for (key, left) in failures where left > 0 && path.contains(key) {
+                failures[key] = left - 1
+                throw URLError(.notConnectedToInternet)
+            }
+            if method == "PUT" {
+                guard var a = attachments[id], let body = request.httpBody, body.count == a.size,
+                      Crypto.sha256(body).raw.base64EncodedString() == a.sha256
+                else { return respond(request, 400, nil) }
+                a.bytes = body
+                attachments[id] = a
+                return respond(request, 200, nil)
+            }
+            guard let a = attachments[id], let bytes = a.bytes else { return respond(request, 404, nil) }
+            downloads[id, default: 0] += 1
+            return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
         }
@@ -620,6 +656,28 @@ actor FakeServer: MessagesTransport {
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
             let rows = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }
             return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
+        case ("POST", "attachments") where parts.count == 2:
+            guard let conversation = (body["conversation_id"] as? String).flatMap(ID16.init(uuidString:)),
+                  let size = (body["size"] as? NSNumber)?.intValue, let sha = body["sha256"] as? String
+            else { return error(400, "malformed") }
+            guard let c = conversations[conversation], c.members.contains(me.id) else { return error(403, "not_member") }
+            let id = ID16.random()
+            attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)
+            return (200, [
+                "attachment_id": id.uuidString,
+                "upload": ["url": "https://fake.invalid/bucket/\(id.uuidString)", "method": "PUT", "headers": ["Content-Length": "\(size)"], "expires_at": nowMs() + 300_000],
+            ])
+        case ("POST", "attachments") where parts.count == 4 && parts[3] == "finalize":
+            guard let id = ID16(uuidString: parts[2]), var a = attachments[id], a.owner == session.name else { return error(404, "not_found") }
+            guard a.bytes != nil else { return error(409, "not_uploaded") }
+            if a.expiresAt == nil { a.expiresAt = nowMs() + 30 * 86_400_000 }
+            attachments[id] = a
+            return (200, ["attachment_id": id.uuidString, "size": a.size, "expires_at": a.expiresAt!])
+        case ("GET", "attachments") where parts.count == 3:
+            guard let id = ID16(uuidString: parts[2]), let a = attachments[id], conversations[a.conversation]?.members.contains(me.id) == true
+            else { return error(404, "not_found") }
+            guard let expires = a.expiresAt, expires > nowMs() else { return error(410, "gone") }
+            return (200, ["url": "https://fake.invalid/bucket/\(id.uuidString)", "url_expires_at": nowMs() + 300_000, "expires_at": expires])
         case ("POST", "queue"):
             guard let device = session.device, let through = (body["through"] as? NSNumber)?.uint64Value else { return error(400, "malformed") }
             queues[device] = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > through }

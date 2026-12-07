@@ -30,12 +30,12 @@ final class StoreShotsTests: XCTestCase {
     /// Set by the script for the iPad and the Duo's inner screen.
     private var isWide: Bool { ProcessInfo.processInfo.environment["PLAIN_STORE_WIDE"] == "1" }
 
-    /// 1. A page in Plain, on a phone: the page gets the screen. Plain's privacy policy, not its
+    /// 1. A page in Plain, on a phone: the page gets the screen. Plain's terms, not its
     /// home page, whose download row names another platform (App Review 2.3.10). Wide screens
     /// skip it: their Reader and split shots show pages.
     func testStore1Browse() throws {
         try XCTSkipIf(isWide, "the phone's shot only")
-        let app = launch(["-PlainOpen", Self.site + "privacy"])
+        let app = launch(["-PlainOpen", Self.site + "terms"])
         settle(app)
         attachEveryScreen("store-1-browse")
     }
@@ -48,11 +48,11 @@ final class StoreShotsTests: XCTestCase {
         attachEveryScreen("store-2-blocking")
     }
 
-    /// 3. Reader on Plain's terms: on a wide screen beside the page (the side pane), on a
+    /// 3. Reader on Plain's privacy policy (the terms offer no Reader): on a wide screen beside the page (the side pane), on a
     /// phone from the page sheet.
     func testStore3Reader() {
         let wide = isWide
-        let app = launch(["-PlainOpen", Self.site + "terms"] + (wide ? ["-PlainSidePane", "reader"] : []))
+        let app = launch(["-PlainOpen", Self.site + "privacy"] + (wide ? ["-PlainSidePane", "reader"] : []))
         settle(app)
         if wide {
             pause(4)

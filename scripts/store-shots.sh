@@ -6,7 +6,7 @@
 #   scripts/store-shots.sh [--only iphone,ipad,duo] [--no-build] [--out <dir>]
 #
 # Run it on a test Mac through the job queue:
-#   ~/.claude/scripts/plain-remote.zsh auto:macdesk store-listing 'scripts/store-shots.sh'
+#   ~/.claude/scripts/plain-remote.zsh macdesk store-listing 'scripts/store-shots.sh'   (the duo row needs Device Hub on that Mac)
 # then bring back build/store-shots (raw/ and framed/<size>/). The framed PNGs are what
 # App Store Connect gets, at exactly the pixel size of each display type.
 #

@@ -214,9 +214,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             flight.frame = target
             flight.layer.cornerRadius = 0
         } completion: { _ in
-            // At rest the live page takes the flight's place in the same frame.
+            // At rest the live page takes the flight's place in the same frame, and the bubble
+            // under the opaque viewer shows again (the carousel may page away from it).
             self.pages.alpha = 1
             flight.removeFromSuperview()
+            self.source?.viewerHide(nil)
             end()
         }
     }

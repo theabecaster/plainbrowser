@@ -167,7 +167,9 @@ final class MessagesMediaCaptureTests: XCTestCase {
 
     /// The on-screen row whose spoken label holds `text`.
     private func message(_ app: XCUIApplication, containing text: String) -> XCUIElement {
-        onScreen(app.cells.matching(NSPredicate(format: "label CONTAINS %@", text)), in: app, timeout: 3)
+        onScreen(app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ AND (identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs')", text
+        )), in: app, timeout: 3)
     }
 
     /// The copy of an element whose frame is inside the screen's message area (cells scrolled

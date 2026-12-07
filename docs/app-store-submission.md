@@ -201,7 +201,7 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
 
 SIGN IN (no email is sent)
-1. Tap the Messages button (two speech bubbles) at the left end of the address bar.
+1. Tap + to open a new tab. On the start screen, tap Messages (two speech bubbles).
 2. Tap Continue with Email, enter the User Name above, tap Continue.
 3. On the code screen, enter the Password above. It is this address's fixed sign-in code and does not expire. No email arrives.
 Sign-in code: <paste at submission>
@@ -235,7 +235,7 @@ Only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUses
 ```
 
 Every path above was checked against the code on 2026-12-07:
-- the Messages glyph in the pill: `ControlRules.pillMessages`;
+- the start screen's Messages shortcut (the pill's glyph shows only while something is unread, owner 2026-12-07);
 - the Passport is the user's picture in the Messages header;
 - Delete Account is the Passport's last row;
 - the chat's title opens its info, with Report and Block (`ConversationViewController`, `ChatInfoView`);

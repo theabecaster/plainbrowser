@@ -194,6 +194,8 @@ struct ProfileEditView: View {
         photoLoad = Task {
             let interval = Signposts.signposter.beginInterval(Signposts.passportPhotoLoad)
             defer { Signposts.signposter.endInterval(Signposts.passportPhotoLoad, interval) }
+            // The picker or the camera is still going away: the crop circle is presented after it.
+            let settled = ContinuousClock.now + .seconds(FixedChoices.profilePhotoCoverSettle)
             let image: CGImage?
             switch source {
             case .library(let item):
@@ -207,6 +209,8 @@ struct ProfileEditView: View {
                 coordinator.show(PassportToast(message: "Can't open this photo"))
                 return
             }
+            try? await Task.sleep(until: settled)
+            guard !Task.isCancelled else { return }
             cropping = CropSource(image: image)
         }
     }

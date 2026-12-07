@@ -92,6 +92,9 @@ extension FixedChoices {
     public static let profilePhotoSourceMax = 2048
     /// How far the crop circle zooms in: a face in a group photo, not single pixels.
     public static let profilePhotoMaxZoom: CGFloat = 4
+    /// The crop circle opens at least this long after a photo was picked or taken: the picker's
+    /// or the camera's own dismissal (about 0.35 s) is over, so the two presentations never meet.
+    public static let profilePhotoCoverSettle: TimeInterval = 0.45
     /// A profile name's longest, in characters: a full name fits, a paragraph does not.
     public static let profileNameMax = 40
     /// Update Plain, under "Update Plain to use Messages." (review §4): TestFlight, where every

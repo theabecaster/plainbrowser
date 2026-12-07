@@ -51,6 +51,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private var chromeHidden = false
     private var didOpen = false
     private var closing = false
+    /// The opening flight owns the picture until it rests: a Close or a swipe meanwhile waits for
+    /// it (a tap's flight is 0.3 s), so two moves never fight over one picture.
+    private var opening = false
+    private var closeWhenOpen = false
     private let dismissPan = UIPanGestureRecognizer()
     private var dragLatched = false
     private var openInterval: OSSignpostIntervalState?
@@ -175,6 +179,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private var current: MediaViewerItem? { items.indices.contains(index) ? items[index] : nil }
 
     private func zoomIn() {
+        opening = true
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesViewerOpen)
         let item = current
         let tile = item.flatMap { source?.viewerTile(for: $0) }
@@ -183,6 +188,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             guard let self else { return }
             if let openInterval { Signposts.signposter.endInterval(Signposts.messagesViewerOpen, openInterval) }
             self.openInterval = nil
+            self.opening = false
+            if self.closeWhenOpen { return self.close() }
             UIAccessibility.post(notification: .screenChanged, argument: self.pages)
         }
         guard !Motion.prefersCrossfade, let tile, let image, let item else {
@@ -225,6 +232,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     /// Back into the bubble it came from (or, if that is off screen, shrinking away in place).
     func close(velocity: CGFloat = 0) {
+        if opening {
+            closeWhenOpen = true
+            return
+        }
         guard !closing else { return }
         closing = true
         let interval = Signposts.signposter.beginInterval(Signposts.messagesViewerClose)
@@ -270,8 +281,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
                 finish()
             }
             if velocity != 0 {
-                // A swipe's release: the finger's speed carries into the flight (`Motion.zoom`).
-                Motion.animate(Motion.zoom, changes: land, completion: done)
+                // A swipe's release: the finger's speed carries into the flight, as a share of
+                // the distance left (UIKit's spring velocity).
+                let distance = max(1, hypot(target.midX - start.midX, target.midY - start.midY))
+                UIView.animate(
+                    springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: abs(velocity) / distance,
+                    options: [.beginFromCurrentState], animations: land
+                ) { _ in done() }
             } else {
                 // A tap on Close: a Core Animation spring that starts on the next frame.
                 UIView.animate(springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState], animations: land) { _ in done() }
@@ -405,7 +421,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             let point = gestureRecognizer.location(in: topBar)
             return chromeHidden || !topBar.bounds.contains(point)
         }
-        guard gestureRecognizer === dismissPan, !closing else { return true }
+        guard gestureRecognizer === dismissPan else { return true }
+        guard !closing, !opening else { return false }
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         guard page?.isZoomed != true, page?.isPlaying != true else { return false }
         let velocity = dismissPan.velocity(in: view)
@@ -565,12 +582,21 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
         guard item?.media.kind != .video else { return }
         if isZoomed {
-            zoom.setZoomScale(1, animated: !Motion.prefersCrossfade)
+            if Motion.prefersCrossfade {
+                Motion.crossfade(zoom) { self.zoom.setZoomScale(1, animated: false) }
+            } else {
+                zoom.setZoomScale(1, animated: true)
+            }
         } else {
             let point = tap.location(in: imageView)
             let scale = CGFloat(FixedChoices.messagesViewerDoubleTapZoom)
             let size = CGSize(width: zoom.bounds.width / scale, height: zoom.bounds.height / scale)
-            zoom.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: !Motion.prefersCrossfade)
+            let rect = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+            if Motion.prefersCrossfade {
+                Motion.crossfade(zoom) { self.zoom.zoom(to: rect, animated: false) }
+            } else {
+                zoom.zoom(to: rect, animated: true)
+            }
         }
     }
 

@@ -387,9 +387,12 @@ final class ChatMediaView: UIView {
             backgroundColor = .clear
             layer.borderWidth = 0
             clipsToBounds = false
-            for tile in tiles { tile.isHidden = true }
             showStack(message, layout: layout, pictures: pictures, animated: false, place: place)
-            if let previous, previous.style == .grid { gather(from: previous) }
+            if let previous, previous.style == .grid, place, !Motion.prefersCrossfade, window != nil {
+                gather(count: message.media.count)
+            } else if place {
+                for tile in tiles { tile.isHidden = true }
+            }
         }
         setTransfer(transfer)
     }
@@ -479,22 +482,36 @@ final class ChatMediaView: UIView {
         }
     }
 
-    /// The grid closing back into its pile: the top three cards come from their tiles.
-    private func gather(from grid: ChatMediaLayout) {
-        guard !Motion.prefersCrossfade, window != nil, let message else { return }
-        let count = message.media.count
-        let landing = cards.prefix(3).map { ($0.center, $0.transform) }
-        for (slot, card) in cards.prefix(3).enumerated() {
+    /// The grid closing back into its pile: every tile, with its own crop, moves to its card's
+    /// place and turn (the ones under the top three to the bottom of the pile); the cards take
+    /// over in the same frame once it rests, so nothing vanishes or changes crop on the way.
+    private func gather(count: Int) {
+        guard let card = layout?.tiles.first else { return }
+        let shown = cards.prefix(3).filter { !$0.isHidden }
+        for view in shown { view.alpha = 0 }
+        clipsToBounds = false
+        // The top card's tile on top, the rest in the pile's order under it.
+        for slot in (0..<count).reversed() {
             let index = (stackTop + slot) % count
-            guard grid.tiles.indices.contains(index) else { continue }
-            let from = grid.tiles[index]
-            card.transform = CGAffineTransform(scaleX: from.width / max(1, card.bounds.width), y: from.height / max(1, card.bounds.height))
-            card.center = CGPoint(x: from.midX, y: from.midY)
+            guard index < tiles.count else { continue }
+            insertSubview(tiles[index], belowSubview: countBadge)
         }
+        countBadge.alpha = 0
         Motion.animate(Motion.content) {
-            for (slot, card) in self.cards.prefix(3).enumerated() {
-                card.center = landing[slot].0
-                card.transform = landing[slot].1
+            for (index, tile) in self.tiles.prefix(count).enumerated() {
+                let slot = (index - self.stackTop + count) % count
+                tile.transform = .identity
+                tile.frame = card
+                tile.transform = Self.stackTransform(slot: min(slot, 2))
+                tile.layer.cornerRadius = MessagesDesign.bubbleRadius
+            }
+            self.countBadge.alpha = 1
+        } completion: {
+            guard self.layout?.style == .stack else { return }
+            for view in shown { view.alpha = 1 }
+            for tile in self.tiles {
+                tile.isHidden = true
+                tile.transform = .identity
             }
         }
     }
@@ -541,7 +558,16 @@ final class ChatMediaView: UIView {
         let away = CGFloat(direction) * bounds.width * 0.75
         let reduce = Motion.prefersCrossfade
         // Out to the side, then behind the others into the back slot.
-        UIView.animate(withDuration: reduce ? 0 : 0.16, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+        if reduce {
+            // Reduce Motion: the next card takes the top in a crossfade, nothing slides.
+            Motion.crossfade(self) {
+                self.stackTop = next
+                onChange(next)
+                self.showStack(message, layout: layout, pictures: pictures, animated: false)
+            }
+            return
+        }
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
             top.transform = CGAffineTransform(translationX: away, y: 6).rotated(by: CGFloat(direction) * 0.2)
         } completion: { _ in
             self.stackTop = next
@@ -566,7 +592,10 @@ final class ChatMediaView: UIView {
         guard let file = message.file else { return }
         let own = message.isOwn
         fileIcon.frame = layout.fileIcon
-        fileIcon.backgroundColor = own ? UIColor.white.withAlphaComponent(0.22) : Palette.accentOnPaper
+        // On the user's own bubble the plate is the bubble's text color, faint, under that color's
+        // glyph: it reads in both appearances (the own bubble is ink in light, paper in dark).
+        fileIcon.backgroundColor = own ? MessagesDesign.ownText.withAlphaComponent(0.16) : Palette.accentOnPaper
+        fileGlyph.tintColor = own ? MessagesDesign.ownText : .white
         fileGlyph.frame = fileIcon.bounds
         fileGlyph.image = UIImage(systemName: Self.symbol(for: file))
         fileGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: layout.fileIcon.width * 0.45, weight: .semibold)

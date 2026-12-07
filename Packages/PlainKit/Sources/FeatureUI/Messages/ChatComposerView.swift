@@ -700,8 +700,11 @@ private final class ComposerTrayItem: UIView {
         close.image = UIImage(glyph: .dismiss)
         close.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
             .applying(UIImage.SymbolConfiguration(hierarchicalColor: draft.kind == .file ? Palette.inkSecondary : .white))
-        close.contentInsets = .zero
+        close.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 4)
         let remove = UIButton(configuration: close)
+        // A 44 pt target in the item's corner; the × stays small in its top trailing corner.
+        remove.contentHorizontalAlignment = .trailing
+        remove.contentVerticalAlignment = .top
         remove.accessibilityLabel = "\(MessagesWording.removeAttachment) \(draft.kind == .file ? draft.name : draft.kind == .video ? MessagesWording.video : MessagesWording.photo)"
         remove.accessibilityIdentifier = "chat.composer.tray.remove"
         remove.addAction(UIAction { [weak self] _ in self?.onRemove() }, for: .primaryActionTriggered)
@@ -710,8 +713,8 @@ private final class ComposerTrayItem: UIView {
         NSLayoutConstraint.activate([
             remove.topAnchor.constraint(equalTo: topAnchor),
             remove.trailingAnchor.constraint(equalTo: trailingAnchor),
-            remove.widthAnchor.constraint(equalToConstant: 30),
-            remove.heightAnchor.constraint(equalToConstant: 30),
+            remove.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            remove.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
         ])
         isAccessibilityElement = false
         accessibilityIdentifier = "chat.composer.tray.item"

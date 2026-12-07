@@ -425,7 +425,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // A key change accepted: its card folds into one line and what is below follows it.
             let settles = zip(old, new).contains { $0.keyChange?.isPending == true && $1.keyChange?.isPending == false } || animateNextLayout
             animateNextLayout = false
-            if settles, !Motion.prefersCrossfade {
+            if settles, Motion.prefersCrossfade {
+                // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
+                Motion.crossfade(collectionView) {
+                    self.reconfigureVisible()
+                    self.collectionView.layoutIfNeeded()
+                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                }
+            } else if settles {
                 reconfigureVisible()
                 Motion.animate(Motion.content, crossfading: collectionView) {
                     self.collectionView.layoutIfNeeded()
@@ -1208,8 +1215,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .unavailable:
                 Haptic.nothingThere.play(in: view)
                 host?.conversation(self, say: MessagesWording.noLongerAvailable)
-            case .ready, .loading:
+            case .ready:
                 openViewer(message: message, index: index)
+            case .loading:
+                // Its ring shows the way; it opens once here.
+                break
             }
         case .none:
             break
@@ -1229,8 +1239,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// Every photo and video of the conversation loaded here, oldest first.
     private func viewerItems() -> [MediaViewerItem] {
+        // Only what is here: an item still on the server loads from its bubble (a tap) first.
         model.messages(in: conversationID).flatMap { message in
-            message.media.filter { $0.state != .unavailable && ($0.file != nil || $0.thumb != nil) }.map {
+            message.media.filter { $0.state == .ready && $0.file != nil }.map {
                 MediaViewerItem(media: $0, message: message.id, sender: message.isOwn ? MessagesWording.youName : message.sender.name, date: message.date)
             }
         }

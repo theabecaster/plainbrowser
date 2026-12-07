@@ -79,7 +79,17 @@ import Testing
         #expect(try Body.parse(BodyEncoder.editText(target: a, text: "new")) == .editText(target: a, text: "new"))
         #expect(try Body.parse(BodyEncoder.unsend(target: a, targetSeq: 7)) == .unsend(target: a, targetSeq: 7, previous: nil))
         #expect(try Body.parse(BodyEncoder.receipt(.read, targets: [a, b])) == .receipt(state: .read, targets: [a, b]))
-        #expect(try Body.parse(BodyEncoder.profile(name: "Ana")) == .profile(name: "Ana", avatar: nil))
+        #expect(try Body.parse(BodyEncoder.profile(name: "Ana")) == .profile(name: "Ana", photo: .unchanged))
+        #expect(try Body.parse(BodyEncoder.profile(name: "Ana", photo: .none)) == .profile(name: "Ana", photo: .none))
+        let ref = try JSONSerialization.data(withJSONObject: [
+            "id": a.uuidString, "key": Base64URL.encode(Crypto.random32()), "sha256": Base64URL.encode(Crypto.random32()), "size": 1000,
+            "type": "image/jpeg", "w": 320, "h": 320, "expires_at": 1_900_000_000_000,
+        ])
+        guard case .profile("Ana", .photo(let avatar)) = try Body.parse(BodyEncoder.profile(name: "Ana", photo: .photo(ref))) else {
+            Issue.record("no photo")
+            return
+        }
+        #expect(avatar.id == a && avatar.w == 320 && avatar.type == .jpeg)
         #expect(try Body.parse(BodyEncoder.syncPrefs(readReceipts: false)) == .sync(.prefs(readReceipts: false)))
         #expect(try Body.parse(BodyEncoder.syncDeleteConversation(a, throughSeq: 9)) == .sync(.deleteConversation(conversation: a, throughSeq: 9)))
         guard case .card(let card, let text) = try Body.parse(

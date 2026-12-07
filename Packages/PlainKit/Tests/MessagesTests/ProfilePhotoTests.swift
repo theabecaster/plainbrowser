@@ -1,0 +1,246 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+import UniformTypeIdentifiers
+
+/// Profile photos between friends (protocol §9 `profile`, docs/decisions.md "Messages: profile
+/// photos"): sealed attachments the server can't read, kept by friends, sent again to new members
+/// and new phones, and outliving the server's 30 days.
+@Suite(.serialized) struct ProfilePhotoTests {
+    let server = FakeServer()
+    let clock = TestClock()
+    static let base = URL(string: "https://fake.invalid")!
+    let root = FileManager.default.temporaryDirectory.appending(path: "plain-photo-tests-\(UUID().uuidString)")
+
+    /// A JPEG of one color, the stored size.
+    static func photo(red: CGFloat, green: CGFloat = 0.4, blue: CGFloat = 0.2) -> Data {
+        let side = 320
+        let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 100, y: 100, width: 120, height: 120))
+        let out = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        _ = CGImageDestinationFinalize(destination)
+        return out as Data
+    }
+
+    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore(), shared: MessagesSharedFiles? = nil) async -> TestDevice {
+        let clock = clock
+        return await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: root.appending(path: UUID().uuidString),
+            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, shared: shared
+        )
+    }
+
+    private func online(_ d: TestDevice) async throws {
+        await d.engine.setActive(true)
+        try await eventually("connected") { await d.probe.connection == .connected }
+    }
+
+    private func signUp(_ name: String, shared: MessagesSharedFiles? = nil) async throws -> TestDevice {
+        let d = await device(shared: shared)
+        try await d.signUp(name: name, handle: name)
+        try await online(d)
+        return d
+    }
+
+    /// Another phone of the account (the account key came through iCloud Keychain), online.
+    private func phone(of first: TestDevice, name: String) async throws -> TestDevice {
+        let secrets = InMemorySecretStore()
+        let account = try #require(ID16(uuidString: await first.accountID))
+        try secrets.store(try #require(try first.secrets.accountKey(account)), account: account)
+        let d = await device(secrets)
+        try await d.engine.signInForDevelopment(name: name)
+        try await eventually("ready") { await d.probe.account.isReady }
+        try await online(d)
+        return d
+    }
+
+    private func dm(_ a: TestDevice, with handle: String) async throws -> String {
+        let friend = try await a.engine.lookUp(handle: handle)
+        return try await a.engine.openConversation(withAccount: friend.id)
+    }
+
+    /// The photo `d` shows for `account`, as bytes.
+    private func photo(_ d: TestDevice, of account: String) async -> Data? {
+        guard let file = await d.probe.photos[account] else { return nil }
+        return try? Data(contentsOf: file.url)
+    }
+
+    private func reconnect(_ devices: TestDevice...) async throws {
+        await server.dropStreams()
+        for d in devices { try await eventually("reconnected") { await d.probe.connection == .connected } }
+    }
+
+    private func stop(_ devices: TestDevice...) async {
+        for d in devices {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// A photo set on Ana's phone shows on Ben's phone and on Ben's second phone, which came
+    /// later; Ana's own second phone shows it too. The server only ever holds ciphertext.
+    @Test func aPhotoReachesFriendsAndTheirNewPhones() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let anaID = await ana.accountID
+        let jpeg = Self.photo(red: 0.9)
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
+        #expect(await photo(ana, of: anaID) == jpeg)
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+
+        // Ben's second phone: Ana's phone sends the profile again, under the same attachment.
+        let uploads = await server.attachments.count
+        let ben2 = try await phone(of: ben, name: "ben")
+        try await eventually("ben2 has Ana's photo") { await photo(ben2, of: anaID) == jpeg }
+        #expect(await server.attachments.count == uploads)
+
+        // Ana's own second phone takes it from the account's profile.
+        let ana2 = try await phone(of: ana, name: "ana")
+        try await eventually("ana2 shows her own photo") { await photo(ana2, of: anaID) == jpeg }
+
+        // The server never saw the photo: not in an upload, not in an envelope.
+        for bytes in await server.uploadedBytes { #expect(bytes.range(of: jpeg.prefix(64)) == nil) }
+        for bytes in await server.ciphertexts { #expect(bytes.range(of: jpeg.prefix(64)) == nil) }
+        await stop(ana, ana2, ben, ben2)
+    }
+
+    /// A new photo replaces the old one on Ben's phone; Remove takes it away there.
+    @Test func changeAndRemoveReachFriends() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let anaID = await ana.accountID
+        let first = Self.photo(red: 0.9), second = Self.photo(red: 0.1, green: 0.8)
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: first))
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben has the first photo") { await photo(ben, of: anaID) == first }
+
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: second))
+        try await eventually("ben has the second photo") { await photo(ben, of: anaID) == second }
+
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
+        try await eventually("ben shows the initial") { await ben.probe.photos[anaID] == nil }
+        #expect(await name(ben, of: anaID) == "Ana")
+        await stop(ana, ben)
+    }
+
+    /// Someone added to a group gets every member's photo; Ana's after 30 days too, from a fresh
+    /// upload (the first is gone from the server by then).
+    @Test func aNewMemberGetsThePhotoAfterThirtyDays() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let cy = try await signUp("cy")
+        let anaID = await ana.accountID, benID = await ben.accountID, cyID = await cy.accountID
+        let jpeg = Self.photo(red: 0.7, blue: 0.9)
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
+        let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        let first = try #require(await server.attachments.keys.first)
+
+        // 31 days on: the first upload is gone.
+        clock.advance(31 * 86_400)
+        try await ana.engine.changeGroup(conversationID: group, change: .add([cyID]))
+        try await eventually("cy has Ana's photo") { await photo(cy, of: anaID) == jpeg }
+        #expect(await server.attachments.count >= 2)
+        #expect(await cy.probe.photos[anaID] != nil)
+        // Ben keeps the photo he fetched; the server's copy is gone.
+        #expect(await photo(ben, of: anaID) == jpeg)
+        #expect(await server.attachments[first]?.expiresAt ?? 0 < clock.now)
+        await stop(ana, ben, cy)
+    }
+
+    /// A photo about to expire goes up again at a connect, so a ref read later still finds it;
+    /// the friend's photo does not change.
+    @Test func aPhotoIsSentAgainBeforeItExpires() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let anaID = await ana.accountID
+        let jpeg = Self.photo(red: 0.3)
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        let shown = await ben.probe.photos[anaID]
+        #expect(await server.attachments.count == 1)
+
+        // 24 days on, inside the 7-day margin of the server's 30.
+        clock.advance(24 * 86_400)
+        try await reconnect(ana, ben)
+        try await eventually("a fresh copy went up") { await server.attachments.count == 2 }
+        try await eventually("ben fetched it") { await server.downloads.count == 2 }
+        #expect(await ben.probe.photos[anaID] == shown)
+        await stop(ana, ben)
+    }
+
+    /// A request not yet accepted refuses attachments: the name goes alone, and the photo
+    /// follows once the friend answers.
+    @Test func aPhotoHeldByARequestFollowsTheAnswer() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let anaID = await ana.accountID
+        let jpeg = Self.photo(red: 0.5, green: 0.1)
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
+        await server.refuse("POST /v1/attachments", times: 1, status: 403, code: "request_pending")
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
+        #expect(await ben.probe.photos[anaID] == nil)
+
+        _ = await ben.send("hello", in: chat)
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        await stop(ana, ben)
+    }
+
+    /// The notification's sender picture: the friend's photo is in the App Group, under the
+    /// name the trust snapshot gives it (protocol §14).
+    @Test func theSnapshotNamesTheFriendsPhoto() async throws {
+        await server.useClock(clock)
+        let files = MessagesSharedFiles(container: root.appending(path: "group"))
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben", shared: files)
+        let anaID = await ana.accountID
+        let jpeg = Self.photo(red: 0.2, blue: 0.6)
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        let name = TrustSnapshot.avatarFileName(jpeg)
+        try await eventually("the snapshot names it") {
+            guard let session = MessagesSessionFile.read(files.session), let snapshot = files.snapshot(secrets: ben.secrets, session: session) else { return false }
+            return snapshot.contacts.first { $0.accountID.uuidString == anaID }?.avatar == name
+        }
+        #expect(files.avatar(named: name) == jpeg)
+
+        // Removed: the copy leaves the App Group with it.
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
+        try await eventually("the copy is gone") { files.avatar(named: name) == nil }
+        await stop(ana, ben)
+    }
+
+    private func name(_ d: TestDevice, of account: String) async -> String? {
+        let store = await d.engine.store
+        return (try? await store?.read { db in
+            try String.fetchOne(db, sql: "SELECT display_name FROM contact WHERE account_id = ?", arguments: [account])
+        }) ?? nil
+    }
+}

@@ -56,7 +56,7 @@ public enum FixturePhotos {
             let top = UIColor(hue: hue, saturation: 0.45, brightness: 0.85, alpha: 1)
             let bottom = UIColor(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.55, alpha: 1)
             let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1])!
-            cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: side * 0.3, y: side), options: [])
+            cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: side * 0.3, y: side), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             UIColor(hue: hue, saturation: 0.18, brightness: 0.97, alpha: 0.92).setFill()
             cg.fillEllipse(in: CGRect(x: side * 0.34, y: side * 0.2, width: side * 0.32, height: side * 0.36))
             cg.fillEllipse(in: CGRect(x: side * 0.14, y: side * 0.62, width: side * 0.72, height: side * 0.62))

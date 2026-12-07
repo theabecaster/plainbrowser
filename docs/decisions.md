@@ -10353,14 +10353,19 @@ The owner asked for profile pictures ("there isn't a way to add a picture now").
 hidden (M26) because friends never received it. Now they do, end to end encrypted, and the picker
 is back (`FixedChoices.profilePhotoToFriends` on; the screen is "Name and Photo" again).
 
-- **Setting it.** The profile screen's avatar and its "Add Photo" / "Edit Photo" button open one
+- **Setting it.** The profile screen's avatar and its "Add Photo" / "Change Photo" button open one
   menu: Choose Photo (the system's out-of-process picker: no permission, and no Photos usage
   string, which WebKit would treat as prohibited and turn page scripts off), Take Photo (the
   system camera, front first; `NSCameraUsageDescription` is not on WebKit's list, checked against
   `DefaultWebBrowserChecks.mm` on main, 2026-12-07; its string now names the profile photo), and
   Remove Photo. A photo opens in a crop circle (move and pinch, as Contacts does; the circle is
   always covered, zoom up to 4x). The kept square is 320 px JPEG within 64 KiB (the quality steps
-  down until it fits). Decoding, cropping and encoding run off the main thread.
+  down until it fits). Decoding, cropping and encoding run off the main thread. The square is
+  drawn anew and written with no metadata, so the location and camera data a picked photo carries
+  (the picker says "Location Included") never leave the phone.
+- **Wording (Codex design round):** "Change Photo" once there is one (the menu replaces or
+  removes; it does not adjust), and the footer "Friends see your name and photo." The crop keeps
+  iOS's own "Move and Scale".
 - **Your own phones** get it through the account's sealed profile (ProfileSeal, protocol §9A),
   which already carried the photo. Only the phone where the person saved it tells conversations;
   the account's other phones show it (one upload per conversation, not one per phone).

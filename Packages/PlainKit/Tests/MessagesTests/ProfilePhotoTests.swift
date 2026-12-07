@@ -154,7 +154,12 @@ import UniformTypeIdentifiers
         let jpeg = Self.photo(red: 0.7, blue: 0.9)
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
         let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        do {
+            try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        } catch {
+            print("DUMP \(await dump(ana, ben))")
+            throw error
+        }
         let first = try #require(await server.attachments.keys.first)
 
         clock.advance(2 * 3_600)
@@ -248,13 +253,21 @@ import UniformTypeIdentifiers
         _ = await ana.send("hi", in: chat)
         try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
         // As a build before this one left it: a photo on the phone, the name sent, no check run.
+        // (The account's profile read waits: the server's copy has no photo in this test.)
+        await server.hold("/v1/account/profile", of: "ana")
         let jpeg = Self.photo(red: 0.1, blue: 0.9)
         await ana.engine.storePhoto(jpeg)
         let store = try #require(await ana.engine.store)
         try await store.write { db in try db.setEngineValue("photos.backfilled", nil) }
         clock.advance(7 * 3_600)
         try await reconnect(ana, ben)
-        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        do {
+            try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        } catch {
+            print("DUMP \(await dump(ana, ben))")
+            throw error
+        }
+        await server.release("/v1/account/profile")
         await stop(ana, ben)
     }
 
@@ -302,6 +315,26 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
         try await eventually("the copy is gone") { files.avatar(named: name) == nil }
         await stop(ana, ben)
+    }
+
+    private func dump(_ devices: TestDevice...) async -> String {
+        var out = "attachments=\(await server.attachments.count) requests=\(await server.requests.filter { $0.contains("attach") || $0.contains("bucket") || $0.contains("STREAM") })"
+        for d in devices {
+            let store = await d.engine.store
+            let rows: [String] = (try? await store?.read { db -> [String] in
+                var lines: [String] = []
+                for sql in [
+                    "SELECT server_id, state, profile_sent, profile_photo_hash IS NOT NULL AS h, profile_photo_expires FROM conversation",
+                    "SELECT account_id, photo_at, avatar_attachment_id, photo_pending_id FROM contact",
+                    "SELECT id, kind, state, server_id FROM attachment", "SELECT key FROM engine_value", "SELECT kind, state, last_error FROM outbox",
+                ] {
+                    for r in try Row.fetchAll(db, sql: sql) { lines.append("\(r)") }
+                }
+                return lines
+            }) ?? []
+            out += " | conn=\(await d.probe.connection) \(rows)"
+        }
+        return out
     }
 
     private func name(_ d: TestDevice, of account: String) async -> String? {

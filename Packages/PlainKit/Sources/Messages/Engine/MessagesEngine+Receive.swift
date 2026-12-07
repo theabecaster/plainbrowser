@@ -561,11 +561,8 @@ extension MessagesEngine {
             // People just added hear this account's name and photo (as they hear the group's
             // name, M25): the profile goes to the group again, the photo under the ref already
             // sent while the server keeps it.
-            if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account) {
-                _ = try? await store.write { db in
-                    try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ? AND profile_sent = 1", arguments: [conversation.uuidString])
-                }
-                await sendProfileIfNeeded(conversation)
+            if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account), commit.commit.actorDevice != own.device {
+                await resendProfile(to: conversation)
             }
             return conversation
         }

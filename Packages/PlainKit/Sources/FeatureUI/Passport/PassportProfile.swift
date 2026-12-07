@@ -49,10 +49,10 @@ struct ProfileEditView: View {
                     if offersPhoto {
                         // The picture itself opens the menu too, as in Contacts.
                         Menu { photoMenu } label: { avatar }
-                            .accessibilityLabel(photo == nil ? "Add Photo" : "Edit Photo")
+                            .accessibilityLabel(photo == nil ? "Add Photo" : "Change Photo")
                             .accessibilityIdentifier("profilePhotoAvatar")
                         Menu { photoMenu } label: {
-                            Text(photo == nil ? "Add Photo" : "Edit Photo").font(.body.weight(.medium)).foregroundStyle(Style.accent)
+                            Text(photo == nil ? "Add Photo" : "Change Photo").font(.body.weight(.medium)).foregroundStyle(Style.accent)
                         }
                         .accessibilityIdentifier("profilePhotoMenu")
                     } else {
@@ -84,7 +84,7 @@ struct ProfileEditView: View {
                 if let line = coordinator.home.profileFailure?.line {
                     Text(line).foregroundStyle(Style.inkSecondary)
                 } else if offersPhoto {
-                    Text("Your friends see this, end-to-end encrypted.").foregroundStyle(Style.inkSecondary)
+                    Text("Friends see your name and photo.").foregroundStyle(Style.inkSecondary)
                 }
             }
             .paperRows()

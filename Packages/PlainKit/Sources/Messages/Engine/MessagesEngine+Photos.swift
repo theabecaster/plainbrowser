@@ -97,6 +97,15 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
+    /// The profile goes to a conversation again (people were added): the photo under the ref
+    /// already sent there while the server keeps it.
+    func resendProfile(to conversation: ID16) async {
+        _ = try? await store?.write { db in
+            try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ? AND profile_sent = 1", arguments: [conversation.uuidString])
+        }
+        await sendProfileIfNeeded(conversation)
+    }
+
     /// Uploads waiting photos one at a time (a photo change reaches every conversation, and the
     /// server counts 200 uploads a day).
     private func runPhotoUploads() async {

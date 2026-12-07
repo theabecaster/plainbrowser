@@ -69,13 +69,16 @@ for key in ${(s:,:)only}; do
   while udid=$(sim_udid $name) && [[ -n $udid ]]; do xcrun simctl shutdown $udid 2>/dev/null || true; xcrun simctl delete $udid; done
   udid=$(sim_new $name com.apple.CoreSimulator.SimDeviceType.$type $runtime)
   created+=$udid
+  # US English with a 12-hour clock, written before the first boot so the status bar reads it:
+  # "9:41", never "09:41".
+  prefs=$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/Preferences/.GlobalPreferences
+  defaults write $prefs AppleLocale en_US
+  defaults write $prefs AppleLanguages -array en-US
+  defaults write $prefs AppleICUForce12HourTime -bool true
   sim_boot $udid
   xcrun simctl ui $udid appearance light
   xcrun simctl keychain $udid add-root-cert $out/cert/ca.pem
-  # Apple's own screenshots' status bar: 9:41 (12-hour, US English), full signal, a full battery.
-  xcrun simctl spawn $udid defaults write -g AppleLocale en_US
-  xcrun simctl spawn $udid defaults write -g AppleLanguages -array en-US
-  xcrun simctl spawn $udid defaults write -g AppleICUForce12HourTime -bool true
+  # Apple's own screenshots' status bar: 9:41, full signal, a full battery.
   xcrun simctl status_bar $udid override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
     --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
   if [[ $key == duo ]]; then

@@ -1556,7 +1556,6 @@ extension ConversationViewController {
         fillTrayIfAsked()
         guard Self.walkAsked, !Self.walked else { return }
         Self.walked = true
-        if let speed = Self.walkSpeed, speed > 0 { view.window?.layer.speed = speed }
         // When the walk began, on the wall clock the test runner shares: its strips line up.
         let lead = Self.walkLead
         view.accessibilityValue = String(Date().timeIntervalSince1970 + lead)
@@ -1564,6 +1563,11 @@ extension ConversationViewController {
             DispatchQueue.main.asyncAfter(deadline: .now() + lead + seconds, execute: step)
         }
         let messages = { [weak self] in self.map { $0.model.messages(in: $0.conversationID) } ?? [] }
+        // Slowed only from the walk's start: before it, the runner's queries wait for the app's
+        // animations to finish, which at a tenth of their speed takes minutes.
+        at(0) { [weak self] in
+            if let speed = Self.walkSpeed, speed > 0 { self?.view.window?.layer.speed = speed }
+        }
         at(2) { [weak self] in
             guard let self, let stack = messages().first(where: { $0.media.count > 1 }) else { return }
             self.scroll(to: stack.id, flash: false)

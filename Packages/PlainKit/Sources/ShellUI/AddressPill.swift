@@ -554,8 +554,11 @@ final class AddressPill: UIView {
         let wantsMessages = messagesFace != .hidden && !isEditing
         let wantsComments = commentsWanted && !isEditing
         guard wantsMessages || wantsComments, bounds.width > 0, let width = shortestWidth else { return (false, false) }
+        // Page Appearance yields first on the phone bar (`appearanceShouldYield`); elsewhere (the top
+        // bar's pill beside a side pane) it never does, so its room is counted here.
+        let appearance = darkPagesIndicator != .hidden && !isEditing && !fitsNarrowRow ? 1 : 0
         func fits(_ glyphs: Int) -> Bool {
-            width <= bounds.width - (Spacing.xxs + CGFloat(glyphs) * Metrics.tapTarget) + hostTrailing.constant
+            width <= bounds.width - (Spacing.xxs + CGFloat(glyphs + appearance) * Metrics.tapTarget) + hostTrailing.constant
         }
         if wantsMessages, wantsComments {
             if fits(2) { return (false, false) }
@@ -801,13 +804,15 @@ final class AddressPill: UIView {
         let appearanceX = commentsX + (comments ? Metrics.tapTarget : 0)
         let edge = appearanceX + (shows ? Metrics.tapTarget : 0)
         let anyGlyph = messages || comments || shows
-        // Arriving: in place before the fade (nothing slides in from a stale spot).
+        // Arriving: in place before the fade (nothing slides in from a stale spot, or grows from a
+        // new button's first frame).
         var placedArrivals = false
-        if comments, let commentsLeading, commentsButton?.alpha == 0, commentsLeading.constant != commentsX {
+        if messages, messagesButton?.alpha == 0 { placedArrivals = true }
+        if comments, let commentsLeading, commentsButton?.alpha == 0 {
             commentsLeading.constant = commentsX
             placedArrivals = true
         }
-        if shows, darkPagesButton.alpha == 0, darkPagesLeading.constant != appearanceX {
+        if shows, darkPagesButton.alpha == 0 {
             darkPagesLeading.constant = appearanceX
             placedArrivals = true
         }
@@ -863,7 +868,8 @@ final class AddressPill: UIView {
         if moves {
             Motion.animate(Motion.content, crossfading: glass.contentView, changes: changes, completion: finish)
         } else {
-            Motion.animate(Motion.quick, changes: changes, completion: finish)
+            // A fade in place (one glyph taking another's spot): under Reduce Motion a crossfade too.
+            Motion.animate(Motion.quick, crossfading: glass.contentView, changes: changes, completion: finish)
         }
     }
 

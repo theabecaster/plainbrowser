@@ -77,8 +77,13 @@ struct AddressPillMessagesTests {
 
     // MARK: Site Comments beside it (owner, 2026-12-07, build 2612070846)
 
+    /// Windows kept for the suite's run, so the pill is in one and its changes take the animated
+    /// path (the model values the assertions read are set at once on that path too).
+    private static var windows: [UIWindow] = []
+
     private func commentsPill(width: CGFloat, unread: Bool, url: URL? = URL(string: "https://www.apple.com/iphone")) -> AddressPill {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 200))
+        Self.windows.append(window)
         let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: width, height: ChromeGeometry.pillHeight))
         window.addSubview(pill)
         pill.display(url: url)
@@ -125,11 +130,24 @@ struct AddressPillMessagesTests {
         let comments = try #require(pill.commentsButton)
         #expect(messages.alpha == 1)
         #expect(comments.alpha == 0 && !comments.isUserInteractionEnabled, "Site Comments waits")
-        #expect(pill.restingHostFits)
+        #expect(pill.restingHostFrame.minX >= messages.frame.maxX - 0.5, "the host clears the one glyph")
+        #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (cut at its head)")
         pill.setMessages(.hidden, unread: .none)
         pill.layoutIfNeeded()
         #expect(comments.alpha == 1)
         #expect(abs(comments.frame.minX - messages.frame.minX) < 0.5, "the same spot: nothing slides")
+    }
+
+    /// The top bar's pill beside a side pane: Page Appearance never yields there, so its room
+    /// counts when Messages and Site Comments measure theirs.
+    @Test func pageAppearanceCountsWhereItNeverYields() throws {
+        let pill = commentsPill(width: 260, unread: true, url: URL(string: "https://developer.apple.com/news"))
+        pill.setPageAppearance(.shown(.dark), isOwn: false, menu: nil, animated: false)
+        pill.layoutIfNeeded()
+        let comments = try #require(pill.commentsButton)
+        #expect(pill.messagesButton?.alpha == 1)
+        #expect(comments.alpha == 0, "room for Messages and Page Appearance only")
+        #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (cut at its head)")
     }
 
     @Test func editingTakesSiteCommentsAway() throws {

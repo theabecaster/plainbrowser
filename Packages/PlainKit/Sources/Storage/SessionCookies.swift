@@ -1,7 +1,6 @@
 import Foundation
 
-/// One session cookie (no expiry) as it is kept on disk: the fields `HTTPCookie` needs to make it
-/// again, nothing else.
+/// One cookie as it is kept on disk: the fields `HTTPCookie` needs to make it again, nothing else.
 public struct SavedCookie: Codable, Sendable, Hashable {
     public var name: String
     public var value: String
@@ -12,8 +11,13 @@ public struct SavedCookie: Codable, Sendable, Hashable {
     public var isHTTPOnly: Bool
     /// `HTTPCookie.sameSitePolicy`'s raw value ("lax", "strict"), nil when the cookie has none.
     public var sameSite: String?
+    /// Nil for a session cookie (no expiry).
+    public var expires: Date?
 
-    public init(name: String, value: String, domain: String, path: String, isSecure: Bool, isHTTPOnly: Bool, sameSite: String?) {
+    public init(
+        name: String, value: String, domain: String, path: String, isSecure: Bool, isHTTPOnly: Bool, sameSite: String?,
+        expires: Date? = nil
+    ) {
         self.name = name
         self.value = value
         self.domain = domain
@@ -21,23 +25,33 @@ public struct SavedCookie: Codable, Sendable, Hashable {
         self.isSecure = isSecure
         self.isHTTPOnly = isHTTPOnly
         self.sameSite = sameSite
+        self.expires = expires
     }
 
-    /// A session cookie as saved; nil for one with an expiry (WebKit keeps those itself).
-    public init?(_ cookie: HTTPCookie) {
-        guard cookie.isSessionOnly else { return nil }
+    /// The cookie as saved; nil for one that has expired.
+    public init?(_ cookie: HTTPCookie, now: Date = Date()) {
+        let expires = cookie.isSessionOnly ? nil : cookie.expiresDate
+        if let expires, expires <= now { return nil }
         self.init(
             name: cookie.name, value: cookie.value, domain: cookie.domain, path: cookie.path,
-            isSecure: cookie.isSecure, isHTTPOnly: cookie.isHTTPOnly, sameSite: cookie.sameSitePolicy?.rawValue
+            isSecure: cookie.isSecure, isHTTPOnly: cookie.isHTTPOnly, sameSite: cookie.sameSitePolicy?.rawValue,
+            expires: expires
         )
     }
 
-    /// The cookie again, still a session cookie (no expiry). Nil when Foundation refuses it.
+    public func hasExpired(at now: Date = Date()) -> Bool {
+        guard let expires else { return false }
+        return expires <= now
+    }
+
+    /// The cookie again: a session cookie, or one with its expiry. Nil when Foundation refuses it.
     public var cookie: HTTPCookie? {
-        var properties: [HTTPCookiePropertyKey: Any] = [
-            .name: name, .value: value, .domain: domain, .path: path,
-            .discard: "TRUE",
-        ]
+        var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value, .domain: domain, .path: path]
+        if let expires {
+            properties[.expires] = expires
+        } else {
+            properties[.discard] = "TRUE"
+        }
         if isSecure { properties[.secure] = "TRUE" }
         // No public constant; Foundation reads this key (the `HttpOnly` attribute's name).
         if isHTTPOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
@@ -49,9 +63,10 @@ public struct SavedCookie: Codable, Sendable, Hashable {
     public var key: String { "\(name)\u{1}\(domain)\u{1}\(path)" }
 }
 
-/// The session cookies of one website data store, kept so a login survives iOS ending Plain in the
-/// background or WebKit's network process, which holds session cookies in memory only
-/// (docs/decisions.md, "Logins survive the app being ended").
+/// The cookies of one website data store, kept so a login survives iOS ending Plain in the
+/// background or WebKit's network process, which holds session cookies (no expiry) in memory only
+/// and writes the others to disk only now and then (docs/decisions.md, "Logins survive the app
+/// being ended").
 ///
 /// One file per store, written with `NSFileProtectionCompleteUnlessOpen`: it can be written after
 /// the device locks (the save runs as the app leaves), but it is read only while the device is

@@ -10779,14 +10779,20 @@ background for a while and come back I'm not logged in anymore."
   per-tab store (Personal's is `.default()`, each profile's `forIdentifier:`), the process pool
   (one, WebKit's), content blocking (no `block-cookies` rule in the lists), the fresh search after
   4 hours and the archive (both restore the saved tab, never a new one).
-- **Fix: Plain keeps session cookies itself** (`SessionCookieKeeper`, one per persistent store,
+- **A second, smaller cause: cookies with an expiry are written late.** The network process
+  writes them to disk only now and then, so one set seconds before the app was ended was lost
+  too. `StaySignedInTests` caught it once in two runs ("Persistent cookie lost") after the fix for
+  session cookies; Apple's DTS confirms there is no API to flush or observe it.
+- **Fix: Plain keeps the cookies itself** (`SessionCookieKeeper`, one per persistent store,
   owned by `AppWebsiteData`; never a private tab's store, a hidden page's or a link preview's own).
-  When the app enters the background, the store's session cookies are written to a file of its
-  own (`SessionCookieVault`, in a background task). At launch and on every return from the
+  When the app enters the background, the store's cookies (session ones and those with an expiry
+  that has not passed) are written to a file of its own (`SessionCookieVault`, in a background
+  task). At launch and on every return from the
   background, a marker session cookie of Plain's (on `session.plain.invalid`, a reserved name that
   never resolves, so it is never sent anywhere) tells whether the network process still has them:
-  it goes with them. When it is missing, the saved cookies the store does not have are put back,
-  then the marker. A cookie a site set since is never replaced, and while the process lives (the
+  it goes with them. When it is missing, the saved cookies the store does not have and that have not expired are
+  put back, then the marker. A cookie the store has is never replaced (one WebKit read back from
+  its own file keeps its older value), and while the process lives (the
   marker is there) nothing is put back, so a site's sign-out is never undone. Chrome on iOS
   restores session cookies across restarts too (`CookieStoreConfig::RESTORED_SESSION_COOKIES`,
   ios/components/cookie_util); desktop browsers do on "continue where you left off". Apple's DTS:
@@ -10799,11 +10805,11 @@ background for a while and come back I'm not logged in anymore."
   `EngineChoices.sessionCookiesWait` (2 s), as is each reply of the network process: a frozen
   process never leaves a page blank. The check runs off the main thread except WebKit's own
   replies (`sessionCookies.check` signpost); reading and writing the file run on the vault's actor.
-- **At rest.** One binary plist per store in Application Support/Plain/SessionCookies (an
+- **At rest.** One binary plist per store (the whole cookie jar: a few hundred KB at most) in Application Support/Plain/SessionCookies (an
   isolated run's own folder in tests), written with `NSFileProtectionCompleteUnlessOpen`: it can be
   written as the app leaves after the device locked, is unreadable while the device is locked and
   by a backup restored elsewhere, and is excluded from backups. Only name, value, domain, path,
-  Secure, HttpOnly and SameSite are kept. A launch while the device is locked (in the background)
+  expiry, Secure, HttpOnly and SameSite are kept. A launch while the device is locked (in the background)
   loads without them and checks again on `protectedDataDidBecomeAvailable`; nothing is saved over
   the file before a check has run.
 - **Clear History and Data and deleting a profile** remove the store's file before its website

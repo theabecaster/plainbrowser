@@ -10,8 +10,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   session cookies (no expiry, which most sign-ins use) only in its network process's memory, so
   they were lost whenever iOS ended Plain, or that process, in the background. Reproduced on the
   simulator: after the app was ended, a test page's session cookie was gone while its persistent
-  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. Plain now
-  saves each store's session cookies as it leaves (protected file, no backup, never private tabs)
+  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. A cookie with an expiry set
+  seconds before the end could be lost too (WebKit writes those to disk late). Plain now saves
+  each store's cookies as it leaves (protected file, no backup, never private tabs)
   and puts them back before any page loads when WebKit lost them. Guarded by
   `SessionCookieTests` (WebEngineTests) and `StaySignedInTests` (UI). docs/decisions.md, "Logins
   survive the app being ended".

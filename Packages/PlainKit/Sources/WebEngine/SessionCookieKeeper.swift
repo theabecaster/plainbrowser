@@ -6,20 +6,22 @@ import Storage
 import UIKit
 import WebKit
 
-/// Keeps a website data store's session cookies (cookies with no expiry, which most sign-ins
-/// use, App Store Connect's among them) across the end of WebKit's network process, which holds
-/// them in memory only: iOS ending Plain in the background, or the network process alone being
-/// ended while Plain is suspended. Without this the user comes back signed out
+/// Keeps a website data store's cookies across the end of WebKit's network process: iOS ending
+/// Plain in the background, or the network process alone being ended while Plain is suspended.
+/// That process holds session cookies (no expiry, which most sign-ins use, App Store Connect's
+/// among them) in memory only, and writes the others to disk only now and then (a cookie set
+/// seconds before the end is lost). Without this the user comes back signed out
 /// (docs/decisions.md, "Logins survive the app being ended").
 ///
-/// - **Save:** when the app goes to the background, the store's session cookies are written to
-///   the store's `SessionCookieVault` (off the main thread, file protection, no backup).
+/// - **Save:** when the app goes to the background, the store's cookies are written to the
+///   store's `SessionCookieVault` (off the main thread, file protection, no backup).
 /// - **Marker:** a session cookie of Plain's own on a reserved name (`.invalid`, which never
 ///   resolves, so it is never sent anywhere) shows whether the network process still has the
 ///   session cookies: it goes with them when the process ends.
 /// - **Restore:** at launch and on every return from the background, when the marker is missing,
-///   the saved cookies are put back before any page of the store loads (`ready`; the pool holds
-///   its loads until then). A cookie the site set since is never replaced.
+///   the saved cookies the store lacks (and that have not expired) are put back before any page of
+///   the store loads (`ready`; the pool holds its loads until then). A cookie the store has is
+///   never replaced.
 ///
 /// Private tabs' stores never get a keeper: nothing of theirs is ever written.
 @MainActor
@@ -135,7 +137,8 @@ public final class SessionCookieKeeper {
         guard let present = await webKit({ [cookies] in Set(await cookies.allCookies().map { SavedCookie(keyOf: $0).key }) }) else {
             return
         }
-        let missing = saved.filter { !present.contains($0.key) }.compactMap(\.cookie)
+        let now = Date()
+        let missing = saved.filter { !present.contains($0.key) && !$0.hasExpired(at: now) }.compactMap(\.cookie)
         // All at once: each is a message to the network process, answered in order.
         _ = await webKit { [cookies] in
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -149,7 +152,7 @@ public final class SessionCookieKeeper {
         restoredCookies += missing.count
         let took = ContinuousClock.now - start
         let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
-        Self.logger.notice("restored \(missing.count) session cookies of \(saved.count) in \(ms, format: .fixed(precision: 1)) ms")
+        Self.logger.notice("restored \(missing.count) cookies of \(saved.count) in \(ms, format: .fixed(precision: 1)) ms")
     }
 
     /// A call into WebKit's network process, or nil when it has not answered within
@@ -160,7 +163,7 @@ public final class SessionCookieKeeper {
         }
     }
 
-    /// Saves the session cookies inside a background task, so the write ends before iOS
+    /// Saves the cookies inside a background task, so the write ends before iOS
     /// suspends the app.
     private func saveInBackground() async {
         let background = BackgroundWork.begin("Plain.saveSessionCookies")
@@ -168,7 +171,7 @@ public final class SessionCookieKeeper {
         await save()
     }
 
-    /// Writes the store's session cookies (and sets the marker, so a later check can tell the
+    /// Writes the store's cookies (and sets the marker, so a later check can tell the
     /// process ended). Waits for a check under way, and saves nothing before one has run: the
     /// store would not have the saved cookies yet, and the file would lose them.
     public func save() async {

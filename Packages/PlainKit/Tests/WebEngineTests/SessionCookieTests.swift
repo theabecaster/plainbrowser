@@ -17,7 +17,7 @@ import WebKit
 /// title, "none" without any. Each store is a persistent one of its own, as the app's is.
 @Suite(.serialized) @MainActor
 struct SessionCookieTests {
-    final class Setup {
+    @MainActor final class Setup {
         let server: TestServer
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-cookies-\(UUID().uuidString)")
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
@@ -118,7 +118,7 @@ struct SessionCookieTests {
         pool.attach(tab, to: setup.container)
         try await setup.signIn(tab)
         await keeper.save()
-        #expect(await savedCookies(setup).map(\.name) == ["sid"])
+        #expect(await savedCookies(setup).map(\.name).contains("sid"))
 
         // The next launch: a new network process, whose store has no session cookies. Its first
         // load goes out at once; it must wait for the saved cookies.
@@ -256,7 +256,14 @@ struct SessionCookieTests {
         let persistent = try #require(HTTPCookie(properties: [
             .name: "p", .value: "1", .domain: "example.com", .path: "/", .maximumAge: "3600",
         ]))
-        #expect(SavedCookie(persistent) == nil)
+        // A cookie with an expiry is kept too (WebKit writes those to disk only now and then),
+        // with its expiry; an expired one is not.
+        let kept = try #require(SavedCookie(persistent))
+        #expect(kept.expires != nil && kept.cookie?.isSessionOnly == false)
+        let expired = try #require(HTTPCookie(properties: [
+            .name: "old", .value: "1", .domain: "example.com", .path: "/", .expires: Date(timeIntervalSinceNow: -60),
+        ]))
+        #expect(SavedCookie(expired) == nil)
         let saved = try #require(SavedCookie(session))
         let back = try #require(saved.cookie)
         #expect(back.name == "sid" && back.value == "abc" && back.domain == ".example.com" && back.path == "/")

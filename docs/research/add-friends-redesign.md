@@ -360,3 +360,18 @@ The DM race (lead, 2026-12-07) is fixed in the server: `POST …/commits` for a 
 other member in `request` unless it accepted the creator. `TrustDeliveryTests.aDMReadBeforeItsFirstMessageIsARequest`
 holds the Add's message back, so Ben's online phone reads the bare DM first. It must list a
 request, never a friend, until he accepts.
+
+Build, Codex design round on the built captures (2026-12-07): 2 blocking, 6 should and 2 nit findings.
+Fixed:
+- Group invites wrap to three lines (SE).
+- Someone listed under Nearby is not listed again under Requested.
+- The field's prompt uses secondary ink.
+- "Your link also gets them Plain." is gone.
+- "Have a friend scan this…".
+- The Local Network line names Settings.
+
+Kept, with reasons:
+- A scanned card's Accept on a changed identity: scanning in person is the check (§3.4); a link never accepts.
+- A nearby person who adds you moves to Friend Requests: one row per person (§3.3).
+- Row order across captures: each capture is a separate scripted run, and rows keep arrival order within a session.
+- The setup copy: it is the Passport's shared line, so it is outside this lane.

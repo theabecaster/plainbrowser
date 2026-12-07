@@ -58,15 +58,17 @@ final class ShareGridCaptureTests: XCTestCase {
         if message.waitForExistence(timeout: 5) {
             message.tap()
             message.typeText("Saturday, 10 am?")
+            if !app.keyboards.firstMatch.exists { message.tap() }
             pause(0.8)
             shot("\(prefix)-picked-note")
         }
 
         // A live search with the keyboard up, then one that finds nobody.
-        let search = app.textFields["sendPage.search"].firstMatch
+        let search = app.descendants(matching: .any).matching(identifier: "sendPage.search").firstMatch
         if search.waitForExistence(timeout: 5) {
             search.tap()
             search.typeText("an")
+            if !app.keyboards.firstMatch.exists { search.tap() }
             pause(0.8)
             shot("\(prefix)-search")
             search.typeText("zzq")

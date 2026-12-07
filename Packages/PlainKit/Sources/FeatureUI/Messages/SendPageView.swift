@@ -215,7 +215,7 @@ public struct SendPageView: View {
         return VStack(spacing: Spacing.s) {
             if !searching {
                 TextField(MessagesWording.addMessage, text: $text, axis: .vertical)
-                    .lineLimit(accessible ? 1...3 : 1...4)
+                    .lineLimit(accessible ? 1...2 : 1...4)
                     .padding(.horizontal, Spacing.m)
                     .padding(.vertical, 10)
                     .frame(minHeight: Metrics.tapTarget)

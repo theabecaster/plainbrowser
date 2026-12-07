@@ -43,8 +43,9 @@ public enum ShareGrid {
     public static let ringGap: CGFloat = 3
 
     /// A group with no picture of its own: two of its people, each this share of the side,
-    /// overlapping corner to corner, the front one cut out of the back one by a paper ring.
-    public static let groupFaceScale: CGFloat = 0.7
+    /// overlapping corner to corner, the front one cut out of the back one by a paper ring. At
+    /// 0.7 the front face covered the back one's initial; at this share both letters show whole.
+    public static let groupFaceScale: CGFloat = 0.62
     public static let groupFaceRing: CGFloat = 2.5
 
     /// The picked check's side, on the picture's bottom trailing edge.

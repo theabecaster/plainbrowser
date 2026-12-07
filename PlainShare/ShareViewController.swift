@@ -294,14 +294,16 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             let accessible = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             let width = environment.container.effectiveContentSize.width - 2 * Spacing.l
             let columns = ShareGrid.columns(width: width, accessible: accessible)
-            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(110)))
+            // Each column an equal share of the row; the gap between faces is each item's own
+            // inset, half on either side, so the outer faces sit on the margins less half a gap.
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .estimated(110)))
+            item.contentInsets = .init(top: 0, leading: Spacing.s / 2, bottom: 0, trailing: Spacing.s / 2)
             let row = NSCollectionLayoutGroup.horizontal(
-                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(110)), repeatingSubitem: item, count: columns
+                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(110)), subitems: [item]
             )
-            row.interItemSpacing = .fixed(Spacing.s)
             let grid = NSCollectionLayoutSection(group: row)
             grid.interGroupSpacing = ShareGrid.rowSpacing
-            grid.contentInsets = .init(top: Spacing.l, leading: Spacing.l, bottom: Spacing.xl, trailing: Spacing.l)
+            grid.contentInsets = .init(top: Spacing.l, leading: Spacing.l - Spacing.s / 2, bottom: Spacing.xl, trailing: Spacing.l - Spacing.s / 2)
             return grid
         }
     }

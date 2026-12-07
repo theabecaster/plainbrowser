@@ -72,6 +72,8 @@ final class ShareSheetTests: XCTestCase {
         style: UIUserInterfaceStyle = .light, category: UIContentSizeCategory = .large
     ) async throws -> (ShareViewController, Source) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        // The host app opens with its search field focused: its keyboard would sit under the sheet.
+        for window in scene.windows { window.endEditing(true) }
         let source = Source(state)
         let controller = ShareViewController()
         controller.source = source
@@ -336,7 +338,10 @@ final class ShareSheetTests: XCTestCase {
             sheet.grid.layoutAttributesForItem(at: IndexPath(item: $0, section: section))?.frame
         }
         guard let first = frames.first else { return 0 }
-        return frames.filter { abs($0.minY - first.minY) < 1 }.count
+        let row = frames.filter { abs($0.minY - first.minY) < 1 }
+        // Every face of the row is on screen, none past the grid's edge.
+        XCTAssertTrue(row.allSatisfy { $0.maxX <= sheet.grid.bounds.width + 0.5 }, "a row fits the grid's width")
+        return row.count
     }
 
     func testTheGridHasThreeColumnsOnAPhoneTwoAtAccessibilitySizesMoreWhenWide() async throws {

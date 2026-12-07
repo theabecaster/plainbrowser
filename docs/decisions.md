@@ -10876,3 +10876,63 @@ background for a while and come back I'm not logged in anymore."
   a sign-out and a clear never undone, private tabs never saved, and the vault's format and late
   saves. `StaySignedInTests` (UI, launch): the five kinds of site data after the app left and was
   ended; on dev it came back "Kept 4 of 5", the session cookie lost.
+## The pill's lead word gives way to its symbol, never to a cut (2026-12-07, pill-fit)
+
+- **Chosen:** where "Reader — host", "Translated — host" or "Not Secure — host" does not fit the
+  resting pill, the word becomes the lead's symbol (`Glyph.reader`, `.translate`, `.insecure`, the
+  ones its menu items show) and the host stays whole. Measured everywhere, not only on the top
+  bar's narrow pill. Not Secure already did this on the top bar.
+- **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
+  longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
+  nothing. The symbol keeps the mode said in the room there is.
+
+## The pill: Messages only while unread, Site Comments always (2026-12-07, pill-comments)
+
+- **Asked:** build 2612070846, owner: "the message in the address bubble is weird. seems like the
+  messages relate to the page I am on so to make it make more sense only show the message bubble
+  there when there's unread messages and add a site comments on there too that will always be
+  there". A hotfix from `dev` (not `messages`, which carries unreleased media work).
+- **Chosen:**
+  - **Messages** (`ControlRules.pillMessages(_:)`, now given the unread count): in the pill only
+    while something is unread, with its red dot, in every mode as before (a page, the start
+    screen, private, the reader). Nothing unread, the start screen's shortcut, the page sheet's
+    chip, the pane's segment and More's dot are unchanged. Supersedes "Messages, easy to find"'s
+    "not chosen: a glyph only with unread" (the always-there glyph read as the page's).
+  - **Site Comments** (`ControlRules.pillComments`, `Glyph.siteComments`, `text.bubble`): on every
+    page whose address has a thread (`CommentHost.key`), loading or loaded, and in the reader. A
+    tap opens the thread, as the page sheet's row (kept) does. Hidden on the start screen and a new
+    tab (no page), on pages without a key (not http or https, a file, a local, private or IP host),
+    on failed and crashed pages, while editing (like Messages) and while Hide Items picks.
+  - **Private:** Site Comments has no thread in a private tab (the row is hidden there and
+    `CommentHost.key` answers nil for a private page: its address never leaves the phone), so the
+    pill shows no Site Comments glyph in private. Messages' glyph keeps its rule there.
+  - **No count** on Site Comments' glyph: it has no count or "new" state anywhere to show.
+  - **Loading keeps it:** the page sheet's row waits for a loaded page, but the glyph stays through
+    a navigation between two sites, so it never leaves and comes back on every link.
+  - **Order, from the pill's leading end:** Messages, Site Comments, Page Appearance, the host;
+    Reload at the trailing end. The page's own two (Site Comments, Page Appearance) sit together
+    beside the address; Messages, about the app, stands at the edge apart from them, and its
+    coming and going slides them one place without changing their order. The owner's earlier
+    placement holds: opposite Reload, Page Appearance toward the host.
+  - **Motion:** a glyph arriving is laid out in place, then fades in; one leaving fades where it is;
+    the glyphs that stay slide one place on `Motion.content`. The host is centred on the pill, so
+    a short one never moves; a long one is pushed with the glyphs on the same spring. Reduce
+    Motion: a crossfade (`Motion.animate(_:crossfading:)`). Editing swaps at once, as before.
+  - **Fit, measured** (`AddressPill.leadingYields`), against the host's shortest form (cut at its
+    head to `privatePillKeepsHostCharacters`, or a lead word as its symbol, pill-fit) beside the
+    glyphs and Reload. Page Appearance yields first on the phone bar, as before; where it never
+    yields (the top bar's pill beside a side pane) its room counts. With room for one of the two
+    only (the SE's phone bar), Site Comments keeps it and Messages gives way: More's dot says the
+    unread there. With room for none, both yield.
+- **Why Site Comments keeps the one spot:** the first build let the unread Messages glyph take it.
+  In the captures a bubble turning into another bubble in the same spot read as "this site has new
+  comments", the confusion the owner raised (Codex design review). Site Comments is the one the
+  owner said "will always be there"; More's red dot already carries the unread on the phone bar.
+  The other way is one line in `leadingYields`.
+- **Not changed:** More's dot beside the pill's dot (two red dots with unread where both fit) is
+  the earlier owner pick; the start screen's shortcut and More's dot are as they were.
+- **pill-fit included:** dev's pill had the "…ader — host" cut (the lead word fit only handled Not
+  Secure on dev), so pill-fit's commits are cherry-picked onto this branch.
+- **Nothing before the tap, still:** the pill works out `CommentHost.key` from the address alone,
+  once per address (`SiteCommentsUIState.pillKey`); no client, read or network before the tap.
+

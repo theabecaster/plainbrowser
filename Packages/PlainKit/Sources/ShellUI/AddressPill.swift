@@ -116,12 +116,12 @@ final class AddressPill: UIView {
     }()
     /// What the control shows (`setPageAppearance`).
     private(set) var darkPagesIndicator = PageAppearanceIndicator.hidden
-    /// The host gives way to the right of the indicator while it shows.
-    private var hostClearsIndicator: NSLayoutConstraint?
-    /// The indicator's place: at the capsule's leading end, or beside the Messages glyph when that
-    /// shows there (the two stack side by side, owner 2026-12-07).
-    private var darkPagesAtEnd: NSLayoutConstraint!
-    private var darkPagesAfterMessages: NSLayoutConstraint?
+    /// The host gives way to the leading glyphs (Messages, Site Comments, Page Appearance): its
+    /// leading edge stays past the last one placed (`updateLeadingGlyphs`).
+    private var hostClearsGlyphs: NSLayoutConstraint!
+    /// The indicator's place: after the Messages and Site Comments glyphs placed before it, toward
+    /// the host (they stack side by side, owner 2026-12-07).
+    private var darkPagesLeading: NSLayoutConstraint!
     /// The resting pill for VoiceOver while the indicator is its own element beside it.
     private lazy var addressElement = PillAccessibilityElement(pill: self)
 
@@ -142,7 +142,7 @@ final class AddressPill: UIView {
     private(set) var isEditing = false
     /// The bar is collapsed, or on its way there: only the tap works (and the indicator hides).
     var isCompact = false {
-        didSet { if isCompact != oldValue { updateDarkPagesVisibility(animated: true) } }
+        didSet { if isCompact != oldValue { updateLeadingGlyphs(animated: true) } }
     }
     /// A bar swipe between tabs is moving the hosts: the indicator belongs to the page leaving.
     private var isSlidingHost = false
@@ -297,14 +297,14 @@ final class AddressPill: UIView {
         progressBar.layer.cornerRadius = 1.25
 
         glass.contentView.addSubview(darkPagesButton)
-        darkPagesAtEnd = darkPagesButton.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.xxs)
+        darkPagesLeading = darkPagesButton.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.xxs)
         NSLayoutConstraint.activate([
-            darkPagesAtEnd,
+            darkPagesLeading,
             darkPagesButton.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
             darkPagesButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             darkPagesButton.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
         ])
-        hostClearsIndicator = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: darkPagesButton.trailingAnchor)
+        hostClearsGlyphs = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: glass.contentView.leadingAnchor, constant: Spacing.xxs)
 
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:))))
@@ -340,14 +340,26 @@ final class AddressPill: UIView {
         if fitsNarrowRow, let plain = privateUnmarked, bounds.width > 0 {
             return fitPrivateHost(plain, compact: privateCompactUnmarked)
         }
-        guard notSecure, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
-        var wanted = full
-        // The top bar's narrow pill, or beside a glyph: the warning gives way before the host.
-        if shortensWarning || reloadFace != .hidden || showsDarkPages {
+        guard lead != nil, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
+        // Wherever the words do not fit (the top bar's narrow pill, or beside Reload, Page
+        // Appearance or the Messages glyph), the lead word gives way to its symbol before the host
+        // is cut: never "…ader — host". Measured once per text and room; layout passes reuse it.
+        let room = hostRoom
+        let wanted: NSAttributedString
+        if let fit = leadFit, fit.room == room, fit.font == hostLabel.font, fit.full.isEqual(to: full) {
+            wanted = fit.result
+        } else {
             // The label's own width follows its text, so measure against the capsule's room.
-            let measured = NSMutableAttributedString(attributedString: full)
-            measured.addAttribute(.font, value: hostLabel.font as Any, range: NSRange(location: 0, length: measured.length))
-            if ceil(measured.size().width) > hostRoom { wanted = compact }
+            if Self.width(of: full, font: hostLabel.font) <= room {
+                wanted = full
+            } else if Self.width(of: compact, font: hostLabel.font) <= room {
+                wanted = compact
+            } else {
+                // Even the symbol and the whole host do not fit: the symbol stays and the host is
+                // cut at its head ("⚠ …walk.example"), keeping the end that names the site.
+                wanted = Self.headFitted(compact, keeping: Self.leadPrefixLength(compact), room: room, font: hostLabel.font)
+            }
+            leadFit = (full, room, hostLabel.font, wanted)
         }
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
         // The short form's symbol is the warning: a long host loses its middle, never the symbol.
@@ -442,6 +454,48 @@ final class AddressPill: UIView {
         return space.location == NSNotFound ? 0 : NSMaxRange(space)
     }
 
+    /// `text` cut at its head behind its first `keep` UTF-16 units, keeping as much of its end as
+    /// fits `room` (whole characters only); `text` when nothing need go, the shortest cut when
+    /// nothing fits.
+    static func headFitted(_ text: NSAttributedString, keeping keep: Int, room: CGFloat, font: UIFont?) -> NSAttributedString {
+        guard width(of: text, font: font) > room else { return text }
+        let string = text.string as NSString
+        // Where a cut may start: after each whole character of the host but its last.
+        var starts: [Int] = []
+        var index = keep
+        while index < string.length {
+            index = NSMaxRange(string.rangeOfComposedCharacterSequence(at: index))
+            if index < string.length { starts.append(index) }
+        }
+        guard !starts.isEmpty else { return text }
+        func cut(_ start: Int) -> NSAttributedString {
+            let rest = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: start, length: string.length - start)))
+            rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+            if keep > 0 { rest.insert(text.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
+            return rest
+        }
+        // Narrower as the cut starts later: the earliest start that fits, by halving (a few
+        // measurements per fit, not one per character).
+        var low = 0, high = starts.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if width(of: cut(starts[mid]), font: font) <= room { high = mid } else { low = mid + 1 }
+        }
+        return cut(starts[low])
+    }
+
+    /// The length of a short lead's start that is never cut: everything up to and including the
+    /// lead's symbol and the space after it ("⚠ ", or "✋ Private ⚠ " on a private page).
+    static func leadPrefixLength(_ compact: NSAttributedString) -> Int {
+        let string = compact.string as NSString
+        let symbol = string.range(of: "\u{FFFC}", options: .backwards)
+        guard symbol.location != NSNotFound else { return 0 }
+        return min(string.length, NSMaxRange(symbol) + 1)
+    }
+
+    /// The last lead fit (`fitHostText`): the full text, the room, and the answer.
+    private var leadFit: (full: NSAttributedString, room: CGFloat, font: UIFont?, result: NSAttributedString)?
+
     /// The last private fit (`fitPrivateHost`): what was fitted, into which room, and the answer.
     private var privateFit: (plain: NSAttributedString, room: CGFloat, font: UIFont?, result: NSAttributedString)?
 
@@ -451,44 +505,71 @@ final class AddressPill: UIView {
         didSet { if shortensWarning != oldValue { fitHostText() } }
     }
 
-    // MARK: Messages
+    // MARK: Messages and Site Comments
 
-    /// The Messages glyph at the resting pill's leading end, opposite Reload (`ControlRules.pillMessages`;
-    /// owner, 2026-12-07): message bubbles in the ink, sized as Reload, with the system's red dot
-    /// while anything is unread. Page Appearance sits beside it, toward the host. A tap opens
-    /// Messages (the Passport signed out). Made the first time it shows.
+    /// The leading glyphs, from the capsule's leading end toward the host: Messages (only while
+    /// something is unread), Site Comments (on a page with a thread), then Page Appearance, all
+    /// opposite Reload (owner, 2026-12-07, build 2612070846). Messages takes the end: it is about
+    /// the app, not the page, so it stands apart from the page's own two, and its coming and going
+    /// slides them by one place without changing their order. Each is sized and weighted as Reload,
+    /// in the ink. Made the first time it shows.
     var onMessages: () -> Void = {}
     private(set) var messagesFace = PillMessagesFace.hidden
     private(set) var messagesUnread = MessagesUnread.none
     private(set) var messagesButton: UIButton?
     private var messagesDot: UnreadDot?
-    /// The host gives way to the glyph's right while it is placed.
-    private var hostClearsMessages: NSLayoutConstraint?
 
-    /// The glyph has its place: shown or selected, the field closed. The bar's collapse only fades
-    /// it (`messagesShown`), so a scroll never moves the host.
+    /// The glyph has its place: shown or selected, the field closed, and room for it. The bar's
+    /// collapse only fades it (`messagesShown`), so a scroll never moves the host.
     private var messagesPlaced: Bool { messagesFace != .hidden && !isEditing && !messagesYields }
-    /// A pill too narrow for even the host's shortest form beside the glyph and Reload (the inner
-    /// screen upright with the side pane open): the glyph gives the host its room, after Page
-    /// Appearance has (`messagesShouldYield`). Messages stays a tap away in the pane's segment and
-    /// the page sheet's chip.
+    /// A pill too narrow for the host's shortest form beside the glyphs and Reload: Messages gives
+    /// the host its room first, after Page Appearance has (`leadingYields`). It stays a tap away on
+    /// the start screen, in the page sheet's chip and the pane's segment, and More keeps its dot.
     private var messagesYields = false
-
-    /// By measured width, as Page Appearance yields on the phone bar: the host's shortest form
-    /// (cut at its head, or the warning as its symbol) against the room the glyph and Reload leave.
-    private var messagesShouldYield: Bool {
-        guard messagesFace != .hidden, !isEditing, bounds.width > 0,
-              let text = shortestKept ?? compactText ?? restingText else { return false }
-        let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
-        return Self.width(of: text, font: hostLabel.font) > room
-    }
     /// It shows: placed, and the bar resting (gone by a third of the collapse, with Reload).
     private var messagesShown: Bool { messagesPlaced && reloadFade > 0 }
-    /// The room the glyph keeps at the leading end beside the 2 pt inset: its 44 pt target.
-    private var messagesReserve: CGFloat { messagesPlaced ? Metrics.tapTarget : 0 }
+
+    /// Site Comments' glyph (`ControlRules.pillComments`): `text.bubble`, the page sheet's row's
+    /// symbol. A tap opens the page's thread. No count: Site Comments shows none anywhere.
+    var onComments: () -> Void = {}
+    private(set) var commentsWanted = false
+    private(set) var commentsButton: UIButton?
+    private var commentsLeading: NSLayoutConstraint?
+    private var commentsYields = false
+    private var commentsPlaced: Bool { commentsWanted && !isEditing && !commentsYields }
+    private var commentsShown: Bool { commentsPlaced && reloadFade > 0 }
+
+    /// The room Messages and Site Comments keep at the leading end beside the 2 pt inset: a 44 pt
+    /// target each.
+    private var leadingReserve: CGFloat {
+        (messagesPlaced && messagesButton != nil ? Metrics.tapTarget : 0) + (commentsPlaced && commentsButton != nil ? Metrics.tapTarget : 0)
+    }
+
+    /// Which of the two give the host their room, by measured width: the host's shortest form (cut
+    /// at its head, or a lead word as its symbol) against the room the glyphs and Reload leave.
+    /// With room for one only, Site Comments keeps it (the owner's "always there"): a bubble that
+    /// turned into another bubble in the same spot read as "this site has new comments", the very
+    /// confusion the owner raised (design review). The unread shows on More's dot meanwhile.
+    private var leadingYields: (messages: Bool, comments: Bool) {
+        let wantsMessages = messagesFace != .hidden && !isEditing
+        let wantsComments = commentsWanted && !isEditing
+        guard wantsMessages || wantsComments, bounds.width > 0, let width = shortestWidth else { return (false, false) }
+        // Page Appearance yields first on the phone bar (`appearanceShouldYield`); elsewhere (the top
+        // bar's pill beside a side pane) it never does, so its room is counted here.
+        let appearance = darkPagesIndicator != .hidden && !isEditing && !fitsNarrowRow ? 1 : 0
+        func fits(_ glyphs: Int) -> Bool {
+            width <= bounds.width - (Spacing.xxs + CGFloat(glyphs + appearance) * Metrics.tapTarget) + hostTrailing.constant
+        }
+        if wantsMessages, wantsComments {
+            if fits(2) { return (false, false) }
+            return fits(1) ? (true, false) : (true, true)
+        }
+        return fits(1) ? (false, false) : (wantsMessages, wantsComments)
+    }
 
     /// The glyph's face and the unread count, from the shell's rules and Messages' count. Only a
-    /// change touches the views.
+    /// change touches the views. Its arrival and departure are a fade in place, the glyphs after it
+    /// sliding by one place on `Motion.content` (Reduce Motion: a crossfade).
     func setMessages(_ face: PillMessagesFace, unread: MessagesUnread) {
         guard face != messagesFace || unread != messagesUnread else { return }
         let placeChanged = (face == .hidden) != (messagesFace == .hidden)
@@ -500,39 +581,33 @@ final class AddressPill: UIView {
             if faceChanged { applyMessagesLook(messagesButton) }
             messagesButton.accessibilityValue = unread.spoken
             messagesButton.accessibilityTraits = face == .selected ? [.button, .selected] : .button
-            // Selected, Messages is on screen beside the page: its list carries the unread.
-            messagesDot?.setShown(unread.showsDot && face != .selected, animated: true)
+            // Selected, Messages is on screen beside the page: its list carries the unread. The dot
+            // arriving with the glyph rides its fade in; leaving, it stays and fades out with it.
+            if face != .hidden { messagesDot?.setShown(unread.showsDot && face != .selected, animated: !placeChanged) }
         }
-        if placeChanged {
-            // The indicator and the host take their places beside it (no fade: it comes and goes
-            // with the field, which swaps the pill's contents at once).
-            updateDarkPagesVisibility(animated: false)
-        }
-        applyMessagesShown()
+        if placeChanged { updateLeadingGlyphs(animated: true) }
         updateAccessibilityElements()
     }
 
-    /// The glyph's constraints for the moment: placed, the host clears it and Page Appearance
-    /// sits after it; otherwise Page Appearance takes the capsule's end.
-    private func applyMessagesPlace() {
-        let placed = messagesPlaced && messagesButton != nil
-        if placed {
-            darkPagesAtEnd.isActive = false
-            darkPagesAfterMessages?.isActive = true
-        } else {
-            darkPagesAfterMessages?.isActive = false
-            darkPagesAtEnd.isActive = true
-        }
-        if hostClearsMessages?.isActive != placed { hostClearsMessages?.isActive = placed }
+    /// Site Comments' glyph shows on this page (`ControlRules.pillComments`). It fades in or out in
+    /// place; Page Appearance after it slides by one place.
+    func setComments(_ shown: Bool) {
+        guard shown != commentsWanted else { return }
+        commentsWanted = shown
+        if shown, commentsButton == nil { makeCommentsButton() }
+        updateLeadingGlyphs(animated: true)
     }
 
-    private func applyMessagesShown() {
-        guard let messagesButton else { return }
-        let alpha = messagesPlaced ? reloadFade : 0
-        if messagesButton.alpha != alpha { messagesButton.alpha = alpha }
-        // Only at rest: a tap on a collapsing pill brings the bar back.
-        let interactive = alpha == 1
-        if messagesButton.isUserInteractionEnabled != interactive { messagesButton.isUserInteractionEnabled = interactive }
+    /// Messages' and Site Comments' alphas at once: the collapse fades them with Reload, the field
+    /// takes them away. Touches only at rest: a tap on a collapsing pill brings the bar back.
+    private func applyGlyphFades() {
+        for (button, placed) in [(messagesButton, messagesPlaced), (commentsButton, commentsPlaced)] {
+            guard let button else { continue }
+            let alpha = placed ? reloadFade : 0
+            if button.alpha != alpha { button.alpha = alpha }
+            let interactive = alpha == 1
+            if button.isUserInteractionEnabled != interactive { button.isUserInteractionEnabled = interactive }
+        }
     }
 
     /// Bubbles in the ink (Night: the private glyph's light), as Reload; selected, filled in the
@@ -545,38 +620,67 @@ final class AddressPill: UIView {
         button.configuration?.imageColorTransformer = isPrivateTint || selected ? UIConfigurationColorTransformer { _ in color } : nil
     }
 
+    /// A leading glyph's button, sized and weighted as Reload, at the capsule's leading end until
+    /// `updateLeadingGlyphs` places it.
+    private func makeLeadingGlyph(_ button: UIButton, label: String, identifier: String, action: @escaping () -> Void) -> NSLayoutConstraint {
+        button.maximumContentSizeCategory = .extraExtraExtraLarge
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = identifier
+        button.largeContentTitle = label
+        button.showsLargeContentViewer = true
+        button.addInteraction(UILargeContentViewerInteraction())
+        button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
+        Pointer.highlight(button, .circle)
+        button.alpha = 0
+        button.isUserInteractionEnabled = false
+        glass.contentView.addSubview(button)
+        let leading = button.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.xxs)
+        NSLayoutConstraint.activate([
+            leading,
+            button.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
+            button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+        ])
+        return leading
+    }
+
     private func makeMessagesButton() {
         var configuration = UIButton.Configuration.plain()
         configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isSkinny)
         configuration.contentInsets = .zero
         let button = GlyphDotButton(configuration: configuration)
         button.configurationUpdateHandler = { [weak self] button in self.map { $0.applyMessagesLook(button) } }
-        button.maximumContentSizeCategory = .extraExtraExtraLarge
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityLabel = String(localized: "Messages")
-        button.accessibilityIdentifier = "pill.messages"
-        button.largeContentTitle = String(localized: "Messages")
-        button.showsLargeContentViewer = true
-        button.addInteraction(UILargeContentViewerInteraction())
-        button.addAction(UIAction { [weak self] _ in self?.onMessages() }, for: .primaryActionTriggered)
-        Pointer.highlight(button, .circle)
+        // Always at the end: the glyph is first.
+        _ = makeLeadingGlyph(button, label: String(localized: "Messages"), identifier: "pill.messages") { [weak self] in self?.onMessages() }
         let dot = UnreadDot(diameter: CGFloat(FixedChoices.messagesDotDiameter))
         messagesDot = dot
-        button.alpha = 0
-        button.isUserInteractionEnabled = false
-        glass.contentView.addSubview(button)
-        NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.xxs),
-            button.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
-            button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
-            button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
-        ])
         // Over the glass's content, not inside the button (`GlyphDotButton`).
         button.setDot(dot, host: glass.contentView)
-        darkPagesAfterMessages = darkPagesButton.leadingAnchor.constraint(equalTo: button.trailingAnchor)
-        hostClearsMessages = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: button.trailingAnchor)
         messagesButton = button
         applyMessagesLook(button)
+    }
+
+    private func makeCommentsButton() {
+        var configuration = UIButton.Configuration.plain()
+        configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isSkinny)
+        configuration.contentInsets = .zero
+        configuration.image = UIImage(glyph: .siteComments)
+        let button = UIButton(configuration: configuration)
+        button.configurationUpdateHandler = { [weak self] button in self.map { $0.applyCommentsTint(button) } }
+        commentsLeading = makeLeadingGlyph(
+            button, label: String(localized: "Site Comments"), identifier: "pill.comments"
+        ) { [weak self] in self?.onComments() }
+        button.accessibilityHint = String(localized: "Opens the comments on this site.")
+        commentsButton = button
+        applyCommentsTint(button)
+    }
+
+    /// The ink, as Reload; on Night, fixed in every state.
+    private func applyCommentsTint(_ button: UIButton) {
+        let color = reloadTint
+        button.configuration?.baseForegroundColor = color
+        button.configuration?.imageColorTransformer = isPrivateTint ? UIConfigurationColorTransformer { _ in color } : nil
     }
 
     // MARK: Dark Pages indicator
@@ -601,7 +705,7 @@ final class AddressPill: UIView {
         }
         guard indicator != darkPagesIndicator else { return }
         darkPagesIndicator = indicator
-        updateDarkPagesVisibility(animated: animated)
+        updateLeadingGlyphs(animated: animated)
     }
 
     /// The glyph's colour: the ink for Off; while Plain changes the page, Lagoon on Paper glass
@@ -631,22 +735,19 @@ final class AddressPill: UIView {
     /// round 2; steadier since 2026-11-29). Site Settings and the page sheet keep the control.
     private var appearanceYields = false
 
+    /// A new width or text: the glyphs that yield to the host may change (at once, with the width).
     private func updateAppearanceYield() {
-        let messagesChanged = messagesShouldYield != messagesYields
-        if messagesChanged {
-            messagesYields.toggle()
-            applyMessagesShown()
-        }
-        guard messagesChanged || appearanceShouldYield != appearanceYields else { return }
-        updateDarkPagesVisibility(animated: false)
+        let yields = leadingYields
+        guard yields.messages != messagesYields || yields.comments != commentsYields || appearanceShouldYield != appearanceYields else { return }
+        updateLeadingGlyphs(animated: false)
     }
 
     private var appearanceShouldYield: Bool {
         // What would show beside the glyph: a warning there is already its symbol (`fitHostText`),
         // so "Not Secure" in words never costs the page its glyph.
-        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = shortestKept ?? compactText ?? restingText, bounds.width > 0 else { return false }
-        let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) - messagesReserve + hostTrailing.constant
-        return Self.width(of: text, font: hostLabel.font) > room
+        guard fitsNarrowRow, darkPagesIndicator != .hidden, bounds.width > 0, let width = shortestWidth else { return false }
+        let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) - leadingReserve + hostTrailing.constant
+        return width > room
     }
 
     /// `text` cut at its head to its last `FixedChoices.privatePillKeepsHostCharacters` whole
@@ -667,6 +768,17 @@ final class AddressPill: UIView {
         return rest
     }
 
+    /// The host's shortest form's width, which the glyphs measure their room against: measured
+    /// once per text and font, so layout passes (a collapse's every frame) reuse it.
+    private var shortestWidth: CGFloat? {
+        guard let text = shortestKept ?? compactText ?? restingText else { return nil }
+        if let last = shortestMeasured, last.text === text, last.font == hostLabel.font { return last.width }
+        let width = Self.width(of: text, font: hostLabel.font)
+        shortestMeasured = (text, hostLabel.font, width)
+        return width
+    }
+    private var shortestMeasured: (text: NSAttributedString, font: UIFont?, width: CGFloat)?
+
     private static func width(of text: NSAttributedString, font: UIFont?) -> CGFloat {
         let measured = NSMutableAttributedString(attributedString: text)
         measured.enumerateAttribute(.font, in: NSRange(location: 0, length: measured.length)) { value, range, _ in
@@ -675,21 +787,71 @@ final class AddressPill: UIView {
         return ceil(measured.size().width)
     }
 
-    private func updateDarkPagesVisibility(animated: Bool) {
+    /// Places the leading glyphs (Messages, Site Comments, Page Appearance, in that order from the
+    /// capsule's end) and the host's clearance, and fades each in or out. A glyph arriving is put
+    /// in its place first and fades in there; one leaving fades where it is; one that stays and
+    /// moves slides on `Motion.content`, the host with it where it was pushed (a short host stays
+    /// centred and never moves). Reduce Motion: the change is a crossfade.
+    private func updateLeadingGlyphs(animated: Bool) {
+        let yields = leadingYields
+        messagesYields = yields.messages
+        commentsYields = yields.comments
         appearanceYields = appearanceShouldYield
         let shows = showsDarkPages
-        // Nothing to move when the glyph and the host's room are already as wanted (every focus,
-        // and the launch's, on a page without the indicator): no forced layout of the pill then,
-        // which on the launch's first frame cost a whole extra pass (docs/decisions.md, "Launch:
-        // the first-frame trims"). A fade still running keeps its own completion.
-        applyMessagesPlace()
-        let unchanged = (hostClearsIndicator?.isActive ?? false) == shows && darkPagesButton.alpha == (shows ? 1 : 0)
-        hostClearsIndicator?.isActive = shows
-        // The host's room changed: the warning may need its short form, or may have room again.
+        let messages = messagesPlaced && messagesButton != nil
+        let comments = commentsPlaced && commentsButton != nil
+        let commentsX = Spacing.xxs + (messages ? Metrics.tapTarget : 0)
+        let appearanceX = commentsX + (comments ? Metrics.tapTarget : 0)
+        let edge = appearanceX + (shows ? Metrics.tapTarget : 0)
+        let anyGlyph = messages || comments || shows
+        // Arriving: in place before the fade (nothing slides in from a stale spot, or grows from a
+        // new button's first frame).
+        var placedArrivals = false
+        if messages, messagesButton?.alpha == 0 { placedArrivals = true }
+        if comments, let commentsLeading, commentsButton?.alpha == 0 {
+            commentsLeading.constant = commentsX
+            placedArrivals = true
+        }
+        if shows, darkPagesButton.alpha == 0 {
+            darkPagesLeading.constant = appearanceX
+            placedArrivals = true
+        }
+        if placedArrivals { UIView.performWithoutAnimation { glass.contentView.layoutIfNeeded() } }
+        // Staying: slide to the new place. Leaving: keep the place and fade.
+        var moves = false
+        if comments, let commentsLeading, commentsLeading.constant != commentsX {
+            commentsLeading.constant = commentsX
+            moves = true
+        }
+        if shows, darkPagesLeading.constant != appearanceX {
+            darkPagesLeading.constant = appearanceX
+            moves = true
+        }
+        let clearance = anyGlyph ? edge : Spacing.xxs
+        if hostClearsGlyphs.isActive != anyGlyph || hostClearsGlyphs.constant != clearance {
+            hostClearsGlyphs.constant = clearance
+            hostClearsGlyphs.isActive = anyGlyph
+            moves = true
+        }
+        // The host's room changed: a lead word may need its short form, or may have room again.
         fitHostText()
         updateAccessibilityElements()
-        guard !unchanged else { return }
+        let fades = [(messagesButton, messages), (commentsButton, comments)].contains { button, placed in
+            button.map { $0.alpha != (placed ? reloadFade : 0) } ?? false
+        } || darkPagesButton.alpha != (shows ? 1 : 0)
+        // Nothing to move when the glyphs and the host's room are already as wanted (every focus,
+        // and the launch's, on a page without them): no forced layout of the pill then, which on
+        // the launch's first frame cost a whole extra pass (docs/decisions.md, "Launch: the
+        // first-frame trims"). A fade still running keeps its own completion.
+        guard moves || fades else { return }
+        // Touches follow the answer at once: a glyph on its way out takes none.
+        for (button, placed) in [(messagesButton, messages), (commentsButton, comments)] {
+            guard let button else { continue }
+            let interactive = placed && reloadFade == 1
+            if button.isUserInteractionEnabled != interactive { button.isUserInteractionEnabled = interactive }
+        }
         let changes = {
+            self.applyGlyphFades()
             self.darkPagesButton.alpha = shows ? 1 : 0
             self.glass.contentView.layoutIfNeeded()
         }
@@ -698,12 +860,17 @@ final class AddressPill: UIView {
             guard let self, !self.showsDarkPages else { return }
             self.darkPagesButton.isHidden = true
         }
-        guard animated, window != nil else {
+        guard animated, window != nil, !isEditing else {
             UIView.performWithoutAnimation(changes)
             finish()
             return
         }
-        Motion.animate(Motion.quick, changes: changes, completion: finish)
+        if moves {
+            Motion.animate(Motion.content, crossfading: glass.contentView, changes: changes, completion: finish)
+        } else {
+            // A fade in place (one glyph taking another's spot): under Reduce Motion a crossfade too.
+            Motion.animate(Motion.quick, crossfading: glass.contentView, changes: changes, completion: finish)
+        }
     }
 
     /// Resting, the pill is one "Address" button for VoiceOver; with the indicator or Reload
@@ -716,11 +883,12 @@ final class AddressPill: UIView {
             isAccessibilityElement = false
             accessibilityElements = nil
             accessibilityIdentifier = Self.identifier
-        } else if showsDarkPages || reloadShown || messagesShown {
-            // Messages, Page Appearance, the address, then Reload or Stop: left to right.
+        } else if showsDarkPages || reloadShown || messagesShown || commentsShown {
+            // Messages, Site Comments, Page Appearance, the address, then Reload or Stop: left to right.
             isAccessibilityElement = false
             var elements: [Any] = []
             if messagesShown, let messagesButton { elements.append(messagesButton) }
+            if commentsShown, let commentsButton { elements.append(commentsButton) }
             if showsDarkPages { elements.append(darkPagesButton) }
             elements.append(addressElement)
             if reloadShown, let reloadButton { elements.append(reloadButton) }
@@ -760,17 +928,20 @@ final class AddressPill: UIView {
         privateUnmarked = isPrivateTint && url != nil
             ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address")
             : nil
-        compactText = lead == .notSecure
-            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint).map { isPrivateTint ? Self.privateMarked($0, onPage: true, style: hostStyle) : $0 }
-            : nil
-        privateCompactUnmarked = privateUnmarked != nil && lead == .notSecure
-            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint)
+        compactText = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
+            .map { isPrivateTint ? Self.privateMarked($0, onPage: true, style: hostStyle) : $0 }
+        privateCompactUnmarked = privateUnmarked != nil
+            ? Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
             : nil
         if let compact = privateCompactUnmarked {
-            // A private page that is not secure: its short form, the host cut behind the symbol.
+            // A private page with a lead word: its short form, the host cut behind the symbol.
             shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
+        } else if let compact = compactText, privateUnmarked == nil {
+            // A lead word's short form, the host cut behind its symbol: what the Messages glyph and
+            // Page Appearance measure their room against, as a plain host's head cut is.
+            shortestKept = Self.headCut(compact, keeping: Self.warningPrefixLength(compact))
         } else {
-            shortestKept = notSecure ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
+            shortestKept = privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
                 ?? Self.headCut(text)
         }
         hostLabel.attributedText = text
@@ -896,14 +1067,25 @@ final class AddressPill: UIView {
         return NSAttributedString(string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk])
     }
 
-    /// "Not Secure — host" for a pill too narrow for the words: the warning's symbol, then the host.
-    /// `onNight`: the symbol in the night's secondary colour, as `privateMarked` gives the text (an image
-    /// keeps the colour it was drawn in, so the light one read dark on the private glass).
-    private static func compactNotSecureText(for url: URL?, font: UIFont, onNight: Bool = false) -> NSAttributedString? {
+    /// "Reader — host", "Translated — host" or "Not Secure — host" for a pill too narrow for the
+    /// words: the lead's symbol, then the host, so the mode stays said and the host whole (the
+    /// head cut read "…ader — longwalk.example" beside the Messages glyph: store screenshots,
+    /// 2026-12-07). The symbol is the lead's own (`Glyph.reader`, `.translate`, `.insecure`), as
+    /// its menu item shows it. Nil without a lead word. `onNight`: the symbol in the night's
+    /// secondary colour, as `privateMarked` gives the text (an image keeps the colour it was
+    /// drawn in, so the light one read dark on the private glass).
+    static func compactLeadText(for url: URL?, lead: PillLead?, font: UIFont, onNight: Bool = false) -> NSAttributedString? {
+        let glyph: Glyph
+        switch lead {
+        case .reader: glyph = .reader
+        case .translated: glyph = .translate
+        case .notSecure: glyph = .insecure
+        case .private, nil: return nil
+        }
         guard let host = url?.host(), !host.isEmpty else { return nil }
         let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         let symbol = UIImage(
-            systemName: "exclamationmark.triangle", withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
+            systemName: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
         )?.withTintColor(
             onNight ? Palette.textSecondary.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : Palette.textSecondary,
             renderingMode: .alwaysOriginal
@@ -953,6 +1135,7 @@ final class AddressPill: UIView {
         // At once, with the glass, not at the button's next configuration update.
         if let reloadButton { applyReloadTint(reloadButton) }
         if let messagesButton { applyMessagesLook(messagesButton) }
+        if let commentsButton { applyCommentsTint(commentsButton) }
         if isPrivate, textField.leftView == nil { textField.leftView = makeFieldMark() }
         textField.leftViewMode = isPrivate ? .always : .never
         // iOS has no "don't learn" flag for the keyboard (docs/research/private-mode.md). The field
@@ -1012,7 +1195,7 @@ final class AddressPill: UIView {
         incomingHost?.removeFromSuperview()
         if !isSlidingHost {
             isSlidingHost = true
-            updateDarkPagesVisibility(animated: true)
+            updateLeadingGlyphs(animated: true)
         }
         let label = UILabel()
         label.font = hostLabel.font
@@ -1026,17 +1209,10 @@ final class AddressPill: UIView {
         label.alpha = 0
         label.isAccessibilityElement = false
         let height = max(hostLabel.bounds.height, label.font.lineHeight)
-        // The glyphs' end (Messages, Page Appearance) is the leading one: the right in
-        // right-to-left, where Reload's room is the left. `restingHostSpan` takes left and right.
+        // The glyphs' end (Messages, Site Comments, Page Appearance) is the leading one: the right
+        // in right-to-left, where Reload's room is the left. `restingHostSpan` takes left and right.
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        func clearance(_ view: UIView?, _ active: Bool) -> CGFloat {
-            guard active, let view else { return 0 }
-            return rtl ? bounds.width - view.frame.minX : view.frame.maxX
-        }
-        let glyphsEdge = max(
-            hostLeading.constant, clearance(darkPagesButton, hostClearsIndicator?.isActive == true),
-            clearance(messagesButton, hostClearsMessages?.isActive == true)
-        )
+        let glyphsEdge = max(hostLeading.constant, hostClearsGlyphs.isActive ? hostClearsGlyphs.constant : 0)
         // Laid out as the resting host will be once the swipe lands (`display(url:)`), so it
         // arrives there with no sideways step: a long host beside Reload sits off center, cut
         // to the room between the ends.
@@ -1089,7 +1265,7 @@ final class AddressPill: UIView {
         hostLabel.alpha = isEditing ? 0 : 1
         if isSlidingHost {
             isSlidingHost = false
-            updateDarkPagesVisibility(animated: true)
+            updateLeadingGlyphs(animated: true)
         }
     }
 
@@ -1105,9 +1281,9 @@ final class AddressPill: UIView {
         textField.isUserInteractionEnabled = editing
         progressBar.isHidden = editing
         applyReloadShown()
-        applyMessagesShown()
+        applyGlyphFades()
         // At once, with the host: the field takes the pill's whole width.
-        updateDarkPagesVisibility(animated: false)
+        updateLeadingGlyphs(animated: false)
     }
 
     // MARK: Compact (the skinny bar)
@@ -1137,6 +1313,7 @@ final class AddressPill: UIView {
             reloadButton.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         }
         messagesButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
+        commentsButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         privateFit = nil
         // The texts were drawn at the other size: the private mark and word, the warning's symbol.
         display(url: url, notSecure: notSecure)
@@ -1158,10 +1335,11 @@ final class AddressPill: UIView {
            !glass.frame.contains(point) {
             return reloadButton
         }
-        if isSkinny, let messagesButton, messagesButton.isUserInteractionEnabled, messagesButton.alpha > 0.01,
-           messagesButton.bounds.contains(messagesButton.convert(point, from: self)),
-           !glass.frame.contains(point) {
-            return messagesButton
+        for glyph in [messagesButton, commentsButton] {
+            if isSkinny, let glyph, glyph.isUserInteractionEnabled, glyph.alpha > 0.01,
+               glyph.bounds.contains(glyph.convert(point, from: self)), !glass.frame.contains(point) {
+                return glyph
+            }
         }
         return super.hitTest(point, with: event)
     }
@@ -1223,17 +1401,17 @@ final class AddressPill: UIView {
         let fade = max(0, 1 - min(max(progress, 0), 1) * 3)
         guard fade != reloadFade else { return }
         let wasShown = reloadShown
-        let messagesWasShown = messagesShown
+        let glyphsWereShown = (messagesShown, commentsShown)
         reloadFade = fade
         applyReloadShown()
-        applyMessagesShown()
-        if wasShown != reloadShown || messagesWasShown != messagesShown { updateAccessibilityElements() }
+        applyGlyphFades()
+        if wasShown != reloadShown || glyphsWereShown != (messagesShown, commentsShown) { updateAccessibilityElements() }
     }
 
-    /// The width the host may take: the capsule less its ends (Page Appearance's room at the
+    /// The width the host may take: the capsule less its ends (the leading glyphs' room at the
     /// leading one, Reload's at the trailing one).
     private var hostRoom: CGFloat {
-        let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + messagesReserve
+        let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
         let leading = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
         return bounds.width - leading + hostTrailing.constant
     }
@@ -1443,11 +1621,12 @@ final class AddressPill: UIView {
            reloadButton.bounds.contains(gestureRecognizer.location(in: reloadButton)) {
             return false
         }
-        // The Messages glyph's tap is its own too.
-        if gestureRecognizer.view === self, gestureRecognizer is UITapGestureRecognizer || gestureRecognizer is UILongPressGestureRecognizer,
-           let messagesButton, messagesButton.isUserInteractionEnabled,
-           messagesButton.bounds.contains(gestureRecognizer.location(in: messagesButton)) {
-            return false
+        // The Messages and Site Comments glyphs' taps are their own too.
+        for glyph in [messagesButton, commentsButton] {
+            if gestureRecognizer.view === self, gestureRecognizer is UITapGestureRecognizer || gestureRecognizer is UILongPressGestureRecognizer,
+               let glyph, glyph.isUserInteractionEnabled, glyph.bounds.contains(gestureRecognizer.location(in: glyph)) {
+                return false
+            }
         }
         guard isCompact, !isEditing else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
         return gestureRecognizer is UITapGestureRecognizer && gestureRecognizer.view === self

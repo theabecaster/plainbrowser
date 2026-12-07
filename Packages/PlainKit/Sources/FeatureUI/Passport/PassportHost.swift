@@ -160,6 +160,10 @@ public final class PassportHost {
         emailDraft = nil
         if let link { coordinator.receive(link) }
         if let route { coordinator.open(route) }
+        // A field left focused under it (the address field, up at a cold launch into search)
+        // would keep its keyboard over the sheet on a wide screen: it lets go first (design
+        // review, 2026-12-07: the keyboard covered Name and Photo on the Duo's inner screen).
+        top.view.window?.endEditing(true)
         show(coordinator, over: top, onClosed: onClosed)
         return coordinator
     }

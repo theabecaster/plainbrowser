@@ -54,6 +54,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Back, open a screen, open in place | `back`, `disclosure`, `expand` | `chevron.backward`, `chevron.forward`, `chevron.down` |
 | Close a sheet or card / end a line above a field | `close`, `dismiss` | `xmark`, `xmark.circle.fill` |
 | New Message, Search | `newMessage`, `search` | `square.and.pencil`, `magnifyingglass` |
+| More actions, My Code, Scan a Code | `more`, `myCode`, `scanCode` | `ellipsis`, `qrcode`, `qrcode.viewfinder` |
 | Yes (picked, a field that is right, a step done) / not picked | `checked`, `unchecked` | `checkmark.circle.fill`, `circle` |
 | Not sent, waiting to send | `notSent`, `waiting` | `exclamationmark.circle.fill` (Coral), `clock` |
 | Muted, pinned, key changed, offline | `muted`, `pinned`, `keyChanged`, `offline` | `bell.slash.fill`, `pin.fill`, `person.badge.key.fill`, `wifi.slash` |

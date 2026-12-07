@@ -38,6 +38,10 @@ struct ChatInfoView: View {
     var moreActions: () -> [UIMenuElement] = { [] }
     /// Add People's Add Friends row: Add Friends over the picker.
     var onAddFriend: (() -> Void)?
+    /// Where Mute's section ends, in the window (a list's rows are hosted apart, so a named
+    /// space does not reach them): the sheet opens to there, so its first height never cuts a
+    /// row in half (`InfoFold`).
+    var onFold: ((CGFloat) -> Void)?
 
     @State private var name = ""
     @State private var isAdding = false
@@ -93,8 +97,16 @@ struct ChatInfoView: View {
                 }
                 Section {
                     muteRow(summary)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
+                            if !summary.isGroup { onFold?(y) }
+                        }
                 } footer: {
-                    if summary.isGroup { Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary) }
+                    if summary.isGroup {
+                        Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
+                                onFold?(y)
+                            }
+                    }
                 }
                 .paperRows()
                 if summary.isGroup, !members.isEmpty {

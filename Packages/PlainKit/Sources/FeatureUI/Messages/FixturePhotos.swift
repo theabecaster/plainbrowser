@@ -64,16 +64,36 @@ public enum FixturePhotos {
         return image.jpegData(compressionQuality: 0.8)
     }
 
-    /// A wide made-up photo for the crop circle's capture.
+    /// A wide made-up photo for the crop circle's capture: a person outdoors at dusk, edge to edge
+    /// (sky, sun, hills, ground), so it reads as one photo. A portrait pasted on a flat colour read
+    /// as a small photo floating in the circle (review, 2026-12-07).
     public static func landscape() -> CGImage? {
-        guard let jpeg = portrait(hue: 0.08), let square = UIImage(data: jpeg) else { return nil }
+        let size = CGSize(width: 960, height: 640)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: 960, height: 640), format: format).image { _ in
-            UIColor(hue: 0.55, saturation: 0.35, brightness: 0.75, alpha: 1).setFill()
-            UIRectFill(CGRect(x: 0, y: 0, width: 960, height: 640))
-            square.draw(in: CGRect(x: 280, y: 120, width: 400, height: 400))
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            let space = CGColorSpace(name: CGColorSpace.sRGB)
+            let sky = CGGradient(colorsSpace: space, colors: [
+                UIColor(red: 0.26, green: 0.42, blue: 0.70, alpha: 1).cgColor,
+                UIColor(red: 0.93, green: 0.66, blue: 0.52, alpha: 1).cgColor,
+            ] as CFArray, locations: [0, 1])!
+            cg.drawLinearGradient(sky, start: .zero, end: CGPoint(x: 0, y: size.height * 0.62), options: [.drawsAfterEndLocation])
+            // The sun low over the hills.
+            UIColor(red: 1, green: 0.86, blue: 0.62, alpha: 1).setFill()
+            cg.fillEllipse(in: CGRect(x: 640, y: 250, width: 120, height: 120))
+            // Two hills, the far one hazier.
+            UIColor(red: 0.42, green: 0.48, blue: 0.52, alpha: 1).setFill()
+            cg.fillEllipse(in: CGRect(x: -200, y: 330, width: 900, height: 420))
+            UIColor(red: 0.24, green: 0.34, blue: 0.27, alpha: 1).setFill()
+            cg.fillEllipse(in: CGRect(x: 360, y: 380, width: 900, height: 420))
+            UIColor(red: 0.16, green: 0.24, blue: 0.19, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: 520, width: size.width, height: 120))
+            // The person, a little off centre, as a photo is framed: head and shoulders in shadow.
+            UIColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1).setFill()
+            cg.fillEllipse(in: CGRect(x: 380, y: 230, width: 120, height: 140))
+            cg.fillEllipse(in: CGRect(x: 300, y: 380, width: 280, height: 320))
         }.cgImage
     }
 }

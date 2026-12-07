@@ -73,6 +73,12 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// End something that rides above a field (a reply, a link's card, a line): secondary.
     case dismiss = "xmark.circle.fill"
     case newMessage = "square.and.pencil"
+    /// A row's or a page's menu of more actions.
+    case more = "ellipsis"
+    /// The user's own code, to show to a friend.
+    case myCode = "qrcode"
+    /// Scan a friend's code with the camera.
+    case scanCode = "qrcode.viewfinder"
     case search = "magnifyingglass"
     /// Yes: picked in a list of choices, a field that is right (a handle that is free), a step
     /// done (a report sent). Accent. Its empty state is `unchecked`.

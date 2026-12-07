@@ -412,10 +412,18 @@ struct PassportAvatar: View {
         let key = photo.map(AvatarImages.key(for:)) ?? file?.id
         let pixels = AvatarImages.pixels(for: size)
         // A new photo shows once decoded; the one before stays until then.
-        let ready: UIImage? = key.flatMap { key in AvatarImages.shared.cached(key, pixels: pixels) ?? decoded?.image }
-        Group {
-            if let ready {
-                Image(uiImage: ready).resizable().scaledToFill()
+        let shown: (key: String, image: UIImage)? = key.flatMap { key in
+            if let cached = AvatarImages.shared.cached(key, pixels: pixels) { return (key, cached) }
+            return decoded.map { ($0.key, $0.image) }
+        }
+        let ready = shown?.image
+        ZStack {
+            if let shown {
+                // One view per photo, so a new photo crossfades over the one before where it
+                // stands (a photo replacing a photo swapped in one frame: review, 2026-12-07).
+                Image(uiImage: shown.image).resizable().scaledToFill()
+                    .id(shown.key)
+                    .transition(.opacity)
             } else {
                 ZStack {
                     Color(uiColor: MessagesDesign.avatarTint(forAccount: accountID) ?? Palette.iconLetterFill)
@@ -423,6 +431,7 @@ struct PassportAvatar: View {
                         .font(Font(MessagesDesign.avatarInitialFont(side: size)))
                         .foregroundStyle(Style.ink)
                 }
+                .transition(.opacity)
             }
         }
         .frame(width: size, height: size)
@@ -433,7 +442,7 @@ struct PassportAvatar: View {
                 Circle().strokeBorder(Color(uiColor: Palette.iconTileEdge), lineWidth: 1)
             }
         }
-        .animation(Motion.crossfadeAnimation, value: ready != nil)
+        .animation(Motion.crossfadeAnimation, value: shown?.key)
         .task(id: key) {
             guard let key, decoded?.key != key else { return }
             let image: UIImage? = if let photo {

@@ -11558,3 +11558,113 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   Secure is still in the page sheet's address row (VoiceOver hears the address itself, http://),
   and the private glass and mark stay. A pill that is not private never drops it: there the symbol stays
   and the host is cut, as before.
+||||||| 8888776c
+
+## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
+
+- **Why:** owner, TestFlight 2612071607: messages to a friend who had not accepted his request
+  stopped going, and kept not going. A DM request lets its sender one `message` bundle until the
+  other side accepts (api §8); further sends answer 403 `request_pending`, wait in the outbox
+  (state 0) and hold every later send of that conversation behind them, so its order holds. Only
+  a `request_accepted` row let them go. Two ways it never came: the accept landed while a send was
+  on its way, so that send's `request_pending` (given before the accept) put it back on hold after
+  the release had run; or the phone never got the row. Either way the conversation's outbox
+  stopped for good, with no POST leaving the phone.
+- **Choice:** the server decides, again, at each connect. `requeueUnanswered` (run on every
+  connect) moves held sends back to ready: items marked `last_error = 'request_pending'` and, for
+  outboxes held by builds before the mark, state-0 items of conversations that still say they wait
+  for an accept (`outgoing_request`). One still pending costs one refused POST (the head; the rest
+  wait behind it) and is held again. An accept that comes while a send is on its way
+  (`acceptsWhileSending`) sends that item again at once instead of holding it. A held send that
+  then goes ends the conversation's "Waiting to accept" (`outgoing_request`), since the server
+  took it; a request the other side deleted takes it as its new message, and the next held send
+  marks the wait again.
+- **Not chosen:** letting later sends pass a held one (the server refuses them too while the
+  request stands, and order matters after the accept); a timer while connected (a connect comes at
+  every return to Plain, and an accept normally arrives as its row).
+- **Kept:** a failed message (state 3) never held the ones after it; `HeldSendTests` guards that
+  too. An identity change's hold (`waitForKey`, also state 0) in a conversation that waits for an
+  accept is resealed at the connect and held again without a POST.
+
+## A reinstalled phone keeps the old phone's lists (2026-12-07, fix-pending-outbox, hotfix)
+
+- **Why:** owner, TestFlight 2612071607: after Plain was installed again, every message to a
+  friend he had talked with before failed on the phone ("Not sent"), and Retry did nothing. The
+  server saw no send. The DM's create commit was signed by the old install's device, which the new
+  enrollment removed from the account's list. A new phone's own pin starts at its own enrollment
+  list, so to check that commit it fetched the account's earlier lists (api §4
+  `devices/history`) at the DM's bootstrap, but kept them in memory only. After a relaunch,
+  `chain(of:)` rebuilt the DM from stored commits, found no key for that device and gave up:
+  `no_conversation`, a local refusal, on every send and every Retry.
+- **Choice:** the earlier lists a bootstrap fetches are saved with the pin (the trust record
+  already holds them). `chain(of:)` fetches them itself, once a run per account, when a stored
+  commit's actor device is unknown, so a phone already in that state rebuilds the chain at its
+  next send. Items that failed with `no_conversation` in the last day go again at each connect,
+  like those that had no answer, so the owner's failed message goes after the update without a
+  tap.
+- **Kept:** the lists are checked as before (`addHistory`: each walks back from the first held
+  list by `prev_hash`, signed by its own key); nothing is trusted that was not before. The fetch
+  reads the pin again after it answers, so a pin that moved meanwhile is not overwritten.
+
+## Retry answers at once (2026-12-07, fix-pending-outbox, hotfix)
+
+- **Why:** owner: "the ui for retry needs to feel more responsive. feels stuck to me now like it
+  does nothing". Retry handed the message back to the engine and waited for its next published
+  state; a send refused on the phone itself came back "Not sent" within milliseconds, so the
+  line never changed and the tap looked dead.
+- **Choice:** the tap is answered by the conversation itself: a light tap haptic and "Sending…"
+  with a small spinner in place of "Not sent · Retry", at once, before the engine answers. It stays
+  until the send settles: Sent/Delivered as usual, or, when it fails again, "Couldn't send · Try
+  Again" (red, Try Again tappable) with the failure haptic. "Sending…" shows at least
+  `messagesRetrySettle` (1.2 s), so a refusal that comes back at once never flickers; a message
+  still "Not sent" then counts as failed again, also when "Sending" was never published, so a
+  tap is never left without an answer. A send that goes shows Sent at once. A second tap while it goes again does nothing more.
+- **Kept:** the words stay short (docs/ui-reference.md): no error codes; the reason a send failed
+  stays in the log. "Sending…" shows on the retried message wherever it is in the conversation,
+  not only the last one.
+
+## Wallet passes from pages (2026-12-07, wallet-passes)
+
+Owner (TestFlight): "I pressed the add to wallet button on a page and it just downloaded the file
+and didn't add it to my wallet at all."
+
+- **Cause.** A page's "Add to Apple Wallet" serves a pass (`application/vnd.apple.pkpass`,
+  `.pkpass`) or a bundle (`application/vnd.apple.pkpasses`, `.pkpasses`, a zip of passes).
+  WebKit can't show either, so `NavigationRules.responseDecision` made it a download like any
+  other file, and nothing offered it to Wallet. Safari offers the system's Add sheet.
+- **Detection (`WalletPassRules`).** A pass by its type; behind a type that says only "a file"
+  (`application/octet-stream`, `binary/octet-stream`, zip types, none), by the `.pkpass` or
+  `.pkpasses` name: `Content-Disposition`'s (RFC 6266, `filename*` first) or a link's `download`
+  name, else the address's. A page of another type at a pass's address (an HTML error page) stays
+  a page. Checked on the navigation's response and again on every `WKDownload` (a `download`
+  link, `blob:` and `data:` links, Download File), and on the blob fallback.
+- **The pass still downloads, then goes to Wallet.** A main-frame pass becomes a `WKDownload`
+  (even where WebKit could show it), so it is fetched in the page's own session: its cookies and a
+  POST's answer, which a separate fetch would lose. The navigation stops there, so the page stays
+  where it was. The download writes to the staging folder (never Files) and has no Downloads row.
+  When it ends, its bytes are read and decoded off the main thread (`WalletPassReader`, at most
+  `FixedChoices.walletMaxBytes`; a bundle is unzipped with `ZipReader`, moved from BrowserImport
+  to BrowserCore for this, at most `walletMaxPassesPerBundle` passes, and every pass must read).
+  Only the sheet runs on the main thread: `PKAddPassesViewController(passes:)`, presented over
+  whatever is on screen; the staging file is deleted. iOS 27's `PKAddPassesViewController(
+  passesArchiveData:)` reads a bundle itself, but on the main thread, so it is not used.
+- **When Wallet can't take it** (PassKit can't read it, it is too big, or the sheet can't show):
+  it is saved as a normal download, and its toast says so: "ticket.pkpass is in Downloads. Wallet
+  couldn't read it." with Show. A device that can't add passes (`canAddPasses()` false) gets
+  the normal download from the start.
+- **A tab opened only for the pass** (`target=_blank`, `window.open`) never shows a page: it
+  closes after the sheet (or the fallback's download), and its opener shows again, as after a
+  page's `window.close()` (`WebViewPool.closeIfBlankPopup`; no Reopen toast).
+- **Private tabs:** the same; nothing is kept (no row, no file).
+- **No entitlement.** Adding passes through `PKAddPassesViewController` needs none; the Pass
+  Type ID entitlement is only for reading the app's own passes from `PKPassLibrary`.
+- **Testing.** PassKit refuses any pass not signed through Apple: in the iOS 27.2 simulator an
+  unsigned pass and one signed with a throwaway self-signed certificate both fail with
+  PKPassKitError 1 ("isn't valid"), and Apple's sample passes are not ours to ship. So the tests
+  read the test passes (`tools/wallet-test-passes/make.py`) with a stand-in reader that checks
+  their structure only (`WalletPassReader.standIn`; `-PlainTestWalletPasses` in UI tests, Debug
+  only), and the UI tests see a stand-in sheet where the system's would be. Detection, the
+  download, the fallback with the real reader, the blank tab and private tabs are tested for
+  real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
+  checked on the device.
+- **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).

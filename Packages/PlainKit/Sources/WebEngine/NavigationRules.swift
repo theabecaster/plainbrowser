@@ -140,13 +140,16 @@ nonisolated enum NavigationRules {
 
     enum ResponseDecision: Equatable { case allow, download, cancel }
 
-    /// Main frame: attachments and types WebKit can't show become downloads; PDFs and anything
-    /// else WebKit renders show inline. Subframes download only on an explicit attachment, so an
-    /// ad iframe can't drop a file by serving an odd type.
-    static func responseDecision(isMainFrame: Bool, canShowMIMEType: Bool, contentDisposition: String?)
-        -> ResponseDecision
-    {
+    /// Main frame: attachments, Wallet passes and types WebKit can't show become downloads; PDFs
+    /// and anything else WebKit renders show inline. Subframes download only on an explicit
+    /// attachment, so an ad iframe can't drop a file by serving an odd type. A pass downloads so
+    /// it goes through the page's own session (cookies, a POST's answer); the download offers it
+    /// to Wallet when it ends (`DownloadCoordinator`), and the page stays where it was.
+    static func responseDecision(
+        isMainFrame: Bool, canShowMIMEType: Bool, contentDisposition: String?, isWalletPass: Bool = false
+    ) -> ResponseDecision {
         if isAttachment(contentDisposition: contentDisposition) { return .download }
+        if isMainFrame, isWalletPass { return .download }
         if canShowMIMEType { return .allow }
         return isMainFrame ? .download : .cancel
     }

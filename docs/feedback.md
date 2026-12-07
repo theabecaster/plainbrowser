@@ -44,6 +44,32 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   searches for what was typed, as Safari does. Offline it says "You're offline." and loads the
   page again once back online. Links and redirects are never changed. (docs/decisions.md, "An
   address that can't be found: correct, suggest or search")
+- **Messages to Gabriela stopped going (2026-12-07):** fixed on `fix-pending-outbox`, a TestFlight
+  hotfix. Owner, build 2612071607: "sent a link to a comment to Gabriela from my prod account and
+  it failed getting does nothing", then "cant send messages they aren't going through to
+  Gabriela". Cause: Plain had been installed again on his phone. The DM with Gabriela was made by
+  the old install's device, which the new install's sign-in removed from his list. The new phone
+  learned that old list when it first rebuilt the DM, but kept it in memory only; after Plain
+  started again it could not check the DM's first commit, so every send there failed on the phone
+  ("Not sent"), with no request to the server, and Retry failed the same way. Now the earlier
+  lists are kept, a phone that lacks them fetches them when it needs them, and messages that
+  failed this way within the last day go again at the next connect by themselves (Retry works
+  too). Reproduced and guarded by `NewPhoneSendTests`. Retry now answers at once (owner: "the
+  ui for retry needs to feel more responsive"): a light haptic and "Sending…" with a spinner, then
+  Sent, or "Couldn't send · Try Again" if it fails again. Also hardened on the same branch: sends
+  held while a DM request waits for its accept now ask again at each connect, and an accept during
+  a send lets it go at once (`HeldSendTests`). docs/decisions.md, "A reinstalled phone keeps the
+  old phone's lists" and "Held sends ask again at each connect".
+- **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed on branch
+  `wallet-passes`, a TestFlight hotfix. Owner: "I pressed the add to wallet button on a page and it
+  just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,
+  `.pkpasses`) like any file WebKit can't show. Now a pass, known by its type or by its name
+  behind a generic type, downloads in the page's session, is read off the main thread and opens
+  the system's Add to Wallet sheet, as in Safari; the page stays, nothing goes to Downloads, and a
+  tab opened only for the pass closes after the sheet. A pass Wallet can't read is saved with a
+  toast that says so. Guarded by `WalletPassTests` (WebEngineTests and UI). The system sheet with
+  a real signed pass is left for the device pass: PassKit reads only passes Apple signed.
+  docs/decisions.md, "Wallet passes from pages".
 - **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
   branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
   and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps

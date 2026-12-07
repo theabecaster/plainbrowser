@@ -85,11 +85,10 @@ struct AddFriendsView: View {
                         if case .invalid = model.search { fieldFocused = true }
                     }
                     .onChange(of: text) { _, typed in
-                        model.setQuery(typed)
-                        let normal = model.query
-                        if normal != typed, HandleRules.normalize(typed).count <= FixedChoices.handleLength.upperBound || normal.count < typed.count {
-                            if normal != text { text = normal }
-                        }
+                        // The field keeps what a username can be: lowercase, no @, no spaces.
+                        let normal = String(HandleRules.normalize(typed).prefix(FixedChoices.handleLength.upperBound))
+                        if normal != typed { text = normal }
+                        model.setQuery(normal)
                     }
                     .accessibilityLabel(AddFriendsWording.username)
                     .accessibilityIdentifier("addFriends.field")

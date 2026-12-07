@@ -37,6 +37,12 @@ nonisolated public enum EngineChoices {
     /// the embed is in.
     public static let postFrameStartProgress = 0.1
 
+    // MARK: Session cookies
+
+    /// The folder in Application Support where each website data store's session cookies are
+    /// kept between launches (`SessionCookieVault`), in Application Support/Plain.
+    public static let sessionCookiesFolderName = "SessionCookies"
+
     // MARK: Saving tabs
 
     /// A tab is saved this long after its last main-frame load or detach, so a burst of loads

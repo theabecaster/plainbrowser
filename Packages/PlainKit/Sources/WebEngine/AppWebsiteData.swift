@@ -32,6 +32,51 @@ public enum AppWebsiteData {
     /// Profiles' stores made this launch, so each profile has one store object.
     @MainActor private static var profileStores: [ProfileID: WKWebsiteDataStore] = [:]
 
+    /// Each store's session cookie keeper (`SessionCookieKeeper`), made the first time a pool
+    /// uses the store, which starts its launch check.
+    @MainActor private static var keepers: [ObjectIdentifier: SessionCookieKeeper] = [:]
+
+    /// The keeper of `store`'s session cookies: Personal's and each profile's store only, never a
+    /// private or hidden page's, and none outside the app (package tests make their own).
+    @MainActor
+    public static func sessionCookies(for store: WKWebsiteDataStore) -> SessionCookieKeeper? {
+        guard BackgroundWork.isInApp, store.isPersistent else { return nil }
+        if let keeper = keepers[ObjectIdentifier(store)] { return keeper }
+        let name: String
+        if store === Self.store {
+            name = "default"
+        } else if let id = profileStores.first(where: { $0.value === store })?.key {
+            name = identifier(forProfile: id).uuidString
+        } else {
+            return nil
+        }
+        let keeper = SessionCookieKeeper(store: store, vault: SessionCookieVault(fileURL: sessionCookiesFile(name)))
+        keepers[ObjectIdentifier(store)] = keeper
+        return keeper
+    }
+
+    /// Where a store's session cookies are kept: Application Support/Plain/SessionCookies, beside
+    /// the database, or the isolated run's own folder.
+    private static func sessionCookiesFile(_ name: String) -> URL {
+        let folder = TestIsolation.folder(EngineChoices.sessionCookiesFolderName)
+            ?? URL.applicationSupportDirectory.appending(path: "Plain/" + EngineChoices.sessionCookiesFolderName, directoryHint: .isDirectory)
+        return folder.appending(path: name + ".cookies", directoryHint: .notDirectory)
+    }
+
+    /// The saved session cookies of `profile`'s store go (Clear History and Data, the profile
+    /// deleted). Before the store's own data is removed, so a check in between finds none to
+    /// put back. A profile whose store was not used this launch has its file removed directly.
+    @MainActor
+    private static func forgetSessionCookies(ofProfile profile: ProfileID) async {
+        let store = profile == Profile.defaultID ? Self.store : profileStores[profile]
+        if let store, let keeper = keepers[ObjectIdentifier(store)] {
+            await keeper.forget()
+        } else {
+            let name = profile == Profile.defaultID ? "default" : identifier(forProfile: profile).uuidString
+            await SessionCookieVault(fileURL: sessionCookiesFile(name)).remove()
+        }
+    }
+
     /// The website data store of a profile (docs/decisions.md, "Profiles, no tab groups"):
     /// Personal's is `store`; every other profile has a store of its own, named by an identifier
     /// (`WKWebsiteDataStore(forIdentifier:)`), so its cookies, logins, caches and site storage
@@ -59,6 +104,8 @@ public enum AppWebsiteData {
     @MainActor
     public static func removeProfileData(_ id: ProfileID) async {
         guard id != Profile.defaultID else { return }
+        await forgetSessionCookies(ofProfile: id)
+        if let store = profileStores[id] { keepers[ObjectIdentifier(store)] = nil }
         profileStores[id] = nil
         let store = identifier(forProfile: id)
         PendingRemovals.add(store)
@@ -102,6 +149,7 @@ public enum AppWebsiteData {
     public static func removeAllData(profiles: [ProfileID]) async {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         for profile in Set(profiles + [Profile.defaultID]) {
+            await forgetSessionCookies(ofProfile: profile)
             await store(forProfile: profile).removeData(ofTypes: types, modifiedSince: .distantPast)
         }
     }

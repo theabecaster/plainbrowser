@@ -1311,15 +1311,52 @@ public final class WebViewPool {
         // A tab whose saved file is still being read must not overwrite it with less.
         guard let tabStates, let tab = slot.tab, slots[tab.id] === slot, !tab.isPrivate, !tab.readsSavedState
         else { return }
+        guard !skipsSave(of: slot, fetchingSessionStorage: fetchingSessionStorage) else { return }
         let session = fetchingSessionStorage ? await fetchSessionStorage(slot.webView) : nil
         // Closed or discarded meanwhile: a write now would bring its file back.
         guard slots[tab.id] === slot else { return }
+        // A navigation may have started during the sessionStorage round trip.
+        guard !skipsSave(of: slot, fetchingSessionStorage: fetchingSessionStorage) else { return }
         if let session { slot.lastSessionStorage = session }
         let state = currentState(of: slot, tab: tab, sessionStorage: session)
         let id = tab.id
         enqueueStateWork {
             guard let data = try? await Self.encode(state) else { return }
             try? await tabStates.write(data, for: id)
+        }
+    }
+
+    /// A navigation that has not committed is never saved. `interactionState` carries its address
+    /// as WebKit's provisional URL, and a restore loads that address instead of the page the tab
+    /// showed. When the navigation became a download after the save, the relaunch downloaded the
+    /// file again by itself (docs/feedback.md, 2026-12-06). The file keeps the last committed
+    /// page, and the save runs when the navigation ends (`navigationLeftProvisional`).
+    private func skipsSave(of slot: Slot, fetchingSessionStorage: Bool) -> Bool {
+        guard slot.hasProvisionalNavigation else { return false }
+        // A save with sessionStorage (the app left the screen) is not replaced by one without.
+        slot.skippedSaveFetchesSessionStorage = fetchingSessionStorage || slot.skippedSaveFetchesSessionStorage == true
+        return true
+    }
+
+    func navigationBecameProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
+        slot.isNavigationProvisional = true
+        slot.provisionalNavigation = navigation
+    }
+
+    /// The main-frame navigation committed, failed before it committed, was stopped or became a
+    /// download: a save that waited for it runs now, not a second later (the app may have left
+    /// the screen meanwhile). `navigation` nil ends whichever is in flight; the end of one that a
+    /// newer navigation replaced ends nothing.
+    func navigationLeftProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
+        if let navigation, let current = slot.provisionalNavigation, current !== navigation { return }
+        slot.isNavigationProvisional = false
+        slot.provisionalNavigation = nil
+        guard let fetchingSessionStorage = slot.skippedSaveFetchesSessionStorage else { return }
+        slot.skippedSaveFetchesSessionStorage = nil
+        slot.pendingSave?.cancel()
+        slot.pendingSave = Task { [weak self, weak slot] in
+            guard !Task.isCancelled, let self, let slot else { return }
+            await self.save(slot, fetchingSessionStorage: fetchingSessionStorage)
         }
     }
 
@@ -1911,6 +1948,18 @@ extension WebViewPool {
         /// The last sessionStorage read or restored, reused by saves that don't fetch it.
         var lastSessionStorage: Data?
         var pendingSave: Task<Void, Never>?
+        /// A main-frame navigation has started and not committed yet. Until it commits it is not
+        /// the tab's page: it may still fail, be stopped or become a download.
+        var isNavigationProvisional = false
+        /// Which one. WebKit names some navigations with nil (a page from the back/forward
+        /// cache), so the flag above says one is in flight.
+        var provisionalNavigation: WKNavigation?
+        /// Set when a save was due while a navigation was provisional: whether that save read
+        /// sessionStorage. It runs when the navigation ends.
+        var skippedSaveFetchesSessionStorage: Bool?
+        /// `isLoading` too, so a navigation WebKit never reported the end of (a WebContent
+        /// process that died) can't stop the tab's saves for good.
+        var hasProvisionalNavigation: Bool { isNavigationProvisional && webView.isLoading }
         enum MediaState { case idle, unknown, playing }
         /// Whether the page's media was playing when last asked (on detach and before a discard).
         /// Unknown until WebKit answers, and protected meanwhile.

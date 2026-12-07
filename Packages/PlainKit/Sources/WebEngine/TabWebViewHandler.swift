@@ -165,11 +165,14 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         signposter.webView(webView, didStartProvisionalNavigation: navigation)
         tab?.set(\.loadError, nil)
+        // Not the tab's page until it commits: its state is not saved meanwhile (`skipsSave`).
+        if let tab, let pool, let slot = pool.slot(for: tab) { pool.navigationBecameProvisional(slot, navigation) }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         signposter.webView(webView, didCommit: navigation)
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            pool.navigationLeftProvisional(slot, navigation)
             tab.isFormResult = slot.pendingNavigationIsFormSubmission
             tab.set(\.isAwaitingResubmit, false)
             tab.set(\.isPDF, slot.pendingNavigationIsPDF)
@@ -221,6 +224,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
         }
@@ -253,6 +257,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab else { return }
         signposter.webViewWebContentProcessDidTerminate(webView)
+        // WebKit may report no end for a navigation its process died under.
+        if let slot = pool?.slot(for: tab) { pool?.navigationLeftProvisional(slot, nil) }
         pool?.webContentProcessDidTerminate(tab)
     }
 

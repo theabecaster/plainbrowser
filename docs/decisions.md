@@ -11544,3 +11544,10 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   because a compact sheet hides its bar while scrolling, 2026-11-27); a custom pan per screen
   (the system's pop already tracks, cancels, mirrors in right-to-left and works with VoiceOver's
   escape).
+- **Review (Codex, 2026-12-07):** code round, no blocking findings in the app code; two test
+  findings fixed (swipes start at the sheet's or the pane's own edge, not the window's; Reader is
+  checked back in place after a short swipe). Design round on the frame strips: no blank frame,
+  shadow break or reversed parallax. Left for the design lead, none from this change: during a
+  pop the outgoing screen's pinned header (Back) and the incoming one's (Done) both show, as each
+  screen carries its own header; the conversation's composer returns at the end of Info's
+  dismissal rather than being uncovered; the system sheet's dimming clears late.

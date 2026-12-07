@@ -78,5 +78,12 @@ follow the leading edge (`OpenerEdgeSwipe.leadingEdge`, the conversation's swipe
 `SwipeBackTests` (PlainUITests/Features/Gestures), iPhone 17 simulator: per surface an edge swipe
 pops and a short swipe let go stays; the conversation's full-width swipe off a bubble pops; a
 swipe right on a bubble is a reply and stays; the viewer and Settings close with a swipe down.
+Before the fix (`messages` at 36c325aa) the conversation's edge and full-width swipes, Settings'
+page, the Passport's pushed screens, About and Reader failed; the viewer's swipe down and the
+bubble's reply passed. After: all nine pass on the iPhone 17 simulator.
+
 Frame strips: `SwipeBackCaptureTests` with a screen recording beside it (the conversation's pop,
-Info's swipe down, Add Friends' pop), on the iPhone 17 and the Duo's inner screen.
+Info's swipe down, Add Friends' pop), every recorded frame, on the iPhone 17 and the Duo's inner
+screen. The test Mac could not drive Device Hub, so the Duo row ran in the resizable stand-in
+window, where Messages shows full screen (not the side pane) and the Add Friends drag stalled
+waiting for the app to idle: the side pane's pop and the Duo's sheets go to the device pass.

@@ -4,11 +4,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
-- **Send in Plain's people as a grid (2026-12-07):** in progress (lane `share-grid`). Owner: "for
-  share in plain the list of friends under should be more like instagram a bubble and the name
-  under in a grid style". Send in Plain and "Plain" in other apps' share sheets list friends and
-  chats as a grid of round faces with the name under each, three to a phone's row.
-
 - **A relaunch downloads a finished download again (2026-12-06):** found by the tests, not yet
   fixed; on dev too. Relaunching soon after a download finished downloads the same file again by
   itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right after the
@@ -201,6 +196,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 
 ## Done
+
+- **Send in Plain's people as a grid (2026-12-07):** done on branch `share-grid`, ships with
+  Messages. Owner: "for share in plain the list of friends under should be more like instagram a
+  bubble and the name under in a grid style". Send in Plain and "Plain" in other apps' share
+  sheets now show friends and chats as round faces with the name under each, three to a phone's
+  row (two at the largest text sizes, more on the Duo's inner screen and iPad), most recent
+  first, a group as two of its people overlapping. A tap puts a ring and a check on the face;
+  "Add a message" and Send rise from the bottom once someone is picked. Search is live by name or
+  username, with or without accents. Friends' photos show once the profile-photo work lands; until
+  then each face is the initial on the person's color. (docs/decisions.md, "Send in Plain: a grid
+  of people")
 
 - **A dragged tab shows weird black backgrounds while it moves (Duo inner screen, iPad); make the dragged tab look held, elegant and sensible:** fixed, to check on the device. The system lifted the tab's whole touch area, a square box (black in dark mode, white under the menu in the sidebar) around the rounded tab. Now only the tab itself lifts: its rounded shape with the shadow following it, on a solid fill of the strip's or sidebar's own color (Night while private), so it reads as one piece picked up off the bar, over any page. The long-press menu lifts the same shape, the list opens a gap where it will land with a tick per place, and the drop settles back into the same shape with the drop tap. Same in light, dark, private and with Increase Contrast. (docs/decisions.md, "The lifted tab")
 - **The menu from "…" needs to show with a nice animation that matches our style, smooth and performant (Duo inner screen, iPad):** done. The page sheet's popover now grows out of the "…" button, from the tip of its arrow, on the same short spring as the search sheet: most of the way there in about a sixth of a second, at rest by about 0.35 s, no bounce. The paper is solid within the first frames and the content fades in with it and settles into place. It goes back into the button faster than it came. It starts moving on the tap's own frame, and a tap outside while it is still growing closes it from where it is. With Reduce Motion it is a plain fade, as before. Where it sits, the tap outside, the keyboard and VoiceOver are unchanged; the phone's bottom sheet is unchanged. (Sheet motion lane; docs/decisions.md, "The page sheet's popover grows out of its button"; to check on the device.)

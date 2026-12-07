@@ -11391,3 +11391,29 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   is written after a sign-out. The distribution-signed export of the app, `.share` and
   `.notifications` carries `group.dev.abrahamgonzalez.plainbrowser` and the `.shared` Keychain
   group, matching their Info.plists.
+
+## The side pane offers Messages from the first frame (2026-12-07, fix-pane-messages)
+
+- **Problem:** TestFlight 2612070846, the Duo's inner screen, signed in: no Messages segment in
+  the side pane's picker. `SidePaneSection.shown` asked whether Messages' model existed, once, when
+  the picker was built. The model needs the app's service, made after the first frame; a pane left
+  open is restored with the window before that, so it was built with Reader, Find and History only
+  and kept them for the whole run (the controller lives as long as its window). The pill's glyph,
+  the start screen's shortcut and More's dot already read `MessagesEntry.isOffered` (set before any
+  window) and had no such race. Captures and UI tests missed it: the design fixtures make the model
+  on first ask.
+- **Chosen:** the picker offers Messages wherever the app does (`isOffered`, or a model already
+  here), so the segment is in place from the first frame and nothing pops in. Picking it in the
+  moment before the service exists makes the service, as the pill's tap does. A Messages section
+  shown before the service (the pane restored on Messages) is empty for that moment and fills with
+  a crossfade when the service arrives. Where a picker was still built without Messages (a host
+  that does not offer it up front), `SidePaneController.messagesDidArrive` adds the segment when
+  the service comes: the others and the pill move on `Motion.selection` while the new segment
+  fades in where it lands (Reduce Motion: a crossfade). Every window is told on each connection
+  (`startMessagesIfNeeded`); with nothing new it does nothing. Launch waits for nothing.
+
+- **Review (Codex, 2026-12-07): no blocking findings.** P2 (the tests never checked that Messages'
+  content fills) fixed: `SidePaneMessagesLaunchTests` now relaunches on Messages and waits for its
+  list. P3 left: in right-to-left, a segment added by `messagesDidArrive` while the track also
+  changes width moves with the track during its fade. The app never takes that path (the segment
+  is there from the first frame wherever Messages is offered).

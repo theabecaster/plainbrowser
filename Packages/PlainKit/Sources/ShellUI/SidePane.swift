@@ -12,9 +12,17 @@ import WebKit
 enum SidePaneSection: String, CaseIterable {
     case reader, find, history, messages
 
-    /// The sections the pane offers: Messages only where it has an entry (`MessagesEntry`).
+    /// The sections the pane offers: Messages wherever the app has it, from the first frame
+    /// (`MessagesEntry.isOffered`, set before any window, while the service comes a moment
+    /// later), or once its model is here (the fixtures, a host that never offers it up front).
+    /// TestFlight 2612070846: the pane open at a cold launch was built before the service and
+    /// never offered Messages.
     static var shown: [SidePaneSection] {
-        MessagesEntry.model == nil ? [.reader, .find, .history] : allCases
+        shown(messages: MessagesEntry.isOffered || MessagesEntry.model != nil)
+    }
+
+    static func shown(messages: Bool) -> [SidePaneSection] {
+        messages ? allCases : [.reader, .find, .history]
     }
 
     var title: String {
@@ -44,7 +52,9 @@ enum SidePaneSection: String, CaseIterable {
 final class SidePaneController: UIViewController {
     weak var browser: BrowserViewController?
     private(set) var section: SidePaneSection = .reader
-    private lazy var picker = SidePanePicker(sections: SidePaneSection.shown)
+    /// The sections to offer now (`SidePaneSection.shown`; a test gives its own).
+    private let offered: @MainActor () -> [SidePaneSection]
+    private(set) lazy var picker = SidePanePicker(sections: offered())
     private let closeButton = UIButton(type: .system)
     /// Full Width / Show Page: the visible way to the pane taking the whole width and back, beside
     /// the divider's drag (docs/ui-reference.md: a gesture is never the only way).
@@ -76,6 +86,14 @@ final class SidePaneController: UIViewController {
     private var headerLeading: NSLayoutConstraint!
     private var contentLeading: NSLayoutConstraint!
     private var leadingInset: CGFloat = 0
+
+    init(sections offered: @escaping @MainActor () -> [SidePaneSection] = { SidePaneSection.shown }) {
+        self.offered = offered
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -263,6 +281,20 @@ final class SidePaneController: UIViewController {
     func setMessagesUnread(_ unread: MessagesUnread) {
         guard isViewLoaded else { return }
         picker.setUnread(unread)
+    }
+
+    /// Messages' service arrived (after the first frame): a picker built before it gains the
+    /// Messages segment, on the picker's spring while it is on screen, and a Messages section
+    /// built before it gets its content. Cheap when nothing changed: every window is told on
+    /// each connection.
+    func messagesDidArrive() {
+        guard isViewLoaded else { return }
+        let shown = offered()
+        if shown != picker.sections {
+            let onScreen = view.window != nil && !view.isHidden
+            picker.setSections(shown, selected: shown.firstIndex(of: section) ?? 0, animated: onScreen)
+        }
+        (sections[.messages] as? SidePaneMessages)?.attachIfNeeded()
     }
 
     /// Shows `section`, building it the first time.

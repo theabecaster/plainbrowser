@@ -207,7 +207,8 @@
       ],
       "classes": [
         "SidePaneTests",
-        "SidePaneDividerTests"
+        "SidePaneDividerTests",
+        "SidePaneMessagesLaunchTests"
       ]
     },
     "layout": {

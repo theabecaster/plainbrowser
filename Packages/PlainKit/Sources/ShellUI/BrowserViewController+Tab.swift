@@ -1042,7 +1042,7 @@ extension BrowserViewController {
         let blocking = session.isBlockingEnabled(for: url, isPrivate: tab.isPrivate)
         let isPrivate = tab.isPrivate
         let toggle = UIAction(
-            title: "Content Blocking", image: UIImage(systemName: "shield.lefthalf.filled"), state: blocking ? .on : .off
+            title: "Content Blocking", image: UIImage(glyph: .contentBlocking), state: blocking ? .on : .off
         ) { [weak self, weak tab] _ in
             Haptic.selection.play(in: self?.view)
             self?.session.blocker.setBlockingEnabled(!blocking, forHost: host, isPrivate: isPrivate)
@@ -1061,7 +1061,7 @@ extension BrowserViewController {
         let isPrivate = tab.isPrivate
         guard blocking, session.blocker.isPageOpenedAnyway(url, isPrivate: isPrivate) else { return [] }
         let item = UIAction(
-            title: "Open Blocked Pages", image: UIImage(systemName: "hand.raised.slash"), state: .on
+            title: "Open Blocked Pages", image: UIImage(glyph: .openBlockedPages), state: .on
         ) { [weak self, weak tab] _ in
             Haptic.selection.play(in: self?.view)
             self?.session.blocker.forgetOpenedPage(host: host, isPrivate: isPrivate)

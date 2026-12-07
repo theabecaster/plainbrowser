@@ -37,7 +37,10 @@ struct LiveRoundTripTests {
         #expect(found.id == (await ben.accountID))
         let conversation = try await ana.engine.openConversation(withAccount: found.id)
         let first = await ana.send("Hi Ben", in: conversation)
-        try await eventually("Ana's message accepted", seconds: 20) { await ana.item("Hi Ben", in: conversation)?.delivery == .sent }
+        // Accepted: sent, or already past it (a local server can deliver it before a poll sees "sent").
+        try await eventually("Ana's message accepted", seconds: 20) {
+            await [.sent, .delivered, .read].contains(ana.item("Hi Ben", in: conversation)?.delivery)
+        }
         try await eventually("Ben's request", seconds: 20) { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
         try await eventually("Ben's copy", seconds: 20) { await ben.texts(in: conversation) == ["Hi Ben"] }
         try await eventually("the request's preview") { await ben.probe.requests.first?.preview == "Hi Ben" }
@@ -83,9 +86,21 @@ struct LiveRoundTripTests {
     func groupLifecycle() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
         let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        try await Self.groupLifecycle(run: run) { await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret) }
+    }
+
+    /// The same group lifecycle on the scripted server, in every normal run: the live test is
+    /// skipped there, so an engine change that alters what a group shows (its notice lines, the
+    /// request) would otherwise break only the live run.
+    @Test func groupLifecycleOnTheFakeServer() async throws {
+        let server = FakeServer()
+        try await Self.groupLifecycle(run: "f") { await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x") }
+    }
+
+    static func groupLifecycle(run: String, device: () async -> TestDevice) async throws {
         var people = [TestDevice]()
         for name in ["ana", "ben", "cara", "dan"] {
-            let device = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+            let device = await device()
             try await device.signUp(name: "mg_\(name)_\(run)", handle: "mg\(name)\(run)")
             await device.engine.setActive(true)
             people.append(device)
@@ -109,15 +124,17 @@ struct LiveRoundTripTests {
             let c = await ben.probe.conversations.first { $0.id == group }
             return c?.kind == .group && c?.title == "Saturday" && c?.memberCount == 3
         }
-        try await eventually("Ben reads it", seconds: 20) { await ben.texts(in: group) == ["Who is in?"] }
+        try await eventually("Ben reads it", seconds: 20) { await ben.said(in: group) == ["Who is in?"] }
+        // The group's own lines come first: they are not messages (`said` leaves them out).
+        #expect(await ben.texts(in: group).prefix(2) == ["<notice:created>", "<notice:renamed(Optional(\"Saturday\"))>"])
         #expect(await ben.item("Who is in?", in: group)?.sender.handle == "mgana\(run)")
         _ = await ben.send("Me", in: group)
-        try await eventually("Ana gets Ben's answer", seconds: 20) { await ana.texts(in: group) == ["Who is in?", "Me"] }
+        try await eventually("Ana gets Ben's answer", seconds: 20) { await ana.said(in: group) == ["Who is in?", "Me"] }
 
         // Cara accepts too and sees both messages, each from its sender.
         try await eventually("Cara's request", seconds: 20) { await cara.probe.requests.contains { $0.id == group } }
         try await cara.engine.accept(requestID: group)
-        try await eventually("Cara reads both", seconds: 20) { await cara.texts(in: group) == ["Who is in?", "Me"] }
+        try await eventually("Cara reads both", seconds: 20) { await cara.said(in: group) == ["Who is in?", "Me"] }
         #expect(await cara.item("Me", in: group)?.sender.handle == "mgben\(run)")
         #expect(Set(await cara.engine.members(conversationID: group).map(\.id)) == [anaID, benID, caraID])
 
@@ -138,7 +155,7 @@ struct LiveRoundTripTests {
         }
         _ = await dan.send("Hello all", in: group)
         try await eventually("everyone hears Dan", seconds: 20) {
-            let a = await ana.texts(in: group).last, b = await ben.texts(in: group).last, c = await cara.texts(in: group).last
+            let a = await ana.said(in: group).last, b = await ben.said(in: group).last, c = await cara.said(in: group).last
             return a == "Hello all" && b == "Hello all" && c == "Hello all"
         }
         #expect(await ana.probe.conversations.first { $0.id == group }?.memberCount == 4)
@@ -148,10 +165,10 @@ struct LiveRoundTripTests {
         try await eventually("Cara is out", seconds: 20) { await cara.probe.conversations.first { $0.id == group }?.isReadOnly == true }
         _ = await ana.send("After Cara", in: group)
         try await eventually("the rest get it", seconds: 20) {
-            let b = await ben.texts(in: group).last, d = await dan.texts(in: group).last
+            let b = await ben.said(in: group).last, d = await dan.said(in: group).last
             return b == "After Cara" && d == "After Cara"
         }
-        #expect(await cara.texts(in: group).last == "Hello all")
+        #expect(await cara.said(in: group).last == "Hello all")
 
         // Ana leaves: the group goes from her device, and the others see three become two.
         try await ana.engine.changeGroup(conversationID: group, change: .leave)
@@ -161,7 +178,7 @@ struct LiveRoundTripTests {
             return Set(members.map(\.id)) == [benID, danID]
         }
         _ = await dan.send("Just us", in: group)
-        try await eventually("Ben still gets messages", seconds: 20) { await ben.texts(in: group).last == "Just us" }
+        try await eventually("Ben still gets messages", seconds: 20) { await ben.said(in: group).last == "Just us" }
         for p in all { await p.engine.setActive(false) }
     }
 
@@ -219,6 +236,49 @@ struct LiveRoundTripTests {
         #expect(await first.probe.account == .signInAgain)
         await first.engine.setActive(false)
         await second.engine.signOut()
+    }
+
+    /// Add Friends' Add (docs/research/add-friends-redesign.md §3.2): Add sends no message, and
+    /// still reaches the other person as a request; the adder sees it as sent ("Requested"), and
+    /// Accept makes them friends both ways.
+    @Test(.enabled(if: url != nil && secret != nil))
+    func anAddWithNoMessageIsARequest() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        try await Self.pacing { try await ana.signUp(name: "af_ana_\(run)", handle: "afana\(run)") }
+        try await Self.pacing { try await ben.signUp(name: "af_ben_\(run)", handle: "afben\(run)") }
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both streams", seconds: 20) {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let anaID = await ana.accountID, benID = await ben.accountID
+
+        let check = try await ana.engine.check(handle: "afben\(run)", k: nil, scanned: false)
+        #expect(check.state == .new)
+        let conversation = try await ana.engine.add(check, n: nil)
+        // Ben: a request from Ana, with no message in it.
+        try await eventually("Ben's request", seconds: 20) {
+            await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming && $0.from.id == anaID }
+        }
+        // Ana: sent, waiting for Ben; not a friend yet.
+        try await eventually("Ana's sent request", seconds: 20) {
+            await ana.probe.requests.contains { $0.id == conversation && $0.direction == .outgoing && $0.from.id == benID }
+        }
+        #expect(await !ana.probe.friends.contains { $0.id == benID })
+        #expect(await ben.probe.requests.first { $0.id == conversation }?.preview == nil)
+
+        try await ben.engine.accept(requestID: conversation)
+        try await eventually("Ana is told", seconds: 20) {
+            await !ana.probe.requests.contains { $0.id == conversation }
+        }
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.engine.signOut()
+        await ben.engine.signOut()
     }
 
     /// The server's per-address limits (the whole suite signs in from one address): a refused

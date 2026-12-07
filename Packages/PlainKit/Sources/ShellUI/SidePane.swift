@@ -31,7 +31,7 @@ enum SidePaneSection: String, CaseIterable {
         case .reader: "doc.plaintext"
         case .find: "text.magnifyingglass"
         case .history: "clock"
-        case .messages: "bubble.left.and.bubble.right"
+        case .messages: Glyph.messages.rawValue
         }
     }
 }

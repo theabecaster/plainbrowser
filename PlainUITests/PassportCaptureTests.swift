@@ -15,7 +15,7 @@ final class PassportCaptureTests: XCTestCase {
     /// Sign-up, the card, add friend, scan, a found person, requests and the profile.
     func testCapture1Passport() throws {
         let scenes = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken",
-                      "print", "home", "mycode", "scanned", "add", "search:ben", "found:ben", "requests", "requests-busy",
+                      "print", "home", "mycode", "scanned", "add", "find:ben", "found:ben", "requests", "requests-busy",
                       "requests-failed", "banned", "profile", "camera-off"]
         for scene in scenes {
             let app = XCUIApplication.introSeen()
@@ -27,7 +27,7 @@ final class PassportCaptureTests: XCTestCase {
             if scene == "camera-off" { answerCameraPrompt() }
             // A request's menu: Report and Block without accepting.
             if scene == "requests" {
-                let more = app.buttons["requestMore"].firstMatch
+                let more = app.buttons["addFriends.requestMore"].firstMatch
                 if more.waitForExistence(timeout: 5) {
                     more.tap()
                     pause(1)
@@ -48,7 +48,7 @@ final class PassportCaptureTests: XCTestCase {
             pause(4)
             shot("passport-\(scene)")
             if scene == "requests" {
-                let more = app.buttons["requestMore"].firstMatch
+                let more = app.buttons["addFriends.requestMore"].firstMatch
                 if more.waitForExistence(timeout: 5) {
                     more.tap()
                     pause(1)

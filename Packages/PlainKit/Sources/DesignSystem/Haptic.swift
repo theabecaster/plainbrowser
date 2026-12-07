@@ -210,6 +210,17 @@ extension Haptic {
     }
 }
 
+// An app extension's outcome (the share sheet), which has no `UIApplication`: available there.
+extension Haptic {
+    /// Plays an outcome, `success` or `failed`, on `view`'s window through the same gates, while
+    /// that window's scene is in front. An extension marks outcomes only; other kinds do nothing.
+    public func playOutcome(in view: UIView) {
+        guard self == .success || self == .failed, let window = view.window,
+              window.windowScene?.activationState == .foregroundActive, admit() else { return }
+        UINotificationFeedbackGenerator(view: window).notificationOccurred(self == .success ? .success : .warning)
+    }
+}
+
 /// A window's generators, each attached to the window and made on first use (none at launch).
 /// Kept weakly by window, so a closed window (iPad, the Duo's scenes) lets them go.
 @MainActor

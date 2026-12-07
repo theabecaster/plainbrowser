@@ -48,14 +48,14 @@ final class KeyboardReturnTests: XCTestCase {
         XCTAssertTrue(waitForGone(handle, timeout: 15), "Return on a free username continues")
     }
 
-    /// Add a Friend: Return on a name that breaks a rule shows the rule and keeps the keyboard.
+    /// Add Friends: Return on a name that breaks a rule shows the rule and keeps the keyboard.
     func testAddFriendReturn() throws {
         let app = launchPassport("add")
-        let field = app.textFields["addFriendHandle"]
+        let field = app.textFields["addFriends.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
         field.typeText("ab\n")
-        XCTAssertTrue(app.staticTexts["addFriendProblem"].waitForExistence(timeout: 5), "the rule shows")
+        XCTAssertTrue(app.staticTexts["addFriends.problem"].waitForExistence(timeout: 5), "the rule shows")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up")
     }
 

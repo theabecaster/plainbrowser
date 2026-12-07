@@ -239,19 +239,39 @@ public struct ShareTarget: Identifiable, Equatable, Sendable {
     public var detail: String
     public var avatar: String?
     public var isGroup: Bool
+    /// The people its picture is made of when it has no photo of its own: a DM's other person,
+    /// a group's first two others (drawn overlapping, as the in-app grid does).
+    public var faces: [ShareFace]
     /// What the search field matches, lowercased.
     var haystack: String
     /// The session the target was listed under. `ShareSession.send` refuses a target of another
     /// session: a pick made for one account is never sent by the next one to sign in.
     var session: MessagesSessionFile?
 
-    public init(id: ID16, title: String, detail: String, avatar: String?, isGroup: Bool, haystack: String? = nil) {
+    public init(
+        id: ID16, title: String, detail: String, avatar: String?, isGroup: Bool, faces: [ShareFace] = [], haystack: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.detail = detail
         self.avatar = avatar
         self.isGroup = isGroup
+        self.faces = faces
         self.haystack = haystack ?? (title + " " + detail).lowercased()
+    }
+}
+
+/// One person in a share target's picture: their photo (an App Group avatar file) or their
+/// initial on their wash, which comes from the account id, the same wash as in Messages.
+public struct ShareFace: Equatable, Sendable {
+    public var account: ID16
+    public var initial: String
+    public var avatar: String?
+
+    public init(account: ID16, name: String, avatar: String?) {
+        self.account = account
+        initial = name.first.map { String($0).uppercased() } ?? "?"
+        self.avatar = avatar
     }
 }
 
@@ -272,14 +292,16 @@ public enum ShareTargets {
                 let name = ShownName.of(name: peer.name, handle: peer.handle)
                 return ShareTarget(
                     id: c.id, title: name, detail: "@" + peer.handle, avatar: peer.avatar ?? c.avatar, isGroup: false,
+                    faces: [ShareFace(account: peer.accountID, name: name, avatar: peer.avatar)],
                     haystack: (name + " " + peer.handle).lowercased()
                 )
             case .group:
                 let names = others.map { ShownName.of(name: $0.name, handle: $0.handle) }
                 let title = c.name ?? (names.isEmpty ? "Group" : names.prefix(3).joined(separator: ", "))
+                let faces = others.prefix(2).map { ShareFace(account: $0.accountID, name: ShownName.of(name: $0.name, handle: $0.handle), avatar: $0.avatar) }
                 return ShareTarget(
-                    id: c.id, title: title, detail: "\(c.members.count) people", avatar: c.avatar, isGroup: true,
-                    haystack: (title + " " + others.map(\.handle).joined(separator: " ")).lowercased()
+                    id: c.id, title: title, detail: "\(c.members.count) people", avatar: c.avatar, isGroup: true, faces: Array(faces),
+                    haystack: (title + " " + others.map(\.name).joined(separator: " ") + " " + others.map(\.handle).joined(separator: " ")).lowercased()
                 )
             }
         }
@@ -288,7 +310,8 @@ public enum ShareTargets {
     public static func search(_ targets: [ShareTarget], _ query: String) -> [ShareTarget] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased().drop { $0 == "@" }
         guard !q.isEmpty else { return targets }
-        return targets.filter { $0.haystack.contains(q) }
+        // Without accents too: "lucia" finds Lucía.
+        return targets.filter { $0.haystack.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
     /// What the sheet says after a send that did not go to every pick: what failed and what to
@@ -317,11 +340,25 @@ public enum ShareTargets {
     /// "Send to Ana", "Send to 2" (docs/research/messages-placement.md §4). A person by their first
     /// name; a group by its whole name, since its first word alone names something else.
     public static func sendTitle(_ picked: [ShareTarget]) -> String {
+        sendTitle(names: picked.map { ($0.title, $0.isGroup) })
+    }
+
+    /// The same for any picker (Send in Plain's grid): each pick's name and whether it is a group.
+    public static func sendTitle(names picked: [(title: String, isGroup: Bool)]) -> String {
         switch picked.count {
         case 0: "Send"
         case 1 where picked[0].isGroup: "Send to " + picked[0].title
         case 1: "Send to " + (picked[0].title.split(separator: " ").first.map(String.init) ?? picked[0].title)
         default: "Send to \(picked.count)"
+        }
+    }
+
+    /// Send's VoiceOver label: the full names, which the short title may cut.
+    public static func sendLabel(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: nil
+        case 1: "Send to " + names[0]
+        default: "Send separately to " + ListFormatter.localizedString(byJoining: names)
         }
     }
 }

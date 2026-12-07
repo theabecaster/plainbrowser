@@ -147,7 +147,7 @@ public enum Body: Equatable, Sendable {
     case unsend(target: ID16, targetSeq: UInt64, previous: UnsendPrevious?)
     case receipt(state: ReceiptState, targets: [ID16])
     case groupMeta(commit: Bytes32, name: String, photo: AttachmentRef?)
-    case profile(name: String, avatar: AttachmentRef?)
+    case profile(name: String, photo: ProfilePhoto)
     case resendRequest(targets: [ID16])
     case resend(ResendOriginal)
     case sync(SyncOp)
@@ -156,6 +156,15 @@ public enum Body: Equatable, Sendable {
     case unknown(kind: String)
 
     public enum ReceiptState: String, Sendable { case delivered, read }
+
+    /// What a `profile` says about the sender's photo (protocol §9 `profile`): a photo to fetch,
+    /// none (`no_avatar`: the sender removed it), or nothing (a profile sent before its photo
+    /// could go, or by a build without photos): the photo shown stays.
+    public enum ProfilePhoto: Equatable, Sendable {
+        case photo(AttachmentRef)
+        case none
+        case unchanged
+    }
 
     public struct UnsendPrevious: Equatable, Sendable {
         public let seq: UInt64
@@ -272,10 +281,9 @@ public enum Body: Equatable, Sendable {
                 photo: try o.optional("photo") { try AttachmentRef(try o.object($0)) }
             )
         case .profile:
-            return .profile(
-                name: try text(o, "name", max: 64, min: 0),
-                avatar: try o.optional("avatar") { try AttachmentRef(try o.object($0)) }
-            )
+            let name = try text(o, "name", max: 64, min: 0)
+            if let ref = try o.optional("avatar", { try AttachmentRef(try o.object($0)) }) { return .profile(name: name, photo: .photo(ref)) }
+            return .profile(name: name, photo: try o.optional("no_avatar", o.bool) == true ? .none : .unchanged)
         case .resendRequest:
             return .resendRequest(targets: try uniqueIDs(o, "targets", 1...20))
         case .resend:

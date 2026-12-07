@@ -92,31 +92,27 @@ import Testing
         #expect(home.requestFailures[request.id] == nil)
     }
 
-    /// A group invite reads as who added you, and to what.
-    @Test func aGroupInviteNamesWhoAddedYou() {
-        let sam = Friend(id: "s", handle: "sam", name: "Sam")
-        let named = FriendRequest(id: "g", direction: .incoming, from: sam, preview: nil, receivedAt: Date(), isGroup: true, groupTitle: "Climbing")
-        #expect(PassportRequestText.title(named) == "Sam added you to Climbing")
-        #expect(PassportRequestText.handleLine(named) == "@sam")
-        let untitled = FriendRequest(id: "g", direction: .incoming, from: Friend(id: "l", handle: "leo"), preview: nil, receivedAt: Date(), isGroup: true)
-        #expect(PassportRequestText.title(untitled) == "@leo added you to a group")
-        #expect(PassportRequestText.handleLine(untitled) == nil)
-        let dm = FriendRequest(id: "d", direction: .incoming, from: sam, preview: "hi", receivedAt: Date())
-        #expect(PassportRequestText.title(dm) == "Sam")
+    /// A group invite reads as who invited you, and to what (add-friends-redesign §3.1).
+    @Test func aGroupInviteNamesWhoInvitedYou() {
+        #expect(AddFriendsWording.invited("Sam", to: "Climbing") == "Sam invited you to Climbing")
+        #expect(AddFriendsWording.invited("leo", to: nil) == "leo invited you to a group")
+        #expect(AddFriendsWording.invited("leo", to: "") == "leo invited you to a group")
     }
 
     // MARK: Routes (M27)
 
-    /// Add a Friend and Requests open their own screen, and only once signed in.
-    @Test func rowsOpenTheScreenTheyName() {
+    /// Messages' controls open Add Friends as the sheet's first screen, a typed username looked
+    /// up; signed out, the sign-up comes first and nothing opens yet.
+    @Test func messagesControlsOpenAddFriends() {
         let signedIn = make(PassportFixtureService.signedIn())
-        signedIn.open(.addFriend)
-        #expect(signedIn.path == [.addFriend])
-        signedIn.open(.requests)
-        #expect(signedIn.path == [.requests])
+        signedIn.open(.addFriends)
+        #expect(signedIn.root == .addFriends)
+        #expect(signedIn.path.isEmpty)
+        signedIn.open(.find("Ben"))
+        #expect(signedIn.addFriends.query == "ben")
         let signedOut = make(PassportFixtureService())
-        signedOut.open(.requests)
-        #expect(signedOut.path.isEmpty)
+        signedOut.open(.addFriends)
+        #expect(signedOut.root == .home)
     }
 }
 #endif

@@ -73,7 +73,7 @@ final class KeyboardCaptureTests: XCTestCase {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainPassport", "add"]
             app.launch()
-            let field = app.textFields["addFriendHandle"].firstMatch
+            let field = app.textFields["addFriends.field"].firstMatch
             if field.waitForExistence(timeout: 15) {
                 field.tap()
                 field.typeText("ben")

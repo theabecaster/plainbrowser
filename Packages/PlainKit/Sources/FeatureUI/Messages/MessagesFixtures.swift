@@ -558,8 +558,8 @@ extension MessagesFixtureModel {
             theirs(ana, "Found the recipe. Bringing dessert too", at(0, 9, 12)),
         ], unread: 1, pinned: true)
         add(Conversation.leo, title: leo.name, people: [leo], messages: [
-            theirs(leo, "Sending you the recording now", at(0, 7, 15)),
-            mine("Thanks. I'll listen on the train.", at(0, 7, 18)),
+            theirs(leo, "Thanks for dinner last night", at(0, 7, 15)),
+            mine("Anytime. Same place next week?", at(0, 7, 18)),
         ])
         add(Conversation.mia, title: mia.name, people: [mia], messages: [
             mine("Happy birthday!", at(1, 10, 0)),

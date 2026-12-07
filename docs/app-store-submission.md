@@ -23,6 +23,8 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
    App Store Connect attaches only a build whose version string equals the version's. Set
    `MARKETING_VERSION: "1.0"` before the release build (recommended), or rename the ASC version to
    match the build. Builds uploaded so far are all `0.1.0`.
+   A build is already attached to version 1.0: `2611261539` (0.1.0, 2026-11-26), attached before
+   this work. Replace it with the shippable build at submission (step 3 below).
 2. **App name.** "Plain" and "Plain Browser" are taken by other accounts (App Store Connect answers
    `DUPLICATE.DIFFERENT_ACCOUNT`). The name is now **Plain: Web Browser** (was "Plain Browser App").
    Also free on 2026-12-07: "Plain Web Browser", "Plain – Web Browser". The Home Screen name stays
@@ -38,32 +40,40 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
      | Contact Info | Email Address | Email sign-in codes; deleted with the account |
      | Identifiers | User ID | Account id and handle |
      | Identifiers | Device ID | Each device's push token and public keys, to deliver messages |
-     | User Content | Emails or Text Messages | Only messages a user picks for a report (kept 90 days); messages themselves are end-to-end encrypted |
+     | User Content | Emails or Text Messages | Only a report's messages: the ones the user picks and the context shown before Send (kept 90 days); messages themselves are end-to-end encrypted |
      | User Content | Photos or Videos | Only a link card's picture inside a reported message |
      | User Content | Other User Content | Site Comments (public), likes, a report's note |
      | Contacts | Contacts | Who is in which conversation, and blocks (a social graph inside Plain; Plain never reads the address book) |
      | Usage Data | Product Interaction | Likes on comments, each chat's last read message, posting-limit counters |
 
+   - Recommended, conservative: also tick **Diagnostics > Other Diagnostic Data**, App
+     Functionality, **not linked** to the user, no tracking. The server's request log keeps the
+     route, status, duration and an error code per request (`server/internal/httpx/middleware.go`),
+     with no account, device or IP address. Leaving it unticked is defensible for logs with no
+     identifier; ticking it costs nothing and can't be wrong.
    - Leave unticked: Name, Phone, Physical Address, Other Contact Info, Health, Fitness, Financial,
      Location, Sensitive Info, Browsing History, Search History, Purchases, Audio Data, Gameplay,
-     Customer Support, Advertising Data, Other Usage Data, Diagnostics, Other Data.
+     Customer Support, Advertising Data, Other Usage Data, Crash Data, Performance Data, Other Data.
    - Press **Publish**. The table matches `Plain/PrivacyInfo.xcprivacy` and `docs/app-store-readiness.md`.
 4. **EU Digital Services Act trader status** (web UI only, Account Holder or Admin). Business >
-   Compliance, then per app. Plain is free and has no payments, so **non-trader** is the likely
-   answer for an individual developer; a trader must publish an address, phone and email on the
-   App Store in the EU. This is the owner's legal call: the address and phone would be public. Without
-   an answer, EU storefronts are not available.
+   Compliance, then per app. Price alone doesn't decide it: a trader is anyone acting for purposes
+   of their trade, business, craft or profession (Apple's DSA guidance). A trader must publish an
+   address, phone and email on the EU App Store, so this is the owner's call, with the lawyer if
+   unsure. Without an answer, EU storefronts are not available.
 5. **Agreements.** A free app needs only the Free Apps agreement, which every developer account
    accepts with the Program License Agreement. The API cannot read agreements: check Business >
    Agreements shows no pending agreement (an updated agreement blocks submission until accepted).
    No paid agreement, tax or banking is needed.
-6. **Demo account for App Review** (decision). See "App Review" below.
+6. **Demo account for App Review** (decision, blocks submission). See "App Review" below.
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
-8. **Earlier owner items still open** (`docs/app-store-readiness.md`, "Owner to-dos"): the Sign in
+8. **Moderation gates (Guideline 1.2, block submission):** the production server runs the seeded
+   word filter (readiness B5; verify a blocked word is refused on production), and someone reads
+   reports within 24 hours during review and after, as the review notes promise.
+9. **Earlier owner items still open** (`docs/app-store-readiness.md`, "Owner to-dos"): the Sign in
    with Apple server notification URL on the production App ID; data processing agreements with
    Railway, Cloudflare and Resend; the lawyer's read (terms, GPL, Texas); the production word
-   filter deployed (B5). `/privacy`, `/terms` and `/support` answer 200 (checked 2026-12-07).
+   filter (item 8). `/privacy`, `/terms` and `/support` answer 200 (checked 2026-12-07).
 
 ## What is set (Done, API)
 
@@ -78,7 +88,7 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
 | Primary category | Utilities (where Safari's peers sit) |
 | Secondary category | Productivity |
 | Content Rights | Contains third-party content, with the rights to it (`USES_THIRD_PARTY_CONTENT`): a browser shows the web; bundled lists and music are licensed (decisions, readiness "Music licensing", "Third-party licenses") |
-| Age rating | **16+** (Apple computes it). See below |
+| Age rating | 16+ by Apple's table for these answers. The API's computed field still reads `SEVENTEEN_PLUS` (the old scale's name for the same answers), France 18, Brazil self-rated 16; check the App Information page shows 16+ |
 | Price | Free (USD base, tier 0) |
 | Availability | 174 of 175 storefronts, and new storefronts automatically. Not China mainland: Apple needs an ICP filing number for a new app there, which Plain doesn't have |
 
@@ -108,7 +118,7 @@ purchases and needs no account to browse; whether it must adopt those APIs is th
 
 | Field | Value |
 |---|---|
-| Promotional text (139 of 170) | A fast, quiet browser. Ads, trackers and cookie banners stay off every site, and Messages lets you chat with friends, end-to-end encrypted. |
+| Promotional text (152 of 170) | A fast, quiet browser. Plain blocks known ads, trackers and cookie banners on every site, and Messages lets you chat with friends, end-to-end encrypted. |
 | Keywords (95 of 100 bytes) | `ad blocker,private,reader,tabs,tracker,privacy,encrypted,chat,messages,duo,split view,dark mode` |
 | Support URL | https://plainbrowser.com/support |
 | Marketing URL | https://plainbrowser.com |
@@ -117,28 +127,28 @@ purchases and needs no account to browse; whether it must adopt those APIs is th
 | Release | **Manually release this version** (was "automatically after approval"): approval never publishes by itself |
 | Description | Below |
 
-Description (1,806 of 4,000):
+Description (1981 of 4,000):
 
 ```
 Plain is a web browser that stays out of the way. It opens fast, scrolls smoothly and keeps its controls small and quiet, so the page gets the screen.
 
 BLOCKING, ON BY DEFAULT
-Ads, trackers and cookie banners stay off every site. If a site breaks, turn blocking off for that site alone, and Plain remembers.
+Plain blocks known ads, trackers and cookie banners on every site. If a site breaks, turn blocking off for that site alone, and Plain remembers.
 
 READER
-Articles without the clutter: just the words, on a clean page.
+The article, without the clutter, on a clean page.
 
 TABS
 Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a week move to a searchable archive.
 
 PRIVATE TABS
-No history, and their site data goes when you close them. They lock when you leave Plain, and Face ID, Touch ID or your passcode opens them again.
+Private visits stay out of your history, and their site data is cleared when you close your last private tab. On a device with a passcode, private tabs lock when you leave Plain, and Face ID, Touch ID or your passcode opens them again.
 
 MESSAGES
-Chat with friends and groups right in Plain, and send them the page you are on. What you send is end-to-end encrypted: only the phones in the conversation can read it, not Plain's server. Add friends by username, by scanning their code, or with People Nearby. Messages is optional and needs a free account. Browsing never does.
+Chat with friends and groups right in Plain, and send them the page you are on. What you send is end-to-end encrypted: only the devices in the conversation can read it, and Plain's server can't, unless you report a message. Add friends by username, by scanning their code, or with People Nearby. Messages is optional and needs a free account. Browsing never does.
 
 SITE COMMENTS
-One public comment thread for each site, when you want to talk about it. Plain never tells its server which pages you visit.
+One public comment thread for each site, when you want to talk about it. Plain's server learns a site's name only when you open its comments, never the pages you visit.
 
 MADE FOR IPHONE DUO AND IPAD
 Unfold for two pages side by side, your tabs in a sidebar, and Reader beside the page.
@@ -147,7 +157,7 @@ AND THE REST
 Page Appearance shows any site dark or light. Find on Page, Translate, Zoom, Favorites, Reading List, History and Profiles. Summarize Page and Browse for Me, written on your phone by Apple Intelligence where your phone supports it. iCloud syncs your tabs, favorites, reading list and recent history, encrypted on your device first. Widgets, and keyboard shortcuts when a keyboard is attached.
 
 PRIVACY
-No analytics, no ads, no tracking. Browsing needs no account and uses no server of Plain's.
+No analytics, no ads, no tracking. Browsing needs no account and doesn't use a server of Plain's.
 ```
 
 Where each claim comes from: blocking, per-site switch and memory (`docs/ui-reference.md`, Site
@@ -158,7 +168,11 @@ Messages' encryption scope, People Nearby, the code scanner, Site Comments never
 the side pane); the rest (README, privacy policy: sync is the last month of history). "End-to-end
 encrypted" covers what is sent in Messages (text, cards, reactions, edits, receipts), not Site
 Comments, which are public; the server still sees handles, membership and timing, which the
-listing doesn't deny.
+listing doesn't deny, and a report shares the reported messages with Plain, which it says.
+Blocking says "known" (lists, not a promise); private tabs say their site data clears with the
+last private tab and that the lock needs a passcode (`PrivateLockRules`); Reader keeps images, so
+it isn't "just the words". Codex reviewed the copy and this checklist on 2026-12-07 (18 findings,
+all fixed or recorded here).
 
 ### App Review information
 
@@ -176,24 +190,33 @@ Messages is optional: end-to-end encrypted chat between Plain users. It needs a 
 
 To exchange messages you need a second account on another device: add each other by username.
 
-Site Comments: on any page, More (•••), then Site Comments. Reading needs no account; posting needs the same account as Messages.
+Site Comments: on a loaded website in a regular (not private) tab, More (•••), then Site Comments. Reading needs no account; posting needs the same account as Messages.
 
-Moderation (Guideline 1.2): Messages are end-to-end encrypted, so our server cannot read them. Every person, message and comment has Report and Block. Comments pass a word and link filter. Reports are reviewed within 24 hours. A stranger's request carries one message until it is accepted. Users agree to the Terms of Use (https://plainbrowser.com/terms) when they sign in. Delete Account is in the Passport (the account screen).
+Moderation (Guideline 1.2): Messages are end-to-end encrypted, so our server cannot read them. Users can report received messages and comments, and block other users, from the message, the comment, the chat menu and message requests. Comments pass a word and link filter. Reports are reviewed within 24 hours. A stranger's request carries one message until it is accepted. Users agree to the Terms of Use (https://plainbrowser.com/terms) when they sign in. Delete Account is in the Passport (the account screen).
 
 Encryption: Plain uses only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
 
 Plain asks for camera, microphone and location only when a website asks (and the camera to scan a friend's code, the microphone for dictation in the search field).
 ```
 
-**Demo account (Owner decision).** Reviewers can sign up themselves with Sign in with Apple, so a
-demo account is not strictly needed, but they cannot see a conversation alone. Recommended: two
-review accounts on production, `plainreview` and `plainreview2`, made by the owner with Sign in
-with Apple on two test Apple Accounts the owner holds, friends with each other and with a short
-conversation, and the second account's phone left signed in. Then put in Review Information:
-Sign-in required **Yes**, user name: the first account's Apple Account email, password: its
-password, and add to the notes: "Account plainreview is already friends with plainreview2; open
-Messages to see a conversation." Sign-ups must stay open and under `max_accounts`, and the away
-switch off, while in review (readiness B6).
+**Demo account (Owner decision, blocks submission).** Guideline 2.1 asks for full access to
+account features, and open sign-up isn't enough. Two limits shape it: email sign-in sends a
+one-time code to an inbox the reviewer can't read, and Messages history is end-to-end encrypted
+with keys in the account's iCloud Keychain, so a reviewer's device sees only messages that arrive
+after it signs in. Options:
+
+- **A (recommended): a review account with a fixed code.** A server change: one allowlisted
+  address (for example `appreview@plainbrowser.com`) accepts a fixed 6-digit code, production
+  only, logged, removable after review. Plus a second account, `plainreview2`, already friends
+  with it, on a device the owner keeps signed in, that answers a message. Review Information:
+  Sign-in required **Yes**; user name the address; password "the code is 000000 (email
+  sign-in)"; notes add "plainreview2 is a friend: send it a message and it replies."
+- **B: a test Apple Account for Sign in with Apple.** No server change, but Apple's two-factor
+  prompt goes to the owner's trusted number, which reviewers handle badly.
+- **C: none.** Rely on Sign in with Apple and the notes. Most likely to draw a 2.1 rejection.
+
+Sign-ups must stay open and under `max_accounts`, and the away switch off, while in review
+(readiness B6).
 
 ### Export compliance
 
@@ -239,7 +262,7 @@ private lock, a message arriving. Motion is Plain's strength and a still can't s
 1. Make sure `project.yml` `MARKETING_VERSION` equals the ASC version (`1.0`; owner item 1).
 2. Upload: `scripts/testflight.sh <notes-file>` archives and uploads to App Store Connect and waits
    for `VALID` (TestFlight groups as usual). Every upload is available to the App Store version too.
-3. App Store Connect > Plain > iOS App 1.0 > Build: **Add Build**, pick it. (API:
+3. App Store Connect > Plain > iOS App 1.0 > Build: remove the old `2611261539`, **Add Build**, pick the new one. (API:
    `PATCH /v1/appStoreVersions/dc6318ed-770b-4641-bcb3-184740e18af7/relationships/build` with the
    build id.)
 4. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does

@@ -187,6 +187,11 @@ extension BrowserViewController {
                 MessagesEntry.showPassport?(controller)
             }
         }
+        #if DEBUG
+        // The made-up data's captures show the header as a signed-in person sees it: the Passport's
+        // picture trailing (it opens nothing there).
+        if MessagesEntry.designScenario != nil, controller.onShowPassport == nil { controller.onShowPassport = {} }
+        #endif
         // Safety's menu items (Report, Block), where the engine is the real one.
         if let adapter = model as? MessagesServiceModel {
             let safety = MessagesSafety(engine: adapter.service)

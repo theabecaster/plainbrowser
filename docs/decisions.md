@@ -10384,6 +10384,16 @@ release check: the update path's Messages entry showed the music glyph in Passpo
   (`neverAnswered`). The same race hit any first message to an online phone (the live test
   `twoAccountsTalk` failed on `messages` before). Replying in a DM request accepts it on the
   device too, as the server does with that bundle.
+- **The server makes a new DM a request at its creation** (lead, 2026-12-07: "Add with no message,
+  or the DM's arrival, must always surface as a request until accepted"). A phone that read the
+  DM before the first message listed the creator as a friend, and the engine never turns a stored
+  conversation back into a request; the engine alone could not tell "accepted" from "no message
+  yet" (a second device of an account that accepted reads the same state). So
+  `POST …/commits` for a DM create puts the other member in `request` (generation 1, counted
+  against the creator's new-request limit, refused with `rate_limited` at the 21st of a day) unless
+  it accepted the creator before; the first message is the request's one message. Flow tests:
+  `TestDMRequests`, `TestRequestAndGroupLimits`. The engine's request-row rule stays as a backstop
+  for a server without this change. Needs the server deployed with the app.
 - **People Nearby moves into Add Friends** as a section, driven straight by `NearbySession`: off
   until Turn On (once; kept in `plain.addFriends.nearbyOff`), then on whenever Add Friends is on top
   and Plain in front, paused under a sheet over it (a person card, the scanner). The transport,

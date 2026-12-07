@@ -206,9 +206,6 @@ struct Pair {
         }
         let friend = try await ana.engine.lookUp(handle: "ben")
         let conversation = try await ana.engine.openConversation(withAccount: friend.id)
-        // "An accepted DM between them": Ana's DM reaches Ben as a request (her Add), and he
-        // accepts it.
-        if activate { try await ben.acceptRequest(conversation) }
         return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock)
     }
 

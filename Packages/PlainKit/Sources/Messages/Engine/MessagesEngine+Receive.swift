@@ -607,17 +607,7 @@ extension MessagesEngine {
             try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
         }
         let mine = info.members.first { $0.accountID == own.account }?.state ?? .accepted
-        var state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
-        // A DM the other side made reaches this phone before (or without) the first message that
-        // turns it into a request on the server (api §8 lists its members accepted until then), and
-        // a stored conversation never becomes a request again. So until this account accepted
-        // them (its contact marked accepted: an Accept, its own DM with them, a reply), their DM
-        // is a request from its first row (add-friends-redesign §3.2).
-        let actor = commit.commit.actorAccount
-        if commit.commit.kind == .dm, commit.commit.op == .create, actor != own.account, state == .active {
-            let accepted = (try? await store.read { db in try db.int("SELECT state FROM contact WHERE account_id = ?", [actor.uuidString]) }) ?? nil
-            if accepted != 1 { state = .request }
-        }
+        let state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
         let listed = state
         // A DM whose other member has not accepted yet is a request this account sent (on a new
         // phone too), not a friend.

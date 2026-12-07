@@ -323,8 +323,8 @@ public enum NSEOpening {
             // for its own words), and only when it is above the push's `rs`.
             let rebuild = previous.flatMap { $0.sender == h.senderAccount && $0.seq > rs ? $0 : nil }
             return .unsend(conversation: h.conversationID, target: target, targetSeq: targetSeq, rebuild: rebuild)
-        case (.messages, .text), (.messages, .card), (.messages, .media), (.messages, .reaction),
-             (.mentions, .text), (.mentions, .card), (.mentions, .media), (.mentions, .reaction):
+        case (.messages, .text), (.messages, .card), (.messages, .media), (.messages, .file), (.messages, .reaction),
+             (.mentions, .text), (.mentions, .card), (.mentions, .media), (.mentions, .file), (.mentions, .reaction):
             guard h.envelopeClass == .message else { return .generic }
             // Lower, never raise: `ping` stands only by the rule, with the snapshot's handle.
             // The server chose the push's row: a Messages row (`m`) is its `normal`, also when the

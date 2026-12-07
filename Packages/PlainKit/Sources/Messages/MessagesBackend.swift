@@ -25,6 +25,8 @@ enum MessagesBackendEvent: Sendable {
     case sessionEnd(MessagesSessionEnd?)
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
+    /// How far a message's upload or download has come (0 to 1), nil once nothing moves.
+    case transfer(conversationID: String, messageID: String, fraction: Double?)
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -152,6 +154,9 @@ protocol MessagesBackend: Sendable {
     func unsend(messageID: String, conversationID: String) async throws
     func react(emoji: String?, messageID: String, conversationID: String) async throws
     func deleteLocally(messageID: String, conversationID: String) async
+    /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
+    /// network; nothing for one already here or gone.
+    func loadAttachment(messageID: String, index: Int, conversationID: String) async
 
     // Conversation state.
     func draft(conversationID: String) async -> String

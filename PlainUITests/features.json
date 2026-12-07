@@ -578,7 +578,9 @@
       "classes": [
         "KeyboardLayoutTests",
         "KeyboardReturnTests",
-        "MessageMenuKeyboardTests"
+        "MessageMenuKeyboardTests",
+        "MessagesMediaCaptureTests",
+        "MessagesMediaPerfTests"
       ]
     },
     "store-listing": {

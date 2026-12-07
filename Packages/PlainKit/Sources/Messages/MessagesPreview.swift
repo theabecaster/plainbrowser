@@ -151,6 +151,8 @@ actor PreviewBackend: MessagesBackend {
         switch item.content {
         case .text(let t): t
         case .card(let card, let text): text ?? card.title ?? card.caption ?? card.url.host() ?? "Link"
+        case .media(let items, let text): text ?? (items.count == 1 ? (items[0].kind == .video ? "Video" : "Photo") : "\(items.count) Photos")
+        case .file(let file, let text): text ?? file.name ?? "File"
         case .unsent: "Message unsent"
         case .unreadable: "Message could not be decrypted"
         case .unsupported: "Update Plain to see this message."
@@ -611,6 +613,8 @@ actor PreviewBackend: MessagesBackend {
             item.reactions = reactions
         }
     }
+
+    func loadAttachment(messageID: String, index: Int, conversationID: String) {}
 
     func deleteLocally(messageID: String, conversationID: String) {
         byID[conversationID]?.messages.removeAll { $0.id == messageID }

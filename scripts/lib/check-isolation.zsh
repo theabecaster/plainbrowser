@@ -109,7 +109,7 @@ typeset -A allowed=(
   'applicationSupportDirectory'   'Plain/SceneDelegate.swift|Messages/MessagesService\+Live.swift'
   'session\.userInfo|sessionRole' 'ShellUI/SceneState.swift|Plain/AppDelegate.swift'
   'shared\.openSessions|requestSceneSessionDestruction' 'ShellUI/SceneState.swift'
-  'PHPhotoLibrary'                'WebEngine/LinkMenu.swift'
+  'PHPhotoLibrary'                'WebEngine/LinkMenu.swift|FeatureUI/Messages/MediaSaving.swift'
   'Tips\.configure'               'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift'
   'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift'
   # The system hooks (docs/development.md, "Test isolation"): an isolated run keeps its own App

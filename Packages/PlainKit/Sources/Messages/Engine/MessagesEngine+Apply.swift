@@ -118,7 +118,7 @@ extension MessagesEngine {
             }
 
             switch body {
-            case .text, .card, .media, .unknown:
+            case .text, .card, .media, .file, .unknown:
                 if metN != nil {
                     // `met` shows as nothing (share-profile §5.4).
                     result.metFrom = fromMe || history != nil ? nil : fields.senderAccount
@@ -127,6 +127,8 @@ extension MessagesEngine {
                 var kind = StoredMessageKind.unsupported
                 var text: String?
                 var card: CardData?
+                // A photo message's "2 Photos", a file's name: the list's preview and search.
+                var mediaTitle: String?
                 switch body {
                 case .text(let t, _):
                     kind = .text
@@ -135,6 +137,14 @@ extension MessagesEngine {
                     kind = .card
                     card = c
                     text = t
+                case .media(let items, let t):
+                    kind = .media
+                    text = t
+                    mediaTitle = Self.mediaTitle(items)
+                case .file(let f, let t):
+                    kind = .file
+                    text = t
+                    mediaTitle = f.name
                 default: break
                 }
                 let cardExtras = card.map {
@@ -153,10 +163,11 @@ extension MessagesEngine {
                               sent_at = ?, membership_version = ?, author_device = ? WHERE id = ?
                             """,
                         arguments: [
-                            kind.rawValue, text, card?.url, card?.title, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
+                            kind.rawValue, text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                             Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString, existing["id"] as Int64,
                         ]
                     )
+                    result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
                     try db.execute(
                         sql: "DELETE FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
                         arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes]
@@ -176,6 +187,7 @@ extension MessagesEngine {
                             arguments: [Int64(fields.seq), Int64(fields.seq), Int64(fields.at), id]
                         )
                         try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = 0", arguments: [id])
+                        try Self.keepSentAttachments(message: id, in: db)
                         try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: false, in: db)
                         // Unsent while it was on its way: the unsend follows it now.
                         if fromThisDevice, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
@@ -223,12 +235,14 @@ extension MessagesEngine {
                         conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
                         Int64(header.senderTs), Int64(fields.at), kind.rawValue,
                         (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
-                        text, card?.url, card?.title, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
+                        text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                         replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping && counts, counts,
                         fields.senderDevice.uuidString,
                     ]
                 )
                 let messageID = db.lastInsertedRowID
+                // Photos, videos and files: their rows now, their bytes after the batch (S12.3).
+                result.loads += try Self.insertIncoming(body, messageID: messageID, nowMs: now, in: db)
                 if !fromMe {
                     try db.execute(
                         sql: "INSERT INTO message_evidence (message_id, seq, author_device, evidence, keep_until) VALUES (?, ?, ?, ?, ?)",
@@ -323,7 +337,7 @@ extension MessagesEngine {
                 // A message restored from a snapshot already holds the edits up to its effect seq.
                 guard Int64(fields.seq) > (message["snapshot_seq"] as Int64) else { return result }
                 guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue,
-                      (message["kind"] as Int64) == StoredMessageKind.text.rawValue,
+                      Self.editableKinds.contains(message["kind"] as Int64),
                       header.senderTs >= sentAt, header.senderTs - sentAt <= MessagesRules.editWindowMs, count < Int64(MessagesRules.maxEdits)
                 else { return result }
                 // A text edit below one already applied changes no text and still counts (S6.6).
@@ -403,7 +417,7 @@ extension MessagesEngine {
                     return result
                 }
                 let sentAt = UInt64(message["sent_at"] as Int64)
-                guard header.senderTs - min(header.senderTs, sentAt) <= MessagesRules.unsendWindowMs else { return result }
+                guard header.senderTs - min(header.senderTs, sentAt) <= MessagesRules.unsendAcceptWindowMs else { return result }
                 // Its words leave the account's history log too (§4.3a).
                 result.forget.append(ForgetTarget(
                     conversation: fields.conversationID, seq: (message["seq"] as Int64?).map { UInt64($0) }, author: fields.senderAccount,
@@ -503,6 +517,7 @@ extension MessagesEngine {
                 case .deleteConversation(let target, let throughSeq):
                     if let id = try db.conversationRowID(target) {
                         result.forget += try Self.applyClear(id, server: target, through: throughSeq, in: db)
+                        result.erased = true
                     }
                 case .markUnread(let target, let unread):
                     try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [unread, target.uuidString])
@@ -531,6 +546,7 @@ extension MessagesEngine {
         }
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
         if let (messageID, ref) = result.image { fetchCardImage(messageID: messageID, ref: ref, conversation: fields.conversationID) }
+        if !result.loads.isEmpty { startLoads(result.loads, conversation: fields.conversationID) }
         // A held message released outside a queue batch (an Accept) is read now.
         if result.readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }
@@ -581,12 +597,26 @@ extension MessagesEngine {
 
     /// Unsend removes the picture's file with its row: files no attachment row names are deleted.
     func sweepAttachmentFiles() async {
-        guard let store, let directory = store.directory?.appending(path: "Attachments") else { return }
+        guard let store, let directory = attachmentsFolder() else { return }
+        // The files of rows that went (S12.5), at once: unsent words and pictures never wait.
+        if let gone = try? await store.read({ db in
+            try String.fetchAll(db, sql: "SELECT name FROM file_removal WHERE name NOT IN (SELECT file_name FROM attachment WHERE file_name IS NOT NULL)")
+        }), !gone.isEmpty {
+            for name in gone where !name.contains("..") { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
+            _ = try? await store.write { db in
+                for name in gone { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
+            }
+        }
         guard let names = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL") })
         else { return }
         let fm = FileManager.default
-        for file in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where !names.contains(file) && !file.hasPrefix(".") {
+        // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
+        let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
+            + ((try? fm.contentsOfDirectory(atPath: directory.appending(path: "Outgoing").path)) ?? []).map { "Outgoing/" + $0 }
+        for file in files where !names.contains(file) && !(file as NSString).lastPathComponent.hasPrefix(".") {
             let url = directory.appending(path: file)
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
             // A file just written may not have its row yet (an upload or download in progress).
             let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
             if Date().timeIntervalSince(written) > 60 { try? fm.removeItem(at: url) }
@@ -619,6 +649,8 @@ extension MessagesEngine {
         var wake = false
         var erased = false
         var image: (Int64, AttachmentRef)?
+        /// Attachment rows to load after the batch: photos and small videos load by themselves.
+        var loads: [Int64] = []
         /// Written to `history_out`: the uploader runs after the batch.
         var recorded = false
         var forget: [ForgetTarget] = []

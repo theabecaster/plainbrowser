@@ -25,7 +25,7 @@ final class SplashWindow: UIWindow {
 /// the splash is up.
 final class SplashViewController: UIViewController {
     let splash: LaunchSplashView
-    private let lightStatusBar: Bool
+    private var lightStatusBar: Bool
 
     init(art: SplashArt, fold: SplashFoldArt?) {
         splash = LaunchSplashView(art: art, fold: fold)
@@ -38,6 +38,16 @@ final class SplashViewController: UIViewController {
 
     override func loadView() { view = splash }
     override var preferredStatusBarStyle: UIStatusBarStyle { lightStatusBar ? .lightContent : .darkContent }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
+    /// The status bar takes the app's text color while the opening clears the top of the screen,
+    /// so it is already right when the splash's window goes. Left to the window's removal, iOS
+    /// kept the icon field's dark text over a dark app for ~0.3 s (design review, 2026-12-07).
+    func handStatusBar(light: Bool, duration: TimeInterval) {
+        guard light != lightStatusBar else { return }
+        lightStatusBar = light
+        UIView.animate(withDuration: duration) { self.setNeedsStatusBarAppearanceUpdate() }
+    }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
 }
 

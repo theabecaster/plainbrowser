@@ -329,7 +329,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   Contrast or Reduce Transparency the dim is a step clearer and the focused pane also gets a 1 pt
   hairline in the accent. The veil takes no touches (a tap on the dim pane focuses it) and
   VoiceOver never sees it.
-- Motion vocabulary: `.snappy(0.15–0.3)` for most changes, `.spring(0.32–0.42, bounce 0–0.12)` for gesture-driven moves, `.easeInOut(0.2)` crossfade under Reduce Motion. The full table is in the plan.
+- Motion vocabulary: `.snappy(0.15–0.3)` for most changes, `.spring(0.32–0.42, bounce 0–0.12)` for gesture-driven moves, `.easeInOut(0.2)` crossfade under Reduce Motion. The full table is in the plan; glyphs, motion by kind of change and transition patterns are in docs/ui-motion.md.
 - **Haptics** (docs/research/haptics.md has the research and the full inventory). One `Haptic` enum, eight kinds, each with one meaning:
 
   | Kind | Feel | Meaning | Examples |

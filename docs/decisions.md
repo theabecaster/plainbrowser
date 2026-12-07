@@ -10438,3 +10438,19 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
 - **A late check is waited for**, at most `FixedChoices.updateIntroCheckWait` (1 s): a `missed`
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
+
+## Glyphs and motion: one reference, `Glyph` and motion by kind (owner, 2026-12-07, design-system-motion)
+
+- **Chosen:** `docs/ui-motion.md` is the one reference for symbols and motion. `Glyph` (DesignSystem)
+  names one SF Symbol per meaning, as a `String`-backed enum, so Swift refuses a symbol with two
+  meanings; `GlyphSize` sizes a glyph by its place, following the text it sits in. `MotionKinds.swift`
+  adds motion by kind of change to `Motion` (`content`, `surfaceArrive`/`surfaceLeave`, `zoom`,
+  `zoomReturn`, `celebrate`, `pressScale`, `pulseScale`, `orCrossfade`), reusing `quick`, `reflow`,
+  `galleryZoom` and `cardReturn` rather than adding parallel springs.
+- **Why:** the owner asked that all UI fit the glyph design, with meaningful, performant motion.
+  The audit found the private-browsing hand also meaning Block, its slash meaning three things,
+  two symbols each for Requests, Open, Group, Send and Block, and a dozen spring literals.
+- **Block is `nosign`:** `hand.raised` is Plain's private mark across the shell, so Messages and
+  the Passport give it up; Site Comments already used `nosign`.
+- **One bounce without a flick:** `Motion.celebrate` (0.5 s, bounce 0.15), at most once per flow,
+  for a moment the user earned. Everything else a tap or the app drives has no bounce.

@@ -262,8 +262,14 @@ public struct ControlRules: Sendable, Equatable {
     /// changes shape.
     public var back: ControlVisibility {
         guard !isStart else { return state.usesTopBar ? .dimmed : .hidden }
+        // A narrow phone's bar has one place for history: with nowhere back, Forward has it.
+        if narrowPhoneBar, !state.canGoBack, forward.isVisible, state.canGoForward { return .hidden }
         return state.canGoBack ? .shown : .dimmed
     }
+
+    /// The phone bar of a window narrower than `FixedChoices.phoneBarForwardMinWidth` (the SE, the
+    /// mini): one place for Back or Forward, the pill keeping the rest of the row.
+    public var narrowPhoneBar: Bool { usesPhoneBar && state.isNarrowWindow }
 
     /// Hidden until there is somewhere forward; dim in the vertical bar and in the wide top bar,
     /// which always shows it (as `back`). In the reader it does nothing, so a Forward already
@@ -281,10 +287,11 @@ public struct ControlRules: Sendable, Equatable {
         return base.dimmingInsteadOfHiding(state.usesVerticalBar || state.usesTopBar)
     }
 
-    /// Forward leaves the phone bar's row on a narrow phone (`isNarrowWindow`): it is in Back's
-    /// long press and the page sheet's address row instead (`forward` still says whether there is
-    /// somewhere forward).
-    public var forwardInPhoneBar: Bool { !(usesPhoneBar && state.isNarrowWindow) }
+    /// Forward in the phone bar's row: always, except on a narrow phone (`narrowPhoneBar`) while
+    /// Back can act. There it is in Back's long press and the page sheet's address row; with
+    /// nowhere back it takes Back's place, so the history place is never empty and never two
+    /// wide (`forward` still says whether there is somewhere forward).
+    public var forwardInPhoneBar: Bool { !narrowPhoneBar || !state.canGoBack }
 
     /// What the phone bar's Forward shows while a finger rests on the bar: its place (in the bar or
     /// out of it) is kept until the finger lifts, so nothing changes width under a touch. A Forward

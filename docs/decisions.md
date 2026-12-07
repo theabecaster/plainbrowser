@@ -11544,8 +11544,10 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
 44 pt: about 119 pt with Forward showing, and a private page that is not secure read "…lhost".
 
 - **Forward on a narrow phone:** below `FixedChoices.phoneBarForwardMinWidth` (390 pt: the SE and
-  the mini, upright) the phone bar has no Forward. Back's long press lists the pages forward in a
-  section of their own after the pages back, and the page sheet's address row keeps Forward.
+  the mini, upright) the phone bar has one place for history. Back has it while it can act; then
+  Back's long press lists the pages forward in a section of their own after the pages back, and
+  the page sheet's address row keeps Forward. With nowhere back (one Back from a tab's second
+  page) Forward takes Back's place, so going forward again is still one tap.
   Landscape and every wider phone keep it in the row. Forward is the least used of the bar's
   buttons (Safari 26 hides it until Back is used); the address is used on every page.
 - **Not Secure on a private narrow pill:** only on a private page, only when keeping the warning's

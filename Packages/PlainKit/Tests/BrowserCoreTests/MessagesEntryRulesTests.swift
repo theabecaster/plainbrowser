@@ -91,9 +91,15 @@ import Testing
     @Test func forwardLeavesANarrowPhonesBar() {
         var narrow = Self.page()
         narrow.isNarrowWindow = true
+        narrow.canGoBack = true
         narrow.canGoForward = true
-        #expect(!ControlRules(narrow).forwardInPhoneBar)
+        #expect(!ControlRules(narrow).forwardInPhoneBar, "Back has the place; Forward is in its long press")
         #expect(ControlRules(narrow).forward == .shown, "still somewhere forward: the page sheet's row has it")
+        // Nowhere back: Forward takes Back's place.
+        var first = narrow
+        first.canGoBack = false
+        #expect(ControlRules(first).forwardInPhoneBar)
+        #expect(ControlRules(first).back == .hidden)
         var wide = narrow
         wide.isNarrowWindow = false
         #expect(ControlRules(wide).forwardInPhoneBar)

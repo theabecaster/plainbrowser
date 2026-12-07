@@ -39,9 +39,14 @@ struct AddFriendsView: View {
         .tint(Style.ink)
         .paperSheet()
         .modifier(AddFriendsTitle(onDone: onDone))
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: model.search)
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: model.nearbyPeople.map(\.id))
-        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: model.requests.map(\.id))
+        // Under Reduce Motion the rows take their places at once inside a crossfade, and nothing
+        // slides (docs/ui-motion.md §4.4).
+        .animation(reduceMotion ? nil : Motion.content, value: model.search)
+        .animation(reduceMotion ? nil : Motion.content, value: model.nearbyPeople.map(\.id))
+        .animation(reduceMotion ? nil : Motion.content, value: model.requests.map(\.id))
+        .crossfadesUnderReduceMotion(
+            "\(String(describing: model.search)) \(model.nearbyPeople.map(\.id)) \(model.requests.map(\.id))"
+        )
         .onAppear {
             Signposts.signposter.endInterval(Signposts.addFriendsOpen, interval)
             text = model.query
@@ -223,7 +228,7 @@ struct AddFriendsView: View {
                             Button(AddFriendsWording.turnOff) { model.turnOffNearby() }
                                 .accessibilityIdentifier("addFriends.nearbyOff")
                         } label: {
-                            Image(systemName: "ellipsis")
+                            Image(glyph: .more)
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(Style.accent)
                                 .frame(minWidth: Metrics.tapTarget, minHeight: 28)
@@ -295,9 +300,9 @@ struct AddFriendsView: View {
     @ViewBuilder private var inPersonSection: some View {
         Section {
             HStack(spacing: Spacing.m) {
-                Tile(title: AddFriendsWording.showMyCode, systemImage: "qrcode", id: "addFriends.showCode") { coordinator.showsMyCode = true }
+                Tile(title: AddFriendsWording.showMyCode, systemImage: Glyph.myCode.rawValue, id: "addFriends.showCode") { coordinator.showsMyCode = true }
                 if PassportCamera.exists {
-                    Tile(title: AddFriendsWording.scanCode, systemImage: "qrcode.viewfinder", id: "addFriends.scan") { coordinator.scanTapped() }
+                    Tile(title: AddFriendsWording.scanCode, systemImage: Glyph.scanCode.rawValue, id: "addFriends.scan") { coordinator.scanTapped() }
                 }
             }
             .listRowInsets(EdgeInsets())
@@ -606,6 +611,9 @@ private struct RequestRow: View {
                     .padding(.leading, 40 + Spacing.m)
                     .contentShape(.rect)
                     .onTapGesture { withAnimation(Motion.orCrossfade(Motion.content)) { isExpanded.toggle() } }
+                    // Accepted: the words go first, then the room closes, so the line is never
+                    // cut by the row's edge on its way out (design review, 2026-12-07).
+                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: Motion.stepFadeOut))))
                     .accessibilityIdentifier("addFriends.requestPreview")
             }
             if let line = model.home.requestFailures[request.id] {
@@ -638,7 +646,7 @@ private struct RequestRow: View {
                 .accessibilityIdentifier("addFriends.requestBlock")
             }
         } label: {
-            Image(systemName: "ellipsis")
+            Image(glyph: .more)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Style.inkSecondary)
                 .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)

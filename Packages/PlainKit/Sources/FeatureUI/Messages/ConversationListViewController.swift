@@ -320,7 +320,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                     isAction: choice, identifier: "messages.setupLine"
                 )
             case .requests:
-                cell.show(symbol: "person.crop.circle.badge.questionmark", text: MessagesWording.requests(self.requestCount), isAction: true,
+                cell.show(symbol: Glyph.requests.rawValue, text: MessagesWording.requests(self.requestCount), isAction: true,
                           identifier: "messages.requests")
             case .noMatches: cell.show(symbol: nil, text: MessagesWording.noMatches, isAction: false, identifier: "messages.noMatches")
             default: break

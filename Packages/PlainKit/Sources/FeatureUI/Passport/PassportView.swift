@@ -147,7 +147,7 @@ struct PassportHomeView: View {
                     // My Code shows the same row while it is up: one scan, one row.
                     if let scan = home.scan, !coordinator.showsMyCode {
                         ScanRow(scan: scan, home: home).frame(width: cardWidth)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
+                            .transition(ScanRow.arrival(reduceMotion: reduceMotion))
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -385,6 +385,16 @@ struct PassportHomeView: View {
 /// scan sent a request, so the row answers it with Accept (or Message once friends), and ✕ puts
 /// it away. No haptic: the row is the feedback, and its reader started no task.
 private struct ScanRow: View {
+    /// The row opens its room where it stands (what is under it moves down on the screen's
+    /// spring) and its ink comes in once the room is half open; it never slides over the button
+    /// under it (design review, 2026-12-07: it rose over Share My Link). Leaving, the ink goes
+    /// first. Reduce Motion: a fade.
+    static func arrival(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let arrive = Animation.linear(duration: Motion.suggestionFade).delay(Motion.contentSpring.duration / 2)
+        return .asymmetric(insertion: .opacity.animation(arrive), removal: .opacity.animation(.linear(duration: Motion.stepFadeOut)))
+    }
+
     var scan: PassportScan
     var home: PassportHomeModel
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -458,14 +468,14 @@ struct MyCodeView: View {
                         .frame(width: width)
                     if let scan = coordinator.home.scan {
                         ScanRow(scan: scan, home: coordinator.home).frame(width: width)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.rowRise)))
+                            .transition(ScanRow.arrival(reduceMotion: reduceMotion))
                     }
                     VStack(spacing: Spacing.s) {
                         if PassportCamera.exists {
                             Button {
                                 dismiss()
                                 coordinator.scanTapped()
-                            } label: { PassportButtonLabel(title: AddFriendsWording.scanTheirCode, systemImage: "qrcode.viewfinder") }
+                            } label: { PassportButtonLabel(title: AddFriendsWording.scanTheirCode, systemImage: Glyph.scanCode.rawValue) }
                                 .passportSecondButton()
                                 .accessibilityIdentifier("myCodeScan")
                         }

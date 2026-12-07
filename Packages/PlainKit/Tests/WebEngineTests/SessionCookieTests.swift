@@ -92,8 +92,8 @@ struct SessionCookieTests {
     /// included) and no sessionStorage, both of which live only in that process's memory
     /// (measured in the simulator: a SIGKILL of the Networking process lost exactly these). Not a
     /// real kill: one network process serves every store of the test process, so ending it would
-    /// break the other suites' pages; and WebKit's own `_terminateNetworkProcess` hands the
-    /// session cookies to the next process, which a kill never does.
+    /// break the other suites' pages; and after WebKit's own `_terminateNetworkProcess` the
+    /// session cookies were still there (measured), which a kill never leaves.
     private func endNetworkProcess(of store: WKWebsiteDataStore) async throws {
         for cookie in await store.httpCookieStore.allCookies() where cookie.isSessionOnly {
             await store.httpCookieStore.deleteCookie(cookie)

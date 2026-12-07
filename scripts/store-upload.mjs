@@ -82,11 +82,18 @@ async function uploadDuo(list) {
     && p.attributes.placementGroup === group && p.attributes.placementType === 'APP_SCREENSHOT');
   if (dryRun) { console.log(`${group}: would upload ${list.length} (now ${placed.length})`); return; }
   for (const p of placed) await api('DELETE', `/v1/appAssetLibraryPlacements/${p.id}`);
+  // Their images go to the library's archive (reference names must stay unique).
+  const ids0 = new Set(placed.map(p => p.id));
+  for (const image of library.data || []) {
+    const mine = (image.relationships?.placements?.data || []).some(p => ids0.has(p.id));
+    if (mine) await api('PATCH', `/v1/appAssetLibraryImages/${image.id}`, { data: { type: 'appAssetLibraryImages', id: image.id, attributes: { archived: true } } }).catch(() => {});
+  }
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const ids = [];
   for (const file of list) {
     const bytes = fs.readFileSync(file);
     const image = (await api('POST', '/v1/appAssetLibraryImages', { data: { type: 'appAssetLibraryImages',
-      attributes: { category: 'APP_SCREENSHOTS_AND_PREVIEWS', fileName: path.basename(file), fileSize: bytes.length, referenceName: `Duo ${path.basename(file, '.png')}` },
+      attributes: { category: 'APP_SCREENSHOTS_AND_PREVIEWS', fileName: path.basename(file), fileSize: bytes.length, referenceName: `Duo ${path.basename(file, '.png')} ${stamp}` },
       relationships: { assetLibrary: { data: { type: 'appAssetLibraries', id: appId } } } } })).data;
     await put(image.attributes.uploadOperations, bytes);
     await api('PATCH', `/v1/appAssetLibraryImages/${image.id}`, { data: { type: 'appAssetLibraryImages', id: image.id, attributes: { uploaded: true } } });

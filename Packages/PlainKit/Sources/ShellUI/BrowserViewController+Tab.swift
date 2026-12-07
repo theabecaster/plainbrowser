@@ -776,13 +776,16 @@ extension BrowserViewController {
         defer { updatePrivateShield(animated: true) }
         guard pill.isPrivateTint != isPrivate else { return }
         pill.isPrivateTint = isPrivate
+        // The search sheet takes its mode at once: it is closed now and rises in the new mode (a
+        // field opening with the change). Eased, its blur kept the old mode's dark until the end of
+        // the change and then switched in one frame (frame strips, 2026-12-07).
+        UIView.performWithoutAnimation { sheet.setPrivate(isPrivate) }
         // The whole screen changes mode together: the material on the page area's crossfade.
         Motion.animate(Motion.modeChange) {
             self.pill.setPrivate(isPrivate)
             self.duo.top.band.setPrivate(isPrivate)
             self.duo.strip?.setPrivate(isPrivate)
             self.duo.sidebar?.setPrivate(isPrivate)
-            self.sheet.setPrivate(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
             self.buttonBar.setPrivate(isPrivate)
             self.tabsUI.toast.setPrivate(isPrivate)

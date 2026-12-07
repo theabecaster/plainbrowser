@@ -286,12 +286,16 @@ final class EmptyTabCardTests: XCTestCase {
         let app = try launch(["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"])
         app.go(to: server.address("/a"), heading: "Page A")
         try app.typeKeyReachingPlain("t", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
+        // The start screen shows its card once the field is closed.
+        closeSheet(app)
         let offer = app.buttons["defaultBrowserCardButton"]
         XCTAssertTrue(offer.waitFor(timeout: 3), "the card shows on a new tab before any link")
         app.open(URL(string: "http://" + server.address("/b"))!)
         app.waitForPage("Page B", timeout: 15)
         try app.typeKeyReachingPlain("t", modifierFlags: .command)
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
+        closeSheet(app)
         XCTAssertTrue(app.buttons["emptyTabAction"].waitFor(timeout: 3), "Search in the card's place")
         XCTAssertFalse(offer.exists, "the link retired the card")
     }

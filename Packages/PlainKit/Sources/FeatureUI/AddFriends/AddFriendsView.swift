@@ -550,7 +550,7 @@ private struct RequestRow: View {
             PersonRowLayout(name: title, subtitle: subtitle, avatar: {
                 PassportAvatar(photo: nil, name: who, size: 40, accountID: request.from.id)
             }) {
-                HStack(spacing: 0) {
+                HStack(spacing: Spacing.xs) {
                     if isAccepted {
                         RowButton(title: request.isGroup ? AddFriendsWording.open : AddFriendsWording.message, style: .plain) {
                             coordinator.open(conversation: request.id)

@@ -1,0 +1,236 @@
+#if os(iOS)
+import AVFoundation
+import BrowserCore
+import ImageIO
+import PerfSignposts
+import PhotosUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// The composer's three ways in (the + menu): the system photo picker (no photo-library
+/// permission: it runs out of process and hands over copies), the camera, and Files. Every picked
+/// item is copied into a folder of Plain's own first (the pickers delete theirs), then given a
+/// small picture, its shape and a video's length, all off the main thread.
+final class ChatAttachmentPicking: NSObject {
+    /// Items ready for the tray, in the order picked.
+    var onPicked: ([ChatAttachmentDraft]) -> Void = { _ in }
+    /// One line saying why an item was left out ("Files up to 100 MB can be sent.").
+    var onRefused: (String) -> Void = { _ in }
+
+    /// Where picked copies wait for the send (`tmp/`, so iOS may clear it; a send copies them
+    /// into the engine's own folder before it returns).
+    nonisolated static var folder: URL { FileManager.default.temporaryDirectory.appending(path: "MessagesPicked", directoryHint: .isDirectory) }
+
+    func present(_ source: ComposerAttachSource, limit: Int, from controller: UIViewController) {
+        Signposts.signposter.emitEvent(Signposts.messagesAttach, "\(source.rawValue)")
+        Self.sweepOldCopies()
+        switch source {
+        case .photos:
+            guard limit > 0 else { return onRefused(MessagesWording.tooMany) }
+            // No `photoLibrary`: the picker returns copies only, and Plain never asks for the library.
+            var configuration = PHPickerConfiguration()
+            configuration.filter = .any(of: [.images, .videos])
+            configuration.selectionLimit = limit
+            configuration.selection = .ordered
+            configuration.preferredAssetRepresentationMode = .current
+            let picker = PHPickerViewController(configuration: configuration)
+            picker.delegate = self
+            controller.present(picker, animated: true)
+        case .camera:
+            guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
+            guard limit > 0 else { return onRefused(MessagesWording.tooMany) }
+            let picker = UIImagePickerController()
+            picker.sourceType = .camera
+            picker.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]
+            picker.videoQuality = .typeHigh
+            picker.delegate = self
+            controller.present(picker, animated: true)
+        case .files:
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+            picker.allowsMultipleSelection = true
+            picker.delegate = self
+            controller.present(picker, animated: true)
+        }
+    }
+
+    // MARK: Making drafts (off the main thread)
+
+    private func finish(_ work: @escaping @Sendable () async -> (drafts: [ChatAttachmentDraft], refused: String?)) {
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesPick)
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { await work() }.value
+            Signposts.signposter.endInterval(Signposts.messagesPick, interval)
+            if let refused = result.refused { self?.onRefused(refused) }
+            if !result.drafts.isEmpty { self?.onPicked(result.drafts) }
+        }
+    }
+
+    /// A fresh folder for one picked item, under `folder`.
+    nonisolated static func newFolder() -> URL? {
+        let url = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        return (try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)) == nil ? nil : url
+    }
+
+    /// Copies from earlier picks that were never sent (a day old) go.
+    nonisolated static func sweepOldCopies() {
+        Task.detached(priority: .background) {
+            let fm = FileManager.default
+            for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                let url = folder.appending(path: name)
+                let date = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+                if Date().timeIntervalSince(date) > 86_400 { try? fm.removeItem(at: url) }
+            }
+        }
+    }
+
+    /// Moves or copies `source` into a new folder of its own, keeping its name.
+    nonisolated static func keep(_ source: URL, name: String? = nil, move: Bool = false) -> URL? {
+        guard let folder = newFolder() else { return nil }
+        let target = folder.appending(path: name ?? source.lastPathComponent)
+        do {
+            if move { try FileManager.default.moveItem(at: source, to: target) } else { try FileManager.default.copyItem(at: source, to: target) }
+            return target
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated static func size(of url: URL) -> Int64 {
+        Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0)
+    }
+
+    /// A photo's draft: its shape (upright) and a small picture for the tray and the bubble.
+    nonisolated static func photoDraft(_ file: URL) -> ChatAttachmentDraft? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 256,
+        ] as CFDictionary
+        guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options), small.width > 0, small.height > 0 else { return nil }
+        let type = (CGImageSourceGetType(source) as String?) ?? UTType.image.identifier
+        return ChatAttachmentDraft(
+            kind: .photo, file: file, name: file.lastPathComponent, typeIdentifier: type, thumb: jpeg(small),
+            aspect: Double(small.width) / Double(small.height), byteSize: size(of: file)
+        )
+    }
+
+    nonisolated static func videoDraft(_ file: URL) async -> ChatAttachmentDraft? {
+        let asset = AVURLAsset(url: file)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)
+        else { return nil }
+        let shown = natural.applying(transform)
+        let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds) ?? 0
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 256, height: 256)
+        let frame = try? await generator.image(at: .zero).image
+        return ChatAttachmentDraft(
+            kind: .video, file: file, name: file.lastPathComponent, typeIdentifier: UTType.movie.identifier, thumb: frame.flatMap(jpeg),
+            aspect: abs(shown.height) > 0 ? abs(shown.width) / abs(shown.height) : 1, durationSeconds: seconds.isFinite ? seconds : nil,
+            byteSize: size(of: file)
+        )
+    }
+
+    nonisolated static func fileDraft(_ file: URL) -> ChatAttachmentDraft {
+        ChatAttachmentDraft(
+            kind: .file, file: file, name: file.lastPathComponent, typeIdentifier: UTType(filenameExtension: file.pathExtension)?.identifier,
+            byteSize: size(of: file)
+        )
+    }
+
+    nonisolated static func jpeg(_ image: CGImage) -> Data? {
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
+    /// A file the server can never take: refused at the pick, with one line.
+    nonisolated static func fits(_ bytes: Int64) -> Bool { bytes <= Int64(FixedChoices.messagesVideoMaxBytes) - 65_536 }
+}
+
+// MARK: Photos
+
+extension ChatAttachmentPicking: PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard !results.isEmpty else { return }
+        // Item providers are safe to use from any thread; Swift does not know it.
+        nonisolated struct Providers: @unchecked Sendable { let list: [NSItemProvider] }
+        let providers = Providers(list: results.map(\.itemProvider))
+        finish {
+            var drafts: [ChatAttachmentDraft] = []
+            var refused: String?
+            for provider in providers.list {
+                let video = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+                let type = video ? UTType.movie.identifier : UTType.image.identifier
+                let kept: URL? = await withCheckedContinuation { continuation in
+                    // The provider's file lives only inside the handler: copied there.
+                    _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                        continuation.resume(returning: url.flatMap { Self.keep($0) })
+                    }
+                }
+                guard let kept else {
+                    refused = MessagesWording.couldNotRead
+                    continue
+                }
+                let draft = video ? await Self.videoDraft(kept) : Self.photoDraft(kept)
+                if let draft { drafts.append(draft) } else { refused = MessagesWording.couldNotRead }
+            }
+            return (drafts, refused)
+        }
+    }
+}
+
+// MARK: Camera
+
+extension ChatAttachmentPicking: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        if let movie = info[.mediaURL] as? URL {
+            let kept = Self.keep(movie)
+            finish {
+                guard let kept, let draft = await Self.videoDraft(kept) else { return ([], MessagesWording.couldNotRead) }
+                return ([draft], nil)
+            }
+        } else if let image = info[.originalImage] as? UIImage {
+            finish {
+                // Written once as JPEG here (the engine makes the sent size from it).
+                guard let folder = Self.newFolder(), let data = image.jpegData(compressionQuality: 0.92) else { return ([], MessagesWording.couldNotRead) }
+                let file = folder.appending(path: "Photo.jpg")
+                guard (try? data.write(to: file)) != nil, let draft = Self.photoDraft(file) else { return ([], MessagesWording.couldNotRead) }
+                return ([draft], nil)
+            }
+        }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+    }
+}
+
+// MARK: Files
+
+extension ChatAttachmentPicking: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finish {
+            var drafts: [ChatAttachmentDraft] = []
+            var refused: String?
+            for url in urls {
+                guard Self.fits(Self.size(of: url)) else {
+                    refused = MessagesWording.fileTooLarge
+                    continue
+                }
+                // A copy the picker made for Plain: moved, not copied again.
+                guard let kept = Self.keep(url, move: true) ?? Self.keep(url) else {
+                    refused = MessagesWording.couldNotRead
+                    continue
+                }
+                drafts.append(Self.fileDraft(kept))
+            }
+            return (drafts, refused)
+        }
+    }
+}
+#endif

@@ -152,9 +152,23 @@ public enum NotificationComposer {
         switch body {
         case .text(let text, _): clipped(text)
         case .card(_, let text): firstLine(text) ?? "Sent a link"
-        case .media(let items, let text): firstLine(text) ?? (items.first?.type == .mp4 ? "Video" : "Photo")
+        case .media(let items, let text): firstLine(text) ?? Self.mediaLine(items)
+        case .file(let file, let text): firstLine(text) ?? "📎 \(clipped(file.name))"
         case .reaction(_, _, let emoji, let remove): remove ? nil : "Reacted \(emoji) to your message"
         default: nil
+        }
+    }
+
+    /// "Photo", "Video", "3 Photos", "2 Photos, 1 Video": what a `media` message holds.
+    static func mediaLine(_ items: [AttachmentRef]) -> String {
+        let videos = items.filter { $0.type == .mp4 }.count
+        let photos = items.count - videos
+        switch (photos, videos) {
+        case (0, 1): return "Video"
+        case (1, 0): return "Photo"
+        case (0, _): return "\(videos) Videos"
+        case (_, 0): return "\(photos) Photos"
+        default: return "\(photos == 1 ? "1 Photo" : "\(photos) Photos"), \(videos == 1 ? "1 Video" : "\(videos) Videos")"
         }
     }
 

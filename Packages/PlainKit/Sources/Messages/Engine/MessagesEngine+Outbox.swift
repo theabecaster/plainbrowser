@@ -88,6 +88,8 @@ extension MessagesEngine {
     /// Sends what is due, oldest first. One item at a time: a conversation's order is its
     /// messages' order. One drain runs at a time; a call while one runs makes it look again.
     private func drainOutbox() async {
+        // Photos and files go up before their message can (state 0 waits for them).
+        kickTransfers()
         if draining {
             drainAgain = true
             return
@@ -113,11 +115,13 @@ extension MessagesEngine {
                           c.server_id, m.client_id AS message_client
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
-                          AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND e.state IN (0, 1, 2) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
+                          AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0)) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
                         ORDER BY o.id LIMIT 1
                         """,
                     arguments: [Int64(now)]
                 )
+                // A message whose photos are still going up (state 6) holds the messages after it,
+                // so the conversation keeps its order; a reaction, edit or unsend goes past it.
                 // The next wait to wake for: an item due now but behind an earlier one of its
                 // conversation goes when that one is settled, so it is no wake time (else an
                 // earlier item's retry would never be woken for).
@@ -311,8 +315,8 @@ extension MessagesEngine {
                         )
                         // Edited while the copy was on its way: the copy gets the edit too.
                         if reached, seq > 0, let edited = try Row.fetchOne(
-                            db, sql: "SELECT body FROM message WHERE id = ? AND kind = ? AND state != ? AND edited_at > ?",
-                            arguments: [message, StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue, Int64(item.createdAt)]
+                            db, sql: "SELECT body FROM message WHERE id = ? AND kind IN (0, 1, 6) AND state != ? AND edited_at > ?",
+                            arguments: [message, StoredMessageState.unsent.rawValue, Int64(item.createdAt)]
                         ), let body: String = edited["body"] {
                             let content = OutboxContent(
                                 body: BodyEncoder.editText(target: item.clientID, text: body), envelopeClass: EnvelopeClass.control.rawValue,
@@ -351,6 +355,7 @@ extension MessagesEngine {
                         arguments: [Int64(seq), Int64(seq), Int64(at), message]
                     )
                     try Self.bumpConversation(item.conversationRow, seq: seq, at: at, unread: false, in: db)
+                    try Self.keepSentAttachments(message: message, in: db)
                     // Unsent while it was on its way: the unsend follows it now.
                     if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [message, StoredMessageState.unsent.rawValue]) != nil {
                         let content = OutboxContent(
@@ -597,8 +602,27 @@ extension MessagesEngine {
                 )
                 try db.execute(sql: "UPDATE message SET state = 0 WHERE state = 2 AND id = (SELECT message_id FROM outbox WHERE id = ? AND kind = 0)", arguments: [id])
             }
-            return ids.count
+            // Photos and files that stopped for want of a network go up again from where they
+            // stopped, and every transfer waiting on its ladder tries now.
+            var count = ids.count
+            for message in try Int64.fetchAll(
+                db,
+                sql: """
+                    SELECT m.id FROM outbox o JOIN message m ON m.id = o.message_id
+                    WHERE o.state = 3 AND o.kind = 0 AND o.last_error = 'upload_no_answer' AND m.sent_at >= ?
+                    """,
+                arguments: [since]
+            ) {
+                guard try Self.requeueUploads(message: message, nowMs: now, in: db) else { continue }
+                try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ? AND state = 2", arguments: [message])
+                count += 1
+            }
+            try db.execute(
+                sql: "UPDATE attachment SET next_attempt_at = 0 WHERE next_attempt_at > 0 AND ((direction = 1 AND state IN (10, 11)) OR (auto = 1 AND state = 0))"
+            )
+            return count
         }) ?? 0
+        kickTransfers()
         guard moved > 0 else { return }
         await publishAll()
         for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
@@ -609,7 +633,7 @@ extension MessagesEngine {
 
     func publishUnsent() async {
         guard let store else { return }
-        let count = (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") } ?? 0) ?? 0
+        let count = (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2, 6)") } ?? 0) ?? 0
         emit(.unsentCount(Int(count)))
     }
 
@@ -674,8 +698,8 @@ extension MessagesEngine {
                 copy.toAccount = account.uuidString
                 copy.pingAccounts = copy.pingAccounts.filter { $0 == account.uuidString }
                 // An edit made meanwhile: the copy carries the text as it is now.
-                if (r["kind"] as Int64) == StoredMessageKind.text.rawValue, (r["edit_count"] as Int64) > 0, let body = r["body"] as String? {
-                    copy.body = BodyEncoder.text(body, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
+                if Self.editableKinds.contains(r["kind"] as Int64), (r["edit_count"] as Int64) > 0, let body = r["body"] as String? {
+                    copy.body = BodyEncoder.replacingText(in: copy.body, with: body, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
                 }
                 let client = Identifiers.makeClientID(nowMs: now)
                 let message: Int64 = r["message_id"]
@@ -702,7 +726,7 @@ extension MessagesEngine {
         } else if let editedText {
             for r in try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE message_id = ? AND kind = 0 AND state IN (0, 1)", arguments: [message]) {
                 guard var copy = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data), copy.audience == .account else { continue }
-                copy.body = BodyEncoder.text(editedText, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
+                copy.body = BodyEncoder.replacingText(in: copy.body, with: editedText, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
                 try db.execute(sql: "UPDATE outbox SET content = ? WHERE id = ?", arguments: [try JSONEncoder().encode(copy), r["id"] as Int64])
             }
         }

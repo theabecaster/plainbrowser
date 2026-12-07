@@ -247,7 +247,9 @@ import Testing
         let edited = try #require(model.messages(in: conversation).last)
         #expect(edited.text == "Hello" && edited.isEdited)
         model.unsend(id, in: conversation)
-        #expect(model.messages(in: conversation).last?.id != id)
+        // As the service shows it: the place keeps one quiet line, "You unsent a message."
+        let unsent = try #require(model.messages(in: conversation).last)
+        #expect(unsent.id == id && unsent.kind == .notice && unsent.text == "You unsent a message.")
 
         model.setDraft("  ", in: conversation)
         #expect(model.draft(in: conversation).isEmpty && model.summary(conversation)?.draft == nil)

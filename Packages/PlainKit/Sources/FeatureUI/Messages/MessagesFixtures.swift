@@ -1,3 +1,4 @@
+import AVFoundation
 import BrowserCore
 import CoreGraphics
 import Foundation
@@ -29,9 +30,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupWaiting = "setup-waiting"
         /// The key did not come: the standard world restored so far, with the line to the choices.
         case setupMissing = "setup-missing"
+        /// The App Store screenshots' world (`scripts/store-shots.sh`): a few friends and a group,
+        /// everything delivered, no link cards (they show other companies' names) and no error.
+        case store
         /// The standard world and many more friends, each with a chat: Send in Plain's grid past a
         /// screenful, long names, and a second group.
         case crowd
+        /// Photos, videos and files (media-ui lane): one of each state in Ivy's conversation, and
+        /// a long run of photos for the scroll test.
+        case media
     }
 
     public private(set) var me: ChatPerson
@@ -46,6 +53,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var failure: ChatFailure?
 
     private var history: [UUID: [ChatMessage]] = [:]
+    /// Uploads and downloads in progress, by message.
+    private var transfers: [UUID: Double] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
@@ -64,7 +73,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
         setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing ? .keyMissing : nil
         guard scenario != .empty, scenario != .setupWaiting else { return }
+        if scenario == .media {
+            buildMedia()
+            return
+        }
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
+        if scenario == .store {
+            buildStore()
+            return
+        }
         build()
         if scenario == .delivery { buildDelivery() }
         if scenario == .keychange { buildKeyChange() }
@@ -119,12 +136,86 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return id
     }
 
+    @discardableResult
+    public func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+        // The fixtures show what was picked at once; the UI lane fills uploads in (transfer).
+        let media = attachments.filter { $0.kind != .file }
+        var ids: [UUID] = []
+        if !media.isEmpty {
+            let id = send(text: text, card: nil, replyingTo: replyingTo, in: conversation)
+            change(id, in: conversation) { message in
+                message.media = media.enumerated().map { index, draft in
+                    ChatMedia(
+                        id: "\(id.uuidString)/\(index)", index: index, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
+                        thumb: draft.thumb, file: draft.file, durationSeconds: draft.durationSeconds
+                    )
+                }
+            }
+            ids.append(id)
+        }
+        for draft in attachments where draft.kind == .file {
+            let id = send(text: ids.isEmpty ? text : "", card: nil, replyingTo: ids.isEmpty ? replyingTo : nil, in: conversation)
+            change(id, in: conversation) {
+                $0.file = ChatFile(
+                    name: draft.name, mimeType: draft.typeIdentifier.flatMap { UTType($0)?.preferredMIMEType } ?? "application/octet-stream",
+                    byteSize: draft.byteSize, file: draft.file
+                )
+            }
+            ids.append(id)
+        }
+        for id in ids { upload(id, in: conversation) }
+        return ids
+    }
+
+    /// A made-up upload: the ring fills over a couple of seconds, then the message is sent.
+    private func upload(_ id: UUID, in conversation: UUID) {
+        transfers[id] = 0
+        Task { [weak self] in
+            for step in 1...10 {
+                try? await Task.sleep(for: .milliseconds(220))
+                guard let self, self.transfers[id] != nil else { return }
+                self.transfers[id] = Double(step) / 10
+            }
+            self?.transfers[id] = nil
+        }
+    }
+
+    public func transfer(of message: UUID) -> Double? { transfers[message] }
+
+    public func load(_ message: UUID, item index: Int, in conversation: UUID) {
+        // A made-up download: loading with its ring, then here.
+        func set(_ state: ChatMedia.State) {
+            change(message, in: conversation) {
+                if $0.media.indices.contains(index) { $0.media[index].state = state }
+                if $0.file != nil { $0.file?.state = state }
+            }
+        }
+        set(.loading)
+        transfers[message] = 0
+        Task { [weak self] in
+            for step in 1...8 {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard let self, self.transfers[message] != nil else { return }
+                self.transfers[message] = Double(step) / 8
+            }
+            guard let self else { return }
+            self.transfers[message] = nil
+            set(.ready)
+            // A file needs its bytes: the made-up world writes one.
+            if let file = self.history[conversation]?.first(where: { $0.id == message })?.file, file.file == nil {
+                let url = await Task.detached { FixtureMedia.document(named: file.name) }.value
+                self.change(message, in: conversation) { $0.file?.file = url }
+            }
+        }
+    }
+
     public func retry(_ message: UUID, in conversation: UUID) {
         change(message, in: conversation) { $0.delivery = .sending }
         deliver(message, in: conversation, fails: connection != .online)
     }
 
     public func discard(_ message: UUID, in conversation: UUID) {
+        transfers[message] = nil
         history[conversation]?.removeAll { $0.id == message }
         refreshSummary(conversation)
     }
@@ -159,7 +250,16 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func unsend(_ message: UUID, in conversation: UUID) {
-        history[conversation]?.removeAll { $0.id == message }
+        // As the service shows it: the message's place keeps one quiet line.
+        change(message, in: conversation) {
+            $0.kind = .notice
+            $0.text = String(localized: "You unsent a message.")
+            $0.media = []
+            $0.file = nil
+            $0.card = nil
+            $0.reactions = []
+        }
+        transfers[message] = nil
         refreshSummary(conversation)
     }
 
@@ -324,6 +424,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     private func deliver(_ message: UUID, in conversation: UUID, fails: Bool) {
         Task { [weak self, sendDelay] in
             try? await Task.sleep(for: sendDelay)
+            // Photos leave once their upload is done.
+            while self?.transfers[message] != nil { try? await Task.sleep(for: .milliseconds(100)) }
             self?.change(message, in: conversation) { $0.delivery = fails ? .failed : .sent }
             guard !fails else { return }
             try? await Task.sleep(for: sendDelay)
@@ -339,6 +441,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
             body = message.text
         } else if message.card != nil {
             body = MessagesWording.sentALink
+        } else if let stand = ChatQuote.stand(for: message) {
+            body = stand
         } else {
             body = ""
         }
@@ -516,6 +620,68 @@ extension MessagesFixtureModel {
         update(Conversation.leo) { $0.draft = "Did you get home ok" }
     }
 
+    /// The App Store screenshots' world: plain text, reactions and a reply, all delivered.
+    private func buildStore() {
+        let ana = ChatPerson(id: Self.id(1), name: "Ana Reyes", handle: "ana")
+        let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
+        let mia = ChatPerson(id: Self.id(3), name: "Mia Chen", handle: "mia")
+        let sam = ChatPerson(id: Self.id(5), name: "Sam Okafor", handle: "sam")
+        let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
+        let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
+        func at(_ daysAgo: Int, _ hour: Int, _ minute: Int) -> Date {
+            let day = Calendar.current.date(byAdding: .day, value: -daysAgo, to: now) ?? now
+            return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        }
+        var counter = 2000
+        func next() -> UUID {
+            counter += 1
+            return Self.id(counter)
+        }
+        func theirs(_ person: ChatPerson, _ text: String, _ date: Date, quote: ChatQuote? = nil, reactions: [ChatReaction] = []) -> ChatMessage {
+            ChatMessage(id: next(), sender: person, isOwn: false, text: text, date: date, quote: quote, reactions: reactions)
+        }
+        func mine(_ text: String, _ date: Date, reactions: [ChatReaction] = []) -> ChatMessage {
+            ChatMessage(id: next(), sender: me, isOwn: true, text: text, date: date, delivery: .read, reactions: reactions)
+        }
+
+        let route = theirs(sam, "Route for Sunday. 14k, flat, coffee at the end.", at(0, 8, 2))
+        add(Conversation.runClub, title: "Run club", people: [sam, ivy, noor, leo], group: true, admin: true, messages: [
+            ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
+            theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
+            theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
+            theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
+            mine("In.", at(1, 8, 10)),
+            route,
+            theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: ChatQuote(of: route)),
+            mine("We always do", at(0, 9, 31), reactions: [ChatReaction(emoji: "😂", count: 2, isMine: false)]),
+        ], pinned: true)
+        add(Conversation.ana, title: ana.name, people: [ana], messages: [
+            theirs(ana, "Are you still coming Saturday?", at(1, 18, 2)),
+            mine("Yes. I'll bring the good coffee.", at(1, 18, 5)),
+            theirs(ana, "Perfect", at(1, 18, 5), reactions: [ChatReaction(emoji: "❤️", count: 1, isMine: true)]),
+            theirs(ana, "Found the recipe. Bringing dessert too", at(0, 9, 12)),
+        ], unread: 1, pinned: true)
+        add(Conversation.leo, title: leo.name, people: [leo], messages: [
+            theirs(leo, "Thanks for dinner last night", at(0, 7, 15)),
+            mine("Anytime. Same place next week?", at(0, 7, 18)),
+        ])
+        add(Conversation.mia, title: mia.name, people: [mia], messages: [
+            mine("Happy birthday!", at(1, 10, 0)),
+            theirs(mia, "Thank you!! Dinner Friday?", at(1, 10, 4)),
+        ])
+        add(Conversation.long, title: ivy.name, people: [ivy], messages: [
+            theirs(ivy, "That article you sent was great", at(2, 21, 12)),
+            mine("Right? Saved it to read again", at(2, 21, 30)),
+        ])
+        add(Conversation.studio, title: noor.name, people: [noor], messages: [
+            mine("See you at the market", at(3, 11, 0)),
+            theirs(noor, "Two minutes away", at(3, 11, 6)),
+        ])
+        conversations.sort { $0.date > $1.date }
+        friends = [ana, leo, mia, sam, ivy, noor]
+        requestCount = 0
+    }
+
     /// The delivery scenario's extras, over the standard world.
     private func buildDelivery() {
         let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
@@ -670,8 +836,7 @@ nonisolated enum FixturePictures {
         (0xFFB096, 0x3A2FCF, 0xFFF8E8), (0xDCE5EC, 0x0A2133, 0xFFC08E), (0x9CFFE8, 0x2973FF, 0xFFF6E6),
     ]
 
-    static func jpeg(index: Int, aspect: Double) -> Data? {
-        let width = 480
+    static func jpeg(index: Int, aspect: Double, width: Int = 480) -> Data? {
         let height = Int(Double(width) / max(aspect, 0.3))
         let space = CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
@@ -704,5 +869,214 @@ nonisolated enum FixturePictures {
         guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+}
+
+// MARK: - Photos, videos and files (media-ui lane)
+
+extension MessagesFixtureModel {
+    nonisolated public enum MediaConversation {
+        /// Ivy: one of every photo, video and file state.
+        public static let ivy = MessagesFixtureModel.id(201)
+        /// Forty photo messages, for the scroll test.
+        public static let photos = MessagesFixtureModel.id(202)
+    }
+
+    private func buildMedia() {
+        let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
+        let sam = ChatPerson(id: Self.id(5), name: "Sam Okafor", handle: "sam")
+        friends = [ivy, sam]
+        func at(_ minutesAgo: Int) -> Date { now.addingTimeInterval(TimeInterval(-minutesAgo * 60)) }
+        var counter = 2000
+        func next() -> UUID {
+            counter += 1
+            return Self.id(counter)
+        }
+        func item(_ id: UUID, _ index: Int, _ kind: ChatMedia.Kind, aspect: Double, state: ChatMedia.State = .ready, seconds: Double? = nil) -> ChatMedia {
+            ChatMedia(
+                id: "\(id.uuidString)/\(index)", index: index, kind: kind, aspect: aspect,
+                thumb: FixturePictures.jpeg(index: (index + Int(id.uuid.15)) % 6, aspect: aspect, width: 24), durationSeconds: seconds, state: state
+            )
+        }
+        func theirs(_ text: String, _ date: Date, media: (UUID) -> [ChatMedia] = { _ in [] }, file: ChatFile? = nil) -> ChatMessage {
+            let id = next()
+            var m = ChatMessage(id: id, sender: ivy, isOwn: false, text: text, date: date)
+            m.media = media(id)
+            m.file = file
+            return m
+        }
+        func mine(_ text: String, _ date: Date, _ delivery: ChatDelivery = .read, media: (UUID) -> [ChatMedia] = { _ in [] }, file: ChatFile? = nil) -> ChatMessage {
+            let id = next()
+            var m = ChatMessage(id: id, sender: me, isOwn: true, text: text, date: date, delivery: delivery, canEdit: false, canUnsend: false)
+            m.media = media(id)
+            m.file = file
+            return m
+        }
+        var edited = mine("See you at 9 at the trailhead", at(70))
+        edited.isEdited = true
+        edited.editHistory = ["See you at 8", "See you at 8:30 at the trailhead"]
+        var uploading = mine("", at(1), .sending) { [item($0, 0, .photo, aspect: 0.75)] }
+        uploading.canUnsend = true
+        let messages: [ChatMessage] = [
+            theirs("Trail this morning", at(240)) { [item($0, 0, .photo, aspect: 1.5)] },
+            mine("", at(236)) { id in (0..<4).map { item(id, $0, .photo, aspect: [0.75, 1.33, 1, 0.8][$0]) } },
+            mine("The view from the top", at(236)),
+            theirs("", at(200)) { [item($0, 0, .video, aspect: 16.0 / 9.0, seconds: 34)] },
+            theirs("", at(190), file: ChatFile(name: "Trail map.pdf", mimeType: "application/pdf", byteSize: 2_480_000)),
+            theirs("Results from Saturday", at(185), file: ChatFile(name: "Race results.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", byteSize: 48_200, state: .remote)),
+            theirs("", at(180)) { [item($0, 0, .video, aspect: 0.5625, state: .remote, seconds: 62)] },
+            theirs("", at(150)) { [item($0, 0, .photo, aspect: 1, state: .unavailable)] },
+            edited,
+            ChatMessage(id: next(), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran unsent a message.", date: at(30)),
+            theirs("Send me the group shot?", at(5)),
+            uploading,
+        ]
+        add(MediaConversation.ivy, title: ivy.name, people: [ivy], messages: messages, pinned: true)
+        transfers[uploading.id] = 0.42
+
+        // The photo dump: forty messages of one to four photos, every eighth a video.
+        var dump: [ChatMessage] = []
+        for index in 0..<40 {
+            let own = index % 3 == 1
+            let date = at(60 * 24 * 3 - index * 30)
+            let count = [1, 1, 2, 4, 1, 3][index % 6]
+            let media: (UUID) -> [ChatMedia] = { id in
+                (0..<count).map { item(id, $0, index % 8 == 5 && $0 == 0 ? .video : .photo, aspect: [0.75, 1.5, 1, 0.5625, 1.33][(index + $0) % 5], seconds: 12) }
+            }
+            let id = next()
+            var m = ChatMessage(id: id, sender: own ? me : sam, isOwn: own, text: index % 5 == 2 ? "Look at this one" : "", date: date, delivery: own ? .read : nil)
+            m.media = media(id)
+            dump.append(m)
+        }
+        add(MediaConversation.photos, title: sam.name, people: [sam], messages: dump)
+        conversations.sort { $0.date > $1.date }
+        loadMediaFiles()
+    }
+
+    /// The made-up photos, the video and a document, written off the main thread, then put on
+    /// their messages.
+    private func loadMediaFiles() {
+        let wanted: [(conversation: UUID, message: UUID, item: ChatMedia)] = history.flatMap { conversation, messages in
+            messages.flatMap { message in
+                message.media.filter { $0.state != .remote && $0.state != .unavailable }.map { (conversation: conversation, message: message.id, item: $0) }
+            }
+        }
+        let documents = history.flatMap { conversation, messages in
+            messages.compactMap { m in m.file.flatMap { $0.state == .ready ? (conversation, m.id, $0.name) : nil } }
+        }
+        picturesTask = Task { [weak self] in
+            let written = await Task.detached(priority: .userInitiated) { () -> [String: URL] in
+                var out: [String: URL] = [:]
+                var video: URL?
+                for (_, _, item) in wanted {
+                    if item.kind == .video {
+                        if video == nil { video = await FixtureMedia.video() }
+                        out[item.id] = video
+                    } else {
+                        out[item.id] = FixtureMedia.photo(seed: abs(item.id.hashValue) % 6, aspect: item.aspect, name: item.id)
+                    }
+                }
+                return out
+            }.value
+            let files = await Task.detached { documents.map { ($0.0, $0.1, FixtureMedia.document(named: $0.2)) } }.value
+            guard let self else { return }
+            for (conversation, var messages) in self.history {
+                var changed = false
+                for index in messages.indices where !messages[index].media.isEmpty {
+                    for m in messages[index].media.indices {
+                        if let url = written[messages[index].media[m].id] {
+                            messages[index].media[m].file = url
+                            changed = true
+                        }
+                    }
+                }
+                for (c, message, url) in files where c == conversation {
+                    if let index = messages.firstIndex(where: { $0.id == message }) {
+                        messages[index].file?.file = url
+                        changed = true
+                    }
+                }
+                if changed { self.history[conversation] = messages }
+            }
+        }
+    }
+}
+
+/// The made-up media's files, in a folder of the run's temporary directory.
+nonisolated enum FixtureMedia {
+    static var folder: URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "MessagesFixtureMedia", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    static func photo(seed: Int, aspect: Double, name: String) -> URL? {
+        let url = folder.appending(path: name.replacingOccurrences(of: "/", with: "-") + ".jpg")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        guard let data = FixturePictures.jpeg(index: seed, aspect: aspect, width: 1200), (try? data.write(to: url)) != nil else { return nil }
+        return url
+    }
+
+    /// A one-page PDF (or a small file of the name's kind) saying what it is.
+    static func document(named name: String) -> URL? {
+        let url = folder.appending(path: name)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        guard (name as NSString).pathExtension.lowercased() == "pdf" else {
+            return (try? Data("A made-up file: \(name)\n".utf8).write(to: url)) == nil ? nil : url
+        }
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let context = CGContext(url as CFURL, mediaBox: &box, nil) else { return nil }
+        context.beginPDFPage(nil)
+        context.setFillColor(CGColor(red: 0.2, green: 0.55, blue: 0.95, alpha: 1))
+        context.fill(CGRect(x: 72, y: 600, width: 468, height: 120))
+        context.setStrokeColor(CGColor(gray: 0.3, alpha: 1))
+        context.setLineWidth(4)
+        context.move(to: CGPoint(x: 90, y: 200))
+        context.addCurve(to: CGPoint(x: 520, y: 520), control1: CGPoint(x: 200, y: 520), control2: CGPoint(x: 400, y: 160))
+        context.strokePath()
+        context.endPDFPage()
+        context.closePDF()
+        return url
+    }
+
+    /// Two seconds of a sun crossing a wash, H.264 in MP4, so a video plays in the viewer.
+    static func video() async -> URL? {
+        let url = folder.appending(path: "trail.mp4")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
+        let width = 640, height = 360
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB, kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { return nil }
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<30 {
+            while !input.isReadyForMoreMediaData { try? await Task.sleep(for: .milliseconds(5)) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32ARGB, nil, &buffer)
+            guard let buffer else { continue }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let context = CGContext(
+                data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
+            ) {
+                context.setFillColor(CGColor(red: 0.07, green: 0.2, blue: 0.3, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                context.setFillColor(CGColor(red: 1, green: 0.75, blue: 0.55, alpha: 1))
+                let x = CGFloat(frame) / 30 * CGFloat(width - 120) + 30
+                context.fillEllipse(in: CGRect(x: x, y: 120, width: 90, height: 90))
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 15))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        return writer.status == .completed ? url : nil
     }
 }

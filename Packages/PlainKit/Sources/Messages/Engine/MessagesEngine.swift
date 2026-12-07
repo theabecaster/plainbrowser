@@ -143,6 +143,24 @@ actor MessagesEngine: MessagesBackend {
     /// upload is tried again on the next connect.
     var pushSentKey: String?
 
+    // Photos, videos and files (`MessagesEngine+Media`).
+    /// Uploads running, by message row; downloads running, by attachment row.
+    var uploadTasks: [Int64: Task<Void, Never>] = [:]
+    var loadTasks: [Int64: Task<Void, Never>] = [:]
+    /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
+    var loadQueue: [Int64] = []
+    /// The next retry's wake, when one is set.
+    var transferWake: Task<Void, Never>?
+    var transferWakeAt: UInt64 = .max
+    /// The last fraction sent for each message, so progress is sent only when it moves.
+    var transferShown: [String: Double] = [:]
+    /// Messages whose picked files are being copied in: their uploads wait for the copy.
+    var copyingMessages: Set<Int64> = []
+    /// Rows a previous run left mid-transfer were reset (once a launch).
+    var transfersRecovered = false
+    /// An in-memory store's files (tests, previews): a folder of this engine's own, removed with it.
+    nonisolated let scratchFolder = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
+
     // Share profile.
     var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []
     /// People Nearby's meet codes for this phone's published ids: recognized, never consumed
@@ -234,6 +252,8 @@ actor MessagesEngine: MessagesBackend {
     var acceptsWhileCreating: Set<ID16> = []
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
+
+    deinit { try? FileManager.default.removeItem(at: scratchFolder) }
 
     init(_ config: MessagesEngineConfiguration) {
         self.config = config
@@ -515,6 +535,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func stopLoops() {
+        stopTransfers()
         streamTask?.cancel()
         streamTask = nil
         outboxTask?.cancel()

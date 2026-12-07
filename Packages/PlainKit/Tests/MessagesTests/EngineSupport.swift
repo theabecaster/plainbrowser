@@ -127,6 +127,8 @@ struct TestDevice: Sendable {
             switch item.content {
             case .text(let t): t
             case .card(let c, let t): "card:\(c.url.absoluteString):\(t ?? "")"
+            case .media(let items, let t): "media:\(items.count):\(t ?? "")"
+            case .file(let f, let t): "file:\(f.name ?? ""):\(t ?? "")"
             case .unsent: "<unsent>"
             case .unreadable: "<unreadable>"
             case .unsupported: "<unsupported>"

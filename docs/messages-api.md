@@ -625,7 +625,7 @@ proof of nearness.
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `POST /v1/attachments` (idem) | `{"conversation_id", "size", "sha256", "kind"}`; `kind` `image`, `video`, `card_image` | 200 `{"attachment_id", "upload": {"url", "method": "PUT", "headers": {...}, "expires_at"}}` |
+| `POST /v1/attachments` (idem) | `{"conversation_id", "size", "sha256", "kind"}`; `kind` `image`, `video`, `card_image` (a size class: a `file` body's object reserves as `video`, protocol §9 "File ref") | 200 `{"attachment_id", "upload": {"url", "method": "PUT", "headers": {...}, "expires_at"}}` |
 | `POST /v1/attachments/{id}/finalize` | — | 200 `{"attachment_id", "size", "expires_at"}` |
 | `GET /v1/attachments/{id}` | — | 200 `{"url", "url_expires_at", "expires_at"}`; `expires_at` is the object's deletion time, the same value finalize gave |
 
@@ -663,6 +663,15 @@ The cleanup job (operations spec) deletes staging objects of `final` and `failed
 reservation is older than 1 hour (conditionally on the attempt id it read), releases their quota
 and deletes their staging and final objects; and deletes final objects 30 days after
 `finalized_at`, which is set once.
+
+**Clients (2026-12-07, media-send).** Photos reserve as `image`, videos and files as `video`;
+the server never sees a type or a name. The client seals a file to disk chunk by chunk and uploads
+it from the file, so a 100 MB video is never in memory; each try is sealed under a fresh key and
+reserves again. A transient failure (network, 5xx, 429, `not_uploaded`) retries on
+`FixedChoices.messagesTransferRetries` and on each reconnect; past it the message shows "Not
+Delivered" with Retry. Downloads stream to a file with the ref's sealed `size` as the limit,
+check the SHA-256 over the whole object before opening a chunk, and refuse the object whole on any
+mismatch.
 
 **Download.** A presigned GET valid 5 minutes (authorization in §3). Past 30 days or never final:
 410 `gone` ("No longer available").
@@ -846,6 +855,7 @@ are never sent.
 | `ack-request.json`, `ack-response.json` | Acknowledgement |
 | `events.sse` | Stream bytes: `meta`, two rows, a heartbeat, `read`, `rollover` |
 | `unread.json` | Unread summary, with `last_seq` |
+| `body-media.json`, `body-file.json` | Decrypted bodies (protocol §9): a photo and a video with a caption; a file with its name, type and caption (2026-12-07). Illustrative keys and hashes, not openable |
 | `attachment-reserve-request.json`, `attachment-reserve-response.json`, `attachment-finalize-response.json`, `attachment-download-response.json` | Attachments |
 | `push-message.json`, `push-fetch-hint.json`, `push-mention.json`, `push-clear.json`, `push-unsend.json` | APNs bodies with their headers under `_headers`. `push-fetch-hint.json` points at `queue-row.json`; the `f` values in the mention and unsend fixtures show shape only (`_note`) |
 | `invite-create-response.json`, `invite-preview.json` | Invites (the create answer with its `id`) |

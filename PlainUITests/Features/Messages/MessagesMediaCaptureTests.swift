@@ -79,9 +79,28 @@ final class MessagesMediaCaptureTests: XCTestCase {
         // pressed the middle of a row half under the header, on the header (media-polish, 2026-12-07).
         let single = message(app, containing: "Trail this morning")
         if single.waitFor(timeout: 5) {
-            pause(1)
+            // The list may still be moving after the viewer: a long press on a moving list is a
+            // scroll, never a menu. Wait until the row holds still.
+            var waits = 0
+            var last = single.frame
+            while waits < 12 {
+                pause(0.5)
+                let now = single.frame
+                if now == last { break }
+                last = now
+                waits += 1
+            }
+            print("media-menu: row \(last), still after \(waits) waits")
             photoPress(single, in: app).press(forDuration: 0.8)
-            XCTAssertTrue(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 3), "a single photo's menu opens, with Save")
+            let opened = app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 3)
+            if !opened {
+                // Diagnosis: where the row is now, and whether a second press opens it.
+                print("media-menu: no menu; row now \(single.frame)")
+                pause(2)
+                photoPress(single, in: app).press(forDuration: 0.8)
+                print("media-menu: second press opened: \(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 3))")
+            }
+            XCTAssertTrue(opened, "a single photo's menu opens, with Save")
             pause(1.2)
             shot("media-menu")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()

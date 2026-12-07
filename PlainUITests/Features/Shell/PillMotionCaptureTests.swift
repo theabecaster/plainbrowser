@@ -61,6 +61,9 @@ final class PillMotionCaptureTests: XCTestCase {
             }
             app.terminate()
         }
+        // A screen recording running beside the test on the test Mac stops here, while the
+        // simulator is still up (the simulator shares the Mac's /tmp).
+        FileManager.default.createFile(atPath: "/tmp/plain-pill-motion.stop", contents: nil)
     }
 
     /// Screenshots back to back for `seconds`, numbered.

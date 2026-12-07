@@ -10807,9 +10807,11 @@ a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLook
   one; there is none in the code), so the rule is stated on labels: an ending fix changes the last
   label only. Unit tests: `HostCorrectionTests` (lookalikes never go, two sure answers are offered).
 - **High confidence: go, with a note.** The corrected address (same path and query) loads at once,
-  counted as typed, and a toast says "Went to developer.apple.com, not developer.apple.clm." (no
+  counted as typed, and a toast says "Went to developer.apple.com instead." (no
   button: Back is the way out, and the typo has no page to go back to). Chrome and Safari correct
-  the same way.
+  the same way. The brief's "Went to developer.apple.com, not developer.apple.clm." was cut to
+  "not d…" in the toast's two lines on an iPhone 17 (capture): the pill already shows the new
+  address, so the note names only where Plain went.
 - **Otherwise: the "Did you mean" page** (`DidYouMeanView`, over the page like the error page):
   paper, "Plain can't find developer.apple.co." in the ink's secondary step, "Did you mean" in New
   York (title 2, semibold, as the sheets' titles), up to three sites as large rows on a paper card

@@ -59,10 +59,10 @@ final class DidYouMeanView: UIView {
 
         searchRow.configure(glyph: .search, title: "", isAction: true)
         searchRow.accessibilityIdentifier = "didYouMean.search"
-        searchRow.addAction(UIAction { [weak self] _ in self?.onSearch() }, for: .primaryActionTriggered)
+        searchRow.addAction(UIAction { [weak self] _ in self?.onSearch() }, for: .touchUpInside)
         tryAgainRow.configure(glyph: .retry, title: String(localized: "Try Again"), isAction: true)
         tryAgainRow.accessibilityIdentifier = "didYouMean.tryAgain"
-        tryAgainRow.addAction(UIAction { [weak self] _ in self?.onTryAgain() }, for: .primaryActionTriggered)
+        tryAgainRow.addAction(UIAction { [weak self] _ in self?.onTryAgain() }, for: .touchUpInside)
         let actions = UIStackView(arrangedSubviews: [searchRow, Self.separator(), tryAgainRow])
         actions.axis = .vertical
         Self.fill(actionCard, with: actions)
@@ -84,7 +84,7 @@ final class DidYouMeanView: UIView {
         let content = scroll.contentLayoutGuide, frame = scroll.frameLayoutGuide
         // Centered a little above the middle where it fits; it scrolls where it doesn't (an
         // accessibility text size on a phone on its side).
-        let lift = stack.centerYAnchor.constraint(equalTo: frame.centerYAnchor, constant: -Spacing.xl * 2)
+        let lift = stack.centerYAnchor.constraint(equalTo: frame.centerYAnchor, constant: -Spacing.xl * 3)
         lift.priority = .defaultLow
         let width = stack.widthAnchor.constraint(equalToConstant: Self.maximumWidth)
         width.priority = .defaultHigh
@@ -152,7 +152,7 @@ final class DidYouMeanView: UIView {
             row.configure(host: suggestion.host, tried: content.tried)
             row.accessibilityIdentifier = "didYouMean.suggestion.\(index)"
             let url = suggestion.url
-            row.addAction(UIAction { [weak self] _ in self?.onPick(url) }, for: .primaryActionTriggered)
+            row.addAction(UIAction { [weak self] _ in self?.onPick(url) }, for: .touchUpInside)
             suggestionRows.addArrangedSubview(row)
         }
         searchRow.setTitle(String(localized: "Search for \u{201C}\(content.query)\u{201D}"))
@@ -224,8 +224,11 @@ final class DidYouMeanRow: UIControl {
         title.lineBreakMode = .byCharWrapping
         glyph.preferredSymbolConfiguration = GlyphSize.row.configuration
         glyph.tintColor = Palette.accentOnPaper
-        glyph.setContentHuggingPriority(.required, for: .horizontal)
-        glyph.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // One width for every action's glyph, so their titles line up (`magnifyingglass` is wider
+        // than `arrow.clockwise`).
+        glyph.contentMode = .center
+        glyph.widthAnchor.constraint(equalToConstant: UIFontMetrics(forTextStyle: .body).scaledValue(for: 26)).isActive = true
+        glyph.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         chevron.image = UIImage(glyph: .disclosure, size: .disclosure)
         chevron.tintColor = .tertiaryLabel
         chevron.setContentHuggingPriority(.required, for: .horizontal)

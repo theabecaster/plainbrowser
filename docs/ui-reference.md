@@ -374,7 +374,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   again. Open Anyway remembers the site; its ads and trackers stay blocked.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."
   An address the person typed whose site can't be found is never left on "Plain can't find this
-  site.": Plain goes to the site meant ("Went to developer.apple.com, not developer.apple.clm."),
+  site.": Plain goes to the site meant ("Went to developer.apple.com instead."),
   offers it ("Plain can't find developer.apple.co." / "Did you mean", the sites, Search for
   "developer.apple.co", Try Again), or searches ("Can't find plaintest.com. Searched instead.").
 - A summary that can't be written says so in one line of Plain's (`SummaryFailure`), never the

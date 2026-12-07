@@ -140,7 +140,7 @@ extension BrowserViewController {
             guard let url = HostCorrection.url(typed.url, withHost: host) else { return updatePageState() }
             engineUI.typedVisitTabs.insert(tab.id)
             tab.load(url)
-            showCorrectionNote(String(localized: "Went to \(host), not \(triedHost)."), in: tab)
+            showCorrectionNote(String(localized: "Went to \(host) instead."), in: tab)
         case .suggest(let hosts):
             let urls = hosts.compactMap { HostCorrection.url(typed.url, withHost: $0) }
             engineUI.corrections.pages[tab.id] = DidYouMeanPage(typed: typed, suggestions: urls)

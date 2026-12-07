@@ -16,7 +16,7 @@ final class DidYouMeanCaptureTests: XCTestCase {
     func testCaptureCorrectedEnding() {
         let app = launch()
         app.submit("developer.apple.clm")
-        let note = app.staticTexts["Went to developer.apple.com, not developer.apple.clm."]
+        let note = app.staticTexts["Went to developer.apple.com instead."]
         XCTAssertTrue(note.waitFor(timeout: 15))
         XCTAssertFalse(app.staticTexts["Plain can't find this site."].exists)
         pause(0.6)

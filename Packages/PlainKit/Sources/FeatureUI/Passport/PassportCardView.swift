@@ -394,19 +394,28 @@ struct PassportCard: View {
     }
 }
 
-/// A person's picture: their photo, else their first letter on the lifted tile.
+/// A person's picture: their photo, else their first letter on the lifted tile. The photo is
+/// `photo` when given, else the one Messages holds for `accountID` (`ProfilePhotos`), so any row
+/// that knows the account shows it. Decoded off the main thread (`AvatarImages`).
 struct PassportAvatar: View {
     var photo: Data?
     var name: String
     var size: CGFloat = 44
-    /// The person's account id: their wash, the same one Messages gives them. Without it (the
-    /// user's own profile) the neutral letter fill.
+    /// The person's account id: their wash, the same one Messages gives them, and their photo.
+    /// Without it (the user's own profile) the neutral letter fill.
     var accountID: String?
 
+    @State private var decoded: (key: String, image: UIImage)?
+
     var body: some View {
+        let file = photo == nil ? ProfilePhotos.shared.file(for: accountID) : nil
+        let key = photo.map(AvatarImages.key(for:)) ?? file?.id
+        let pixels = AvatarImages.pixels(for: size)
+        // A new photo shows once decoded; the one before stays until then.
+        let ready: UIImage? = key.flatMap { key in AvatarImages.shared.cached(key, pixels: pixels) ?? decoded?.image }
         Group {
-            if let photo, let image = UIImage(data: photo) {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let ready {
+                Image(uiImage: ready).resizable().scaledToFill()
             } else {
                 ZStack {
                     Color(uiColor: MessagesDesign.avatarTint(forAccount: accountID) ?? Palette.iconLetterFill)
@@ -420,9 +429,21 @@ struct PassportAvatar: View {
         .clipShape(.circle)
         // The neutral fill is faint on paper: its edge draws the circle. A wash needs none.
         .overlay {
-            if photo == nil, MessagesDesign.avatarTint(forAccount: accountID) == nil {
+            if ready == nil, MessagesDesign.avatarTint(forAccount: accountID) == nil {
                 Circle().strokeBorder(Color(uiColor: Palette.iconTileEdge), lineWidth: 1)
             }
+        }
+        .animation(Motion.crossfadeAnimation, value: ready != nil)
+        .task(id: key) {
+            guard let key, decoded?.key != key else { return }
+            let image: UIImage? = if let photo {
+                await AvatarImages.shared.image(data: photo, key: key, pixels: pixels)
+            } else if let file {
+                await AvatarImages.shared.image(file: file, pixels: pixels)
+            } else {
+                nil
+            }
+            if let image, !Task.isCancelled { decoded = (key, image) }
         }
         .accessibilityHidden(true)
     }

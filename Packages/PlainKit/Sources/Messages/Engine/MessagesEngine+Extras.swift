@@ -481,13 +481,13 @@ extension MessagesEngine {
 
     // MARK: Card pictures (api §9, protocol §9 "Attachment encryption")
 
-    private func attachmentsDirectory() -> URL? {
+    func attachmentsDirectory() -> URL? {
         guard let directory = store?.directory?.appending(path: "Attachments") else { return nil }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
 
-    private nonisolated static func pixelSize(_ jpeg: Data) -> (w: Int, h: Int)? {
+    nonisolated static func pixelSize(_ jpeg: Data) -> (w: Int, h: Int)? {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
@@ -515,56 +515,75 @@ extension MessagesEngine {
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
-        guard let store, let token, let size = Self.pixelSize(jpeg) else { return nil }
-        let key = Crypto.random32()
-        guard let sealed = try? AttachmentCipher.seal(jpeg, key: key) else { return nil }
-        let hash = Crypto.sha256(sealed)
-        do {
-            let reserved: Wire.AttachmentReserveResponse = try await api.call(
-                "POST", "/v1/attachments", token: token,
-                body: Wire.AttachmentReserveRequest(conversationID: conversation, size: UInt64(sealed.count), sha256: hash, kind: .cardImage),
-                idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString
+        guard let store, let size = Self.pixelSize(jpeg),
+              let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage)
+        else { return nil }
+        let thumb = Self.thumb(jpeg)
+        var name: String?
+        if let directory = attachmentsDirectory() {
+            let file = up.id.uuidString + ".jpg"
+            if (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil { name = file }
+        }
+        let now = nowMs
+        let fileName = name
+        _ = try? await store.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
+                    VALUES (?, ?, 2, 1, ?, ?, ?, 'image/jpeg', ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    messageID, up.id.uuidString, up.sealedSize, up.sha256.raw, up.key, size.w, size.h, fileName == nil ? 5 : 2, fileName,
+                    Int64(up.expiresAt), Int64(now),
+                ]
             )
-            guard let url = URL(string: reserved.upload.url) else { return nil }
-            var put = URLRequest(url: url)
-            put.httpMethod = reserved.upload.method
-            for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-            put.httpBody = sealed
-            let (_, response) = try await config.transport.data(for: put)
-            guard (200..<300).contains(response.statusCode) else { return nil }
-            let final: Wire.AttachmentFinalizeResponse = try await api.call(
-                "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
-            )
-            let thumb = Self.thumb(jpeg)
-            var name: String?
-            if let directory = attachmentsDirectory() {
-                let file = reserved.attachmentID.uuidString + ".jpg"
-                if (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil { name = file }
-            }
-            let now = nowMs
-            let fileName = name
-            _ = try? await store.write { db in
-                try db.execute(
-                    sql: """
-                        INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
-                        VALUES (?, ?, 2, 1, ?, ?, ?, 'image/jpeg', ?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [
-                        messageID, reserved.attachmentID.uuidString, sealed.count, hash.raw, key, size.w, size.h, fileName == nil ? 5 : 2, fileName,
-                        Int64(final.expiresAt), Int64(now),
-                    ]
-                )
-            }
+        }
+        return up.ref(w: size.w, h: size.h, thumb: thumb)
+    }
+
+    /// One attachment, sealed under a fresh key and uploaded (api §9, protocol §9 "Attachment
+    /// encryption"): reserve, PUT to the signed URL, finalize. Throws the server's refusal
+    /// (`request_pending`, `quota`) or the transport's failure.
+    struct Uploaded: Sendable {
+        let id: ID16
+        let key: Data
+        let sha256: Bytes32
+        let sealedSize: Int
+        let expiresAt: UInt64
+
+        /// The attachment ref's JSON (protocol §9 "Attachment ref") for a JPEG of `w` by `h`.
+        func ref(w: Int, h: Int, thumb: Data? = nil) -> Data? {
             var ref: [String: Any] = [
-                "id": reserved.attachmentID.uuidString, "key": Base64URL.encode(key), "sha256": Base64URL.encode(hash.raw),
-                "size": NSNumber(value: sealed.count), "type": "image/jpeg", "w": NSNumber(value: size.w), "h": NSNumber(value: size.h),
-                "expires_at": NSNumber(value: final.expiresAt),
+                "id": id.uuidString, "key": Base64URL.encode(key), "sha256": Base64URL.encode(sha256.raw),
+                "size": NSNumber(value: sealedSize), "type": "image/jpeg", "w": NSNumber(value: w), "h": NSNumber(value: h),
+                "expires_at": NSNumber(value: expiresAt),
             ]
             if let thumb { ref["thumb"] = thumb.base64EncodedString() }
             return try? JSONSerialization.data(withJSONObject: ref, options: [.sortedKeys])
-        } catch {
-            return nil
         }
+    }
+
+    func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind) async throws -> Uploaded {
+        guard let token else { throw APIError.transport }
+        let key = Crypto.random32()
+        let sealed = try AttachmentCipher.seal(plain, key: key)
+        let hash = Crypto.sha256(sealed)
+        let reserved: Wire.AttachmentReserveResponse = try await api.call(
+            "POST", "/v1/attachments", token: token,
+            body: Wire.AttachmentReserveRequest(conversationID: conversation, size: UInt64(sealed.count), sha256: hash, kind: kind),
+            idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString
+        )
+        guard let url = URL(string: reserved.upload.url) else { throw APIError.transport }
+        var put = URLRequest(url: url)
+        put.httpMethod = reserved.upload.method
+        for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
+        put.httpBody = sealed
+        let (_, response) = try await config.transport.data(for: put)
+        guard (200..<300).contains(response.statusCode) else { throw APIError.transport }
+        let final: Wire.AttachmentFinalizeResponse = try await api.call(
+            "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
+        )
+        return Uploaded(id: reserved.attachmentID, key: key, sha256: hash, sealedSize: sealed.count, expiresAt: final.expiresAt)
     }
 
     /// Fetches, checks and opens a received card's picture, off the receive path: the message

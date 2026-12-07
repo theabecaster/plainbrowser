@@ -749,22 +749,6 @@ extension MessagesEngine {
 
     // MARK: Profile and preferences
 
-    /// Sends this account's name to a conversation once (names never reach the server in the
-    /// clear, protocol §9 `profile`).
-    func sendProfileIfNeeded(_ conversation: ID16) async {
-        guard let store, let name = session?.profileName, !name.isEmpty else { return }
-        let now = nowMs
-        _ = try? await store.write { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
-                  (row["profile_sent"] as Int64) == 0, (row["state"] as Int64) == StoredConversationState.active.rawValue
-            else { return }
-            let content = OutboxContent(body: BodyEncoder.profile(name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
-            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
-            try db.execute(sql: "UPDATE conversation SET profile_sent = 1 WHERE id = ?", arguments: [row["id"] as Int64])
-        }
-        wakeOutbox()
-    }
-
     /// The switch as it is in force on this phone: Off on a new phone until it has read the
     /// account's choice, exactly as `readReceiptsOn` treats it (sync minors).
     func readReceipts() async -> Bool {

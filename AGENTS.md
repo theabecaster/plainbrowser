@@ -8,7 +8,7 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 - `Packages/PlainKit`: all code, split into modules. The app target is a thin wrapper.
 - `Brand/`: app icon (Icon Composer `.icon`) and color identity.
 - `scripts/`: build, test, install, screenshot and perf gate. See `docs/development.md`; tests: `scripts/check.sh`, `docs/testing.md`.
-- `docs/`: `testing.md` (how to test a change: tiers, plans, flaky tests, CI), `architecture.md` (modules and data flow), `decisions.md` (what was chosen and why), `feedback.md` (owner feedback from testing, open and done), `development.md` (commands and device setup), `perf-log.md` (perf numbers per merge), `research/notes.md` (verified API facts), `research/design-audit.md` (comparison with reference browsers), `ui-reference.md` (interface rules: settings, menus, chrome, wording), `state-rules.md` (which control shows in which state), `device-matrix.md` (the screens every UI change is checked on).
+- `docs/`: `testing.md` (how to test a change: tiers, plans, flaky tests, CI), `architecture.md` (modules and data flow), `decisions.md` (what was chosen and why), `feedback.md` (owner feedback from testing, open and done), `development.md` (commands and device setup), `perf-log.md` (perf numbers per merge), `research/notes.md` (verified API facts), `research/design-audit.md` (comparison with reference browsers), `ui-reference.md` (interface rules: settings, menus, chrome, wording), `ui-motion.md` (glyphs, motion tokens, transitions), `state-rules.md` (which control shows in which state), `device-matrix.md` (the screens every UI change is checked on).
 
 ## Rules
 

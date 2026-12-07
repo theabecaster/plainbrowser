@@ -361,7 +361,8 @@ func TestUpgradeFromProduction(t *testing.T) {
 
 	// History already stored when 0020 runs is charged its rows, and the running total starts
 	// at the sum (review round 2: caps count per-row overhead; no global lock).
-	if len(ms) >= 20 {
+	// Only while production is before 0020; once it has run there, the upgrade never meets it.
+	if len(ms) >= 20 && prodVersion < 20 {
 		charged := open()
 		withData(charged)
 		if err := db.Migrate(ctx, charged, ms); err != nil {

@@ -33,7 +33,8 @@ extension BrowserViewController {
         let profile = session.tabs.activeProfile
         guard start.message == startScreenMessage(private: start.isPrivate, profile: profile),
               (start.offer != nil) == startShowsOffer(private: start.isPrivate, profile: profile),
-              tabsUI.startShortcuts == startShortcuts(private: start.isPrivate, profile: profile) else { return nil }
+              tabsUI.startShortcuts == startShortcuts(private: start.isPrivate, profile: profile),
+              tabsUI.startMessagesBadge == MessagesUnreadWatch.unread else { return nil }
         let top = startPictureTop
         let picture = startPictureRenderer(size: size, top: top).image { _ in
             start.drawHierarchy(in: CGRect(x: 0, y: -top, width: size.width, height: size.height), afterScreenUpdates: false)
@@ -182,7 +183,9 @@ extension BrowserViewController {
         let traits = view.traitCollection
         let size = start.bounds.size, insets = start.safeAreaInsets
         let style = isPrivate ? "night" : "\(traits.userInterfaceStyle.rawValue)"
-        let shortcuts = startShortcuts(private: isPrivate, profile: profile).map { "\($0)" }.joined(separator: ",")
+        var shortcuts = startShortcuts(private: isPrivate, profile: profile).map { "\($0)" }.joined(separator: ",")
+        // Messages' count is drawn on its shortcut.
+        if let badge = MessagesUnreadWatch.unread.badge, offersMessages { shortcuts += " \(badge)" }
         return [
             style, traits.preferredContentSizeCategory.rawValue, "\(traits.accessibilityContrast.rawValue)",
             "\(traits.legibilityWeight.rawValue)", "\(UIAccessibility.isReduceTransparencyEnabled)",
@@ -203,6 +206,7 @@ extension BrowserViewController {
         state.hasClosed = tabs.store.lastClosedBatch(in: profile) != nil
         state.hasArchived = tabs.hasArchivedTabs(in: profile)
         state.offersImport = profile == tabs.activeProfile && offersImport
+        state.offersMessages = offersMessages
         return ControlRules(state).startShortcuts
     }
 

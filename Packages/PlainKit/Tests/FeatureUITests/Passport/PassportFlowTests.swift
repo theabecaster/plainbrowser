@@ -498,7 +498,7 @@ final class RecordedMusic: PassportMusic {
         let cases: [(String, PassportFoundModel.Source, String?, String?)] = [
             ("ana", .scan, "Message", nil),
             ("mia", .scan, "Accept", "Mia's identity changed."),
-            ("mia", .link, "Message", nil),
+            ("mia", .link, nil, "Mia's identity changed."),
             ("sam", .scan, "Message", nil),
             ("eve", .scan, "Scan Again", "This code doesn't match @eve."),
             ("newbie", .scan, "Try Again", "@newbie can't get messages yet."),

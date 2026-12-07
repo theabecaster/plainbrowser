@@ -42,6 +42,9 @@ import Testing
         await pair.server.dropStreams()
         try await eventually("released at the connect", seconds: 15) { await pair.ben.texts(in: pair.conversation) == ["hi", "two", "three"] }
         try await eventually("sent") { await [.sent, .delivered, .read].contains(pair.ana.item("three", in: pair.conversation)?.delivery) }
+        try await eventually("no longer waits") {
+            await pair.ana.probe.conversations.first { $0.id == pair.conversation }?.isWaitingForAccept == false
+        }
         await pair.stop()
     }
 

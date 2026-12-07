@@ -10992,7 +10992,10 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   outboxes held by builds before the mark, state-0 items of conversations that still say they wait
   for an accept (`outgoing_request`). One still pending costs one refused POST (the head; the rest
   wait behind it) and is held again. An accept that comes while a send is on its way
-  (`acceptsWhileSending`) sends that item again at once instead of holding it.
+  (`acceptsWhileSending`) sends that item again at once instead of holding it. A held send that
+  then goes ends the conversation's "Waiting to accept" (`outgoing_request`), since the server
+  took it; a request the other side deleted takes it as its new message, and the next held send
+  marks the wait again.
 - **Not chosen:** letting later sends pass a held one (the server refuses them too while the
   request stands, and order matters after the accept); a timer while connected (a connect comes at
   every return to Plain, and an accept normally arrives as its row).

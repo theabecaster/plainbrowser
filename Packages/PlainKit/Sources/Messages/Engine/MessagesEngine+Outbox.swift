@@ -364,6 +364,16 @@ extension MessagesEngine {
                         )
                     }
                 }
+                // A send that was held for an accept went: the accept came, even if its row never
+                // reached this phone, and the conversation no longer waits. (A request the other
+                // side deleted takes this send as its new one; the next send held marks it again.)
+                try db.execute(
+                    sql: """
+                        UPDATE conversation SET outgoing_request = 0 WHERE id = ?
+                          AND EXISTS (SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND last_error = 'request_pending')
+                        """,
+                    arguments: item.rowArguments(after: item.conversationRow)
+                )
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
             }
             // The first message of a new DM is the request the other side sees.
@@ -617,9 +627,11 @@ extension MessagesEngine {
             // api §8), would otherwise hold the conversation's sends for good; one still pending
             // answers `request_pending` again and waits as before. Items held by a build without
             // the mark are the conversation's own while it waits for an accept (2026-12-07 fix).
+            // Every kind: a control with a message envelope (`met`) is held the same way. Each
+            // item let go carries the mark, so its send ends the wait (`settle`).
             try db.execute(
                 sql: """
-                    UPDATE outbox SET state = 1, next_attempt_at = ? WHERE state = 0 AND kind IN (0, 1, 2, 3)
+                    UPDATE outbox SET state = 1, next_attempt_at = ?, last_error = 'request_pending' WHERE state = 0
                       AND (last_error = 'request_pending' OR conversation_id IN (SELECT id FROM conversation WHERE outgoing_request = 1))
                     """,
                 arguments: [Int64(now)]

@@ -467,7 +467,8 @@ struct PassportSignInForm: View {
                 .transition(.opacity)
         } else {
             Button { Task { await flow.sendCode() } } label: {
-                Image(systemName: "arrow.right.circle.fill")
+                // `submit`: the arrow that turns around in right-to-left languages.
+                Image(glyph: .submit)
                     .font(.system(size: 30))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(flow.canSendCode ? Style.accent : Style.inkSecondary.opacity(0.5))

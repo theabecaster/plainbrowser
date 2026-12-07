@@ -147,7 +147,9 @@ result=pass
 # Recorded for --status only for the content that really ran: the lane's tree, when it is a
 # commit's tree here (HEAD's, or an earlier one if HEAD moved during the run).
 if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
-  sha=$(git log -n 200 --format='%H %T' HEAD | awk -v t=$lane_tree '$2 == t { print $1; exit }')
+  # awk reads to the end: an early exit would SIGPIPE git log, and pipefail with set -e would end
+  # the script (exit 141) before it records the result.
+  sha=$(git log -n 200 --format='%H %T' HEAD | awk -v t=$lane_tree '$2 == t && !found { print $1; found = 1 }')
   if [[ -n $sha ]]; then
     print -r -- "$(date +%Y-%m-%dT%H:%M) $lane $tier $lane_tree $sha $result" >> $log_file
   else

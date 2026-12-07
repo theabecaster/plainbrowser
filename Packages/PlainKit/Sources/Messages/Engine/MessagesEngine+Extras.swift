@@ -124,6 +124,16 @@ extension MessagesEngine {
     }
 
     func add(_ check: PersonCheck, n: String?) async throws -> String {
+        try await add(check, n: n, nearby: false)
+    }
+
+    func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String {
+        try await add(check, n: meetCode, nearby: true)
+    }
+
+    /// - Parameter nearby: Add from People Nearby: `n` is the person's meet code, sent as `met`
+    ///   like a scanned code's number, so their phone shows the add live.
+    private func add(_ check: PersonCheck, n: String?, nearby: Bool) async throws -> String {
         guard let stagedCheck = staged[check.token], let own, let store else { throw MessagesError.notAllowed }
         let account = stagedCheck.account
         let now = nowMs
@@ -191,11 +201,17 @@ extension MessagesEngine {
         let isNew = (try? await store.read { db in
             try db.conversationRowID(Identifiers.dmConversationID(own.account, account))
         } ?? nil) == nil
-        let conversation = try await createDM(with: account)
-        // `met`: only for a scan that carried `n`, and only where a message bundle is allowed now
-        // (a DM this Add just made, or one the other side accepted): share-profile §5.4.
-        if stagedCheck.scanned, let n, n.utf8.count == 22 {
-            _ = try? await store.write { db in
+        let conversation = try await createDM(with: account, asksFirst: stagedCheck.state == .new)
+        // `met`: a scan sends back the code's number (share-profile §5.4), an Add from People
+        // Nearby the person's meet code. Any other Add that made the DM sends one too, with a
+        // fresh number no phone shows, so the other side's request carries its one message
+        // (add-friends-redesign §3.2); a `met` renders as nothing and never notifies. Only where
+        // a message bundle is allowed now: a DM this Add just made, or one the other side accepted.
+        let givenN = (stagedCheck.scanned || nearby) && n?.utf8.count == 22 ? n : nil
+        let metN = givenN ?? (stagedCheck.state == .new && isNew ? Base64URL.encode(Crypto.random32().prefix(16)) : nil)
+        if let n = metN {
+            // Its failure fails the Add (a request that never left must not read as Requested).
+            try await store.write { db in
                 guard let row = try Row.fetchOne(db, sql: "SELECT id, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
                       isNew || (row["outgoing_request"] as Int64) == 0
                 else { return }
@@ -225,19 +241,69 @@ extension MessagesEngine {
     }
 
     private func addScan(_ key: UUID, _ continuation: AsyncStream<CodeScan>.Continuation) { scanContinuations[key] = continuation }
+
+    /// The account ids of people who accept this account's requests, as they do.
+    nonisolated func accepts() -> AsyncStream<String> {
+        AsyncStream { continuation in
+            let key = UUID()
+            continuation.onTermination = { _ in Task { await self.setAccept(key, nil) } }
+            Task { await self.setAccept(key, continuation) }
+        }
+    }
+
+    private func setAccept(_ key: UUID, _ continuation: AsyncStream<String>.Continuation?) { acceptContinuations[key] = continuation }
     private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
-    /// A `met` arrived: a live code is consumed once and the code view is told.
+    /// Whether the person accepted this account's DM, as the server says: true, false (their side
+    /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
+    /// friend here before the other side accepts; People Nearby asks so it never says "Friends" early.
+    func peerAccepted(accountID: String) async -> Bool? {
+        guard let own, let account = ID16(uuidString: accountID) else { return nil }
+        let conversation = Identifiers.dmConversationID(own.account, account)
+        guard let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
+            try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+        }), let member = info.members.first(where: { $0.accountID == account }) else { return nil }
+        return member.state == .accepted
+    }
+
+    func allowNearbyMeetCode(_ code: String) async {
+        let now = ContinuousClock.now
+        nearbyCodes.removeAll { $0.n == code || now - $0.issued > .seconds(FixedChoices.nearbyCodeLife) }
+        nearbyCodes.append((code, now))
+        if nearbyCodes.count > FixedChoices.messagesCodesMax { nearbyCodes.removeFirst(nearbyCodes.count - FixedChoices.messagesCodesMax) }
+    }
+
+    /// A `met` arrived: a live code is consumed once and the code view is told; a People Nearby
+    /// meet code stays (others nearby may add this phone too) and People Nearby is told.
     func noteScan(n: String, from account: ID16, conversation: ID16) async {
         let now = ContinuousClock.now
-        guard let index = liveCodes.firstIndex(where: { $0.n == n && now - $0.issued <= .seconds(FixedChoices.messagesCodeLife) }) else { return }
-        liveCodes.remove(at: index)
+        let via: CodeScan.Via
+        if let index = liveCodes.firstIndex(where: { $0.n == n && now - $0.issued <= .seconds(FixedChoices.messagesCodeLife) }) {
+            liveCodes.remove(at: index)
+            via = .code
+        } else if nearbyCodes.contains(where: { $0.n == n && now - $0.issued <= .seconds(FixedChoices.nearbyCodeLife) }) {
+            via = .nearby
+        } else {
+            return
+        }
+        // Only in the DM between the two: Add sends `met` nowhere else, and a `met` in a group
+        // must never show its sender with an Accept that would accept the group.
+        guard let own, conversation == Identifiers.dmConversationID(own.account, account) else { return }
         let from = await friend(account)
         guard !from.isBlocked, let store else { return }
-        let isRequest = (try? await store.read { db in
+        var isRequest = (try? await store.read { db in
             try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state = 1", [conversation.uuidString])
         } ?? nil) != nil
-        let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil)
+        if !isRequest, via == .nearby {
+            // The DM can land here before its first message made it a request at the server
+            // (both members start accepted; the first bundle makes the other a request), and a
+            // stored conversation never turns back into a request. The server says.
+            let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+            }
+            isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
+        }
+        let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
         for c in scanContinuations.values { c.yield(scan) }
     }
 
@@ -415,13 +481,13 @@ extension MessagesEngine {
 
     // MARK: Card pictures (api §9, protocol §9 "Attachment encryption")
 
-    private func attachmentsDirectory() -> URL? {
+    func attachmentsDirectory() -> URL? {
         guard let directory = store?.directory?.appending(path: "Attachments") else { return nil }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
 
-    private nonisolated static func pixelSize(_ jpeg: Data) -> (w: Int, h: Int)? {
+    nonisolated static func pixelSize(_ jpeg: Data) -> (w: Int, h: Int)? {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
@@ -449,56 +515,75 @@ extension MessagesEngine {
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
-        guard let store, let token, let size = Self.pixelSize(jpeg) else { return nil }
-        let key = Crypto.random32()
-        guard let sealed = try? AttachmentCipher.seal(jpeg, key: key) else { return nil }
-        let hash = Crypto.sha256(sealed)
-        do {
-            let reserved: Wire.AttachmentReserveResponse = try await api.call(
-                "POST", "/v1/attachments", token: token,
-                body: Wire.AttachmentReserveRequest(conversationID: conversation, size: UInt64(sealed.count), sha256: hash, kind: .cardImage),
-                idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString
+        guard let store, let size = Self.pixelSize(jpeg),
+              let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage)
+        else { return nil }
+        let thumb = Self.thumb(jpeg)
+        var name: String?
+        if let directory = attachmentsDirectory() {
+            let file = up.id.uuidString + ".jpg"
+            if (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil { name = file }
+        }
+        let now = nowMs
+        let fileName = name
+        _ = try? await store.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
+                    VALUES (?, ?, 2, 1, ?, ?, ?, 'image/jpeg', ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    messageID, up.id.uuidString, up.sealedSize, up.sha256.raw, up.key, size.w, size.h, fileName == nil ? 5 : 2, fileName,
+                    Int64(up.expiresAt), Int64(now),
+                ]
             )
-            guard let url = URL(string: reserved.upload.url) else { return nil }
-            var put = URLRequest(url: url)
-            put.httpMethod = reserved.upload.method
-            for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-            put.httpBody = sealed
-            let (_, response) = try await config.transport.data(for: put)
-            guard (200..<300).contains(response.statusCode) else { return nil }
-            let final: Wire.AttachmentFinalizeResponse = try await api.call(
-                "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
-            )
-            let thumb = Self.thumb(jpeg)
-            var name: String?
-            if let directory = attachmentsDirectory() {
-                let file = reserved.attachmentID.uuidString + ".jpg"
-                if (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil { name = file }
-            }
-            let now = nowMs
-            let fileName = name
-            _ = try? await store.write { db in
-                try db.execute(
-                    sql: """
-                        INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
-                        VALUES (?, ?, 2, 1, ?, ?, ?, 'image/jpeg', ?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [
-                        messageID, reserved.attachmentID.uuidString, sealed.count, hash.raw, key, size.w, size.h, fileName == nil ? 5 : 2, fileName,
-                        Int64(final.expiresAt), Int64(now),
-                    ]
-                )
-            }
+        }
+        return up.ref(w: size.w, h: size.h, thumb: thumb)
+    }
+
+    /// One attachment, sealed under a fresh key and uploaded (api §9, protocol §9 "Attachment
+    /// encryption"): reserve, PUT to the signed URL, finalize. Throws the server's refusal
+    /// (`request_pending`, `quota`) or the transport's failure.
+    struct Uploaded: Sendable {
+        let id: ID16
+        let key: Data
+        let sha256: Bytes32
+        let sealedSize: Int
+        let expiresAt: UInt64
+
+        /// The attachment ref's JSON (protocol §9 "Attachment ref") for a JPEG of `w` by `h`.
+        func ref(w: Int, h: Int, thumb: Data? = nil) -> Data? {
             var ref: [String: Any] = [
-                "id": reserved.attachmentID.uuidString, "key": Base64URL.encode(key), "sha256": Base64URL.encode(hash.raw),
-                "size": NSNumber(value: sealed.count), "type": "image/jpeg", "w": NSNumber(value: size.w), "h": NSNumber(value: size.h),
-                "expires_at": NSNumber(value: final.expiresAt),
+                "id": id.uuidString, "key": Base64URL.encode(key), "sha256": Base64URL.encode(sha256.raw),
+                "size": NSNumber(value: sealedSize), "type": "image/jpeg", "w": NSNumber(value: w), "h": NSNumber(value: h),
+                "expires_at": NSNumber(value: expiresAt),
             ]
             if let thumb { ref["thumb"] = thumb.base64EncodedString() }
             return try? JSONSerialization.data(withJSONObject: ref, options: [.sortedKeys])
-        } catch {
-            return nil
         }
+    }
+
+    func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind) async throws -> Uploaded {
+        guard let token else { throw APIError.transport }
+        let key = Crypto.random32()
+        let sealed = try AttachmentCipher.seal(plain, key: key)
+        let hash = Crypto.sha256(sealed)
+        let reserved: Wire.AttachmentReserveResponse = try await api.call(
+            "POST", "/v1/attachments", token: token,
+            body: Wire.AttachmentReserveRequest(conversationID: conversation, size: UInt64(sealed.count), sha256: hash, kind: kind),
+            idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString
+        )
+        guard let url = URL(string: reserved.upload.url) else { throw APIError.transport }
+        var put = URLRequest(url: url)
+        put.httpMethod = reserved.upload.method
+        for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
+        put.httpBody = sealed
+        let (_, response) = try await config.transport.data(for: put)
+        guard (200..<300).contains(response.statusCode) else { throw APIError.transport }
+        let final: Wire.AttachmentFinalizeResponse = try await api.call(
+            "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
+        )
+        return Uploaded(id: reserved.attachmentID, key: key, sha256: hash, sealedSize: sealed.count, expiresAt: final.expiresAt)
     }
 
     /// Fetches, checks and opens a received card's picture, off the receive path: the message

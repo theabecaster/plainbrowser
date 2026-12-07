@@ -27,9 +27,11 @@ public enum MessagesEntry {
     /// (`messages-placement.md` §6). The Passport's lane sets this; while it is nil Messages opens
     /// on its own empty state.
     public static var showPassport: ((UIViewController) -> Void)?
-    /// Add a Friend, from the empty list (the Passport's flow).
+    /// Add Friends (the Passport's flow): the list's header, the empty list, New Message, Add People.
     public static var addFriend: ((UIViewController) -> Void)?
-    /// The requests screen, from the list's requests row.
+    /// Add Friends with a username found: New Message's "Add @ben".
+    public static var find: ((UIViewController, String) -> Void)?
+    /// Friend requests, from the list's requests row: Add Friends, where they are.
     public static var showRequests: ((UIViewController) -> Void)?
 
     /// The user's first send that left, with its conversation on screen. Called once per launch.
@@ -64,6 +66,9 @@ public enum MessagesEntry {
     /// (after the first frame), and for good without one: made once, the first time it can be.
     static var model: (any MessagesUIModel)? {
         if let made { return made }
+        #if DEBUG
+        FixturePhotos.installIfRequested()
+        #endif
         if let scenario = requestedDesign {
             made = MessagesFixtureModel(scenario)
         } else {
@@ -175,12 +180,21 @@ extension BrowserViewController {
             guard let controller else { return }
             MessagesEntry.addFriend?(controller)
         }
+        controller.onFind = { [weak controller] handle in
+            guard let controller else { return }
+            MessagesEntry.find?(controller, handle)
+        }
         if MessagesEntry.showPassport != nil {
             controller.onShowPassport = { [weak controller] in
                 guard let controller else { return }
                 MessagesEntry.showPassport?(controller)
             }
         }
+        #if DEBUG
+        // The made-up data's captures show the header as a signed-in person sees it: the Passport's
+        // picture trailing (it opens nothing there).
+        if MessagesEntry.designScenario != nil, controller.onShowPassport == nil { controller.onShowPassport = {} }
+        #endif
         // Safety's menu items (Report, Block), where the engine is the real one.
         if let adapter = model as? MessagesServiceModel {
             let safety = MessagesSafety(engine: adapter.service)
@@ -264,7 +278,7 @@ extension BrowserViewController {
         // It rises from the bottom edge, where the page sheet that opened it was.
         surface.view.alpha = Motion.prefersCrossfade ? 0 : 1
         surface.view.transform = Motion.prefersCrossfade ? .identity : CGAffineTransform(translationX: 0, y: view.bounds.height)
-        Motion.animate(.spring(duration: 0.38, bounce: 0), crossfading: view, changes: {
+        Motion.animate(Motion.surfaceArrive, crossfading: view, changes: {
             surface.view.alpha = 1
             surface.view.transform = .identity
         }, completion: done)
@@ -286,7 +300,7 @@ extension BrowserViewController {
             UIAccessibility.post(notification: .screenChanged, argument: nil)
         }
         guard animated else { return finish() }
-        Motion.animate(.spring(duration: 0.32, bounce: 0), crossfading: view, changes: {
+        Motion.animate(Motion.surfaceLeave, crossfading: view, changes: {
             if Motion.prefersCrossfade {
                 surface.view.alpha = 0
             } else {
@@ -326,10 +340,12 @@ extension BrowserViewController {
     /// it; beside the page (the pane) it stays.
     private func messagesOpenLink(_ url: URL) {
         if messagesOpenSiteComment(url) { return }
+        let beside = isMessagesInPane
         hideMessagesSurface(animated: true)
         let tab = session.tabs.newTab(url: url)
         show(tab)
         if tab.url == nil { tab.load(url) }
+        if beside { messagesMakeWayForPage() }
     }
 
     // MARK: Launch
@@ -344,6 +360,7 @@ extension BrowserViewController {
         messagesUI.didStart = true
         loadMessagesOpeners()
         connectPassport()
+        MessagesUnreadWatch.add(self)
         guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
         let parts = request.split(separator: ":")
         let index = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
@@ -393,10 +410,12 @@ extension BrowserViewController {
         guard controller === state.surface, state.isSurfaceShown else {
             // Beside the page: the conversation stays where it is.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
+            let beside = isMessagesInPane
             let tab = session.tabs.newTab(url: url)
             openPost(post.card, in: tab)
             show(tab)
             if tab.url == nil { tab.load(url) }
+            if beside { messagesMakeWayForPage() }
             return
         }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesOpenPost)
@@ -719,10 +738,11 @@ extension BrowserViewController {
     // MARK: The page sheet
 
     /// The Messages chip, first among the app's places: for everyone, in every mode. Unread
-    /// shows as a second line ("2 new"), never as a dot or a count anywhere else.
+    /// shows as a second line ("2 new"), the same count as the red dots on the pill's glyph and
+    /// More, and the start screen's badge (`MessagesUnreadWatch`).
     func messagesMenuItem() -> UIAction? {
-        guard let model = messagesModel else { return nil }
-        let unread = model.conversations.reduce(0) { $0 + $1.unreadCount }
+        guard messagesModel != nil else { return nil }
+        let unread = MessagesUnreadWatch.unread.count
         let action = UIAction(
             title: "Messages", subtitle: unread > 0 ? String(localized: "\(unread) new") : nil,
             image: UIImage(systemName: "bubble.left.and.bubble.right")
@@ -809,8 +829,9 @@ extension BrowserViewController {
         let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
         if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
         // Each row opens the screen it names, not the Passport's home (review M27).
-        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriend) } }
-        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .requests) } }
+        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
+        if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }
+        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if PassportHost.shared.onOpenConversation == nil {
             PassportHost.shared.onOpenConversation = { [weak self] id in self?.openMessages(conversationID: id) }
         }

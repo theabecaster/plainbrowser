@@ -27,8 +27,9 @@ our messaging platform from anywhere in iOS."
 - **Arrivals:** iOS notifications and the app-icon badge while Plain is in the background.
   While Plain is in the foreground, Plain shows no banner and plays no sound. Unread shows
   inside Messages, on the Messages chip as a text caption ("2 new", owner decision 4 in
-  `messages.md` §3), and on the app icon. It never shows on the pill, the bar, the page or any
-  other control.
+  `messages.md` §3), and on the app icon. Superseded 2026-12-07 (below, "Revision 3"): a red
+  dot now shows on the pill's Messages glyph, on More and on the pane's segment, and a count on
+  the start screen's shortcut. Never on the page.
 - **Signed out:** the chip opens the Passport screen, with sign in and sign up on one screen.
   Besides that screen and the optional intro step, nothing in Plain mentions an account.
 - **Discovery:** the always-visible chip and the optional intro step. Updaters see that step
@@ -37,6 +38,26 @@ our messaging platform from anywhere in iOS."
 - **Prompts:** notifications are asked for once, after a send while that conversation is on
   screen. The camera is asked for only on Scan a Code. Plain never asks for contacts or the local
   network.
+
+## Revision 3: easy to find (owner, 2026-12-07)
+
+TestFlight friends found Messages "too hidden". The owner: "feel free to better design the chat
+feature to be more accessible ... but keep any redesign elegant and fitting to our app". He picked
+three entry points on top of the chip and the pane's segment:
+
+1. **The pill's glyph:** `bubble.left.and.bubble.right` inside the resting pill, at the end opposite
+   Reload, for everyone (signed out it opens the Passport); Page Appearance sits beside it. Red dot
+   while anything is unread. Gone with the open field, faded with the collapse (as Reload),
+   selected while Messages is the side pane's section (a tap there hides the pane).
+2. **A start screen shortcut,** "Messages", second under the mark, with the unread count as a red
+   badge.
+3. **A red dot on More** while anything is unread.
+
+The count everywhere is the app icon's (`MessagesService.unreadCount`: muted conversations don't
+raise it), read through Observation once per change (`MessagesUnreadWatch`). A link or card
+opened from a thread beside the page narrows the pane to Narrow, or, already Narrow, brings the
+page out from under it. Rules: `docs/state-rules.md` ("Every bar control", the start screen's
+shortcuts, "Messages: the interface"); `docs/decisions.md`, "Messages, easy to find".
 
 ## 1. The real UI (iPhone 17 and Duo simulators, `messages` at e4469b7)
 
@@ -159,8 +180,8 @@ Composer (after a tap on Ana)             Signed out: chip → Passport screen
 | Name in the sheet | "Plain", with the app icon |
 | Accepts | 1 URL, text, up to 10 images, 1 video (`NSExtensionActivationRule`) |
 | People row | Conversations are donated with `INSendMessageIntent` after each send. iOS may show them in its people row; that is not guaranteed |
-| UI | A paper card with a pinned header, Cancel and Send, that never scroll away. Under it: the preview (card or thumbnail), "Add a message…", then the recipient picker: a search field first, then recents. With no recents, the search field has focus and the keyboard is up. The body scrolls, so at large text and with the keyboard up Cancel and Send stay reachable |
-| Picking several | Each pick shows as a named chip over the field. Send names the outcome: "Send to Ana", or "Send to 2" with VoiceOver "Send separately to Ana and Leo". Several picks send separate one-to-one messages and never create a group |
+| UI | A paper card with a pinned header, Cancel, that never scrolls away. Under it: the preview (card or thumbnail), a search field, then the people grid (owner, 2026-12-07): round faces with the name under each, three to a phone's row, most recent first, as Send in Plain shows them. Once someone is picked, "Add a message…" and Send rise from the bottom, above the keyboard. The body scrolls, so at large text and with the keyboard up Cancel and Send stay reachable |
+| Picking several | Each pick shows the accent ring and a check on its face. Send names the outcome: "Send to Ana", or "Send to 2" with VoiceOver "Send separately to Ana and Leo". Several picks send separate one-to-one messages and never create a group |
 | Card | Built in the extension: Open Graph over `URLSession`, no WebKit. It never gates Send; a card not ready at Send follows as an edit (`messages.md` §6) |
 | Sending | Writes one handoff record per recipient first (App Group), then seals and sends (`messages.md` §8, "The app") |
 | What it reports | Only what it knows before it closes: "Sent" when every recipient's send was acknowledged, else "Queued". It never promises a later delivery time |

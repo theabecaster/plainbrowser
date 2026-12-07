@@ -772,3 +772,11 @@ merged. Where the code had moved on:
 - **K (clarity):** add the passkey toast bump. The Stop icon change needs no haptic.
 - **I (iPad):** nothing to add for pointer or hover. Route key commands through `withoutFeedback`.
 - **B (top band), F (perf):** none. F should know that `Haptic.play` adds one signpost emit per haptic.
+
+### Messages: key change and the share extension (2026-12-07, glyph-sweep)
+
+| Moment | Haptic | When | Feel | Code | Lane |
+|---|---|---|---|---|---|
+| Accept on a key change | `.success` once the engine shows the row settled, never on the tap; nothing for a row another device settled | the first set of rows with it settled | notification success | `ConversationViewController.apply`, `KeyChangeAccepts` | glyph-sweep |
+| Share extension: every pick sent, or saved for later | `.success` as the confirmation shows (the sheet then closes by itself) | `finish` | notification success | `PlainShare/ShareViewController.swift` | glyph-sweep |
+| Share extension: some picks did not go | `.failed` with the line that says which | `show(_:)`, `finish` | notification warning | same | glyph-sweep |

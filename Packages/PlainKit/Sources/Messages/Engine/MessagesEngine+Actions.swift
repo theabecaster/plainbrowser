@@ -256,6 +256,14 @@ extension MessagesEngine {
         let stored = try? await store.write { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
+            // Replying in a DM request accepts it (api §8), as the server does with this bundle.
+            if try db.int("SELECT state FROM conversation WHERE id = ? AND kind = 0", [conversationRow]) == 1 {
+                try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ?", arguments: [conversationRow])
+                try db.execute(
+                    sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE id = ?)",
+                    arguments: [conversationRow]
+                )
+            }
             // The id was used before (a handoff record imported twice, a message already consumed).
             if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
                 || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
@@ -740,22 +748,6 @@ extension MessagesEngine {
     }
 
     // MARK: Profile and preferences
-
-    /// Sends this account's name to a conversation once (names never reach the server in the
-    /// clear, protocol §9 `profile`).
-    func sendProfileIfNeeded(_ conversation: ID16) async {
-        guard let store, let name = session?.profileName, !name.isEmpty else { return }
-        let now = nowMs
-        _ = try? await store.write { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
-                  (row["profile_sent"] as Int64) == 0, (row["state"] as Int64) == StoredConversationState.active.rawValue
-            else { return }
-            let content = OutboxContent(body: BodyEncoder.profile(name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
-            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
-            try db.execute(sql: "UPDATE conversation SET profile_sent = 1 WHERE id = ?", arguments: [row["id"] as Int64])
-        }
-        wakeOutbox()
-    }
 
     /// The switch as it is in force on this phone: Off on a new phone until it has read the
     /// account's choice, exactly as `readReceiptsOn` treats it (sync minors).

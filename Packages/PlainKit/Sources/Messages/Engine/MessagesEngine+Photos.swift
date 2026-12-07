@@ -1,0 +1,401 @@
+import BrowserCore
+import Foundation
+import ImageIO
+import MessagesCore
+import PlainSQLite
+import UniformTypeIdentifiers
+
+// Profile photos between friends (docs/messages-protocol.md §9 `profile`, docs/decisions.md
+// "Messages: profile photos"). The photo goes to each conversation as a sealed attachment beside
+// the name; the server holds only ciphertext, for 30 days. A sender sends the same ref again while
+// it has `messagesProfilePhotoMargin` left and uploads a fresh one after; a friend keeps the photo
+// it fetched until a newer profile changes or removes it, so the server's 30 days never take it
+// away.
+extension MessagesEngine {
+    // MARK: Sending
+
+    /// The photo as friends get it: this device's copy of the account's photo when it is an
+    /// image within `profilePhotoMaxBytes`.
+    struct FriendPhoto: Sendable {
+        let jpeg: Data
+        let hash: Bytes32
+        let w: Int
+        let h: Int
+    }
+
+    func photoForFriends() -> FriendPhoto? {
+        guard let jpeg = ownPhoto(), jpeg.count <= MessagesRules.profilePhotoMaxBytes, let size = Self.pixelSize(jpeg) else { return nil }
+        return FriendPhoto(jpeg: jpeg, hash: Crypto.sha256(jpeg), w: size.w, h: size.h)
+    }
+
+    /// A photo too big for friends (one kept from before the limit) made to fit: the same
+    /// square, smaller, at falling quality. Nil when it can't be read.
+    nonisolated static func fitPhoto(_ jpeg: Data) -> Data? {
+        guard jpeg.count > MessagesRules.profilePhotoMaxBytes else { return jpeg }
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: FixedChoices.profilePhotoSide,
+        ] as CFDictionary
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        for quality in [0.8, 0.6, 0.4, 0.25] {
+            let out = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+            if CGImageDestinationFinalize(destination), out.length <= MessagesRules.profilePhotoMaxBytes { return out as Data }
+        }
+        return nil
+    }
+
+    /// Sends this account's name and photo to a conversation once (names and photos never reach
+    /// the server in the clear, protocol §9 `profile`). `profile_sent`: 0 owed, 1 sent, 2 the
+    /// name went and the photo is still owed. A photo this device already sent here goes again
+    /// under the same ref while the server keeps it long enough; otherwise it is uploaded first,
+    /// off this call, and the profile goes after.
+    /// `removed`: the person just removed the photo here, so `no_avatar` goes even where this
+    /// device never sent one (another phone of the account did).
+    func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false) async {
+        guard let store, let session else { return }
+        let name = session.profileName
+        let photo = photoForFriends()
+        let now = nowMs
+        let margin = UInt64(FixedChoices.messagesProfilePhotoMargin * 1000)
+        let needsUpload = (try? await store.write { db -> Bool in
+            guard let row = try Row.fetchOne(
+                db, sql: "SELECT id, profile_sent, state, profile_photo_ref, profile_photo_hash, profile_photo_expires FROM conversation WHERE server_id = ?",
+                arguments: [conversation.uuidString]
+            ), (row["state"] as Int64) == StoredConversationState.active.rawValue
+            else { return false }
+            let sent: Int64 = row["profile_sent"]
+            guard sent != 1 else { return false }
+            let sentHash: Data? = row["profile_photo_hash"]
+            let wording: BodyEncoder.ProfilePhoto
+            if let photo {
+                let expires = UInt64(max(0, (row["profile_photo_expires"] as Int64?) ?? 0))
+                guard sentHash == photo.hash.raw, let ref: Data = row["profile_photo_ref"], expires > now + margin else { return true }
+                wording = .photo(ref)
+            } else {
+                // Nothing to say: no name, no photo, and no photo said here before.
+                guard !name.isEmpty || sentHash != nil || removed else { return false }
+                wording = .none
+            }
+            let content = OutboxContent(body: BodyEncoder.profile(name: name, photo: wording), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
+            try db.execute(sql: "UPDATE conversation SET profile_sent = 1 WHERE id = ?", arguments: [row["id"] as Int64])
+            if photo == nil {
+                try db.execute(
+                    sql: "UPDATE conversation SET profile_photo_ref = NULL, profile_photo_hash = NULL, profile_photo_expires = NULL WHERE id = ?",
+                    arguments: [row["id"] as Int64]
+                )
+            }
+            return false
+        }) ?? false
+        if needsUpload {
+            if !photoUploadQueue.contains(conversation) { photoUploadQueue.append(conversation) }
+            if !photoUploading { Task { await self.runPhotoUploads() } }
+        }
+        wakeOutbox()
+    }
+
+    /// The profile goes to a conversation again (people were added): the photo under the ref
+    /// already sent there while the server keeps it.
+    func resendProfile(to conversation: ID16) async {
+        _ = try? await store?.write { db in
+            try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ? AND profile_sent = 1", arguments: [conversation.uuidString])
+        }
+        await sendProfileIfNeeded(conversation)
+    }
+
+    /// Uploads waiting photos one at a time (a photo change reaches every conversation, and the
+    /// server counts 200 uploads a day).
+    private func runPhotoUploads() async {
+        guard !photoUploading else { return }
+        photoUploading = true
+        defer { photoUploading = false }
+        while !photoUploadQueue.isEmpty {
+            await uploadProfilePhoto(photoUploadQueue.removeFirst())
+        }
+    }
+
+    private func uploadProfilePhoto(_ conversation: ID16) async {
+        guard let store, let photo = photoForFriends() else {
+            // Removed meanwhile: the plain path says so.
+            await sendProfileIfNeeded(conversation)
+            return
+        }
+        var uploaded: Uploaded?
+        do {
+            uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image)
+        } catch {
+            // A request not yet accepted (`request_pending`), the day's quota, no network: the
+            // name goes now and the photo at the next try (`checkProfilePhotos`).
+            Self.log.error("profile photo upload failed: \(String(describing: error), privacy: .public)")
+        }
+        // Changed while it went up: decide again with the new one.
+        guard photoForFriends()?.hash == photo.hash, let session else {
+            await sendProfileIfNeeded(conversation)
+            return
+        }
+        let name = session.profileName
+        let now = nowMs
+        let ref = uploaded?.ref(w: photo.w, h: photo.h)
+        let expiresAt = uploaded?.expiresAt
+        _ = try? await store.write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
+                  (row["state"] as Int64) == StoredConversationState.active.rawValue
+            else { return }
+            let sent: Int64 = row["profile_sent"]
+            guard sent != 1 else { return }
+            let rowID: Int64 = row["id"]
+            if let ref, let expiresAt {
+                let content = OutboxContent(body: BodyEncoder.profile(name: name, photo: .photo(ref)), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+                try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: rowID, messageID: nil, nowMs: now, in: db)
+                try db.execute(
+                    sql: "UPDATE conversation SET profile_sent = 1, profile_photo_ref = ?, profile_photo_hash = ?, profile_photo_expires = ? WHERE id = ?",
+                    arguments: [ref, photo.hash.raw, Int64(expiresAt), rowID]
+                )
+            } else if sent == 0 {
+                // The name once, saying nothing of the photo: friends keep the one they show.
+                let content = OutboxContent(body: BodyEncoder.profile(name: name, photo: .unchanged), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+                try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: rowID, messageID: nil, nowMs: now, in: db)
+                try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE id = ?", arguments: [rowID])
+            }
+        }
+        wakeOutbox()
+    }
+
+    /// At a connect, at most every `messagesProfilePhotoCheck`: photos owed to conversations (a
+    /// refusal held them back) and photos whose ref the server deletes within the margin go
+    /// again, and friends' photos that could not be fetched are fetched.
+    func checkProfilePhotos() async {
+        guard let store, session?.enrolled == true else { return }
+        let now = nowMs
+        if let at = photoCheckAt, now - min(now, at) < UInt64(FixedChoices.messagesProfilePhotoCheck * 1000) { return }
+        photoCheckAt = now
+        let soon = Int64(now + UInt64(FixedChoices.messagesProfilePhotoMargin * 1000))
+        let hasPhoto = photoForFriends() != nil
+        let work = try? await store.write { db -> (send: [String], fetch: [Int64]) in
+            // Once per device: conversations that heard the name before photos went to friends
+            // (an update from a build without them) get the photo too.
+            if try db.engineValue("photos.backfilled") == nil {
+                try db.setEngineValue("photos.backfilled", Data([1]))
+                if hasPhoto {
+                    try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE state = 0 AND profile_sent = 1 AND profile_photo_hash IS NULL")
+                }
+            }
+            let send = try String.fetchAll(
+                db,
+                sql: "SELECT server_id FROM conversation WHERE state = 0 AND (profile_sent = 2 OR (profile_sent = 1 AND profile_photo_expires < ?))",
+                arguments: [soon]
+            )
+            try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE state = 0 AND profile_sent = 1 AND profile_photo_expires < ?", arguments: [soon])
+            let fetch = try Int64.fetchAll(
+                db, sql: "SELECT a.id FROM contact c JOIN attachment a ON a.id = c.photo_pending_id WHERE a.state = 0 AND a.expires_at > ?", arguments: [Int64(now)]
+            )
+            return (send, fetch)
+        }
+        for c in (work?.send ?? []).compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c) }
+        for id in work?.fetch ?? [] { await fetchProfilePhoto(id) }
+    }
+
+    /// A message from someone else in a conversation that still owes this account's photo: the
+    /// other side may have accepted the request that held it back, so it goes again now.
+    func retryOwedPhoto(_ conversation: ID16) {
+        Task { await self.sendProfileIfNeeded(conversation) }
+    }
+
+    // MARK: Receiving
+
+    /// A friend's `profile` says something about their photo: the newest word wins, by the
+    /// envelope's server time, as for names. A new photo becomes the one on its way (the shown
+    /// one stays until it is here); none removes both. Returns the attachment row to fetch.
+    nonisolated static func applyProfilePhoto(_ photo: Body.ProfilePhoto, contact: Int64, at: UInt64, now: UInt64, in db: Database) throws -> Int64? {
+        guard photo != .unchanged,
+              let row = try Row.fetchOne(db, sql: "SELECT photo_at, avatar_attachment_id, photo_pending_id FROM contact WHERE id = ?", arguments: [contact]),
+              Int64(at) >= (row["photo_at"] as Int64)
+        else { return nil }
+        let shown: Int64? = row["avatar_attachment_id"], pending: Int64? = row["photo_pending_id"]
+        try db.execute(sql: "UPDATE contact SET photo_at = ? WHERE id = ?", arguments: [Int64(at), contact])
+        switch photo {
+        case .unchanged:
+            return nil
+        case .none:
+            try db.execute(sql: "UPDATE contact SET avatar_attachment_id = NULL, photo_pending_id = NULL WHERE id = ?", arguments: [contact])
+            for id in [shown, pending].compactMap({ $0 }) {
+                try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [id])
+            }
+            return nil
+        case .photo(let ref):
+            func names(_ id: Int64?) throws -> Bool {
+                guard let id else { return false }
+                return try String.fetchOne(db, sql: "SELECT server_id FROM attachment WHERE id = ?", arguments: [id]) == ref.id.uuidString
+            }
+            // The same ref again (sent to a new member, a friend's new phone): nothing to fetch.
+            if try names(pending) { return nil }
+            if try names(shown) {
+                // The newest word is the photo shown: an older one on its way never replaces it.
+                if let pending {
+                    try db.execute(sql: "UPDATE contact SET photo_pending_id = NULL WHERE id = ?", arguments: [contact])
+                    try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [pending])
+                }
+                return nil
+            }
+            // Only a picture this device would keep: a JPEG or PNG within the limit (§9), not yet
+            // deleted.
+            let limit = UInt64(AttachmentCipher.sealedLength(plaintextLength: MessagesRules.profilePhotoMaxBytes))
+            guard ref.type == .jpeg || ref.type == .png, ref.size <= limit, ref.expiresAt > now else { return nil }
+            if let pending { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [pending]) }
+            try db.execute(
+                sql: """
+                    INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, expires_at, updated_at)
+                    VALUES (NULL, ?, 3, 0, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    """,
+                arguments: [
+                    ref.id.uuidString, Int64(ref.size), ref.sha256.raw, ref.key, ref.type.rawValue, Int64(ref.w), Int64(ref.h), Int64(ref.expiresAt), Int64(now),
+                ]
+            )
+            let id = db.lastInsertedRowID
+            try db.execute(sql: "UPDATE contact SET photo_pending_id = ? WHERE id = ?", arguments: [id, contact])
+            return id
+        }
+    }
+
+    /// Fetches, checks and opens a friend's photo, then shows it in place of the one before. A
+    /// newer profile that came meanwhile wins: this one is then dropped.
+    func fetchProfilePhoto(_ id: Int64) async {
+        guard let store, let token else { return }
+        // Work begun under this sign-in stops before it writes under another.
+        let epoch = sessionEpoch
+        let now = nowMs
+        struct Stored: Sendable {
+            let server: ID16, key: Data, digest: Bytes32, size: Int, expires: UInt64, mime: String
+        }
+        guard let row = (try? await store.read({ db -> Stored? in
+            guard let r = try Row.fetchOne(
+                db, sql: "SELECT server_id, byte_size, sha256, key, expires_at, mime FROM attachment WHERE id = ? AND kind = 3 AND state = 0", arguments: [id]
+            ), let server = ID16(uuidString: r["server_id"]), let key: Data = r["key"], let digest = (r["sha256"] as Data?).flatMap(Bytes32.init)
+            else { return nil }
+            return Stored(
+                server: server, key: key, digest: digest, size: Int(r["byte_size"] as Int64), expires: UInt64(max(0, r["expires_at"] as Int64)),
+                mime: r["mime"] ?? ""
+            )
+        })) ?? nil, sessionEpoch == epoch
+        else { return }
+        // A row id can be used again after a delete: every step names the attachment's own id too.
+        let server = row.server, key = row.key, digest = row.digest, size = row.size
+        guard photoFetches.insert(server).inserted else { return }
+        defer { photoFetches.remove(server) }
+        func mark(_ state: Int64) async {
+            guard sessionEpoch == epoch else { return }
+            _ = try? await store.write { db in
+                try db.execute(
+                    sql: "UPDATE attachment SET state = ?, updated_at = ? WHERE id = ? AND server_id = ? AND state = 0",
+                    arguments: [state, Int64(now), id, server.uuidString]
+                )
+            }
+        }
+        guard row.expires > now else { return await mark(4) }
+        do {
+            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(server.uuidString)", token: token)
+            guard let url = URL(string: answer.url) else { throw APIError.transport }
+            // No further than the sealed size the ref states (round 2 security minor).
+            let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: size)
+            guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
+            let plain = try AttachmentCipher.open(object, key: key, expectedSize: size, expectedSHA256: digest)
+            // Never trusted as an image until ImageIO reads its size and its format is the one
+            // the ref states; a sane size only.
+            guard plain.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(plain) == row.mime,
+                  let px = Self.pixelSize(plain), px.w <= 4096, px.h <= 4096
+            else { throw MessagesError.notAllowed }
+            guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
+            let hex = Crypto.sha256(plain).hex
+            let file = "avatar-\(hex).jpg"
+            let path = directory.appending(path: file)
+            if !FileManager.default.fileExists(atPath: path.path) { try plain.write(to: path, options: .atomic) }
+            copyAvatarForExtensions(plain, name: hex)
+            let shown = try await store.write { db -> Bool in
+                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil,
+                      let contact = try db.int("SELECT id FROM contact WHERE photo_pending_id = ?", [id])
+                else { return false }
+                let old = try db.int("SELECT avatar_attachment_id FROM contact WHERE id = ?", [contact])
+                try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
+                try db.execute(sql: "UPDATE contact SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, contact])
+                if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
+                return true
+            }
+            if shown { await publishAll() }
+            await sweepAttachmentFiles()
+        } catch let error as APIError where error.isUnknownOutcome {
+            // Tried again at the next check.
+            Self.log.error("profile photo fetch failed: \(String(describing: error), privacy: .public)")
+        } catch let error as APIError where error.status == 410 || error.status == 404 {
+            await mark(4)
+        } catch let error as APIError where error.status == 401 || error.status == 403 || error.status == 429 {
+            // A session to renew, a wait: tried again at the next check.
+            Self.log.error("profile photo fetch refused: \(String(describing: error), privacy: .public)")
+        } catch is URLError {
+            // No network, a timeout: tried again at the next check.
+        } catch {
+            // Not the photo the ref promised: dropped for good.
+            await mark(3)
+        }
+    }
+
+    /// The MIME type ImageIO reads from the bytes themselves (`image/jpeg`, `image/png`), or nil.
+    nonisolated static func imageType(_ data: Data) -> String? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source) as String?,
+              let mime = UTType(type)?.preferredMIMEType
+        else { return nil }
+        return mime
+    }
+
+    // MARK: Publishing
+
+    /// Every photo this device holds, its own included, for the interface's avatars.
+    func publishPhotos(friends: [(account: String, file: String)]) {
+        guard let own else { return }
+        var files = [String: ProfilePhotoFile]()
+        if let directory = store?.directory?.appending(path: "Attachments") {
+            for f in friends where f.file.hasPrefix("avatar-") && f.file.hasSuffix(".jpg") {
+                let id = String(f.file.dropFirst("avatar-".count).dropLast(".jpg".count))
+                files[f.account.lowercased()] = ProfilePhotoFile(url: directory.appending(path: f.file), id: id)
+            }
+        }
+        if let url = ownPhotoURL, let photo = ownPhoto() {
+            files[own.account.uuidString.lowercased()] = ProfilePhotoFile(url: url, id: Crypto.sha256(photo).hex)
+        }
+        guard files != photosPublished else { return }
+        photosPublished = files
+        emit(.photos(files))
+    }
+
+    // MARK: For the extensions (protocol §14)
+
+    /// A small copy in the App Group for the notification's sender picture, named by its
+    /// SHA-256 (a reader checks the name against the bytes).
+    func copyAvatarForExtensions(_ bytes: Data, name: String) {
+        guard let files = config.shared, bytes.count <= MessagesRules.snapshotAvatarMaxBytes else { return }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: files.avatars, withIntermediateDirectories: true)
+        let url = files.avatars.appending(path: name)
+        guard !fm.fileExists(atPath: url.path) else { return }
+        try? bytes.write(to: url, options: .atomic)
+        #if os(iOS)
+        try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        #endif
+    }
+
+    /// The App Group's avatars become exactly `names`: a missing copy is made again from the
+    /// stored photo, and a photo no friend shows any more leaves.
+    func keepExtensionAvatars(_ names: [String: String]) {
+        guard let files = config.shared else { return }
+        let fm = FileManager.default
+        let attachments = store?.directory?.appending(path: "Attachments")
+        for (name, file) in names where !fm.fileExists(atPath: files.avatars.appending(path: name).path) {
+            if let bytes = attachments.flatMap({ try? Data(contentsOf: $0.appending(path: file)) }) { copyAvatarForExtensions(bytes, name: name) }
+        }
+        for file in (try? fm.contentsOfDirectory(atPath: files.avatars.path)) ?? [] where names[file] == nil {
+            try? fm.removeItem(at: files.avatars.appending(path: file))
+        }
+    }
+}

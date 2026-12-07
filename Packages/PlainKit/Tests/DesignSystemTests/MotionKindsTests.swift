@@ -1,0 +1,61 @@
+#if canImport(UIKit)
+@testable import DesignSystem
+import SwiftUI
+import XCTest
+
+/// Motion by kind (docs/ui-motion.md, "Motion tokens"): the rules the values keep, so a tweak
+/// that breaks one fails here rather than in a frame strip.
+@MainActor
+final class MotionKindsTests: XCTestCase {
+    /// Nothing a tap or the app drives bounces; only a flick's return and a celebration do.
+    func testOnlyEarnedMotionBounces() {
+        for spring in [Motion.contentSpring, Motion.surfaceArriveSpring, Motion.surfaceLeaveSpring] {
+            XCTAssertEqual(spring.bounce, 0, accuracy: 0.0001)
+        }
+        XCTAssertGreaterThan(Motion.celebrateSpring.bounce, 0)
+        XCTAssertLessThanOrEqual(Motion.celebrateSpring.bounce, 0.2, "a celebration lands, it never wobbles")
+    }
+
+    /// Leaving never keeps the user waiting: a surface goes faster than it came.
+    func testSurfacesLeaveFasterThanTheyArrive() {
+        XCTAssertLessThan(Motion.surfaceLeaveSpring.duration, Motion.surfaceArriveSpring.duration)
+    }
+
+    /// Every zoom in Plain is the tab gallery's: one landing for one kind of move.
+    func testZoomIsTheGalleryZoom() {
+        XCTAssertEqual(Motion.zoomSpring, Motion.galleryZoomSpring)
+        XCTAssertEqual(Motion.zoom, Motion.galleryZoom)
+        XCTAssertEqual(Motion.zoomReturn, Motion.cardReturn)
+    }
+
+    /// Everything in the table stays inside the motion vocabulary's range (0.15 to 0.5 s), so
+    /// nothing reads as a lag (docs/research/motion-audit.md).
+    func testDurationsStayInRange() {
+        for spring in [Motion.contentSpring, Motion.surfaceArriveSpring, Motion.surfaceLeaveSpring, Motion.zoomSpring, Motion.celebrateSpring] {
+            XCTAssertGreaterThanOrEqual(spring.duration, 0.15)
+            XCTAssertLessThanOrEqual(spring.duration, 0.5)
+        }
+    }
+
+    /// A selection pill moves on content's spring, and its arriving word waits until the pill is
+    /// most of the way there, ending as the pill rests.
+    func testSelectionWordsWaitForThePill() {
+        XCTAssertEqual(Motion.selectionSpring, Motion.contentSpring)
+        XCTAssertGreaterThanOrEqual(Motion.selectionLabelInDelay, Motion.selectionSpring.duration / 2)
+        XCTAssertLessThanOrEqual(Motion.selectionLabelInDelay + Motion.selectionLabelIn, Motion.selectionSpring.duration + 0.001)
+        XCTAssertLessThan(Motion.selectionLabelOut, Motion.selectionLabelInDelay)
+    }
+
+    /// Reduce Motion swaps any move for the 0.2 s crossfade, and leaves it alone otherwise.
+    func testOrCrossfade() {
+        XCTAssertEqual(Motion.orCrossfade(Motion.content, reduced: true), Motion.crossfadeAnimation)
+        XCTAssertEqual(Motion.orCrossfade(Motion.content, reduced: false), Motion.content)
+    }
+
+    /// The press and pulse stay small: feedback, not decoration.
+    func testPressAndPulseAreSmall() {
+        XCTAssertTrue((0.95 ..< 1).contains(Motion.pressScale))
+        XCTAssertTrue((1 ... 1.05).contains(Motion.pulseScale))
+    }
+}
+#endif

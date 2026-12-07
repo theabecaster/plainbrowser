@@ -106,16 +106,22 @@ public final class EmptyTabView: UIView {
         /// The full name for VoiceOver ("Reopen Closed Tab"); the caption when nil.
         public let accessibilityLabel: String?
         public let symbol: String
+        /// A red count over the symbol ("3"), as an app icon's badge: Messages' unread.
+        public var badge: String?
+        /// What VoiceOver reads after the name ("3 unread").
+        public var accessibilityValue: String?
         public let action: () -> Void
 
         public init(
             id: String, title: String, accessibilityLabel: String? = nil, symbol: String,
-            action: @escaping () -> Void
+            badge: String? = nil, accessibilityValue: String? = nil, action: @escaping () -> Void
         ) {
             self.id = id
             self.title = title
             self.accessibilityLabel = accessibilityLabel
             self.symbol = symbol
+            self.badge = badge
+            self.accessibilityValue = accessibilityValue
             self.action = action
         }
     }
@@ -344,10 +350,11 @@ public final class EmptyTabView: UIView {
                 )
                 return attributes
             }
-            let item = UIButton(configuration: configuration)
+            let item = ShortcutButton(configuration: configuration)
             item.maximumContentSizeCategory = .extraExtraExtraLarge
             item.accessibilityIdentifier = shortcut.id
             item.accessibilityLabel = shortcut.accessibilityLabel ?? shortcut.title
+            item.setBadge(shortcut.badge, spoken: shortcut.accessibilityValue)
             item.titleLabel?.numberOfLines = 2
             item.addAction(UIAction { _ in shortcut.action() }, for: .primaryActionTriggered)
             item.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
@@ -356,6 +363,14 @@ public final class EmptyTabView: UIView {
             shortcutRow.addArrangedSubview(item)
         }
         shortcutRow.isHidden = shortcuts.isEmpty
+    }
+
+    /// Changes one shortcut's badge in place (Messages' unread count arriving), without building
+    /// the row again.
+    public func setShortcutBadge(id: String, badge: String?, spoken: String?) {
+        for case let item as ShortcutButton in shortcutRow.arrangedSubviews where item.accessibilityIdentifier == id {
+            item.setBadge(badge, spoken: spoken)
+        }
     }
 
     /// Steps the mark, the sentence and the shortcuts back while suggestions take the space (they
@@ -459,6 +474,45 @@ public final class EmptyTabView: UIView {
             view = current.superview
         }
         return true
+    }
+}
+
+/// A start screen shortcut that can wear a red count at its symbol's top trailing corner.
+private final class ShortcutButton: UIButton {
+    private var badge: UnreadCountBadge?
+    private var badgeX: NSLayoutConstraint?
+    private var badgeY: NSLayoutConstraint?
+
+    func setBadge(_ text: String?, spoken: String?) {
+        if text != nil, badge == nil {
+            let made = UnreadCountBadge()
+            made.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(made)
+            let x = made.centerXAnchor.constraint(equalTo: leftAnchor)
+            let y = made.centerYAnchor.constraint(equalTo: topAnchor)
+            NSLayoutConstraint.activate([x, y])
+            badge = made
+            badgeX = x
+            badgeY = y
+        }
+        badge?.text = text
+        accessibilityValue = spoken
+        setNeedsLayout()
+    }
+
+    /// The badge's center on the symbol's top trailing corner, as iOS sets an app icon's.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let badge, !badge.isHidden, let image = imageView?.frame, !image.isEmpty else { return }
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let x = (rtl ? image.minX : image.maxX).rounded()
+        let y = image.minY.rounded()
+        if badgeX?.constant != x || badgeY?.constant != y {
+            badgeX?.constant = x
+            badgeY?.constant = y
+            super.layoutSubviews()
+        }
+        bringSubviewToFront(badge)
     }
 }
 #endif

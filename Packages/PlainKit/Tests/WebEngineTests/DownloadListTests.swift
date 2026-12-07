@@ -98,7 +98,8 @@ import UIKit
         await coordinator.load()
         #expect(coordinator.downloads.map(\.id) == [keptID])
         #expect(coordinator.downloads.first?.fileURL?.lastPathComponent == "kept.txt")
-        #expect(store.all.map(\.id) == [keptID], "a row whose file is gone is dropped")
+        // The load drops the row in a queued write it does not wait for: wait for the write.
+        try await waitUntil("a row whose file is gone is dropped") { store.all.map(\.id) == [keptID] }
         #expect(!FileManager.default.fileExists(atPath: leftover.path), "leftover partial files go")
 
         // Deleted in Files: the list drops it when it opens.

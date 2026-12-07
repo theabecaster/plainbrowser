@@ -145,7 +145,12 @@ actor MessagesEngine: MessagesBackend {
 
     // Share profile.
     var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []
+    /// People Nearby's meet codes for this phone's published ids: recognized, never consumed
+    /// (several people nearby may add the same phone).
+    var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] = []
     var scanContinuations: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
+    /// Told the account id of each person who accepts this account's request, live.
+    var acceptContinuations: [UUID: AsyncStream<String>.Continuation] = [:]
 
     // The profile's photo, read once from its file (`MessagesEngine+Profile`).
     var profilePhoto: Data?
@@ -157,6 +162,16 @@ actor MessagesEngine: MessagesBackend {
     var profileReadAt: UInt64?
     /// Counts the person's saves, so a write or read that was out during one never settles it.
     var profileEdits = 0
+    // Profile photos to and from friends (`MessagesEngine+Photos`).
+    /// Conversations whose profile waits for its photo's upload, in order; one worker at a time.
+    var photoUploadQueue: [ID16] = []
+    var photoUploading = false
+    /// Friends' photos being fetched now, by attachment id.
+    var photoFetches: Set<ID16> = []
+    /// The photos last published to the interface, by account id.
+    var photosPublished: [String: ProfilePhotoFile]?
+    /// When the last pass over expiring and owed photos ran.
+    var photoCheckAt: UInt64?
 
     // Account data (docs/messages-account-data.md): the keys, the settings record as last
     // applied, and the loops that keep the settings and the history log in step.
@@ -214,6 +229,9 @@ actor MessagesEngine: MessagesBackend {
     var passkeyPurposes: [String: AuthPurpose] = [:]
     /// The last share-profile check, held until its `add` (share-profile §3 "Staging").
     var staged: [String: StagedCheck] = [:]
+    /// Conversations whose `request_accepted` row landed while `createDM` asked the server about
+    /// them: the accept wins over the "Requested" mark that the answer would set.
+    var acceptsWhileCreating: Set<ID16> = []
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 

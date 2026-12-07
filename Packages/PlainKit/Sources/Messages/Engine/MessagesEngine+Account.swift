@@ -1321,6 +1321,7 @@ extension MessagesEngine {
         dataKeys = nil
         lastSettings = nil
         liveCodes = []
+        nearbyCodes = []
         signupTicket = nil
         pendingSwitch = nil
         endNotice = notice
@@ -1335,6 +1336,10 @@ extension MessagesEngine {
         emit(.requests([]))
         emit(.friends([]))
         emit(.blocked([]))
+        photoUploadQueue = []
+        photoCheckAt = nil
+        photosPublished = [:]
+        emit(.photos([:]))
     }
 
     func banRule() async throws -> Int? {

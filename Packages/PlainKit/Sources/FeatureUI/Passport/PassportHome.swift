@@ -132,7 +132,8 @@ public final class PassportHomeModel {
             for await scan in scans {
                 guard let self else { return }
                 // Only while a code view is on screen; otherwise the request is an ordinary one.
-                guard self.codeViews > 0 else { continue }
+                // People Nearby's adds are People Nearby's to show.
+                guard self.codeViews > 0, scan.via == .code else { continue }
                 Signposts.signposter.emitEvent(Signposts.metMatched)
                 self.scan = scan
                 // Its number is spent: the code on screen is renewed.
@@ -256,7 +257,7 @@ public final class PassportHomeModel {
         }
     }
 
-    public static let deleteMessage = "Your Passport, handle and messages are deleted. Friends keep their copies."
+    public static let deleteMessage = "Your Passport, username and messages are deleted. Friends keep their copies."
 
     public func signOut() async {
         guard leaving == nil else { return }
@@ -465,46 +466,98 @@ public final class PassportFoundModel: Identifiable {
         return "@" + handle
     }
 
-    /// The sheet's title: which action this is.
-    public var title: String {
-        guard case .found(let check) = phase else { return "Add a Friend" }
-        switch check.state {
-        case .contact, .devicesChanged: return "@" + handle
-        case .identityChanged: return "Identity Changed"
-        default: return "Add a Friend"
-        }
+    /// The card's one action (docs/research/add-friends-redesign.md §3.4).
+    public enum Action: Equatable, Sendable {
+        /// Sends the request; the card then says Requested with Message.
+        case add
+        case message
+        /// Accepts the request this person sent.
+        case accept
+        /// A scan matched a friend's new key: accepts it, verified.
+        case acceptKey
+        case unblock
+        /// A code that doesn't match: back to the camera.
+        case scanAgain
+        case tryAgain
+    }
+
+    /// Sent from this card: the conversation the request made.
+    public private(set) var requestedConversation: String?
+    /// Their request, accepted from this card: its conversation.
+    public private(set) var acceptedConversation: String?
+    public var acceptedHere: Bool { acceptedConversation != nil }
+    /// A scanned Accept went through, and its verification did not: Scan Again verifies.
+    public private(set) var verifyFailed = false
+
+    /// The person's name when the check found one, else their username.
+    public var shownName: String { person }
+
+    /// The line under the name: their username, and where things stand.
+    public var subtitle: String? {
+        let name: String? = if case .found(let check) = phase { check.friend.name } else { nil }
+        let state: String? = acceptedHere ? AddFriendsWording.friends : isRequested ? AddFriendsWording.requested : nil
+        return AddFriendsWording.line(name, handle: handle, state: state)
+    }
+
+    /// The account asked this person and they have not answered.
+    private var isRequested: Bool {
+        if requestedConversation != nil { return true }
+        guard case .found(let check) = phase else { return false }
+        return service.requests.contains { $0.direction == .outgoing && !$0.isGroup && $0.from.id.lowercased() == check.friend.id.lowercased() }
+    }
+
+    /// Their request to this account, when they sent one.
+    private var theirRequest: FriendRequest? {
+        guard case .found(let check) = phase else { return nil }
+        return service.requests.first { $0.direction == .incoming && !$0.isGroup && $0.from.id.lowercased() == check.friend.id.lowercased() }
     }
 
     public var isVerified: Bool {
         if case .found(let check) = phase { check.verified && check.state != .mismatch } else { false }
     }
 
+    public var action: Action? {
+        guard case .found(let check) = phase else { return nil }
+        if acceptedHere || isRequested { return .message }
+        switch check.state {
+        case .new: return theirRequest != nil ? .accept : .add
+        case .contact, .devicesChanged: return theirRequest != nil ? .accept : .message
+        // A link never changes trust: Message opens the conversation, whose notice has the choice.
+        case .identityChanged: return source == .scan ? .acceptKey : check.friend.conversationID != nil ? .message : nil
+        case .blocked: return .unblock
+        case .mismatch: return source == .scan ? .scanAgain : nil
+        case .notReady: return .tryAgain
+        }
+    }
+
     /// The main button's title; nil when there is none.
     public var actionTitle: String? {
-        guard case .found(let check) = phase else { return nil }
-        switch check.state {
-        case .new: return "Add"
-        case .contact, .devicesChanged: return "Message"
-        case .identityChanged: return "Accept"
-        case .blocked: return "Unblock"
-        case .mismatch, .notReady: return nil
+        switch action {
+        case .add?: AddFriendsWording.add
+        case .message?: AddFriendsWording.message
+        case .accept?, .acceptKey?: AddFriendsWording.accept
+        case .unblock?: AddFriendsWording.unblock
+        case .scanAgain?: String(localized: "Scan Again")
+        case .tryAgain?: AddFriendsWording.tryAgain
+        case nil: nil
         }
     }
 
     /// The line over the button, or in its place.
     public var line: String? {
         switch phase {
-        case .checking: return isSlow ? "Checking…" : nil
+        case .checking: return isSlow ? AddFriendsWording.checking : nil
         case .failed(let line, _, _): return line
         case .found(let check):
-            if actionFailed { return "Couldn't add @\(handle)." }
+            if actionFailed { return AddFriendsWording.couldntAdd(handle) }
+            if verifyFailed { return AddFriendsWording.couldntVerify(handle) }
             switch check.state {
-            case .new, .contact: return nil
-            case .devicesChanged: return "\(person)'s devices changed."
-            case .identityChanged: return "\(person)'s identity changed."
+            case .new, .contact, .devicesChanged: return nil
+            // A changed key is the conversation's to show; a scan that matched the new one says so.
+            case .identityChanged: return source == .scan || check.friend.conversationID == nil ? "\(person)'s identity changed." : nil
             case .mismatch: return "This code doesn't match @\(handle)."
-            case .notReady: return "@\(handle) can't get messages yet."
-            case .blocked: return "You blocked @\(handle)."
+            case .notReady: return AddFriendsWording.notReady(handle)
+            case .blocked: return AddFriendsWording.blocked(handle)
             }
         }
     }
@@ -513,7 +566,7 @@ public final class PassportFoundModel: Identifiable {
         if case .failed(_, true, _) = phase { retries < FixedChoices.scanRetryMax } else { false }
     }
 
-    /// A typed handle nobody has: Invite a Friend is the next step (share-plain §2).
+    /// A link nobody has any more: Share My Link is the next step.
     public var offersInvite: Bool {
         if case .failed(_, _, true) = phase { true } else { false }
     }
@@ -561,10 +614,10 @@ public final class PassportFoundModel: Identifiable {
     private func failure(_ failure: PassportFailure) -> Phase {
         switch failure {
         case .offline, .unreachable: .failed(line: failure.line ?? "", canRetry: true, invites: false)
-        case .rateLimited: .failed(line: "Too many lookups. Try again in a few minutes.", canRetry: false, invites: false)
+        case .rateLimited(let seconds): .failed(line: MessagesLimit.lookups.message(retryAfter: seconds), canRetry: false, invites: false)
         case .notFound:
             source == .search
-                ? .failed(line: "No one has that handle.", canRetry: false, invites: true)
+                ? .failed(line: AddFriendsWording.noAccount(handle), canRetry: false, invites: true)
                 : .failed(line: "This code no longer works.", canRetry: false, invites: false)
         default: .failed(line: "Couldn't check @\(handle)'s code.", canRetry: true, invites: false)
         }
@@ -576,24 +629,55 @@ public final class PassportFoundModel: Identifiable {
         await check()
     }
 
-    /// Add, Message or Accept: the conversation's id, or nil when it did not happen. Unblock
-    /// runs the check again instead.
+    /// The card's action: the conversation to open, or nil to stay (Add and Accept answer on
+    /// the card: "Requested" or "Friends", then Message). Unblock runs the check again; Scan Again
+    /// and Try Again are the view's.
     public func act(n: String?) async -> String? {
-        guard case .found(let check) = phase, !isActing else { return nil }
+        guard case .found(let check) = phase, !isActing, let action else { return nil }
         isActing = true
         actionFailed = false
         defer { isActing = false }
         let interval = Signposts.signposter.beginInterval(Signposts.scannerAction)
         defer { Signposts.signposter.endInterval(Signposts.scannerAction, interval) }
+        let started = ContinuousClock.now
         do {
-            if check.state == .blocked {
+            switch action {
+            case .unblock:
                 try await service.unblock(accountID: check.friend.id)
                 await self.check()
                 return nil
+            case .accept:
+                guard let request = theirRequest else { return nil }
+                try await service.accept(request)
+                acceptedConversation = request.id
+                // A scan that matched still verifies them, with its number for their phone; when
+                // that fails the card says so (they are friends either way).
+                if source == .scan, check.verified {
+                    do { _ = try await service.add(check, n: n) } catch { verifyFailed = true }
+                }
+                if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
+                announceToVoiceOver(AddFriendsWording.friends)
+                return nil
+            case .message:
+                if let requestedConversation { return isDismissed ? nil : requestedConversation }
+                if let acceptedConversation { return isDismissed ? nil : acceptedConversation }
+                // Never `add` for a changed identity: that would accept the new key unseen.
+                if check.state == .identityChanged { return isDismissed ? nil : check.friend.conversationID }
+                let conversation = try await service.add(check, n: nil)
+                return isDismissed ? nil : conversation
+            case .add:
+                // The number goes back only from a scan (a link never sends one).
+                let conversation = try await service.add(check, n: source == .scan ? n : nil)
+                requestedConversation = conversation
+                if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
+                announceToVoiceOver(AddFriendsWording.requested)
+                return nil
+            case .acceptKey:
+                let conversation = try await service.add(check, n: nil)
+                return isDismissed ? nil : conversation
+            case .scanAgain, .tryAgain:
+                return nil
             }
-            // The number goes back only from a scan (a link never sends one).
-            let conversation = try await service.add(check, n: source == .scan ? n : nil)
-            return isDismissed ? nil : conversation
         } catch {
             actionFailed = true
             Haptic.failed.play()

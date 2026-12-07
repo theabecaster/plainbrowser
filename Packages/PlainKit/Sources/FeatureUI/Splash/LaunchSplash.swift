@@ -468,7 +468,11 @@ public final class LaunchSplash {
 
         if Motion.prefersCrossfade {
             view.crossfade(t0: start, duration: Motion.crossfadeDuration) { [weak self] in self?.finish(.crossfade) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.opening() }
+            // The status bar fades to the app's with the picture, not after it (Codex review).
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.opening()
+                self?.handStatusBar(duration: Motion.crossfadeDuration)
+            }
             return
         }
 
@@ -623,7 +627,10 @@ public final class LaunchSplash {
                 if let diveInterval { Signposts.signposter.endInterval(Signposts.launchSplashDive, diveInterval, "crossfade") }
                 diveInterval = nil
                 view.crossfade(t0: start, duration: Motion.crossfadeDuration) { [weak self] in self?.finish(.crossfade) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + (start - now)) { [weak self] in self?.opening() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + (start - now)) { [weak self] in
+                    self?.opening()
+                    self?.handStatusBar(duration: Motion.crossfadeDuration)
+                }
                 return
             }
             view.playIris(t0: start, slow: k) { [weak self] in self?.finish(.iris) }

@@ -190,7 +190,7 @@ struct PassportSignUpView: View {
         .paperSheet()
         .sheetTitle("") { EmptyView() } trailing: {
             HStack(spacing: 0) {
-                MusicToggle(on: .paper)
+                if flow.hasMusic { MusicToggle(on: .paper) }
                 SheetDone(onDone: onDone)
             }
         }

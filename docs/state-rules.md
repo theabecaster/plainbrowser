@@ -493,7 +493,7 @@ and the icon picked on the intro's icon step from then on.
 A short intro to one new feature, ordered by the owner, shown once per device to people who
 finished the intro before it (docs/research/update-intro.md). The intro's own step for that
 feature (rarely a few), with "New in Plain" in the rings' place, and Done. The first is Messages
-(docs/research/messages-update-intro.md), on in Plain Dev only (`FixedChoices.updateIntroMessagesShips`).
+(docs/research/messages-update-intro.md), on in every build since the Messages release, 2026-12-06 (`FixedChoices.updateIntroMessagesShips`).
 
 | Situation | Shows | Why |
 |---|---|---|
@@ -900,7 +900,7 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 | "No email? Check your spam folder." | The code part, once Resend Code is on, with no failure and no resend | Not shown |
 | Name, username, Continue | A new account (needs a username) | Not shown |
 | Test Sign-In | Debug builds of Plain Dev, or the fixtures | Not in the build's UI |
-| Music glyphs in the Passport's header | A sign-up's music can be heard or felt (`Soundtrack.canChooseMusic`); once per launch | Hidden, never dimmed |
+| Music glyphs in the Passport's header | Never: Passport from the browser has no music (only an intro's own Messages step plays it, in place) | Not shown |
 | Invite field's Continue | The text is a code or this build's invite link | Disabled |
 | Handle's Continue | The server said the handle is available | Disabled |
 | Scan a Code (row, tile) | The device has a back camera | Left out |

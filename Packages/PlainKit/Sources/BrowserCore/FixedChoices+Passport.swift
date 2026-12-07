@@ -74,9 +74,6 @@ extension FixedChoices {
     public static let passportPrintRise: TimeInterval = 0.5
     public static let passportPrintLetter: TimeInterval = 0.07
     public static let passportPrintStampDelay: TimeInterval = 0.25
-    /// The sign-up's music plays at most once per launch: a second visit is quiet
-    /// (docs/research/intro-sound.md §7).
-    public static let passportMusicOncePerLaunch = true
     /// How long a sign-in tapped in the intro waits for the engine's first Keychain read
     /// (seconds). The read takes well under a second; past this the Keychain is not answering
     /// (locked, restoring) and the step says Messages can't be reached.

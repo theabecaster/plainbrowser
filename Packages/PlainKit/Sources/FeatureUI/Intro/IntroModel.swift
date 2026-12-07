@@ -113,12 +113,17 @@ final class IntroModel {
         self.icon = icon
     }
 
-    /// Messages is in onboarding where it ships (Plain Dev today). `-PlainIntroMessages` (Debug,
-    /// isolated runs) adds it anywhere, for captures and tests.
+    /// Messages is in onboarding where it ships (every build since the Messages release). An
+    /// isolated test run gets it only with `-PlainIntroMessages` (Debug), as the default-browser
+    /// step needs its own argument there: the intro's walk-throughs keep their fixed steps.
     static func offersMessagesStep(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
-        #if DEBUG
-        if TestIsolation.mode(for: arguments) != .off, arguments.contains("-PlainIntroMessages") { return true }
-        #endif
+        if TestIsolation.mode(for: arguments) != .off {
+            #if DEBUG
+            return arguments.contains("-PlainIntroMessages")
+            #else
+            return false
+            #endif
+        }
         return FixedChoices.updateIntroMessagesShips
     }
 

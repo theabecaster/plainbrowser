@@ -197,6 +197,13 @@ export with the API key, as `scripts/testflight.sh` does. Nothing more to do unl
 deleted. If a new variant ever stops with "doesn't include the App Groups capability", sign in to
 Xcode with the team's Apple ID and build it once for the device with `-allowProvisioningUpdates`.
 Xcode Cloud's managed signing uses the registered IDs.
+On 2026-12-06 the Messages extensions needed the same: `.share` was registered and App Groups
+switched on for `.notifications` and `.share` through the API, then a device build with
+`-allowProvisioningUpdates` on macdesk (Xcode signed in there) attached the group and made their
+development profiles. This Mac's Xcode has no account, so those two profiles were copied from
+macdesk's `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; the archive then signs here.
+Over plain ssh, macdesk's login keychain is locked (`errSecInternalComponent`), so archives stay
+on this Mac.
 
 Simulator builds sign without a team, and the group works there too. Tests:
 

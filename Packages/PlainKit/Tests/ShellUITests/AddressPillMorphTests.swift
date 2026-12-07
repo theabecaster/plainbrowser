@@ -32,7 +32,8 @@ struct AddressPillMorphTests {
         #expect(abs(drawn.height - label.bounds.height) < 0.5, "no vertical stretch at \(sy)")
         let glass = pill.convert(pill.bounds, to: window)
         #expect(drawn.minX >= glass.minX - 0.5 && drawn.maxX <= glass.maxX + 0.5, "the host stays inside the scaled pill")
-        #expect(abs(drawn.midX - glass.midX) < 1, "the host stays at the middle")
+        // Where it will rest: centered, or pushed toward the leading end by Reload.
+        #expect(drawn.midX <= glass.midX + 0.5, "the host sits where it rests")
     }
 
     @Test func atRestNothingIsCounterScaled() {

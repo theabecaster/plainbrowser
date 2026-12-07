@@ -11,6 +11,10 @@ import WebEngine
 /// notes). WebKit's own swipe back runs whenever the page has history; this one only when it has
 /// none and the tab has an opener, so the two never compete.
 ///
+/// In Reader it is Back's first step too: the reader slides off with the finger, the page it was
+/// over already under it, and a release past the pop's line closes it (`readerPanned`). The
+/// reader's web view has no swipe of its own, so nothing else wants that edge.
+///
 /// As the swipe begins the opener goes under the page, live (`beginOpenerUnderlay`), so the
 /// finger uncovers the page it returns to, with the pop's parallax and shadow, and a commit hands
 /// the opener the pane with nothing more to move. A summary's source has no tab under it: its
@@ -42,7 +46,10 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
-              browser.presentedViewController == nil, closing == nil else { return false }
+              browser.presentedViewController == nil, closing == nil, reader == nil,
+              !browser.messagesUI.isSurfaceShown else { return false }
+        // Messages over the page owns the edge (its own Back); Reader goes first, as Back does.
+        if browser.isShowingReader { return true }
         // A source opened from a summary goes back to the summary, as its Back button does.
         var returns = browser.returnsToOpener(tab) || browser.summaryUI.returnTab === tab
         returns = returns || browser.postReturnsToConversation(tab)
@@ -55,6 +62,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func panned(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let browser, let view = pan.view else { return }
+        if readerPanned(pan, browser: browser, view: view) { return }
         if proofPanned(pan, browser: browser, view: view) { return }
         if pan.state == .began { movedPage = browser.webContainer }
         guard let page = movedPage else { return }
@@ -164,5 +172,81 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     /// The swipe under way is a post tab's.
     private var isProofSwipe = false
+
+    // MARK: Reader
+
+    /// The reader web view the swipe under way moves, and the pop's shadow under it.
+    private weak var reader: UIView?
+    private var readerShade: UIView?
+
+    /// Reader over the page: the reader follows the finger toward the trailing edge, casting the
+    /// pop's shadow on the page under it, and a release past the pop's line (or a flick) slides it
+    /// off and closes it as Back does; a short one springs back. A reader that closed or changed
+    /// meanwhile is left to whatever closed it.
+    /// - Returns: whether the swipe was Reader's.
+    private func readerPanned(_ pan: UIScreenEdgePanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
+        if pan.state == .began {
+            guard browser.isShowingReader, let webView = browser.engineUI.reader.webView, let container = webView.superview else {
+                return false
+            }
+            reader = webView
+            let shade = UIView()
+            shade.isUserInteractionEnabled = false
+            shade.bounds = webView.bounds
+            shade.center = webView.center
+            shade.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: view.traitCollection).cgColor
+            shade.layer.shadowOpacity = 0.18
+            shade.layer.shadowRadius = 12
+            shade.layer.shadowOffset = .zero
+            shade.layer.shadowPath = UIBezierPath(rect: shade.bounds).cgPath
+            container.insertSubview(shade, belowSubview: webView)
+            readerShade = shade
+            Signposts.signposter.emitEvent(Signposts.readerSwipe, "began")
+            return true
+        }
+        guard let webView = reader else {
+            if readerShade != nil, pan.state != .changed { endReader() }
+            return readerShade != nil
+        }
+        let width = max(webView.bounds.width, 1)
+        let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+        let travel = max(0, direction * pan.translation(in: view).x)
+        let move = { (offset: CGFloat) in
+            let shift = CGAffineTransform(translationX: direction * offset, y: 0)
+            webView.transform = shift
+            self.readerShade?.transform = shift
+        }
+        switch pan.state {
+        case .changed:
+            move(travel)
+        case .ended, .cancelled, .failed:
+            let velocity = direction * pan.velocity(in: view).x
+            let commits = pan.state == .ended
+                && (travel > width * CGFloat(FixedChoices.openerSwipeCommit) || velocity > CGFloat(FixedChoices.openerSwipeFlickSpeed))
+            guard commits else {
+                Motion.animate(Motion.tabSwitch, changes: { move(0) }, completion: { [weak self] in self?.endReader() })
+                Signposts.signposter.emitEvent(Signposts.readerSwipe, "cancelled")
+                return true
+            }
+            Signposts.signposter.emitEvent(Signposts.navBack, "closes reader")
+            Motion.animate(Motion.backToOpener, changes: { move(width + 24) }, completion: { [weak self, weak browser, weak webView] in
+                defer { self?.endReader() }
+                guard let browser, let webView else { return }
+                // Still the same reader: Back's own close, with nothing more to move.
+                if browser.engineUI.reader.webView === webView { browser.closeReader(animated: false) }
+                webView.transform = .identity
+            })
+        default:
+            break
+        }
+        return true
+    }
+
+    private func endReader() {
+        reader?.transform = .identity
+        readerShade?.removeFromSuperview()
+        readerShade = nil
+        reader = nil
+    }
 }
 #endif

@@ -459,7 +459,7 @@ struct RowButton: View {
             .padding(.horizontal, style == .filled ? 14 : 4)
             .padding(.vertical, 7)
             .background {
-                if style == .filled { Capsule().fill(Color(uiColor: Palette.accentOnPaper)) }
+                if style == .filled { Capsule().fill(Color(uiColor: Palette.accentFill)) }
             }
             .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
             .contentShape(.rect)

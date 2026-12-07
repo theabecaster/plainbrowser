@@ -89,17 +89,23 @@ for key in ${(s:,:)only}; do
   xcrun simctl delete $udid 2>/dev/null || true
   created=(${created:#$udid})
 
-  # Frame each capture. The Duo's shots name the screen (<id>-<w>x<h>): the inner one is wider.
+  # Frame each capture. The Duo's shots name the screen (<id>-<w>x<h>, in points): the inner
+  # screen is the larger; its capture comes in the panel's portrait axes, so it turns a quarter
+  # clockwise to the landscape the user sees (the outer screen is dark while the phone is open).
   mkdir -p $out/framed/$key
   jq -r '.shots[] | [.id, .headline] | @tsv' scripts/store-shots.json | while IFS=$'\t' read -r id headline; do
-    src=""
+    src="" best=0
     for f in $dir/$id.png(N) $dir/$id-*.png(N); do
       w=$(sips -g pixelWidth $f | awk '/pixelWidth/ { print $2 }')
       h=$(sips -g pixelHeight $f | awk '/pixelHeight/ { print $2 }')
-      # The Duo: the inner (landscape, wider) screen; elsewhere the one screen.
-      if [[ -z $src ]] || (( w > h )); then src=$f; fi
+      if (( w * h > best )); then best=$(( w * h )); src=$f; fi
     done
     [[ -n $src ]] || continue
+    if [[ $key == duo ]]; then
+      w=$(sips -g pixelWidth $src | awk '/pixelWidth/ { print $2 }')
+      h=$(sips -g pixelHeight $src | awk '/pixelHeight/ { print $2 }')
+      if (( h > w )); then sips -r 90 $src --out $dir/$id-turned.png >/dev/null; src=$dir/$id-turned.png; fi
+    fi
     swift scripts/store-frame.swift $src $out/framed/$key/$id.png $fw $fh "${headline//\\n/$nl}" $corner
   done
 done

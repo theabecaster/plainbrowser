@@ -75,9 +75,13 @@ async function uploadSet(displayType, list) {
 
 async function uploadDuo(list) {
   const group = 'IPHONE_DUO_PROFILE';
-  const placed = await api('GET', `/v1/appAssetLibraryPlacements?filter[appStoreVersionLocalization]=${loc.id}&filter[placementType]=APP_SCREENSHOT&filter[placementGroup]=${group}&limit=50`).catch(() => ({ data: [] }));
-  if (dryRun) { console.log(`${group}: would upload ${list.length} (now ${placed.data.length})`); return; }
-  for (const p of placed.data) await api('DELETE', `/v1/appAssetLibraryPlacements/${p.id}`);
+  // Placements can't be listed by themselves: read them through the library's images. The
+  // library also mirrors the classic sets' screenshots (other groups), which stay.
+  const library = await api('GET', `/v1/appAssetLibraries/${appId}/images?include=placements&limit=200`);
+  const placed = (library.included || []).filter(p => p.type === 'appAssetLibraryPlacements'
+    && p.attributes.placementGroup === group && p.attributes.placementType === 'APP_SCREENSHOT');
+  if (dryRun) { console.log(`${group}: would upload ${list.length} (now ${placed.length})`); return; }
+  for (const p of placed) await api('DELETE', `/v1/appAssetLibraryPlacements/${p.id}`);
   const ids = [];
   for (const file of list) {
     const bytes = fs.readFileSync(file);

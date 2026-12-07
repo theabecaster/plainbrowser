@@ -566,6 +566,33 @@ final class RecordedMusic: PassportMusic {
         #expect(await model.act(n: nil) == "00000000-0000-7000-8000-000000000101")
     }
 
+    /// A link never changes trust: a changed identity's Message opens the conversation without an
+    /// add (which would accept the new key unseen); with no conversation there is no button.
+    @Test func aLinkNeverAcceptsAChangedIdentity() async {
+        service.script.people["mia"]?.friend.conversationID = "conversation-mia"
+        let model = found("mia", .link)
+        await model.check()
+        #expect(model.actionTitle == "Message")
+        #expect(await model.act(n: nil) == "conversation-mia")
+        #expect(!service.calls.contains { $0.hasPrefix("add:") })
+        service.script.people["mia"]?.friend.conversationID = nil
+        let bare = found("mia", .link)
+        await bare.check()
+        #expect(bare.actionTitle == nil)
+        #expect(bare.line == "Mia's identity changed.")
+    }
+
+    /// Accept on a scanned code of someone who asked still verifies them.
+    @Test func aScannedAcceptStillVerifies() async {
+        service.script.people["leo"]?.verified = true
+        let model = found("leo", .scan)
+        await model.check()
+        #expect(model.actionTitle == "Accept")
+        _ = await model.act(n: "nnn")
+        #expect(service.calls.contains { $0.hasPrefix("accept:") })
+        #expect(service.calls.contains("add:leo:n"))
+    }
+
     @Test func unblockChecksAgain() async {
         let model = found("max", .scan)
         await model.check()

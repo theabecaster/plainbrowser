@@ -234,6 +234,24 @@ import Testing
         await pair.stop()
     }
 
+    /// Add Friends (add-friends-redesign §3.2): an online phone lists a DM someone else just made
+    /// as accepted (the server reports members accepted until the first message); the request row
+    /// that follows makes it a request while it is empty and its maker was never accepted here,
+    /// and never once it holds anything.
+    @Test func aRequestRowMakesAnEmptyDMFromSomeoneNewARequest() async throws {
+        let pair = try await Pair.make()
+        try await eventually("Ben lists the DM") { await pair.ben.probe.conversations.contains { $0.id == pair.conversation } }
+        await pair.server.inject([
+            "kind": "conversation_state", "at": pair.clock.now, "conversation_id": pair.conversation, "state": "request",
+            "generation": 1, "muted_until": NSNull(),
+        ], to: "ben")
+        try await eventually("a request") {
+            await pair.ben.probe.requests.contains { $0.id == pair.conversation && $0.direction == .incoming }
+        }
+        #expect(await !pair.ben.probe.conversations.contains { $0.id == pair.conversation })
+        await pair.stop()
+    }
+
     /// Minor: a device-list change rewrites the extensions' trust snapshot at once.
     @Test func aDeviceListRowRefreshesTheSnapshot() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-trust-snapshot-\(UUID().uuidString)")

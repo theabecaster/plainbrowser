@@ -213,6 +213,53 @@ import Testing
         #expect(model.relation(of: ana) == .friends(conversationID: "conversation-ana"))
     }
 
+    /// The engine keeps one check at a time: an Add of a result cached before another lookup
+    /// checks again first.
+    @Test func anAddOfACachedResultChecksAgain() async {
+        let model = make()
+        model.setQuery("ben")
+        model.submit()
+        await settle { if case .found("ben", _) = model.search { true } else { false } }
+        model.setQuery("leo")
+        model.submit()
+        await settle { if case .found("leo", _) = model.search { true } else { false } }
+        model.setQuery("ben")
+        guard case .found(_, let check) = model.search else { Issue.record("not cached"); return }
+        let before = lookups
+        await model.add(check)
+        #expect(lookups == before + 1, "checked again before the Add")
+        #expect(service.calls.last == "add:ben:-")
+    }
+
+    /// Accepted rows are kept by conversation: a group invite and a DM from the same person stay
+    /// apart, and joining a group makes no one a friend.
+    @Test func acceptedRowsAreKeptByConversation() async {
+        let sam = Friend(id: "00000000-0000-7000-8000-000000000006", handle: "sam", name: "Sam")
+        service.requests.append(FriendRequest(id: "dm-sam", direction: .incoming, from: sam, preview: "hi", receivedAt: Date()))
+        let model = make()
+        let group = model.requests.first { $0.isGroup }!
+        #expect(await model.accept(group))
+        #expect(model.isAccepted(group))
+        guard case .wantsYou = model.relation(of: sam) else { Issue.record("joining a group made a friend"); return }
+        let dm = model.requests.first { $0.id == "dm-sam" }!
+        #expect(await model.accept(dm))
+        #expect(model.isAccepted(group) && model.isAccepted(dm))
+        #expect(model.relation(of: sam) == .friends(conversationID: "dm-sam"))
+    }
+
+    @Test func nearbyStaysPausedUntilEveryCoverHasGone() {
+        let session = nearby()
+        let model = make(nearby: session)
+        model.setShown(true)
+        model.setCovered(true, by: "share")
+        model.setCovered(true)
+        model.setCovered(false)
+        #expect(!session.isOpen)
+        model.setCovered(false, by: "share")
+        #expect(session.isOpen)
+        model.setShown(false)
+    }
+
     // MARK: People Nearby
 
     private func nearby() -> NearbySession {

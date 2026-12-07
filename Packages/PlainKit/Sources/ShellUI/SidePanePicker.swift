@@ -271,9 +271,9 @@ final class SidePanePickerSegment: UIButton {
         let group = labelled ? glyphSize.width + gap + labelSize.width : glyphSize.width
         let start = ((bounds.width - group) / 2).rounded()
         var glyphX = start
-        // The word always waits beside where the glyph will sit labelled, so it fades in place.
-        let labelledStart = ((bounds.width - (glyphSize.width + gap + labelSize.width)) / 2).rounded()
-        var labelX = (labelled ? start : labelledStart) + glyphSize.width + gap
+        // The word always sits right after the glyph, labelled or not (hidden then, and clipped):
+        // the two move as one, so the word never slides across the glyph as it fades in.
+        var labelX = start + glyphSize.width + gap
         if rtl {
             glyphX = bounds.width - glyphX - glyphSize.width
             labelX = bounds.width - labelX - labelSize.width

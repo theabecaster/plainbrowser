@@ -59,7 +59,8 @@ final class NearbyCaptureTests: XCTestCase {
             // Collapsed: the row alone, the people it found behind it. The row is brought back by
             // short drags, under the header and over the sheet's foot: a whole swipe down went
             // past it to the Passport's top on the Duo's inner sheet, and the tap never came.
-            let top = { max(passport.exists ? passport.frame.minY : 0, app.buttons["Done"].firstMatch.frame.maxY) + 8 }
+            let done = app.buttons["Done"].firstMatch
+            let top = { max(passport.exists ? passport.frame.minY : 0, done.exists ? done.frame.maxY : 0) + 8 }
             let bottom = { (passport.exists ? passport.frame : app.windows.firstMatch.frame).maxY - 8 }
             for _ in 0..<8 where !(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
                 let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

@@ -95,9 +95,7 @@ public final class AddFriendsModel {
     @ObservationIgnored private var isActive = true
     /// What covers Add Friends now (a person card, the scanner, the share sheet).
     @ObservationIgnored private var covers: Set<String> = []
-    /// The username whose check the engine holds now: it keeps one check at a time, so an Add
-    /// for any other (a result cached earlier) checks again first.
-    @ObservationIgnored private var stagedHandle: String?
+
     /// Waits for tests: the pause before a lookup and the spinner's delay.
     @ObservationIgnored var lookupPause: Duration = .seconds(FixedChoices.addFriendsLookupPause)
     @ObservationIgnored var spinnerDelay: Duration = .seconds(FixedChoices.addFriendsSpinnerDelay)
@@ -119,6 +117,8 @@ public final class AddFriendsModel {
     isolated deinit {
         lookupTask?.cancel()
         slowTask?.cancel()
+        // A counted `setShown(true)` never outlives this screen.
+        if showsNearby { nearby?.setShown(false) }
     }
 
     // MARK: Search
@@ -192,7 +192,6 @@ public final class AddFriendsModel {
                 try await service.check(PassportCode(handle: handle), scanned: false)
             }
             next = .found(handle, check)
-            stagedHandle = handle
         } catch {
             next = Self.failure(PassportFailure(error, isOnline: isOnline()), handle: handle)
         }
@@ -259,7 +258,6 @@ public final class AddFriendsModel {
             return
         }
         guard steps[account] != .adding else { return }
-        let retrying: Bool = if case .failed? = steps[account] { true } else { false }
         steps[account] = .adding
         let interval = Signposts.signposter.beginInterval(Signposts.addFriendsAdd, "\(source)")
         let started = ContinuousClock.now
@@ -270,16 +268,15 @@ public final class AddFriendsModel {
             self.slowAdds.insert(account)
         }
         do {
-            var check = check
-            if retrying || stagedHandle != check.friend.handle {
-                let service = service
-                let code = PassportCode(handle: check.friend.handle)
-                check = try await withPassportTimeout(FixedChoices.scanCheckTimeout) { try await service.check(code, scanned: false) }
-                stagedHandle = check.friend.handle
+            // The engine keeps one check at a time, and any screen's check (the scanner, People
+            // Nearby, another lookup) replaces it: an Add checks again right before it acts.
+            let service = service
+            let code = PassportCode(handle: check.friend.handle)
+            let fresh = try await withPassportTimeout(FixedChoices.scanCheckTimeout) { try await service.check(code, scanned: false) }
+            guard fresh.friend.id.lowercased() == account, fresh.state == .new || fresh.state == .contact else {
+                throw PassportFailure.notAllowed
             }
-            // An Add spends the engine's check.
-            stagedHandle = nil
-            let conversation = try await service.add(check, n: nil)
+            let conversation = try await service.add(fresh, n: nil)
             steps[account] = .requested(conversationID: conversation)
             if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
             announceToVoiceOver(AddFriendsWording.requested)

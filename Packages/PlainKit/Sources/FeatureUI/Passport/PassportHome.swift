@@ -486,6 +486,8 @@ public final class PassportFoundModel: Identifiable {
     /// Their request, accepted from this card: its conversation.
     public private(set) var acceptedConversation: String?
     public var acceptedHere: Bool { acceptedConversation != nil }
+    /// A scanned Accept went through, and its verification did not: Scan Again verifies.
+    public private(set) var verifyFailed = false
 
     /// The person's name when the check found one, else their username.
     public var shownName: String { person }
@@ -548,6 +550,7 @@ public final class PassportFoundModel: Identifiable {
         case .failed(let line, _, _): return line
         case .found(let check):
             if actionFailed { return AddFriendsWording.couldntAdd(handle) }
+            if verifyFailed { return AddFriendsWording.couldntVerify(handle) }
             switch check.state {
             case .new, .contact, .devicesChanged: return nil
             // A changed key is the conversation's to show; a scan that matched the new one says so.
@@ -647,8 +650,11 @@ public final class PassportFoundModel: Identifiable {
                 guard let request = theirRequest else { return nil }
                 try await service.accept(request)
                 acceptedConversation = request.id
-                // A scan that matched still verifies them, with its number for their phone.
-                if source == .scan, check.verified { _ = try? await service.add(check, n: n) }
+                // A scan that matched still verifies them, with its number for their phone; when
+                // that fails the card says so (they are friends either way).
+                if source == .scan, check.verified {
+                    do { _ = try await service.add(check, n: n) } catch { verifyFailed = true }
+                }
                 if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
                 announceToVoiceOver(AddFriendsWording.friends)
                 return nil

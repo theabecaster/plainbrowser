@@ -45,6 +45,8 @@ nonisolated enum AddFriendsWording {
     static let thatsYou = String(localized: "That's you.")
     static func couldntLookUp(_ handle: String) -> String { String(localized: "Couldn't look up @\(handle).") }
     static func couldntAdd(_ handle: String) -> String { String(localized: "Couldn't add @\(handle).") }
+    /// A scanned Accept that went through without its check: friends, not verified.
+    static func couldntVerify(_ handle: String) -> String { String(localized: "Added @\(handle), but couldn't check their code. Scan it again.") }
     static func notReady(_ handle: String) -> String { String(localized: "@\(handle) can't get messages yet.") }
     static func blocked(_ handle: String) -> String { String(localized: "You blocked @\(handle).") }
 

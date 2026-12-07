@@ -771,15 +771,29 @@ extension MessagesEngine {
         guard let chain = MembershipChain(created: signed, actorKey: actorKey) else { throw MessagesError.notAllowed }
         chains[conversation] = chain
         let account = own.account
-        let marksRequest = asksFirst && fresh
         try await store.write { db in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])
-            if marksRequest {
-                try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
+        }
+        // A DM made here is a request this account sent until the other side accepts (api §8):
+        // the server's member state says so (a group co-member's too). A server from before
+        // requests at creation answers "accepted" with no generation: an Add then knows it asked.
+        if fresh {
+            acceptsWhileCreating.remove(conversation)
+            let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
             }
+            let theirs = info?.members.first { $0.accountID == peer }?.state
+            let asked = theirs == .request || (asksFirst && theirs == .accepted && info?.generation == nil)
+            // Their accept may have landed while this waited: it wins.
+            if asked, !acceptsWhileCreating.contains(conversation) {
+                _ = try? await store.write { db in
+                    try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
+                }
+            }
+            acceptsWhileCreating.remove(conversation)
         }
         await publishAll()
         return conversation

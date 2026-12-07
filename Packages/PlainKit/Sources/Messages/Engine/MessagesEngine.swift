@@ -219,6 +219,9 @@ actor MessagesEngine: MessagesBackend {
     var passkeyPurposes: [String: AuthPurpose] = [:]
     /// The last share-profile check, held until its `add` (share-profile §3 "Staging").
     var staged: [String: StagedCheck] = [:]
+    /// Conversations whose `request_accepted` row landed while `createDM` asked the server about
+    /// them: the accept wins over the "Requested" mark that the answer would set.
+    var acceptsWhileCreating: Set<ID16> = []
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 

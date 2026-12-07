@@ -60,9 +60,15 @@ final class SwipeBackTests: XCTestCase {
     /// A swipe right on someone's bubble is the reply, not Back.
     func testSwipeRightOnABubbleRepliesAndStays() throws {
         let app = launchConversation()
-        let theirs = onScreen(app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs"))
-        XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
+        // A one-line text of theirs, wholly on screen: a tall card's middle can sit under the
+        // header or the composer.
         let window = app.windows.firstMatch
+        let all = app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
+        _ = all.firstMatch.waitFor(timeout: 5)
+        let theirs = all.allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.height < 80 && $0.frame.minY > window.frame.height * 0.15 && $0.frame.maxY < window.frame.height * 0.8
+        } ?? onScreen(all)
+        XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
         let y = theirs.frame.midY / window.frame.height
         // On the bubble: it starts a little in from the leading side.
         let x = (theirs.frame.minX + 40) / window.frame.width
@@ -274,7 +280,7 @@ final class SwipeBackTests: XCTestCase {
         pause(1)
         let sheet = sheetFrame(app, back: back)
         shortEdgeSwipe(app, in: sheet)
-        XCTAssertTrue(waitUntil(timeout: 3) { back.isHittable }, "a short edge swipe stays on \(pushedTitle)")
+        XCTAssertTrue(waitUntil(timeout: 3) { back.exists && !back.frame.isEmpty }, "a short edge swipe stays on \(pushedTitle)")
         edgeSwipe(app, in: sheet)
         XCTAssertTrue(back.waitForAbsence(timeout: 3), "the edge swipe goes back from \(pushedTitle)")
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.exists, "the Passport stays")

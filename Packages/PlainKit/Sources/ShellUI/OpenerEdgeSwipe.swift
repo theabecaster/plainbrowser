@@ -31,8 +31,16 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     /// A post tab's zoom back into its card, driven by this swipe (`Messages/`, and the proofs').
     private var proofBack: TabGalleryTransition?
 
+    /// Reader's own: a pan from the leading edge's zone (`FixedChoices.readerSwipeEdgeZone`),
+    /// which answers a slow swipe as the system's swipe back does.
+    private let readerPan = UIPanGestureRecognizer()
+
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
+        readerPan.delegate = self
+        readerPan.maximumNumberOfTouches = 1
+        readerPan.addTarget(self, action: #selector(panned(_:)))
+        view.addGestureRecognizer(readerPan)
         // The leading edge, as the system's swipe back: the right one in right-to-left, where the
         // side pane takes the left (`sidePaneEdge`), so the two never share an edge.
         pan.edges = Self.leadingEdge(of: view)
@@ -48,19 +56,46 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
               browser.presentedViewController == nil, closing == nil, reader == nil,
               !browser.messagesUI.isSurfaceShown else { return false }
-        // Messages over the page owns the edge (its own Back); Reader goes first, as Back does.
-        if browser.isShowingReader { return true }
+        // Messages over the page owns the edge (its own Back); Reader goes first, as Back does,
+        // with its own pan: toward the trailing edge, from the leading edge's zone.
+        if browser.isShowingReader {
+            guard gestureRecognizer === readerPan, let view = readerPan.view else { return false }
+            let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+            let velocity = readerPan.velocity(in: view)
+            let start = readerPan.location(in: view).x - readerPan.translation(in: view).x
+            let fromEdge = direction > 0 ? start : view.bounds.width - start
+            return fromEdge <= CGFloat(FixedChoices.readerSwipeEdgeZone) && direction * velocity.x > abs(velocity.y)
+        }
+        guard gestureRecognizer === pan else { return false }
         // A source opened from a summary goes back to the summary, as its Back button does.
         var returns = browser.returnsToOpener(tab) || browser.summaryUI.returnTab === tab
         returns = returns || browser.postReturnsToConversation(tab)
         return returns && !tab.canGoBack && !browser.isShowingReader
     }
 
+    /// Reader's pan takes only touches that start in the edge's zone, and the reader page's own
+    /// pans (its scrolling) wait for it there: it fails at once unless the finger goes sideways.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === readerPan else { return true }
+        guard let browser, browser.isShowingReader, let view = readerPan.view else { return false }
+        let x = touch.location(in: view).x
+        let fromEdge = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.width - x : x
+        return fromEdge <= CGFloat(FixedChoices.readerSwipeEdgeZone)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === readerPan, other is UIPanGestureRecognizer,
+              let reader = browser?.engineUI.reader.webView, let view = other.view else { return false }
+        return view.isDescendant(of: reader)
+    }
+
     static func leadingEdge(of view: UIView) -> UIRectEdge {
         view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
     }
 
-    @objc private func panned(_ pan: UIScreenEdgePanGestureRecognizer) {
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
         guard let browser, let view = pan.view else { return }
         if readerPanned(pan, browser: browser, view: view) { return }
         if proofPanned(pan, browser: browser, view: view) { return }
@@ -129,7 +164,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     /// commits by the pop's own rule (`FixedChoices.openerSwipeCommit`, the flick speed); a page
     /// that changed meanwhile (navigated, Reader, another tab) goes back to its place instead.
     /// - Returns: whether the swipe was the proof's.
-    private func proofPanned(_ pan: UIScreenEdgePanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
+    private func proofPanned(_ pan: UIPanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
         if pan.state == .began {
             guard let tab = browser.currentTab, browser.postReturnsToConversation(tab) else {
                 isProofSwipe = false
@@ -184,7 +219,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     /// off and closes it as Back does; a short one springs back. A reader that closed or changed
     /// meanwhile is left to whatever closed it.
     /// - Returns: whether the swipe was Reader's.
-    private func readerPanned(_ pan: UIScreenEdgePanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
+    private func readerPanned(_ pan: UIPanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
         if pan.state == .began {
             guard browser.isShowingReader, let webView = browser.engineUI.reader.webView, let container = webView.superview else {
                 return false

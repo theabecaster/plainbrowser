@@ -1345,6 +1345,10 @@ public enum FixedChoices {
     /// the flick speed is the gallery's.
     public static let openerSwipeCommit = 1.0 / 3
     public static let openerSwipeFlickSpeed = galleryFlickSpeed
+    /// Reader's swipe back starts within this many points of the leading edge: the width of the
+    /// system's own edge for its swipe back, kept as a zone of a plain pan so a slow, deliberate
+    /// swipe answers too (the screen-edge recognizer let a slow one pass, tested 2026-12-07).
+    public static let readerSwipeEdgeZone: Double = 24
 
     // MARK: Chrome while reading (docs/state-rules.md, "Chrome while reading")
 

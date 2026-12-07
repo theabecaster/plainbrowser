@@ -19,6 +19,12 @@ public enum Glyph: String, CaseIterable, Sendable {
 
     /// Private browsing, an action toward it. Taken: never Block, never a content blocker.
     case privateBrowsing = "hand.raised"
+    /// The reader (Show Reader, the side pane's Reader, the pill's short Reader lead).
+    case reader = "doc.plaintext"
+    /// A translated page (Translate Page, the pill's short Translated lead).
+    case translate = "translate"
+    /// Not secure: the connection (the pill's short Not Secure lead).
+    case insecure = "exclamationmark.triangle"
     /// Private browsing as a state (the private glass, a private card).
     case privateMark = "hand.raised.fill"
     /// Leaving private browsing.

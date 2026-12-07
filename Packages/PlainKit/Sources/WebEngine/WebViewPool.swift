@@ -805,8 +805,8 @@ public final class WebViewPool {
             placePostFrame(of: tab, in: container)
         } else if slot.needsReload, isAppActive {
             slot.needsReload = false
-            afterCookies(of: slot) { [weak self, weak slot] in
-                if let self, let slot { self.reloadAfterCrash(slot, tab: tab) }
+            afterCookies(of: slot) { [weak self, weak slot] lost in
+                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
             }
         } else if webView.url == nil, !webView.isLoading, !slot.isRestoring, !slot.waitsForCookies, let url = tab.url {
             // The WebContent process died while hidden and WebKit never told us.
@@ -1065,8 +1065,8 @@ public final class WebViewPool {
         for slot in slots.values where slot.needsReload && slot.container != nil {
             slot.needsReload = false
             // After the session cookies are back: the network process may have ended with the page's.
-            afterCookies(of: slot) { [weak self, weak slot] in
-                if let self, let slot, let tab = slot.tab { self.reloadAfterCrash(slot, tab: tab) }
+            afterCookies(of: slot) { [weak self, weak slot] lost in
+                if let self, let slot, let tab = slot.tab { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
             }
         }
     }
@@ -1420,15 +1420,17 @@ public final class WebViewPool {
         }
     }
 
-    /// Runs `work` once the store of `slot`'s tab has its session cookies back: at once when no
-    /// check is under way.
-    private func afterCookies(of slot: Slot, _ work: @escaping () -> Void) {
-        guard let tab = slot.tab, let ready = cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.ready else {
-            return work()
+    /// Runs `work` once the store of `slot`'s tab has its cookies back: at once when no check is
+    /// under way. `work` is told whether the last check found the network process ended (its
+    /// sessionStorage went with it).
+    private func afterCookies(of slot: Slot, _ work: @escaping (_ lost: Bool) -> Void) {
+        guard let tab = slot.tab, let keeper = cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID) else {
+            return work(false)
         }
-        Task {
+        guard let ready = keeper.ready else { return work(keeper.lastCheckFoundLoss) }
+        Task { [weak keeper] in
             await ready.value
-            work()
+            work(keeper?.lastCheckFoundLoss ?? false)
         }
     }
 
@@ -1881,13 +1883,27 @@ public final class WebViewPool {
         }
     }
 
-    private func reloadAfterCrash(_ slot: Slot, tab: Tab) {
+    /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage
+    /// with it; the last one saved (as the app left) goes back first.
+    private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false) {
         // Under a post frame there is no page to bring back.
         guard !tab.showsPostFrame else { return }
         guard crashLimiter.allow(tab.id) else {
             host?.pool(self, tabKeepsCrashing: tab)
             return
         }
+        if restoringSessionStorage, let session = slot.lastSessionStorage {
+            let webView = slot.webView
+            callWithWebKitTimeout(fallback: (), { done in webView.restoreData(session) { _ in done(()) } }) { [weak self, weak slot] in
+                guard let self, let slot, slot.tab === tab else { return }
+                self.reloadPage(of: slot, tab: tab)
+            }
+            return
+        }
+        reloadPage(of: slot, tab: tab)
+    }
+
+    private func reloadPage(of slot: Slot, tab: Tab) {
         if slot.webView.url != nil {
             slot.webView.reload()
         } else if let url = tab.url {

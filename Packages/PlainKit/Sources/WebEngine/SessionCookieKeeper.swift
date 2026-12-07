@@ -39,6 +39,9 @@ public final class SessionCookieKeeper {
     /// Set once a check found the marker, or put the saved cookies back and set it: a save before
     /// that would write over the saved cookies with fewer (the device stayed locked since launch).
     private var hasChecked = false
+    /// Whether the last check found the marker gone: WebKit's network process ended, and pages'
+    /// sessionStorage with it (the pool puts a reloaded page's saved one back).
+    public private(set) var lastCheckFoundLoss = false
     /// Restores run, and cookies put back (tests and the log).
     public private(set) var restores = 0
     public private(set) var restoredCookies = 0
@@ -119,6 +122,7 @@ public final class SessionCookieKeeper {
         guard let hasMarker = await webKit({ [cookies] in
             await cookies.cookies(for: Self.markerURL).contains { $0.name == Self.markerName }
         }) else { return }
+        lastCheckFoundLoss = !hasMarker
         guard !hasMarker else {
             hasChecked = true
             return

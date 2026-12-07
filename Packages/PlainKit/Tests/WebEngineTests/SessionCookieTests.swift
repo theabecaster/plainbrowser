@@ -140,8 +140,13 @@ struct SessionCookieTests {
         pool.attach(tab, to: setup.container)
         try await setup.signIn(tab)
 
-        // The app leaves (the save), then iOS ends the page's and the network process.
+        let webView = try #require(pool.existingWebView(for: tab))
+        _ = try await webView.evaluateJavaScript("sessionStorage.setItem('k', 'kept'); 0")
+
+        // The app leaves (the saves), then iOS ends the page's and the network process, whose
+        // memory held the session cookie and the page's sessionStorage.
         pool.applicationWillResignActive()
+        await pool.saveAllTabs()
         await keeper.save()
         try endNetworkProcess(of: store)
         try await endWebContentProcess(of: tab, in: pool)
@@ -150,7 +155,9 @@ struct SessionCookieTests {
         keeper.check()
         pool.applicationDidBecomeActive()
         try await waitUntil("reloaded") { tab.title == "sid=abc" && !tab.isLoading && pool.slot(for: tab)?.needsReload == false }
-        #expect(keeper.restores == 1)
+        #expect(keeper.restores == 1 && keeper.lastCheckFoundLoss)
+        let kept = try await pool.existingWebView(for: tab)?.evaluateJavaScript("sessionStorage.getItem('k')") as? String
+        #expect(kept == "kept", "the page's sessionStorage came back with it")
         await setup.cleanUp()
     }
 

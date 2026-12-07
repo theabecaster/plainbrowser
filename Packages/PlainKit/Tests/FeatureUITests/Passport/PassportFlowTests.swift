@@ -472,12 +472,15 @@ final class RecordedMusic: PassportMusic {
         PassportFoundModel(code: PassportCode(handle: handle, k: k), source: source, service: service, isOnline: { true })
     }
 
-    @Test func aScanShowsTheSeal_aLinkNever() async {
+    /// A scan still verifies underneath (no seal on the card: add-friends-redesign §3.4); a link
+    /// never does.
+    @Test func aScanVerifies_aLinkNever() async {
         let scan = found("ben", .scan)
         await scan.check()
         #expect(scan.isVerified)
         #expect(scan.actionTitle == "Add")
-        #expect(scan.title == "Add a Friend")
+        #expect(scan.shownName == "Ben")
+        #expect(scan.subtitle == "@ben")
         #expect(scan.line == nil)
         let link = found("ben", .link)
         await link.check()
@@ -488,29 +491,32 @@ final class RecordedMusic: PassportMusic {
         #expect(!bare.isVerified)
     }
 
+    /// Every verdict in plain words with its one next step: a code that doesn't match offers Scan
+    /// Again and never Add; a key change is the conversation's to show, except the scan that
+    /// matched the new key.
     @Test func everyVerdictHasItsWordsAndAction() async {
-        let cases: [(String, String, String?, String?)] = [
-            ("ana", "@ana", "Message", nil),
-            ("mia", "Identity Changed", "Accept", "Mia's identity changed."),
-            ("sam", "@sam", "Message", "Sam's devices changed."),
-            ("eve", "Add a Friend", nil, "This code doesn't match @eve."),
-            ("newbie", "Add a Friend", nil, "@newbie can't get messages yet."),
-            ("max", "Add a Friend", "Unblock", "You blocked @max."),
-            ("ghost", "Add a Friend", nil, "This code no longer works."),
+        let cases: [(String, PassportFoundModel.Source, String?, String?)] = [
+            ("ana", .scan, "Message", nil),
+            ("mia", .scan, "Accept", "Mia's identity changed."),
+            ("mia", .link, "Message", nil),
+            ("sam", .scan, "Message", nil),
+            ("eve", .scan, "Scan Again", "This code doesn't match @eve."),
+            ("newbie", .scan, "Try Again", "@newbie can't get messages yet."),
+            ("max", .scan, "Unblock", "You blocked @max."),
+            ("ghost", .scan, nil, "This code no longer works."),
         ]
-        for (handle, title, action, line) in cases {
-            let model = found(handle, .scan)
+        for (handle, source, action, line) in cases {
+            let model = found(handle, source)
             await model.check()
-            #expect(model.title == title, "\(handle)")
             #expect(model.actionTitle == action, "\(handle)")
             #expect(model.line == line, "\(handle)")
         }
     }
 
-    @Test func aTypedHandleNobodyHasOffersAnInvite() async {
+    @Test func aTypedHandleNobodyHasOffersTheLink() async {
         let model = found("ghost", .search, k: nil)
         await model.check()
-        #expect(model.line == "No one has that handle.")
+        #expect(model.line == "No account found for @ghost.")
         #expect(model.offersInvite)
         #expect(!model.canRetry)
     }
@@ -529,18 +535,35 @@ final class RecordedMusic: PassportMusic {
         let limited = found("ben", .scan)
         service.script.nextFailure = .rateLimited(retryAfter: 60)
         await limited.check()
-        #expect(limited.line == "Too many lookups. Try again in a few minutes.")
+        #expect(limited.line == "Too many searches. Try again in a minute.")
         #expect(!limited.canRetry)
     }
 
-    @Test func addSendsTheNumberOnlyFromAScan() async {
+    /// Add answers on the card (owner, 2026-12-07: no jump into the chat): "Requested", then
+    /// Message opens the conversation. The number goes back only from a scan.
+    @Test func addStaysOnTheCard_andSendsTheNumberOnlyFromAScan() async {
         let scan = found("ben", .scan)
         await scan.check()
-        #expect(await scan.act(n: "nnn") == "conversation-ben")
-        let link = found("leo", .link)
+        #expect(await scan.act(n: "nnn") == nil)
+        #expect(scan.subtitle == "@ben · Requested")
+        #expect(scan.actionTitle == "Message")
+        #expect(await scan.act(n: nil) == "conversation-ben")
+        let link = found("eve", .link, k: nil)
+        service.script.people["eve"]?.state = .new
         await link.check()
-        #expect(await link.act(n: "nnn") == "conversation-leo")
-        #expect(service.calls.filter { $0.hasPrefix("add") } == ["add:ben:n", "add:leo:-"])
+        #expect(await link.act(n: "nnn") == nil)
+        #expect(service.calls.filter { $0.hasPrefix("add") } == ["add:ben:n", "add:eve:-"])
+    }
+
+    /// Someone who already asked: the card accepts their request, then says Friends with Message.
+    @Test func theirRequestIsAcceptedOnTheCard() async {
+        let model = found("leo", .link, k: nil)
+        await model.check()
+        #expect(model.actionTitle == "Accept")
+        #expect(await model.act(n: nil) == nil)
+        #expect(model.subtitle == "@leo · Friends")
+        #expect(model.actionTitle == "Message")
+        #expect(await model.act(n: nil) == "00000000-0000-7000-8000-000000000101")
     }
 
     @Test func unblockChecksAgain() async {
@@ -611,7 +634,7 @@ final class RecordedMusic: PassportMusic {
 
     @Test func foundCardClosedMeansNoConversation() async {
         let signedIn = PassportFixtureService.signedIn()
-        let model = PassportFoundModel(code: PassportCode(handle: "ben"), source: .link, service: signedIn, isOnline: { true })
+        let model = PassportFoundModel(code: PassportCode(handle: "ana"), source: .link, service: signedIn, isOnline: { true })
         await model.check()
         signedIn.script.delay = .milliseconds(30)
         async let result = model.act(n: nil)

@@ -771,6 +771,17 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])
         }
+        // An Add sends no message (Add Friends), so no `request_pending` will say the other side
+        // has not accepted: the server's member states do, and the DM lists as a request this
+        // account sent ("Requested") until their `request_accepted` row. A failed read leaves it
+        // to the first send, as before.
+        if let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
+            try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+        }), info.members.contains(where: { $0.accountID == peer && $0.state == .request }) {
+            _ = try? await store.write { db in
+                try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
+            }
+        }
         await publishAll()
         return conversation
     }

@@ -217,6 +217,15 @@ struct SiteCommentRow: View {
         if model.canSendInMessages(comment) {
             Button { model.onSendInMessages(comment) } label: { Label(String(localized: "Send in Messages"), systemImage: "paperplane") }
         }
+        if model.canAddFriend(comment), let handle = comment.handle {
+            if let conversation = model.conversation(withAuthorOf: comment) {
+                Button { model.onMessageFriend?(conversation) } label: {
+                    Label(String(localized: "Message @\(handle)"), systemImage: "bubble.left")
+                }
+            } else {
+                Button { model.onAddFriend?(handle) } label: { Label(AddFriendsWording.addHandle(handle), systemImage: "person.badge.plus") }
+            }
+        }
         Section {
             if model.canReport(comment) {
                 Button { model.report(comment) } label: { Label(String(localized: "Report"), systemImage: "flag") }

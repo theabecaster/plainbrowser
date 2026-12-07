@@ -27,9 +27,11 @@ public enum MessagesEntry {
     /// (`messages-placement.md` §6). The Passport's lane sets this; while it is nil Messages opens
     /// on its own empty state.
     public static var showPassport: ((UIViewController) -> Void)?
-    /// Add a Friend, from the empty list (the Passport's flow).
+    /// Add Friends (the Passport's flow): the list's header, the empty list, New Message, Add People.
     public static var addFriend: ((UIViewController) -> Void)?
-    /// The requests screen, from the list's requests row.
+    /// Add Friends with a username found: New Message's "Add @ben".
+    public static var find: ((UIViewController, String) -> Void)?
+    /// Friend requests, from the list's requests row: Add Friends, where they are.
     public static var showRequests: ((UIViewController) -> Void)?
 
     /// The user's first send that left, with its conversation on screen. Called once per launch.
@@ -174,6 +176,10 @@ extension BrowserViewController {
         controller.onAddFriend = { [weak controller] in
             guard let controller else { return }
             MessagesEntry.addFriend?(controller)
+        }
+        controller.onFind = { [weak controller] handle in
+            guard let controller else { return }
+            MessagesEntry.find?(controller, handle)
         }
         if MessagesEntry.showPassport != nil {
             controller.onShowPassport = { [weak controller] in
@@ -809,8 +815,9 @@ extension BrowserViewController {
         let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
         if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
         // Each row opens the screen it names, not the Passport's home (review M27).
-        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriend) } }
-        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .requests) } }
+        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
+        if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }
+        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if PassportHost.shared.onOpenConversation == nil {
             PassportHost.shared.onOpenConversation = { [weak self] id in self?.openMessages(conversationID: id) }
         }

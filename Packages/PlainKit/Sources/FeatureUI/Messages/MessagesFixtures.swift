@@ -34,6 +34,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var me: ChatPerson
     public private(set) var conversations: [ChatSummary] = []
     public private(set) var friends: [ChatPerson] = []
+    /// Someone asked who has not accepted yet: a group can still invite them.
+    public private(set) var requested: [ChatPerson] = []
     public private(set) var requestCount = 0
     public private(set) var connection: ChatConnection = .online
     public private(set) var setup: ChatSetup?
@@ -392,6 +394,7 @@ extension MessagesFixtureModel {
         let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
         let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
         friends = [ana, leo, mia, dad, sam, ivy, noor]
+        requested = [ChatPerson(id: Self.id(9), name: "Ben Ortiz", handle: "ben")]
         requestCount = 2
 
         func at(_ daysAgo: Int, _ hour: Int, _ minute: Int) -> Date {

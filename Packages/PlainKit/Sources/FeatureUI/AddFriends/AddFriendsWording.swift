@@ -1,0 +1,96 @@
+import Foundation
+
+/// Every string of Add Friends (docs/research/add-friends-redesign.md §3.7). "Username" is the
+/// word the user sees; the code keeps `handle`.
+nonisolated enum AddFriendsWording {
+    static let title = String(localized: "Add Friends")
+    static let username = String(localized: "Username")
+    static let friendRequests = String(localized: "Friend Requests")
+    static let nearby = String(localized: "Nearby")
+    static let inPerson = String(localized: "In Person")
+    static let requestedSection = String(localized: "Requested")
+
+    static let add = String(localized: "Add")
+    static let accept = String(localized: "Accept")
+    static let join = String(localized: "Join")
+    static let message = String(localized: "Message")
+    static let open = String(localized: "Open")
+    static let unblock = String(localized: "Unblock")
+    static let tryAgain = String(localized: "Try Again")
+    static let delete = String(localized: "Delete")
+    static let report = String(localized: "Report…")
+    static func block(_ handle: String) -> String { String(localized: "Block @\(handle)") }
+    static let more = String(localized: "More")
+
+    /// A row's state after Add, Accept or Join.
+    static let requested = String(localized: "Requested")
+    static let friends = String(localized: "Friends")
+    static let joined = String(localized: "Joined")
+
+    static func showAll(_ count: Int) -> String { String(localized: "Show All (\(count))") }
+    static func requestCount(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 friend request") : String(localized: "\(count) friend requests")
+    }
+
+    static let showMyCode = String(localized: "Show My Code")
+    static let scanCode = String(localized: "Scan Code")
+    static let scanTheirCode = String(localized: "Scan Their Code")
+    static let shareMyLink = String(localized: "Share My Link")
+    static let myCodeHint = String(localized: "Let a friend scan this with Plain or their Camera.")
+    static func scannedYourCode(_ name: String) -> String { String(localized: "\(name) scanned your code") }
+
+    static let checking = String(localized: "Checking…")
+    static func noAccount(_ handle: String) -> String { String(localized: "No account found for @\(handle).") }
+    static let linkGetsPlain = String(localized: "Your link also gets them Plain.")
+    static let thatsYou = String(localized: "That's you.")
+    static func couldntLookUp(_ handle: String) -> String { String(localized: "Couldn't look up @\(handle).") }
+    static func couldntAdd(_ handle: String) -> String { String(localized: "Couldn't add @\(handle).") }
+    static func notReady(_ handle: String) -> String { String(localized: "@\(handle) can't get messages yet.") }
+    static func blocked(_ handle: String) -> String { String(localized: "You blocked @\(handle).") }
+
+    static let nearbyAsk = String(localized: "See people nearby")
+    static let nearbyAskDetail = String(localized: "You see each other while you both have Add Friends open.")
+    static let turnOn = String(localized: "Turn On")
+    static let turnOff = String(localized: "Turn Off")
+    static let nearbyVisible = String(localized: "Visible to people nearby with Add Friends open.")
+    static let looking = String(localized: "Looking…")
+    static let lookingHint = String(localized: "Ask them to open Add Friends.")
+    static let wifiOff = String(localized: "Turn on Wi-Fi to find people nearby.")
+    static let localNetworkOff = String(localized: "Local Network is off for Plain.")
+    static let openSettings = String(localized: "Open Settings")
+
+    /// "Sam invited you to Climbing Saturdays": a group invite names who and what.
+    static func invited(_ who: String, to group: String?) -> String {
+        if let group, !group.isEmpty { return String(localized: "\(who) invited you to \(group)") }
+        return String(localized: "\(who) invited you to a group")
+    }
+
+    /// "Add @ben": New Message's last row and a comment's menu.
+    static func addHandle(_ handle: String) -> String { String(localized: "Add @\(handle)") }
+
+    /// "@ben · 2 days ago" under someone asked earlier.
+    static func askedLine(_ handle: String, at date: Date, now: Date = Date()) -> String {
+        "@\(handle) · \(relative.localizedString(for: date, relativeTo: now))"
+    }
+
+    /// "@ben · Requested", "@ana · Friends".
+    static func stateLine(_ handle: String, _ state: String) -> String { "@\(handle) · \(state)" }
+
+    nonisolated(unsafe) private static let relative: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return formatter
+    }()
+}
+
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// One VoiceOver announcement for an outcome that changed a row in place.
+@MainActor
+func announceToVoiceOver(_ text: String) {
+    #if canImport(UIKit)
+    UIAccessibility.post(notification: .announcement, argument: text)
+    #endif
+}

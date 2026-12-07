@@ -394,52 +394,6 @@ struct PassportCard: View {
     }
 }
 
-/// The found card's small front (share-profile §6.5): the mark and the handle with its seal. The
-/// seal's place is kept from the first frame, so nothing moves when the verdict comes.
-struct PassportMiniCard: View {
-    var handle: String
-    var isVerified: Bool
-    var width: CGFloat
-
-    var body: some View {
-        let size = PassportCardMetrics.size(width: width)
-        let unit = width / 320
-        ZStack(alignment: .topLeading) {
-            CardGround()
-            StemMark(shadowed: false, icon: AppIcons.current)
-                .frame(width: 30 * unit * MarkGeometry.aspect, height: 30 * unit)
-                .padding(16 * unit)
-            HStack(spacing: 6 * unit) {
-                Text("@" + handle)
-                    .font(.system(size: 26 * unit, weight: .semibold, design: .serif))
-                    .foregroundStyle(Style.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                PassportSeal(size: 20 * unit).opacity(isVerified ? 1 : 0)
-            }
-            .padding(.horizontal, 18 * unit)
-            .padding(.bottom, 16 * unit)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .animation(Motion.quick, value: isVerified)
-        }
-        .frame(width: size.width, height: size.height)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isVerified ? "@\(handle), verified" : "@\(handle)")
-    }
-}
-
-/// The seal beside a verified person's name.
-struct PassportSeal: View {
-    var size: CGFloat
-
-    var body: some View {
-        Image(systemName: "checkmark.seal.fill")
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(Style.accent)
-            .accessibilityLabel("Verified")
-    }
-}
-
 /// A person's picture: their photo, else their first letter on the lifted tile.
 struct PassportAvatar: View {
     var photo: Data?

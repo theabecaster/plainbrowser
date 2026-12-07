@@ -116,6 +116,39 @@ final class ChatHeaderView: UIView {
         configure(trailing, symbol: symbol, title: nil, label: label, identifier: identifier, alignment: .trailing, action: action)
     }
 
+    /// The user's own small picture before the trailing control (the list's Passport, before
+    /// Done): a 44-point target around a 30-point avatar. Call after `setTrailing`, if any.
+    func addTrailingAvatar(label: String, identifier: String, action: @escaping () -> Void) -> ChatAvatarView {
+        let button = UIButton(type: .system)
+        let avatar = ChatAvatarView()
+        avatar.isUserInteractionEnabled = false
+        avatar.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(avatar)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(button)
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = identifier
+        button.showsLargeContentViewer = true
+        button.largeContentTitle = label
+        button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
+        let edge = trailing.isHidden
+            ? button.trailingAnchor.constraint(equalTo: row.trailingAnchor)
+            : button.trailingAnchor.constraint(equalTo: trailing.leadingAnchor, constant: -Spacing.s)
+        NSLayoutConstraint.activate([
+            edge,
+            button.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            avatar.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            avatar.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            avatar.widthAnchor.constraint(equalToConstant: MessagesDesign.headerAvatar),
+            avatar.heightAnchor.constraint(equalToConstant: MessagesDesign.headerAvatar),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -Spacing.s),
+        ])
+        Pointer.highlight(button, .rounded(Radius.large))
+        return avatar
+    }
+
     private func configure(
         _ button: UIButton, symbol: String?, title: String?, label: String, identifier: String,
         alignment: UIControl.ContentHorizontalAlignment, action: @escaping () -> Void
@@ -188,6 +221,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var openInterval: OSSignpostIntervalState?
     private var hasDrawn = false
     private var banner: String?
+    /// The Passport's picture in the header: the user's own avatar.
+    private var passportAvatar: ChatAvatarView?
     private var setup: ChatSetup?
     private var requestCount = 0
 
@@ -221,15 +256,21 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         header.setLeading(symbol: "square.and.pencil", label: MessagesWording.newMessage, identifier: "messages.new") { [weak self] in
             self?.host?.listNewMessage()
         }
-        // Signed in, the Passport is here: the chip opens Messages, and the empty list's Add a
-        // Friend goes once there is a conversation.
-        if host?.listCanShowPassport == true {
-            header.addLeading(symbol: "person.crop.circle", label: MessagesWording.passport, identifier: "messages.passport") { [weak self] in
-                self?.host?.listShowPassport()
+        // Add Friends beside New Message, always (docs/research/add-friends-redesign.md §3.5).
+        if host?.listCanAddFriend == true {
+            header.addLeading(symbol: "person.badge.plus", label: MessagesWording.addFriend, identifier: "messages.addFriends") { [weak self] in
+                self?.host?.listAddFriend()
             }
         }
         if host?.listShowsDone == true {
             header.setTrailing(title: MessagesWording.done, identifier: "messages.done") { [weak self] in self?.host?.listDone() }
+        }
+        // Signed in, the Passport is the user's own picture, trailing (owner, 2026-12-07).
+        if host?.listCanShowPassport == true {
+            passportAvatar = header.addTrailingAvatar(label: MessagesWording.passport, identifier: "messages.passport") { [weak self] in
+                self?.host?.listShowPassport()
+            }
+            passportAvatar?.show(model.me)
         }
 
         var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
@@ -349,6 +390,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private func refresh(animated: Bool) {
         let all = model.conversations
         let connection = model.connection
+        passportAvatar?.show(model.me)
         requestCount = model.requestCount
         let waiting = all.filter(\.isWaitingToSend).count
         banner = MessagesWording.connection(connection).map { waiting > 0 ? "\($0) \(MessagesWording.waiting(waiting))" : $0 }

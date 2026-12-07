@@ -35,6 +35,8 @@ struct ChatInfoView: View {
     /// Safety's items for this conversation (Report, and Block for a DM), read each time the
     /// sheet draws so Block follows the person's state.
     var moreActions: () -> [UIMenuElement] = { [] }
+    /// Add People's Add Friends row: Add Friends over the picker.
+    var onAddFriend: (() -> Void)?
 
     @State private var name = ""
     @State private var isAdding = false
@@ -154,6 +156,7 @@ struct ChatInfoView: View {
             PeoplePickerView(
                 model: model, mode: .add(excluding: Set(members.map(\.id)), room: MessagesGroupLimit.members - max(members.count, summary?.memberCount ?? 0)),
                 onCancel: { isAdding = false },
+                onAddFriend: onAddFriend,
                 onPick: { people, _ in
                     isAdding = false
                     Signposts.signposter.emitEvent(Signposts.messagesInfo, "add")
@@ -377,9 +380,11 @@ struct PeoplePickerView: View {
     let model: any MessagesUIModel
     var mode: Mode = .new
     var onCancel: () -> Void
-    /// New Message's way to someone who is not a friend yet: the Passport's Add a Friend. Nil
-    /// where the Passport's flow is not connected, and in Add People.
+    /// The way to someone who is not a friend yet: Add Friends, over this sheet (closing it comes
+    /// back here). Nil where the Passport's flow is not connected.
     var onAddFriend: (() -> Void)?
+    /// New Message's "Add @ben" for a typed username that is no friend: Add Friends with it found.
+    var onFind: ((String) -> Void)?
     /// Add People: the people picked.
     var onPick: ([UUID], String?) -> Void = { _, _ in }
     /// New Message: makes the conversation (one person) or the group (several, with its name),
@@ -398,20 +403,25 @@ struct PeoplePickerView: View {
 
     init(
         model: any MessagesUIModel, mode: Mode = .new, onCancel: @escaping () -> Void, onAddFriend: (() -> Void)? = nil,
+        onFind: ((String) -> Void)? = nil,
         onPick: @escaping ([UUID], String?) -> Void = { _, _ in }, onStart: (([UUID], String?) async -> Bool)? = nil
     ) {
         self.model = model
         self.mode = mode
         self.onCancel = onCancel
         self.onAddFriend = onAddFriend
+        self.onFind = onFind
         self.onPick = onPick
         self.onStart = onStart
         _picking = State(initialValue: PeoplePicking(mode: mode, allowsGroups: model.capabilities.contains(.groups)))
     }
 
+    /// Friends, and for a group the people asked who have not answered yet: a group invite
+    /// reaches them as a request (api §8; docs/research/add-friends-redesign.md §3.5).
     private var candidates: [ChatPerson] {
         let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
-        return model.friends.filter { person in
+        let people = picking.picksSeveral ? model.friends + model.requested.filter { asked in !model.friends.contains { $0.id == asked.id } } : model.friends
+        return people.filter { person in
             !excluded.contains(person.id) && (query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
                 || person.handle.localizedCaseInsensitiveContains(query))
         }
@@ -440,7 +450,7 @@ struct PeoplePickerView: View {
             }
             // Someone who is not a friend yet, and a group: the two ways on from a plain pick,
             // right here (not only on the empty list).
-            if query.isEmpty, picking.offersGroup || (mode == .new && !picking.isGroup && onAddFriend != nil) {
+            if query.isEmpty, picking.offersGroup || (!picking.isGroup && onAddFriend != nil) {
                 Section {
                     if picking.offersGroup, model.friends.count >= 2 {
                         Button {
@@ -461,6 +471,16 @@ struct PeoplePickerView: View {
                 }
                 .paperRows()
             }
+            if let handle = findableHandle(among: friends), let onFind {
+                Section {
+                    Button {
+                        Signposts.signposter.emitEvent(Signposts.messagesNew, "find")
+                        onFind(handle)
+                    } label: { actionLabel(AddFriendsWording.addHandle(handle), "person.badge.plus") }
+                    .accessibilityIdentifier("messages.people.find")
+                }
+                .paperRows()
+            }
             Section {
                 ForEach(friends) { person in
                     personRow(person)
@@ -476,7 +496,7 @@ struct PeoplePickerView: View {
         .listStyle(.insetGrouped)
         .disabled(starting != nil)
         .overlay {
-            if friends.isEmpty, !(mode == .new && query.isEmpty && onAddFriend != nil) {
+            if friends.isEmpty, !(query.isEmpty && onAddFriend != nil), findableHandle(among: friends) == nil {
                 PaperEmptyState(
                     message: query.isEmpty ? MessagesWording.noFriends : MessagesWording.noMatches, systemImage: "person.2"
                 )
@@ -527,6 +547,15 @@ struct PeoplePickerView: View {
         }
     }
 
+    /// A typed username that could be someone new: valid, and no one listed has it exactly.
+    private func findableHandle(among shown: [ChatPerson]) -> String? {
+        guard case .new = mode, !picking.isGroup else { return nil }
+        let handle = HandleRules.normalize(query)
+        guard !handle.isEmpty, HandleRules.problem(handle) == nil || HandleRules.problem(handle) == .digitsOnly else { return nil }
+        guard !model.friends.contains(where: { $0.handle == handle }), handle != model.me.handle else { return nil }
+        return handle
+    }
+
     private func actionLabel(_ title: String, _ symbol: String) -> some View {
         Label {
             Text(title).foregroundStyle(Style.accent)
@@ -544,7 +573,8 @@ struct PeoplePickerView: View {
                 ChatAvatar(person: person).frame(width: 40, height: 40).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(person.name).foregroundStyle(Style.ink)
-                    Text("@\(person.handle)").font(.footnote).foregroundStyle(Style.inkSecondary)
+                    Text(model.friends.contains { $0.id == person.id } ? "@\(person.handle)" : AddFriendsWording.stateLine(person.handle, AddFriendsWording.requested))
+                        .font(.footnote).foregroundStyle(Style.inkSecondary)
                 }
                 Spacer(minLength: Spacing.s)
                 if starting == .person(person.id) {

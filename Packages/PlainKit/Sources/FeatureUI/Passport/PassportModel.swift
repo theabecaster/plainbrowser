@@ -188,6 +188,8 @@ public protocol PassportService: AnyObject, Observable {
     var bannedRule: Int? { get }
     var profile: MessagesProfile { get }
     var requests: [FriendRequest] { get }
+    /// People with an accepted DM (not waiting for an accept either way).
+    var friends: [Friend] { get }
     /// `k` of this account's key (22 base64url characters); nil before the keys are published.
     var codeFingerprint: String? { get }
     var signInMethod: SignInMethod? { get }
@@ -332,7 +334,8 @@ public final class PassportFixtureService: PassportService {
     public private(set) var account: MessagesAccountState
     public var bannedRule: Int?
     public private(set) var profile = MessagesProfile()
-    public private(set) var requests: [FriendRequest] = []
+    public var requests: [FriendRequest] = []
+    public var friends: [Friend] = []
     public private(set) var codeFingerprint: String?
     public private(set) var signInMethod: SignInMethod?
     public var unsentCount = 0
@@ -371,6 +374,7 @@ public final class PassportFixtureService: PassportService {
         let service = PassportFixtureService(account: .ready(account))
         service.profile = MessagesProfile(name: name)
         service.signInMethod = .apple
+        service.friends = [Friend(id: "00000000-0000-7000-8000-000000000002", handle: "ana", name: "Ana", conversationID: "conversation-ana")]
         service.requests = [
             FriendRequest(
                 id: "00000000-0000-7000-8000-000000000101", direction: .incoming,
@@ -515,11 +519,16 @@ public final class PassportFixtureService: PassportService {
 
     public func add(_ check: PassportCheck, n: String?) async throws -> String {
         try await step("add:\(check.friend.handle):\(n == nil ? "-" : "n")")
+        let conversation = "conversation-\(check.friend.handle)"
+        // A new person: the request waits for their accept, as the engine lists it.
+        if check.state == .new, !requests.contains(where: { $0.id == conversation }) {
+            requests.append(FriendRequest(id: conversation, direction: .outgoing, from: check.friend, preview: nil, receivedAt: Date()))
+        }
         if var person = script.people[check.friend.handle] {
             person.state = .contact
             script.people[check.friend.handle] = person
         }
-        return "conversation-\(check.friend.handle)"
+        return conversation
     }
 
     public func makeCodeNonce() async -> String {
@@ -544,6 +553,11 @@ public final class PassportFixtureService: PassportService {
     public func accept(_ request: FriendRequest) async throws {
         try await step("accept:\(request.id)")
         requests.removeAll { $0.id == request.id }
+        if !request.isGroup {
+            var friend = request.from
+            friend.conversationID = request.id
+            friends.append(friend)
+        }
     }
 
     public func delete(_ request: FriendRequest) async throws {

@@ -319,7 +319,10 @@ public final class PassportHost {
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
-        if name.hasPrefix("nearby-") { nearby = Self.debugNearby(name) }
+        if name.hasPrefix("nearby-") || name == "add-live" {
+            nearby = Self.debugNearby(name == "add-live" ? "nearby-found" : name)
+            UserDefaults.standard.removeObject(forKey: AddFriendsModel.nearbyOffKey)
+        }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }
@@ -333,23 +336,72 @@ public final class PassportHost {
                 guard name == "scanned" else { return }
                 try? await Task.sleep(for: .seconds(1.5))
                 service.simulateScan(by: "leo")
-            case "add": coordinator.path = [.addFriend]
+            case "add": coordinator.open(.addFriends)
+            case "add-pushed": coordinator.path = [.addFriends]
+            case "add-live":
+                // Requests, someone asked earlier, and three people nearby.
+                Self.debugAsked(service)
+                coordinator.open(.addFriends)
+            case "add-many":
+                for index in 0..<4 {
+                    let friend = Friend(id: String(format: "00000000-0000-7000-8000-%012d", 300 + index), handle: "guest\(index)", name: "Guest \(index + 1)")
+                    service.requests.append(FriendRequest(id: "request-guest\(index)", direction: .incoming, from: friend, preview: nil,
+                                                          receivedAt: PassportFixtureService.created.addingTimeInterval(Double(index) * 60)))
+                }
+                coordinator.open(.addFriends)
+            case "add-accepted":
+                coordinator.open(.addFriends)
+                try? await Task.sleep(for: .seconds(1))
+                if let request = coordinator.addFriends.requests.first(where: { !$0.isGroup }) { await coordinator.addFriends.accept(request) }
+            case "add-requested":
+                coordinator.open(.find(argument))
+                try? await Task.sleep(for: .seconds(1.2))
+                if case .found(_, let check) = coordinator.addFriends.search { await coordinator.addFriends.add(check) }
+            case "add-empty":
+                service.requests = []
+                coordinator.open(.addFriends)
+            case "add-setup":
+                if let account = service.account.account { service.show(.settingUp(account), setup: .waitingForKey) }
+                coordinator.open(.addFriends)
+            case "find": coordinator.open(.find(argument))
+            case "find-typing":
+                coordinator.open(.addFriends)
+                coordinator.addFriends.setQuery(argument)
+            case "find-invalid":
+                coordinator.open(.addFriends)
+                coordinator.addFriends.setQuery(argument)
+                coordinator.addFriends.submit()
+            case "find-offline":
+                service.script.nextFailure = .offline
+                coordinator.open(.find(argument))
             case "profile": coordinator.path = [.profile]
-            case "requests": coordinator.open(.requests)
+            case "requests": coordinator.open(.addFriends)
             case "requests-busy", "requests-failed":
-                coordinator.open(.requests)
+                coordinator.open(.addFriends)
                 guard let request = coordinator.home.incomingRequests.first else { return }
                 if name == "requests-busy" { service.script.delay = .seconds(60) } else { service.script.nextFailure = .server(code: "capture") }
                 try? await Task.sleep(for: .seconds(1))
                 await coordinator.home.accept(request)
             case "scanner", "camera-off": coordinator.scanTapped()
-            case _ where name.hasPrefix("nearby-"): coordinator.nearby?.toggle()
+            case _ where name.hasPrefix("nearby-"):
+                coordinator.open(.addFriends)
             case "found": coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
             case "link": coordinator.receive(.add(PassportCode(handle: argument, k: PassportFixtureService.fingerprint)))
-            case "search": coordinator.search(argument)
+            case "found-added":
+                coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
+                try? await Task.sleep(for: .seconds(1))
+                _ = await coordinator.found?.act(n: nil)
+            case "search": coordinator.open(.find(argument))
             default: break
             }
         }
+    }
+
+    /// Someone the account asked earlier, for the Requested section.
+    private static func debugAsked(_ service: PassportFixtureService) {
+        let noor = Friend(id: "00000000-0000-7000-8000-000000000020", handle: "noor", name: "Noor Haddad")
+        service.requests.append(FriendRequest(id: "conversation-noor", direction: .outgoing, from: noor, preview: nil,
+                                              receivedAt: Date().addingTimeInterval(-2 * 86400)))
     }
 
     /// People Nearby on a scripted radio and server: captures need people around.

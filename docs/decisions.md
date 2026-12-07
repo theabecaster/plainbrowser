@@ -339,6 +339,11 @@ Each entry: what was chosen, and why. Newest last.
 - **Saved for relaunch continuously**, not only on discard: `interactionState` 1 s after each
   main-frame finish or detach (UI-process data, wakes nothing), and every tab with sessionStorage
   on `willResignActive` inside a background task. Writes are serialized per pool.
+- **Never saved while a navigation has not committed** (2026-12-07): `interactionState` carries
+  the address in flight as WebKit's provisional URL, and a restore loads that address instead of
+  the page. One that became a download after the save was downloaded again by the relaunch
+  (docs/feedback.md, 2026-12-06). The save waits and runs when the navigation commits, fails,
+  stops or becomes a download. A tab killed mid-navigation comes back on the page it showed.
 - **Every WebKit reply has a 400 ms timeout** (`fetchData`, `restoreData`, `takeSnapshot`): a
   frozen or killed process may never answer. A memory-warning discard skips the sessionStorage
   fetch so it wakes no suspended process.
@@ -10735,3 +10740,25 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
   the section's name in the content when the word can't show (VoiceOver names every segment, and
   a long press shows it large); dropping More's dot where the pill's glyph shows (the owner's
   pick; one line to change).
+
+## The live group test, and group requests on the scripted server (2026-12-07, fix-live-groups)
+
+- **Cause.** `LiveRoundTripTests.groupLifecycle` failed at "Ben reads it" against the local Go
+  server, on `messages` before the add-friends-ux lane too. Ben had the message. The test compared
+  the whole thread with `["Who is in?"]`, and a group's thread starts with its own lines
+  ("created", the rename) since the group notices landed (32ac55f5). A test bug: the client and
+  the server were right, and production users never saw it. The rest of the lifecycle (add,
+  promote, rename, remove, leave) passes on the real server.
+- **Fix.** `TestDevice.said(in:)` is what people wrote, without notice lines; the group scenario
+  reads that and pins the two notice lines once.
+- **Why only the live run caught it.** The scenario ran only there, and that run is skipped
+  normally. The scenario is now one function the live test and a scripted-server test
+  (`groupLifecycleOnTheFakeServer`) both run, so normal runs cover it.
+- **Fake gap closed (round 2 §8, "pending requests").** `FakeServer` keeps `accepted(a, b)` and
+  group requests (api §8): an add by someone the member has not accepted makes that member's
+  state `request`, `POST …/accept` ends it, and `GET /v1/conversations/{id}` answers the true kind,
+  roles and states. A DM's two members accept each other there, unless a test turns on
+  `dmRequestsAtCreate` (add-friends-ux), which shares the same request model.
+- `twoAccountsTalk` waited for "Hi Ben" to read exactly "sent"; against a local server it is
+  delivered within one 20 ms poll, so the check now takes sent, delivered or read.
+- `server/scripts/with-local-server.sh` makes a fresh random dev sign-in secret each run.

@@ -108,7 +108,7 @@ for key in ${(s:,:)only}; do
   # Frame each capture. The Duo's shots name the screen (<id>-<w>x<h>, in points): the inner
   # screen is the larger; its capture comes in the panel's portrait axes, so it turns a quarter
   # clockwise to the landscape the user sees (the outer screen is dark while the phone is open).
-  mkdir -p $out/framed/$key
+  rm -rf $out/framed/$key; mkdir -p $out/framed/$key
   jq -r '.shots[] | [.id, .headline] | @tsv' scripts/store-shots.json | while IFS=$'\t' read -r id headline; do
     src="" best=0
     for f in $dir/$id.png(N) $dir/$id-*.png(N); do

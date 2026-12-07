@@ -189,6 +189,8 @@ extension WebViewPool {
     /// The user started a navigation in `tab` (a load from Plain, Back, Forward, a real tap on a
     /// link): the page may ask about an app again, and nothing waits on an app check any more.
     func userNavigated(in tab: Tab) {
+        // A navigation from a post frame leaves it: the tab's own web view is its page again.
+        leavePostFrame(in: tab)
         tab.navigationCount &+= 1
         slot(for: tab)?.appLinks.promptGate.userNavigated()
         endAppLinkWait(of: tab)

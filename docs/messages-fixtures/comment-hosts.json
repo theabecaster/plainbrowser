@@ -1,0 +1,202 @@
+[
+ {
+  "url": "https://www.NYTimes.com/a/b?c",
+  "key": "nytimes.com"
+ },
+ {
+  "url": "https://cooking.nytimes.com/x",
+  "key": "cooking.nytimes.com"
+ },
+ {
+  "url": "https://m.youtube.com/watch?v=1",
+  "key": "m.youtube.com"
+ },
+ {
+  "url": "https://www.www.example.com/",
+  "key": "example.com"
+ },
+ {
+  "url": "https://www.m.example.com/",
+  "key": "m.example.com"
+ },
+ {
+  "url": "https://www.com/",
+  "key": "www.com"
+ },
+ {
+  "url": "https://bücher.de/",
+  "key": "xn--bcher-kva.de"
+ },
+ {
+  "url": "https://example.com.:443/",
+  "key": "example.com"
+ },
+ {
+  "url": "http://example.com:8080/",
+  "key": null
+ },
+ {
+  "url": "https://192.168.1.1/",
+  "key": null
+ },
+ {
+  "url": "https://[::1]/",
+  "key": null
+ },
+ {
+  "url": "https://printer.local/",
+  "key": null
+ },
+ {
+  "url": "https://payroll.corp/",
+  "key": null
+ },
+ {
+  "url": "https://box.tail8657d0.ts.net/",
+  "key": null
+ },
+ {
+  "url": "https://u:p@example.com/",
+  "key": null
+ },
+ {
+  "url": "file:///a",
+  "key": null
+ },
+ {
+  "url": "http://example.com/",
+  "key": "example.com"
+ },
+ {
+  "url": "http://example.com:80/",
+  "key": "example.com"
+ },
+ {
+  "url": "https://example.com:443/path",
+  "key": "example.com"
+ },
+ {
+  "url": "http://example.com:443/",
+  "key": null
+ },
+ {
+  "url": "https://example.com:80/",
+  "key": null
+ },
+ {
+  "url": "HTTPS://EXAMPLE.COM/",
+  "key": "example.com"
+ },
+ {
+  "url": "https://xn--bcher-kva.de/",
+  "key": "xn--bcher-kva.de"
+ },
+ {
+  "url": "https://www.bücher.de/",
+  "key": "xn--bcher-kva.de"
+ },
+ {
+  "url": "https://alice.github.io/blog",
+  "key": "alice.github.io"
+ },
+ {
+  "url": "https://www.github.io/",
+  "key": "github.io"
+ },
+ {
+  "url": "https://m.nytimes.com/",
+  "key": "m.nytimes.com"
+ },
+ {
+  "url": "https://example.com/?q=https://other.org/",
+  "key": "example.com"
+ },
+ {
+  "url": "https://user@example.com/",
+  "key": null
+ },
+ {
+  "url": "https://localhost/",
+  "key": null
+ },
+ {
+  "url": "https://app.localhost/",
+  "key": null
+ },
+ {
+  "url": "https://com/",
+  "key": null
+ },
+ {
+  "url": "https://nas.internal/",
+  "key": null
+ },
+ {
+  "url": "https://router.lan/",
+  "key": null
+ },
+ {
+  "url": "https://printer.home.arpa/",
+  "key": null
+ },
+ {
+  "url": "https://1.0.0.127.in-addr.arpa/",
+  "key": null
+ },
+ {
+  "url": "https://abcdefghijklmnop.onion/",
+  "key": null
+ },
+ {
+  "url": "https://site.test/",
+  "key": null
+ },
+ {
+  "url": "https://site.example/",
+  "key": null
+ },
+ {
+  "url": "https://site.invalid/",
+  "key": null
+ },
+ {
+  "url": "https://ts.net/",
+  "key": "ts.net"
+ },
+ {
+  "url": "https://example.notatld/",
+  "key": null
+ },
+ {
+  "url": "https://example..com/",
+  "key": null
+ },
+ {
+  "url": "https://[2001:db8::1]/",
+  "key": null
+ },
+ {
+  "url": "https://127.0.0.1:443/",
+  "key": null
+ },
+ {
+  "url": "ftp://example.com/",
+  "key": null
+ },
+ {
+  "url": "about:blank",
+  "key": null
+ },
+ {
+  "url": "plainbrowser://open?url=https://example.com/",
+  "key": null
+ },
+ {
+  "url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com/",
+  "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"
+ },
+ {
+  "url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com/",
+  "key": null
+ }
+]

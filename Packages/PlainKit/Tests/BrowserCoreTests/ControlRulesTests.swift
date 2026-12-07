@@ -27,6 +27,10 @@ import Testing
         // At the threshold: 749 is one column, 750 two.
         #expect(IntroRules.columns(safe: 0...749, widthRegular: true, heightRegular: true) == nil)
         #expect(IntroRules.columns(safe: 0...750, widthRegular: true, heightRegular: true) != nil)
+        // Wide enough but taller than wide: an upright iPad mini (756) and iPad Pro (1032).
+        #expect(IntroRules.columns(safe: 0...756, widthRegular: true, heightRegular: true, safeHeight: 1114) == nil)
+        #expect(IntroRules.columns(safe: 0...1032, widthRegular: true, heightRegular: true, safeHeight: 1352) == nil)
+        #expect(IntroRules.columns(safe: 0...1133, widthRegular: true, heightRegular: true, safeHeight: 700) != nil)
         // An accessibility text size keeps one column.
         #expect(IntroRules.columns(safe: 0...1133, widthRegular: true, heightRegular: true, accessibilityText: true) == nil)
         // An iPad mini in landscape: 1000 pt in the middle, halves with the gutter between.

@@ -1,0 +1,364 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import MessagesCore
+import Observation
+import PerfSignposts
+import UserNotifications
+
+/// The app's side of Messages' notifications (notifications spec §4, §5): getting the device
+/// token once notifications are allowed and handing it to `MessagesService`, the inline reply, a
+/// tap on a row, showing nothing while Plain is active, and clearing rows and the badge as the
+/// user reads.
+///
+/// The app target owns `UIApplication`: it passes `registerForRemoteNotifications` in, and
+/// forwards the token it gets back to `didRegister(token:)`.
+@MainActor
+public final class MessagesNotifications: NSObject, UNUserNotificationCenterDelegate {
+    /// The one instance, so the app delegate's token callback reaches it whenever it was made.
+    public private(set) static var current: MessagesNotifications?
+    /// A token that arrived before `install`.
+    private static var earlyToken: Data?
+
+    private let service: MessagesService
+    private let secrets: (any SecretStore)?
+    private let environment: MessagesSharedEnvironment?
+    private let outbox: (any HandoffOutbox)?
+    private var importing = false
+    private var activeObserver: (any NSObjectProtocol)?
+    private let registerForRemote: @MainActor () -> Void
+    /// Starts a background task (`UIApplication.beginBackgroundTask`); the closure it returns ends it.
+    private let keepAlive: @MainActor () -> (@MainActor () -> Void)
+    private let open: @MainActor (_ conversationID: String) -> Void
+    private var center: UNUserNotificationCenter { .current() }
+    private var token: Data?
+    private var registeredFor: String?
+    private var asked = false
+    private var lastUnread: [String: Int] = [:]
+
+    /// - Parameters:
+    ///   - secrets: the shared Keychain store (for the push refs that name rows); nil in a
+    ///     fixtures run, which then clears nothing.
+    ///   - environment: the App Group and its names, for the Share extension's records; nil in a
+    ///     fixtures run, which then imports nothing.
+    ///   - outbox: the engine's outbox for the Share extension's records; nil sends them through
+    ///     `MessagesService.send` (see `ServiceHandoffOutbox`).
+    ///   - registerForRemote: `UIApplication.shared.registerForRemoteNotifications()`.
+    ///   - keepAlive: begins a background task for an inline reply's send and returns its end.
+    ///   - open: shows a conversation (a tap on its notification).
+    @discardableResult
+    public static func install(
+        service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
+        outbox: (any HandoffOutbox)? = nil,
+        registerForRemote: @escaping @MainActor () -> Void,
+        keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
+        open: @escaping @MainActor (_ conversationID: String) -> Void
+    ) -> MessagesNotifications {
+        let n = MessagesNotifications(
+            service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
+            keepAlive: keepAlive, open: open
+        )
+        current = n
+        // An isolated test run never asks for permission, registers a token, or touches the
+        // owner's badge and delivered notifications.
+        guard !TestIsolation.isActive else { return n }
+        n.center.delegate = n
+        n.center.setNotificationCategories([category])
+        n.token = earlyToken
+        n.observe()
+        n.watchHandoff()
+        // By name: this engine target does not import UIKit.
+        n.activeObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("UIApplicationDidBecomeActiveNotification"), object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in MessagesNotifications.current?.appBecameActive() }
+        }
+        return n
+    }
+
+    private init(
+        service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
+        outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
+        keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void
+    ) {
+        self.service = service
+        self.secrets = secrets
+        self.environment = environment
+        self.outbox = outbox
+        self.registerForRemote = registerForRemote
+        self.keepAlive = keepAlive
+        self.open = open
+    }
+
+    /// From `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`. Safe before `install`.
+    public static func didRegister(token: Data) {
+        if let current { current.didRegister(token: token) } else { earlyToken = token }
+    }
+
+    /// The `msg` category (wire §13): one action, Reply, and "New message" under hidden previews.
+    static var category: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: NotificationChoices.category,
+            actions: [
+                UNTextInputNotificationAction(
+                    identifier: NotificationChoices.replyAction, title: "Reply", options: [],
+                    textInputButtonTitle: "Send", textInputPlaceholder: "Message"
+                ),
+            ],
+            intentIdentifiers: ["INSendMessageIntent"],
+            hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody,
+            options: []
+        )
+    }
+
+    // MARK: The Share extension's records
+
+    /// Call when the app becomes active: what the Share extension queued goes to the outbox
+    /// (docs/messages-storage.md S6.21). Also runs when Messages becomes ready and when the
+    /// extension says it wrote a record while Plain was running.
+    public func importHandoff() {
+        guard let environment, !importing, case .ready = service.account else { return }
+        importing = true
+        Task {
+            await service.importHandoff(environment: environment, outbox: outbox)
+            importing = false
+        }
+    }
+
+    private func watchHandoff() {
+        guard let environment else { return }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in Task { @MainActor in MessagesNotifications.current?.importHandoff() } },
+            environment.handoffNotification as CFString, nil, .deliverImmediately
+        )
+    }
+
+    // MARK: Following the service
+
+    /// Re-runs on every change of the account, the conversations or the unread count.
+    private func observe() {
+        withObservationTracking {
+            apply()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observe() }
+        }
+    }
+
+    private func apply() {
+        let account = service.account.account
+        let ready: Bool = if case .ready = service.account { true } else { false }
+        let unread = service.unreadCount
+        let synced = service.connection == .connected
+        // Read here: a conversation whose unread count this process saw go to zero. A count that
+        // was never above zero says nothing (the app may not have fetched yet what a push showed).
+        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
+        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
+        lastUnread = counts
+
+        if ready, let account {
+            // Once per readiness: the token, if notifications are already allowed.
+            if !asked {
+                asked = true
+                registerIfAuthorized()
+            }
+            sendToken(for: account.id)
+            importHandoff()
+            // The badge follows the engine only once it has caught up with the server; before
+            // that the last push's badge is the better number.
+            if synced { center.setBadgeCount(unread) { _ in } }
+            clear(conversations: read)
+        } else if case .signedOut = service.account {
+            asked = false
+            registeredFor = nil
+            center.setBadgeCount(0) { _ in }
+            center.removeAllDeliveredNotifications()
+        }
+    }
+
+    /// Asks iOS for the device token when notifications are allowed, and never prompts: the one
+    /// permission prompt is the Passport's, after the first send. Runs when Messages becomes
+    /// ready, each time Plain becomes active (a grant made in the Settings app) and when the
+    /// Passport's prompt was answered (`MessagesPush.registerIfAuthorized()`).
+    public func registerIfAuthorized() {
+        guard !TestIsolation.isActive, case .ready = service.account else { return }
+        Task {
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            guard status == .authorized || status == .provisional || status == .ephemeral else { return }
+            registerForRemote()
+        }
+    }
+
+    /// Plain became active (observed here; nothing needs to call it): a permission granted in
+    /// Settings meanwhile gets its token, and what the Share extension queued goes to the outbox.
+    public func appBecameActive() {
+        guard !TestIsolation.isActive else { return }
+        registerIfAuthorized()
+        importHandoff()
+    }
+
+    private func didRegister(token: Data) {
+        self.token = token
+        if case .ready(let account) = service.account { sendToken(for: account.id) }
+    }
+
+    /// Hands the token over once per account and token.
+    private func sendToken(for account: String) {
+        guard let token else { return }
+        let key = account + ":" + token.base64EncodedString()
+        guard registeredFor != key else { return }
+        registeredFor = key
+        service.registerPushToken(token, sandbox: PushEnvironment.isSandbox())
+    }
+
+    // MARK: Clearing
+
+    /// Removes the delivered rows of conversations just read here (§5 "Clearing": read on this
+    /// device). The thread of a row is the conversation's push ref, recomputed here.
+    private func clear(conversations ids: [String]) {
+        guard let secrets, !ids.isEmpty else { return }
+        // Only rows delivered before the read: one that arrives while this runs is a newer,
+        // unread message and stays.
+        let readAt = Date()
+        Task.detached(priority: .utility) {
+            let center = UNUserNotificationCenter.current()
+            guard let secret = try? secrets.read(.pushSecret) else { return }
+            let threads = Set(ids.compactMap(ID16.init(uuidString:)).map { PushRef.ref(pushSecret: secret, conversation: $0) })
+            let delivered = await center.deliveredNotifications()
+            let gone = delivered.filter { threads.contains($0.request.content.threadIdentifier) && $0.date <= readAt }
+                .map(\.request.identifier)
+            if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
+        }
+    }
+
+    // MARK: UNUserNotificationCenterDelegate
+
+    /// While Plain is active nothing is presented: no banner, list row or sound, for every case
+    /// (§5 "Presentation override"). The app shows the message itself.
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        []
+    }
+
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let content = response.notification.request.content
+        guard content.categoryIdentifier == NotificationChoices.category else { return }
+        let direct = content.userInfo[NotificationChoices.conversationKey] as? String
+        let thread = content.threadIdentifier
+        let action = response.actionIdentifier
+        let text = (response as? UNTextInputNotificationResponse)?.userText
+        await handle(action: action, text: text, conversation: direct, thread: thread)
+    }
+
+    private func handle(action: String, text: String?, conversation direct: String?, thread: String) async {
+        switch action {
+        case NotificationChoices.replyAction:
+            let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            let interval = Signposts.signposter.beginInterval(Signposts.messagesNotificationReply)
+            defer { Signposts.signposter.endInterval(Signposts.messagesNotificationReply, interval) }
+            // The same send as the composer's (the store and the outbox), and the outbox runs now,
+            // under a background task: Plain may be in the background or not running at all,
+            // where the loop that runs while Plain is active does not. A slow network leaves it
+            // in the outbox for the next run. A generic row's conversation is found once the
+            // engine is up (review N3).
+            let end = keepAlive()
+            defer { end() }
+            let outcome = await service.replyFromNotification(
+                text, conversationID: direct, pushThread: thread, within: TimeInterval(NotificationChoices.replyWait)
+            )
+            await tellNotSent(outcome, text: text)
+        case UNNotificationDefaultActionIdentifier:
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            // A generic row carries no conversation id: its ref names it, found once the engine
+            // is up. None found: Plain opens where it was.
+            let found: String? = if let direct { direct } else { await service.conversationID(forPushThread: thread) }
+            if let found { open(found) }
+        default:
+            break
+        }
+    }
+
+    /// A reply that did not reach the outbox says so, in one row (never silent): kept as the
+    /// chat's draft (a tap opens the chat, when it is known), or, with nowhere to keep it, the
+    /// words themselves.
+    private func tellNotSent(_ outcome: MessagesService.NotificationReply, text: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = NotificationChoices.replyNotSentTitle
+        switch outcome {
+        case .sent, .queued:
+            return
+        case .keptAsDraft(let conversation):
+            content.body = NotificationChoices.replyKeptAsDraft
+            if let conversation {
+                content.categoryIdentifier = NotificationChoices.category
+                content.userInfo = [NotificationChoices.conversationKey: conversation]
+            }
+        case .notKept:
+            content.body = text
+        }
+        content.interruptionLevel = .active
+        try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+}
+
+/// The notification center's delegate from launch until Messages exists. iOS hands a cold
+/// launch's notification response (a tap, or an inline Reply in a background launch with no
+/// window) only to a delegate set before launch finishes, and the app makes Messages after the
+/// first frame. A response makes Messages now (`start`, which installs `MessagesNotifications`,
+/// the center's delegate from then on) and goes to it. Installing costs nothing at launch: no
+/// disk, Keychain or network.
+@MainActor
+public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDelegate {
+    private static var shared: MessagesLaunchReceiver?
+    private let start: @MainActor () -> Void
+
+    private init(start: @escaping @MainActor () -> Void) {
+        self.start = start
+    }
+
+    /// From `application(_:didFinishLaunchingWithOptions:)`. An isolated test run leaves the
+    /// center alone, as `MessagesNotifications` does.
+    public static func install(start: @escaping @MainActor () -> Void) {
+        guard !TestIsolation.isActive, UNUserNotificationCenter.current().delegate == nil else { return }
+        let receiver = MessagesLaunchReceiver(start: start)
+        shared = receiver
+        UNUserNotificationCenter.current().delegate = receiver
+    }
+
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        []
+    }
+
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let notifications = await MainActor.run { () -> MessagesNotifications? in
+            MessagesLaunchReceiver.shared?.start()
+            return MessagesNotifications.current
+        }
+        await notifications?.userNotificationCenter(center, didReceive: response)
+    }
+}
+
+/// What other modules call without holding the coordinator.
+public enum MessagesPush {
+    /// After the permission prompt was answered (the Passport's, after the first send): gets the
+    /// device token if notifications are now allowed and hands it to `MessagesService`. Never
+    /// prompts. Safe to call at any time, any number of times.
+    @MainActor public static func registerIfAuthorized() {
+        MessagesNotifications.current?.registerIfAuthorized()
+    }
+}
+
+extension NotificationChoices {
+    /// How long an inline reply keeps the app awake for its send (seconds). iOS gives a
+    /// notification action about 30 s; a send normally takes well under one.
+    public static let replyWait = 15
+    /// How long a notification's tap waits on a cold launch for the window, the account and the
+    /// conversation (seconds). Launch and the queue's first page take a second or two; past this
+    /// Messages opens on its list rather than keep the person waiting on nothing.
+    public static let openWait = 10
+}
+#endif

@@ -131,6 +131,12 @@ public final class Tab: Identifiable {
     /// The trackers Plain blocked on the page on screen (the Privacy Report's page section).
     /// Memory only; empty again when the next page commits.
     public internal(set) var blockedTrackers = PageTrackers()
+    /// The tab's page is its post frame (`PostFrame`): the platform's embed under Plain's
+    /// header, not a page in the tab's own web view. False once the user goes on to the full
+    /// site; true again when Back returns to the frame.
+    public internal(set) var showsPostFrame = false
+    /// The shared post this tab was opened for, while it has one (`WebViewPool.framePost`).
+    @ObservationIgnored public internal(set) var postFrame: PostFrame?
 
     /// Playing, in picture in picture, fullscreen, capturing or downloading. The pool never
     /// discards such a tab, and the shell must not archive or close it automatically.
@@ -278,6 +284,8 @@ public final class Tab: Identifiable {
     }
 
     public func stopLoading() {
+        // The frame's embed is not the tab's load to stop: the bar stops waiting on it.
+        if showsPostFrame { return postFrame?.stopWaiting() ?? () }
         pool?.endAppLinkWait(of: self)
         pool?.existingWebView(for: self)?.stopLoading()
     }
@@ -365,7 +373,8 @@ public final class Tab: Identifiable {
     // MARK: Updates from the engine (only assign on change, so observers are not invalidated)
 
     func set<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<Tab, Value>, _ value: Value) {
-        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+        guard self[keyPath: keyPath] != value else { return }
+        self[keyPath: keyPath] = value
     }
 
     func resetMediaState() {

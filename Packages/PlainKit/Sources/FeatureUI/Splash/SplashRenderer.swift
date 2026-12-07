@@ -35,12 +35,16 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let dawn: MTLTexture
     let indices: MTLBuffer
     let indexCount: Int
+    /// The first-run launch's fold: its own shaders and pictures, built only on that launch.
+    let fold: SplashFoldKit?
     /// Library compile plus both pipelines, and the whole build, in seconds.
     let compileTime: CFTimeInterval
     let buildTime: CFTimeInterval
 
     /// `art` is asked for after the shaders are compiled: the pictures are drawn meanwhile.
-    init(art: () -> SplashArt?) throws {
+    /// `fold`: the first-run launch's fold pictures, likewise; nil on every other launch, which
+    /// then compiles and uploads nothing of the fold's.
+    init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil) throws {
         let start = CACurrentMediaTime()
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw SplashError(description: "no Metal device")
@@ -117,7 +121,112 @@ nonisolated final class SplashKit: @unchecked Sendable {
         }
         indices = buffer
         indexCount = idx.count
+        // Not a reason to give up the dive: without its fold kit the fold plays in Core Animation.
+        fold = foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw) }
         buildTime = CACurrentMediaTime() - start
+    }
+
+    /// One of the splash's pictures as a texture, read only by the shaders. `mipmapped`: with its
+    /// smaller levels made on the GPU (the fold's shadow is blurred by reading them).
+    static func texture(_ bitmap: SplashBitmap, device: MTLDevice, queue: MTLCommandQueue, mipmapped: Bool = false) throws -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: bitmap.width, height: bitmap.height, mipmapped: mipmapped)
+        d.usage = .shaderRead
+        d.storageMode = .shared
+        guard let bytes = bitmap.bytes, let texture = device.makeTexture(descriptor: d) else {
+            throw SplashError(description: "no texture")
+        }
+        texture.replace(region: MTLRegionMake2D(0, 0, bitmap.width, bitmap.height), mipmapLevel: 0, withBytes: bytes,
+                        bytesPerRow: bitmap.bytesPerRow)
+        if mipmapped, let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+            cb.commit()
+            cb.waitUntilCompleted()
+        }
+        return texture
+    }
+}
+
+/// The fold's part of the kit (`splashFoldShaderSource`, Pteron's sticker peel adapted to the P's
+/// corner): its pipelines, its four pictures and the corner's mesh. Built with the kit, off the
+/// main thread, on the first-run launch only.
+///
+/// `@unchecked Sendable`: every property is a `let` set in `init` and only read after it.
+nonisolated final class SplashFoldKit: @unchecked Sendable {
+    static var grid: Int { SplashFold.grid }
+
+    let corner: MTLRenderPipelineState
+    let shadow: MTLRenderPipelineState
+    let quad: MTLRenderPipelineState
+    /// The corner over the ring it lies on (equal depth while flat), its shadow just above.
+    let cornerDepth: MTLDepthStencilState
+    let shadowDepth: MTLDepthStencilState
+    /// Linear between mip levels: the shadow blurs by reading smaller ones.
+    let blur: MTLSamplerState
+    let base: MTLTexture
+    let contact: MTLTexture
+    let front: MTLTexture
+    let back: MTLTexture
+    let indices: MTLBuffer
+    let indexCount: Int
+
+    init(device: MTLDevice, queue: MTLCommandQueue, art draw: () -> SplashFoldArt?) throws {
+        let library = try device.makeLibrary(source: splashFoldShaderSource, options: nil)
+        func pipeline(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: vertex)
+            d.fragmentFunction = library.makeFunction(name: fragment)
+            d.rasterSampleCount = SplashKit.sampleCount
+            d.depthAttachmentPixelFormat = .depth32Float
+            let c = d.colorAttachments[0]!
+            c.pixelFormat = .bgra8Unorm
+            c.isBlendingEnabled = true
+            c.sourceRGBBlendFactor = .one
+            c.sourceAlphaBlendFactor = .one
+            c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            return try device.makeRenderPipelineState(descriptor: d)
+        }
+        corner = try pipeline("corner_vertex", "corner_fragment")
+        shadow = try pipeline("corner_shadow_vertex", "corner_shadow_fragment")
+        quad = try pipeline("quad_vertex", "quad_fragment")
+        func depthState(_ compare: MTLCompareFunction, write: Bool) throws -> MTLDepthStencilState {
+            let d = MTLDepthStencilDescriptor()
+            d.depthCompareFunction = compare
+            d.isDepthWriteEnabled = write
+            guard let s = device.makeDepthStencilState(descriptor: d) else { throw SplashError(description: "no depth state") }
+            return s
+        }
+        cornerDepth = try depthState(.lessEqual, write: true)
+        shadowDepth = try depthState(.less, write: false)
+        let sampler = MTLSamplerDescriptor()
+        sampler.minFilter = .linear
+        sampler.magFilter = .linear
+        sampler.mipFilter = .linear
+        sampler.sAddressMode = .clampToZero
+        sampler.tAddressMode = .clampToZero
+        guard let blur = device.makeSamplerState(descriptor: sampler) else { throw SplashError(description: "no sampler") }
+        self.blur = blur
+        guard let art = draw() else { throw SplashError(description: "no fold pictures") }
+        base = try SplashKit.texture(art.base, device: device, queue: queue)
+        contact = try SplashKit.texture(art.shadow, device: device, queue: queue)
+        front = try SplashKit.texture(art.front, device: device, queue: queue, mipmapped: true)
+        back = try SplashKit.texture(art.back, device: device, queue: queue)
+        let n = Self.grid
+        var idx: [UInt16] = []
+        idx.reserveCapacity((n - 1) * (n - 1) * 6)
+        for row in 0..<(n - 1) {
+            for col in 0..<(n - 1) {
+                let i = UInt16(row * n + col), right = i + 1, down = i + UInt16(n)
+                // Clockwise on screen while flat, so the paper side is the front face.
+                idx += [i, right, down, right, down + 1, down]
+            }
+        }
+        guard let buffer = device.makeBuffer(bytes: idx, length: idx.count * MemoryLayout<UInt16>.stride, options: .storageModeShared) else {
+            throw SplashError(description: "no index buffer")
+        }
+        indices = buffer
+        indexCount = idx.count
     }
 }
 
@@ -171,6 +280,14 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     private let t0: CFTimeInterval
     /// Debug slow motion: 1 is normal speed.
     private let slow: Double
+    /// The first-run launch: the corner folds first (`SplashFold`), ending `SplashFold.settle`
+    /// before the dive's start. Nil on every other launch.
+    private let fold: SplashFoldKit?
+    /// Whether it draws the fold before the dive.
+    var folds: Bool { fold != nil }
+    /// The landed fold's still frame is drawn: nothing more until the dive.
+    private var landed = false
+    private let onLanded: (@Sendable () -> Void)?
     private var msaa: MTLTexture?
     private var depth: MTLTexture?
     private var link: CAMetalDisplayLink?
@@ -189,8 +306,10 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     private let onFinish: @Sendable (SplashStats) -> Void
 
     private init(kit: SplashKit, timeline: SplashTimeline, mesh: MTLBuffer, t0: CFTimeInterval, slow: Double,
-                 onFinish: @escaping @Sendable (SplashStats) -> Void) {
+                 fold: SplashFoldKit?, onLanded: (@Sendable () -> Void)?, onFinish: @escaping @Sendable (SplashStats) -> Void) {
         self.kit = kit
+        self.fold = fold
+        self.onLanded = onLanded
         self.timeline = timeline
         self.mesh = mesh
         self.t0 = t0
@@ -218,9 +337,13 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// `wanted` says whether the splash still wants a renderer (it has not ended, and has not
     /// chosen Core Animation): it is read before anything is made, and the frame goes to the GPU
     /// under it, so nothing is drawn for a splash that is gone or an app in the background.
+    /// `folds`: the first-run launch, whose first frame is the corner lying flat and which draws
+    /// the fold before the dive (`onLanded` once it has landed, from the render thread).
     static func make(kit: SplashKit, layout: SplashLayout, t0: CFTimeInterval, slow: Double, wanted: SplashFlag,
+                     folds: Bool = false, onLanded: (@Sendable () -> Void)? = nil,
                      onFinish: @escaping @Sendable (SplashStats) -> Void) throws -> SplashRenderer {
         guard wanted.isSet else { throw SplashError(description: "not wanted any more") }
+        guard !folds || kit.fold != nil else { throw SplashError(description: "no fold kit") }
         // The pictures must be at the screen's scale, or the swap would show.
         guard abs(kit.art.scale - layout.scale) < 0.01 else { throw SplashError(description: "pictures are not at the screen's scale") }
         let vertices = SplashMesh.vertices(window: Float(layout.holeRadius), far: Float(hypot(layout.size.width, layout.size.height)))
@@ -232,7 +355,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let r = SplashRenderer(kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme), mesh: mesh, t0: t0,
-                               slow: slow, onFinish: onFinish)
+                               slow: slow, fold: folds ? kit.fold : nil, onLanded: onLanded, onFinish: onFinish)
         r.layer.presentsWithTransaction = true
         CATransaction.commit()
         let begin = CACurrentMediaTime()
@@ -316,12 +439,19 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         guard running, !cancelled.load(ordering: .relaxed) else { return finish() }
         let t = (update.targetPresentationTimestamp - t0) / slow
         let done = t >= SplashTimeline.duration
-        // Until the dive starts, the first frame (presented on the main thread) is still right.
-        if t < 0 && !done { return }
+        // Until the dive starts, the first frame (presented on the main thread) is still right;
+        // on the first-run launch the fold is drawn first, then its landed frame once.
+        if t < 0 && !done {
+            guard fold != nil, !landed, t + SplashFold.added >= 0 else { return }
+        }
         let begin = CACurrentMediaTime()
         leads.append(update.targetPresentationTimestamp - begin)
         // The last frame is empty: the opening has cleared the screen by then.
         guard let cb = encode(t: done ? .infinity : t, into: update.drawable.texture) else { return finish() }
+        if fold != nil, !landed, t < 0, t + SplashFold.added >= SplashFold.duration {
+            landed = true
+            onLanded?()
+        }
         let due = update.targetPresentationTimestamp
         cb.addCompletedHandler { [self] cb in
             let gpu = cb.gpuEndTime - cb.gpuStartTime
@@ -368,6 +498,12 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         pass.depthAttachment.clearDepth = 1
         pass.depthAttachment.storeAction = .dontCare
         guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        // The fold, until it has landed: the ring without its fold, then the corner over it.
+        if let fold, t < 0, t + SplashFold.added < SplashFold.duration {
+            encodeFold(fold, kit: kit, at: max(t + SplashFold.added, 0), into: enc)
+            enc.endEncoding()
+            return cb
+        }
         if t.isFinite {
             var u = timeline.uniforms(at: t)
             let size = MemoryLayout<SplashUniforms>.stride
@@ -394,6 +530,57 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         }
         enc.endEncoding()
         return cb
+    }
+
+    /// One frame of the fold, `f` seconds into the turn: the dawn and the field as on the still
+    /// frame, the ring without its fold, the fold's baked contact shadow coming in as it lands,
+    /// then the corner (two-sided) and its shadow.
+    private func encodeFold(_ fold: SplashFoldKit, kit: SplashKit, at f: Double, into enc: MTLRenderCommandEncoder) {
+        var u = timeline.uniforms(at: -1)
+        let size = MemoryLayout<SplashUniforms>.stride
+        enc.setCullMode(.none)
+        enc.setFrontFacing(.clockwise)
+        enc.setVertexBytes(&u, length: size, index: 0)
+        enc.setFragmentBytes(&u, length: size, index: 0)
+        enc.setFragmentSamplerState(kit.smooth, index: 0)
+        enc.setFragmentSamplerState(kit.exact, index: 1)
+        enc.setFragmentSamplerState(kit.stretch, index: 2)
+
+        enc.setRenderPipelineState(kit.hole)
+        enc.setDepthStencilState(kit.holeDepth)
+        enc.setFragmentTexture(kit.dawn, index: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+
+        enc.setRenderPipelineState(kit.sheet)
+        enc.setDepthStencilState(kit.sheetDepth)
+        enc.setVertexBuffer(mesh, offset: 0, index: 1)
+        enc.setFragmentTexture(fold.base, index: 0)
+        enc.setFragmentTexture(kit.field, index: 1)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.indexCount, indexType: .uint16,
+                                  indexBuffer: kit.indices, indexBufferOffset: 0)
+
+        var v = SplashFold.uniforms(at: f, layout: timeline.layout)
+        let foldSize = MemoryLayout<SplashFoldUniforms>.stride
+        enc.setVertexBytes(&v, length: foldSize, index: 0)
+        enc.setFragmentBytes(&v, length: foldSize, index: 0)
+        if v.shade.z > 0.002 {
+            enc.setRenderPipelineState(fold.quad)
+            enc.setDepthStencilState(kit.holeDepth)
+            enc.setFragmentTexture(fold.contact, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        enc.setRenderPipelineState(fold.corner)
+        enc.setDepthStencilState(fold.cornerDepth)
+        enc.setFragmentTexture(fold.front, index: 0)
+        enc.setFragmentTexture(fold.back, index: 1)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: fold.indexCount, indexType: .uint16,
+                                  indexBuffer: fold.indices, indexBufferOffset: 0)
+        enc.setRenderPipelineState(fold.shadow)
+        enc.setDepthStencilState(fold.shadowDepth)
+        enc.setFragmentSamplerState(fold.blur, index: 0)
+        enc.setFragmentTexture(fold.front, index: 0)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: fold.indexCount, indexType: .uint16,
+                                  indexBuffer: fold.indices, indexBufferOffset: 0)
     }
 
     /// Multisampled color and depth, never stored: tile memory only on Apple GPUs.

@@ -119,6 +119,8 @@ extension BrowserViewController {
     /// returns to the page that opened it.
     var canGoBack: Bool {
         guard let tab = currentTab else { return false }
+        // A post tab opened from a card goes back to its conversation.
+        if !isShowingReader, !tab.canGoBack, postReturnsToConversation(tab) { return true }
         return isShowingReader || tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
     }
 
@@ -133,6 +135,11 @@ extension BrowserViewController {
     func performBack() {
         guard let tab = currentTab else { return }
         dropLaunchCover(animated: true)
+        // A post tab on its first page zooms back into its card (after Reader, the page's own
+        // history and a summary's source, as the chain below orders them).
+        if !isShowingReader, !tab.canGoBack, summaryUI.returnTab !== tab, postReturnsToConversation(tab) {
+            return postBackToConversation(tab)
+        }
         if isShowingReader {
             closeReader(animated: true)
         } else if tab.canGoBack {
@@ -321,6 +328,14 @@ extension BrowserViewController {
             self.refreshDefaultBrowserStatus()
             // Idle tabs move to the archive once both the saved tabs and the settings are in.
             self.archiveIdleTabs()
+            self.startMessagesIfNeeded()
+            #if DEBUG
+            self.startPostFrameIfRequested()
+            self.startProofsIfRequested()
+            self.startDesignIfRequested()
+            self.startPassportIfRequested()
+            self.startSiteCommentsFixtureIfRequested()
+            #endif
         }
     }
 
@@ -1242,8 +1257,11 @@ struct TabSnapshot: Equatable {
     var darkPagesDocument: String?
     /// The status area's ground over a page converted in place (`Tab.statusGround`).
     var statusGround: UIColor?
+    /// The tab's page is its post frame (`Tab.showsPostFrame`).
+    var showsPostFrame: Bool
 
     init(_ tab: Tab) {
+        showsPostFrame = tab.showsPostFrame
         url = tab.url
         title = tab.title
         isLoading = tab.isLoading

@@ -1,0 +1,932 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import FeatureUI
+import Messages
+import PerfSignposts
+import TabGalleryUI
+import UIKit
+import WebEngine
+import os
+
+/// Where a post tab's Back returns to: the conversation and the message whose card opened it
+/// (docs/research/messages.md §4, "A child tab": a typed return destination).
+nonisolated struct MessagesOpener: Codable, Hashable, Sendable {
+    var conversation: UUID
+    var message: UUID
+}
+
+/// Messages' place in the app (lane `msg-ui`). The app sets `service` once, after the first
+/// frame, and tells each window (`startMessagesIfNeeded`); the shell reads it. Without a service (and outside the fixtures) Messages has no
+/// entry anywhere: no chip, no pane section, no Send in Plain.
+@MainActor
+public enum MessagesEntry {
+    /// The app's one `MessagesService`.
+    public static var service: MessagesService?
+    /// Signed out (or mid sign-up), the Messages chip opens the Passport screen instead
+    /// (`messages-placement.md` §6). The Passport's lane sets this; while it is nil Messages opens
+    /// on its own empty state.
+    public static var showPassport: ((UIViewController) -> Void)?
+    /// Add a Friend, from the empty list (the Passport's flow).
+    public static var addFriend: ((UIViewController) -> Void)?
+    /// The requests screen, from the list's requests row.
+    public static var showRequests: ((UIViewController) -> Void)?
+
+    /// The user's first send that left, with its conversation on screen. Called once per launch.
+    /// (The notifications' second chance is the conversation's own line, `PassportNotificationsAsk`.)
+    public static var afterFirstSend: (() -> Void)?
+    static var hasToldFirstSend = false
+
+    /// `-PlainMessagesDesign [state]`: the interface on its own made-up data, every state in it
+    /// (captures, UI tests and the design's review). States: `standard`, `empty`, `offline`.
+    static let designArgument = "-PlainMessagesDesign"
+
+    static var designScenario: MessagesFixtureModel.Scenario? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: designArgument) else { return nil }
+        let name = index + 1 < arguments.count ? arguments[index + 1] : ""
+        return MessagesFixtureModel.Scenario(rawValue: name) ?? .standard
+    }
+
+    /// `-PlainMessagesOpen <what>`: what shows once launch has settled, for captures:
+    /// `list`, `conversation:<n>` (the n-th conversation of the list), `new`, `info:<n>`, `send`.
+    static var openRequest: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainMessagesOpen"), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
+    }
+
+    /// The post tabs' ways back, by tab: one store for every window (a tab's id is its own).
+    static var openers: [UUID: MessagesOpener] = [:]
+    static var hasLoadedOpeners = false
+
+    /// One model per process, shared by every window. Nil until the app gives its service
+    /// (after the first frame), and for good without one: made once, the first time it can be.
+    static var model: (any MessagesUIModel)? {
+        if let made { return made }
+        if let scenario = requestedDesign {
+            made = MessagesFixtureModel(scenario)
+        } else {
+            if service == nil, wantsFixtures { service = MessagesService.preview() }
+            made = service.map { MessagesServiceModel(service: $0) }
+        }
+        return made
+    }
+    private static var made: (any MessagesUIModel)?
+    /// The launch arguments, read once: `model` is asked on layout while there is no service.
+    private static let requestedDesign = designScenario
+    private static let wantsFixtures = MessagesService.wantsFixtures
+}
+
+/// Messages' state on one browser window.
+final class MessagesShellState {
+    /// The full-screen surface (phones), made the first time Messages opens.
+    var surface: MessagesViewController?
+    var isSurfaceShown = false
+    /// The card-to-tab zoom running now.
+    var zoom: TabGalleryTransition?
+    var zoomSource: MessagesZoomSource?
+    /// Bumped when a zoom is replaced, so a late end is ignored.
+    var zoomGeneration = 0
+    var openInterval: OSSignpostIntervalState?
+    /// Messages was connected to this window (`startMessagesIfNeeded`), once.
+    var didStart = false
+}
+
+extension BrowserViewController {
+    var messagesModel: (any MessagesUIModel)? { MessagesEntry.model }
+
+    /// Whether Messages has an entry in this window: the chip, the pane's section.
+    var hasMessages: Bool { messagesModel != nil }
+
+    // MARK: Opening Messages
+
+    /// The Messages chip: the Passport screen until the account has a username (signed out, the
+    /// profile to finish, a session to sign in again), else Messages, beside the page where the
+    /// side pane can show and full screen elsewhere. An account still making its keys opens
+    /// Messages: a finished sign-up or sign-in lands there instead of on the Passport again.
+    func showMessages(opening conversation: UUID? = nil) {
+        guard let model = messagesModel else { return }
+        if let service = MessagesEntry.service, service.account.account?.handle == nil, let showPassport = MessagesEntry.showPassport {
+            return showPassport(self)
+        }
+        (model as? MessagesServiceModel).map(noteMessagesActive)
+        if currentRules().messagesInSidePane {
+            openSidePane(.messages)
+            if let conversation { (sidePaneUI.controller?.messages)?.open(conversation, animated: false) }
+            return
+        }
+        showMessagesSurface(opening: conversation, animated: true)
+    }
+
+    /// Opens a conversation by the engine's id (the Passport's `onOpenConversation`, a
+    /// notification's tap): Messages comes up on it.
+    public func openMessages(conversationID: String) {
+        guard let id = UUID(uuidString: conversationID) else { return showMessages() }
+        showMessages(opening: id)
+    }
+
+    /// Messages on its list (a sign-in just finished): what the chip opens.
+    public func openMessages() {
+        showMessages()
+    }
+
+    /// The window has finished launching and is on screen: a notification's open can land.
+    public var canOpenMessages: Bool { tabsUI.isLaunchDone && view.window != nil && messagesUI.zoom == nil }
+
+    /// A notification's tap: whatever sheet is up closes first, then the conversation opens
+    /// (a tap never does nothing because something else was on screen).
+    public func openMessagesFromNotification(conversationID: String?) {
+        let open = { [weak self] in
+            guard let self else { return }
+            if let conversationID { self.openMessages(conversationID: conversationID) } else { self.showMessages() }
+        }
+        let root = navigationController ?? self
+        if isEditingAddress { endAddressEditing() }
+        guard root.presentedViewController != nil else { return open() }
+        root.dismiss(animated: true, completion: open)
+    }
+
+    /// A connection that is still gone a few seconds after Messages opens is said in the list;
+    /// the moment it takes to connect is not.
+    private func noteMessagesActive(_ model: MessagesServiceModel) {
+        guard !model.isActive else { return }
+        Task { [weak model] in
+            try? await Task.sleep(for: .seconds(4))
+            model?.isActive = true
+        }
+    }
+
+    func makeMessagesController(style: MessagesViewController.Style) -> MessagesViewController? {
+        guard let model = messagesModel else { return nil }
+        let controller = MessagesViewController(model: model, style: style)
+        controller.onDone = { [weak self] in self?.hideMessagesSurface(animated: true) }
+        controller.onOpenPost = { [weak self, weak controller] post in
+            guard let controller else { return }
+            self?.messagesOpenPost(post, from: controller)
+        }
+        controller.onOpenLink = { [weak self] url in self?.messagesOpenLink(url) }
+        controller.onSendDelivered = {
+            guard !MessagesEntry.hasToldFirstSend else { return }
+            MessagesEntry.hasToldFirstSend = true
+            MessagesEntry.afterFirstSend?()
+        }
+        controller.onAddFriend = { [weak controller] in
+            guard let controller else { return }
+            MessagesEntry.addFriend?(controller)
+        }
+        if MessagesEntry.showPassport != nil {
+            controller.onShowPassport = { [weak controller] in
+                guard let controller else { return }
+                MessagesEntry.showPassport?(controller)
+            }
+        }
+        // Safety's menu items (Report, Block), where the engine is the real one.
+        if let adapter = model as? MessagesServiceModel {
+            let safety = MessagesSafety(engine: adapter.service)
+            // A ban met while reporting or blocking: the Passport shows the notice.
+            safety.onBanned = { [weak controller] _ in
+                guard let controller else { return }
+                MessagesEntry.showPassport?(controller)
+            }
+            // Sheets and confirmations go over whatever is on top (the Info sheet, a menu's
+            // own controller): presenting from a controller that already presents does nothing.
+            let presenter: () -> UIViewController? = { [weak controller] in
+                guard var top: UIViewController = controller else { return nil }
+                while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+                return top
+            }
+            controller.messageMenuItems = { [weak adapter] conversation, message in
+                guard let item = adapter?.engineMessage(message, in: conversation) else { return [] }
+                return [safety.reportAction(for: .message(item), presenter: presenter)]
+            }
+            controller.conversationMenuItems = { [weak adapter] conversation in
+                var items: [UIMenuElement] = [
+                    safety.reportAction(for: .conversation(id: MessagesServiceModel.string(conversation)), presenter: presenter),
+                ]
+                if let peer = adapter?.enginePeer(of: conversation) {
+                    items.append(safety.blockAction(for: peer, presenter: presenter))
+                }
+                return items
+            }
+        }
+        controller.onShowRequests = { [weak controller] in
+            guard let controller else { return }
+            MessagesEntry.showRequests?(controller)
+        }
+        // Check Code on a key change row: the Passport's scanner (its found card accepts a match).
+        controller.onCheckCode = { _ in PassportHost.shared.presentScanner() }
+        return controller
+    }
+
+    /// The full-screen paper surface over the browser. A child of the browser, not a modal
+    /// sheet: a post's tab grows out of its card inside the same view, as from the switcher.
+    private func showMessagesSurface(opening conversation: UUID?, animated: Bool) {
+        let state = messagesUI
+        guard state.zoom == nil, !isShowingGallery else { return }
+        if presentedViewController != nil, !(presentedViewController is PageSheetController) { return }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesOpen)
+        if isEditingAddress { endAddressEditing() }
+        let surface: MessagesViewController
+        if let existing = state.surface {
+            surface = existing
+        } else {
+            guard let made = makeMessagesController(style: .fullScreen) else { return }
+            surface = made
+            addChild(surface)
+            surface.view.frame = view.bounds
+            surface.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(surface.view)
+            surface.didMove(toParent: self)
+            state.surface = surface
+        }
+        if let conversation { surface.open(conversation, animated: false) }
+        guard !state.isSurfaceShown else {
+            return Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
+        }
+        state.isSurfaceShown = true
+        surface.isShown = true
+        view.bringSubviewToFront(surface.view)
+        surface.view.isHidden = false
+        surface.view.frame = view.bounds
+        surface.view.accessibilityViewIsModal = true
+        // Messages is the screen: the bar steps out, as under the switcher.
+        setChromeHiddenForGallery(true, animated: animated)
+        let done = { [weak self] in
+            Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
+            UIAccessibility.post(notification: .screenChanged, argument: self?.messagesUI.surface?.view)
+        }
+        guard animated else {
+            surface.view.alpha = 1
+            surface.view.transform = .identity
+            return done()
+        }
+        // It rises from the bottom edge, where the page sheet that opened it was.
+        surface.view.alpha = Motion.prefersCrossfade ? 0 : 1
+        surface.view.transform = Motion.prefersCrossfade ? .identity : CGAffineTransform(translationX: 0, y: view.bounds.height)
+        Motion.animate(.spring(duration: 0.38, bounce: 0), crossfading: view, changes: {
+            surface.view.alpha = 1
+            surface.view.transform = .identity
+        }, completion: done)
+    }
+
+    func hideMessagesSurface(animated: Bool) {
+        let state = messagesUI
+        guard let surface = state.surface, state.isSurfaceShown, state.zoom == nil else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesClose)
+        state.isSurfaceShown = false
+        surface.isShown = false
+        surface.view.endEditing(true)
+        setChromeHiddenForGallery(false, animated: animated)
+        let finish = { [weak self] in
+            guard let self, !self.messagesUI.isSurfaceShown else { return }
+            surface.view.isHidden = true
+            surface.view.transform = .identity
+            surface.view.alpha = 1
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+        guard animated else { return finish() }
+        Motion.animate(.spring(duration: 0.32, bounce: 0), crossfading: view, changes: {
+            if Motion.prefersCrossfade {
+                surface.view.alpha = 0
+            } else {
+                surface.view.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height)
+            }
+        }, completion: finish)
+    }
+
+    /// The window's width changed sides (a fold, an unfold, an iPad resize): Messages moves
+    /// between the full-screen surface and the side pane with its conversation
+    /// (`messages-placement.md`, "Fold, unfold, iPad resize, windows").
+    func messagesFollowLayout() {
+        let state = messagesUI
+        guard state.zoom == nil, hasMessages else { return }
+        let wide = duo.layout?.sidePaneAvailable == true
+        if wide, state.isSurfaceShown, let surface = state.surface {
+            let conversation = surface.openConversation
+            hideMessagesSurface(animated: false)
+            openSidePane(.messages)
+            if let conversation { sidePaneUI.controller?.messages?.open(conversation, animated: false) }
+        } else if !wide, !state.isSurfaceShown, sidePaneUI.isRequested, sidePaneUI.section == .messages,
+                  let pane = sidePaneUI.controller?.messages, view.window != nil {
+            showMessagesSurface(opening: pane.openConversation, animated: false)
+        }
+    }
+
+    /// A comment's card or link (`SiteCommentLink`) opens its thread at that comment, over the
+    /// site in a new tab; Messages on a phone steps aside for it. False for any other address.
+    private func messagesOpenSiteComment(_ url: URL) -> Bool {
+        guard let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil else { return false }
+        hideMessagesSurface(animated: false)
+        openSiteComments(host: target.host, comment: target.comment)
+        return true
+    }
+
+    /// A link in a message: a new tab over Messages' place. On a phone Messages steps aside for
+    /// it; beside the page (the pane) it stays.
+    private func messagesOpenLink(_ url: URL) {
+        if messagesOpenSiteComment(url) { return }
+        hideMessagesSurface(animated: true)
+        let tab = session.tabs.newTab(url: url)
+        show(tab)
+        if tab.url == nil { tab.load(url) }
+    }
+
+    // MARK: Launch
+
+    /// After launch has settled: the post tabs' ways back are read, and what a capture run
+    /// asked for opens.
+    ///
+    /// Also when the app's service arrives (`MessagesEntry.service`, set after the first frame):
+    /// whichever comes last connects the window, once.
+    public func startMessagesIfNeeded() {
+        guard hasMessages, tabsUI.isLaunchDone, !messagesUI.didStart else { return }
+        messagesUI.didStart = true
+        loadMessagesOpeners()
+        connectPassport()
+        guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
+        let parts = request.split(separator: ":")
+        let index = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+        let conversations = model.conversations
+        let conversation = conversations.indices.contains(index) ? conversations[index].id : nil
+        // Where Messages belongs on this screen: the pane beside the page, or the full screen.
+        let wide = currentRules().messagesInSidePane
+        func open(_ conversation: UUID?) {
+            if wide { showMessages(opening: conversation) } else { showMessagesSurface(opening: conversation, animated: false) }
+        }
+        var shown: MessagesViewController? { wide ? sidePaneUI.controller?.messages : messagesUI.surface }
+        switch parts.first {
+        case "conversation":
+            open(conversation)
+        case "info":
+            open(conversation)
+            shown?.showInfo()
+        case "new":
+            open(nil)
+            shown?.showNewMessage()
+        case "send":
+            showSendInPlain(source: "launch")
+        default:
+            open(nil)
+        }
+    }
+
+    // MARK: Card to tab
+
+    /// The address a card's post opens at, and its tab shows. A platform whose own mobile page
+    /// plays signed out with no wall opens that page (YouTube; owner, 2026-12-05). Instagram,
+    /// TikTok and X open in the post frame (docs/research/messages.md §4; `openPost(_:in:)`),
+    /// whose address is the post's own, without tracking parameters.
+    static func postAddress(for card: PostCard) -> URL {
+        FramedPost(card)?.url ?? card.url
+    }
+
+    /// A card was tapped: its post opens in a new tab. From the full-screen surface the tab grows
+    /// out of the card (the switcher's card-to-tab zoom) and the bar comes in over the end of it;
+    /// from the side pane the post opens in the page beside the conversation.
+    func messagesOpenPost(_ post: MessagesPost, from controller: MessagesViewController) {
+        let state = messagesUI
+        guard state.zoom == nil, !isShowingGallery else { return }
+        if presentedViewController != nil { return }
+        let url = Self.postAddress(for: post.card)
+        if messagesOpenSiteComment(url) { return }
+        guard controller === state.surface, state.isSurfaceShown else {
+            // Beside the page: the conversation stays where it is.
+            Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
+            let tab = session.tabs.newTab(url: url)
+            openPost(post.card, in: tab)
+            show(tab)
+            if tab.url == nil { tab.load(url) }
+            return
+        }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesOpenPost)
+        let firstFrame = Signposts.signposter.beginInterval(Signposts.messagesOpenPostFirstFrame)
+        controller.view.endEditing(true)
+        // A tab with its address from the start: an empty one would open the search field.
+        let tab = session.tabs.newTab(url: url)
+        // Before it shows: a framed post's tab loads nothing but the embed.
+        openPost(post.card, in: tab)
+        show(tab)
+        if tab.url == nil { tab.load(url) }
+        MessagesEntry.openers[tab.id] = MessagesOpener(conversation: post.conversation, message: post.message)
+        saveMessagesOpeners()
+        // `show` put the page on top: the conversation is still the screen until the zoom covers it.
+        view.bringSubviewToFront(controller.view)
+        let top = session.pool.obscuredTop(for: tab)
+        let picture = controller.postPicture(for: post.message)
+        let snapshot = messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: top)
+        // The bar starts gone (Messages covered it) and arrives as the page lands.
+        setChromeGalleryProgress(1)
+        state.zoomGeneration += 1
+        let generation = state.zoomGeneration
+        let source = MessagesZoomSource(controller)
+        state.zoomSource = source
+        let transition = TabGalleryTransition(
+            itemID: post.message, source: source, container: view, snapshot: snapshot,
+            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery,
+            fades: controller.postFrame(for: post.message, in: view) == nil,
+            signposts: (Signposts.messagesOpenPost, Signposts.messagesOpenPostFirstFrame),
+            interval: interval, firstFrameInterval: firstFrame
+        ) { [weak self, weak tab] end in
+            self?.messagesOpenEnded(at: end, tab: tab, picture: picture, generation: generation)
+        }
+        transition.onReverse = { [weak self] end, staggered in
+            self?.setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
+        }
+        view.bringSubviewToFront(chromeGlass)
+        state.zoom = transition
+        transition.run()
+        setChromeHiddenForGallery(false, animated: true)
+    }
+
+    private func messagesOpenEnded(at end: TabGalleryTransition.End, tab: Tab?, picture: UIImage?, generation: Int) {
+        let state = messagesUI
+        guard generation == state.zoomGeneration, let surface = state.surface else { return }
+        state.zoom = nil
+        state.zoomSource = nil
+        switch end {
+        case .page:
+            // The tab is the screen; Messages waits under it, at the card.
+            state.isSurfaceShown = false
+            surface.isShown = false
+            surface.view.isHidden = true
+            if let tab, tab === currentTab {
+                holdMessagesPostPicture(
+                    messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab
+                )
+            }
+        case .gallery:
+            // Turned back to the card mid-way: the tab goes.
+            if isShowingGallery {
+                state.isSurfaceShown = false
+                surface.isShown = false
+                surface.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: false)
+            } else {
+                view.bringSubviewToFront(surface.view)
+                setChromeHiddenForGallery(true, animated: false)
+            }
+            if let tab {
+                MessagesEntry.openers[tab.id] = nil
+                saveMessagesOpeners()
+                if session.tabs.existingTab(tab.id) != nil { closeTab(tab, offer: .undoOnly) }
+            }
+        }
+    }
+
+    /// Keeps the card's picture over the new post tab until its page has loaded, so the zoom
+    /// never lands on a blank page; at most `FixedChoices.launchPictureMaxHold`.
+    private func holdMessagesPostPicture(_ cover: UIView, over tab: Tab) {
+        cover.frame = webContainer.bounds
+        webContainer.addSubview(cover)
+        let deadline = ContinuousClock.now + FixedChoices.launchPictureMaxHold
+        Task { [weak self, weak tab, weak cover] in
+            var sawLoading = false
+            while ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, let tab, self.currentTab === tab, cover?.superview != nil else { break }
+                // A post frame says itself when its embed is in (or will not come), also when
+                // that was before the zoom landed.
+                if tab.showsPostFrame, let phase = tab.postFrame?.phase, phase != .loading, phase != .idle { break }
+                if tab.isLoading {
+                    sawLoading = true
+                    continue
+                }
+                if tab.loadError != nil { break }
+                if sawLoading, tab.tier == .live {
+                    // Loaded: one more beat for WebKit to put the first frame on screen.
+                    try? await Task.sleep(for: .milliseconds(100))
+                    break
+                }
+            }
+            guard let cover else { return }
+            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+        }
+    }
+
+    /// The post as its card shows it, sized like the page: the card's picture under the strip a
+    /// floating bar covers, on the page's ground. The moving page's stand-in until it paints. A
+    /// post that opens in Plain's post frame gets the frame's own stand-in (its header, its
+    /// ground), so the zoom lands on what stays.
+    private func messagesPostPicture(_ image: UIImage?, for tab: Tab, size: CGSize, top: CGFloat) -> UIView {
+        if tab.showsPostFrame, let post = tab.postFrame?.post {
+            return PostFrameView.standIn(for: post, picture: image, size: size, top: top)
+        }
+        let picture = UIView(frame: CGRect(origin: .zero, size: size))
+        picture.backgroundColor = Palette.surface
+        picture.clipsToBounds = true
+        if let image, image.size.width > 0 {
+            let imageView = UIImageView(image: image)
+            imageView.contentMode = .scaleAspectFill
+            imageView.frame = CGRect(x: 0, y: top, width: size.width, height: size.width * image.size.height / image.size.width)
+            picture.addSubview(imageView)
+        }
+        return picture
+    }
+
+    // MARK: Tab back to card
+
+    /// A post tab on its first page goes back to its conversation.
+    func messagesReturnsToConversation(_ tab: Tab) -> Bool {
+        MessagesEntry.openers[tab.id] != nil
+    }
+
+    /// Back on a post tab's first page: the page zooms back into its card, or fades when the
+    /// card is gone (unsent, or the conversation with it: then the list shows).
+    func messagesBackToConversation(_ tab: Tab) {
+        let state = messagesUI
+        guard state.zoom == nil, !isShowingGallery, presentedViewController == nil, tab === currentTab else { return }
+        guard let transition = messagesBeginBack(tab) else {
+            // No zoom (Messages is beside the page now, or the page could not be pictured): Back
+            // still goes, to the conversation the post came from.
+            let opener = MessagesEntry.openers[tab.id]
+            MessagesEntry.openers[tab.id] = nil
+            saveMessagesOpeners()
+            closeTab(tab, offer: .undoOnly)
+            if let opener {
+                showMessages(opening: messagesModel?.summary(opener.conversation) == nil ? nil : opener.conversation)
+            }
+            return
+        }
+        transition.run()
+        setChromeHiddenForGallery(true, animated: true)
+    }
+
+    /// Puts Messages under the page, at the message, and makes the zoom back (not yet running:
+    /// the button runs it, the edge swipe drives it). Nil when it cannot run now.
+    func messagesBeginBack(_ tab: Tab) -> TabGalleryTransition? {
+        let state = messagesUI
+        guard let opener = MessagesEntry.openers[tab.id], state.zoom == nil, !isShowingGallery, presentedViewController == nil,
+              tab === currentTab, view.window != nil, !currentRules().messagesInSidePane,
+              let snapshot = webContainer.snapshotView(afterScreenUpdates: false) else { return nil }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesBackToConversation)
+        let firstFrame = Signposts.signposter.beginInterval(Signposts.messagesBackFirstFrame)
+        let surface: MessagesViewController
+        if let existing = state.surface {
+            surface = existing
+        } else {
+            // After a relaunch: the surface is made for the way back.
+            guard let made = makeMessagesController(style: .fullScreen) else { return nil }
+            surface = made
+            addChild(surface)
+            view.addSubview(surface.view)
+            surface.didMove(toParent: self)
+            state.surface = surface
+        }
+        surface.view.isHidden = false
+        surface.view.alpha = 1
+        surface.view.transform = .identity
+        // Under the page until the zoom lands: not on screen yet for what it reads.
+        surface.isShown = false
+        view.insertSubview(surface.view, belowSubview: chromeGlass)
+        surface.view.frame = view.bounds
+        // The card on screen (the conversation reopens at it): zoom. Gone: the page fades.
+        let known = surface.preparePost(conversation: opener.conversation, message: opener.message, reveal: true)
+        let fades = !known || surface.postFrame(for: opener.message, in: view) == nil
+        state.zoomGeneration += 1
+        let generation = state.zoomGeneration
+        let source = MessagesZoomSource(surface)
+        state.zoomSource = source
+        let transition = TabGalleryTransition(
+            itemID: opener.message, source: source, container: view, snapshot: snapshot,
+            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: session.pool.obscuredTop(for: tab),
+            from: .page, fades: fades, signposts: (Signposts.messagesBackToConversation, Signposts.messagesBackFirstFrame),
+            fadesIntoCard: true, interval: interval, firstFrameInterval: firstFrame
+        ) { [weak self, weak tab] end in
+            self?.messagesBackEnded(at: end, tab: tab, generation: generation)
+        }
+        transition.onReverse = { [weak self] end, staggered in
+            self?.setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
+        }
+        view.bringSubviewToFront(chromeGlass)
+        state.zoom = transition
+        return transition
+    }
+
+    /// Whether a back that landed may close `tab`: still on screen, with no page of its own to
+    /// go back to, not in Reader.
+    func messagesMayCloseForBack(_ tab: Tab) -> Bool {
+        tab === currentTab && !tab.canGoBack && !isShowingReader
+    }
+
+    private func messagesBackEnded(at end: TabGalleryTransition.End, tab: Tab?, generation: Int) {
+        let state = messagesUI
+        guard generation == state.zoomGeneration, let surface = state.surface else { return }
+        state.zoom = nil
+        state.zoomSource = nil
+        switch end {
+        case .gallery:
+            // The switcher came up meanwhile: it is the screen; Messages steps aside.
+            guard !isShowingGallery else {
+                surface.view.isHidden = true
+                state.isSurfaceShown = false
+                surface.isShown = false
+                setChromeHiddenForGallery(false, animated: false)
+                return
+            }
+            // In the card: Messages is the screen now, and the tab goes, unless it changed
+            // meanwhile (navigated, Reader, another tab on screen): then it stays, under it.
+            state.isSurfaceShown = true
+            surface.isShown = true
+            view.bringSubviewToFront(surface.view)
+            // The bar stays out: Messages is the screen.
+            setChromeHiddenForGallery(true, animated: false)
+            if let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
+                MessagesEntry.openers[tab.id] = nil
+                saveMessagesOpeners()
+                dropLaunchCover(animated: false)
+                closeTab(tab, offer: .undoOnly)
+            }
+        case .page:
+            // Back on the page (the swipe let go short): Messages leaves and the bar returns.
+            surface.view.isHidden = true
+            state.isSurfaceShown = false
+            surface.isShown = false
+            setChromeHiddenForGallery(false, animated: true)
+        }
+    }
+
+    // MARK: Back's one door (Messages' post tabs, and the Debug proofs')
+
+    func postReturnsToConversation(_ tab: Tab) -> Bool {
+        // The full site's first page goes back to the post frame it was opened from.
+        if tab.returnsToPostFrame { return true }
+        if messagesReturnsToConversation(tab) { return true }
+        #if DEBUG
+        return proofReturnsToConversation(tab)
+        #else
+        return false
+        #endif
+    }
+
+    func postBackToConversation(_ tab: Tab) {
+        if tab.returnToPostFrame() { return }
+        if messagesReturnsToConversation(tab) { return messagesBackToConversation(tab) }
+        #if DEBUG
+        proofBackToConversation(tab)
+        #endif
+    }
+
+    func postBeginBack(_ tab: Tab) -> TabGalleryTransition? {
+        // No zoom from the full site: Back shows the frame first (`postBackToConversation`).
+        if tab.returnsToPostFrame { return nil }
+        if messagesReturnsToConversation(tab) { return messagesBeginBack(tab) }
+        #if DEBUG
+        return proofBeginBack(tab)
+        #else
+        return nil
+        #endif
+    }
+
+    // MARK: The ways back, kept across a relaunch
+
+    private static let openersKey = "messages.postOpeners"
+
+    /// Written off the main thread: the encoding is not the main thread's work.
+    private func saveMessagesOpeners() {
+        let openers = MessagesEntry.openers
+        let key = Self.openersKey
+        Task.detached(priority: .utility) {
+            let pairs = Dictionary(uniqueKeysWithValues: openers.map { ($0.key.uuidString, $0.value) })
+            guard let data = try? JSONEncoder().encode(pairs) else { return }
+            TestIsolation.defaults.set(data, forKey: key)
+        }
+    }
+
+    /// Read once per launch, off the main thread, for every window.
+    private func loadMessagesOpeners() {
+        guard !MessagesEntry.hasLoadedOpeners else { return }
+        MessagesEntry.hasLoadedOpeners = true
+        let key = Self.openersKey
+        Task { [weak self] in
+            let stored = await Task.detached(priority: .userInitiated) { () -> [UUID: MessagesOpener] in
+                guard let data = TestIsolation.defaults.data(forKey: key),
+                      let pairs = try? JSONDecoder().decode([String: MessagesOpener].self, from: data) else { return [:] }
+                var openers: [UUID: MessagesOpener] = [:]
+                // A long-lived store never grows without bound: closed tabs' entries are few and
+                // small, and past this many the store starts over.
+                guard pairs.count <= 200 else { return [:] }
+                for (key, opener) in pairs { if let id = UUID(uuidString: key) { openers[id] = opener } }
+                return openers
+            }.value
+            // What this launch already recorded wins.
+            MessagesEntry.openers.merge(stored) { current, _ in current }
+            // A restored post tab's Back now goes to its conversation.
+            self?.updateButtons()
+        }
+    }
+
+    // MARK: The page sheet
+
+    /// The Messages chip, first among the app's places: for everyone, in every mode. Unread
+    /// shows as a second line ("2 new"), never as a dot or a count anywhere else.
+    func messagesMenuItem() -> UIAction? {
+        guard let model = messagesModel else { return nil }
+        let unread = model.conversations.reduce(0) { $0 + $1.unreadCount }
+        let action = UIAction(
+            title: "Messages", subtitle: unread > 0 ? String(localized: "\(unread) new") : nil,
+            image: UIImage(systemName: "bubble.left.and.bubble.right")
+        ) { [weak self] _ in self?.showMessages() }
+        action.accessibilityIdentifier = "menu.messages"
+        return action
+    }
+
+    /// Send in Plain: the page as a card to a conversation, with an explicit Send. Shows on a
+    /// regular page once there is someone to send to (`ControlRules.sendInPlain`).
+    func sendInPlainMenuItem(_ rules: ControlRules) -> UIAction? {
+        guard rules.sendInPlain, let model = messagesModel, !model.conversations.isEmpty else { return nil }
+        let action = UIAction(title: "Send in Plain", image: UIImage(systemName: "paperplane")) { [weak self] _ in
+            self?.showSendInPlain(source: "row")
+        }
+        action.accessibilityIdentifier = "menu.sendInPlain"
+        return action
+    }
+
+    /// Send in Messages for a card made elsewhere (a Site Comment): the same sheet, with that
+    /// card, over `presenter`. Site Comments' `sendInMessages` hook.
+    public func sendInMessages(card: MessageCard, from presenter: UIViewController) {
+        guard let model = messagesModel else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesSendPage, "card")
+        let post = PostCard(
+            url: card.url, platform: SocialLink(card.url)?.platform, authorName: card.authorName, handle: card.handle,
+            caption: card.caption, title: card.title, imageAspect: nil, isVideo: card.isVideo, durationSeconds: card.durationSeconds
+        )
+        let host = SendPageView.makeController(
+            model: model, url: card.url, title: card.title, card: post,
+            onCancel: { [weak presenter] in presenter?.dismiss(animated: true) },
+            onSent: { [weak self, weak presenter] sent in
+                presenter?.dismiss(animated: true)
+                self?.confirmSends(sent)
+            }
+        )
+        presenter.present(host, animated: true)
+    }
+
+    /// Send in Plain's line, once the messages have left (or could not): "Sent" is never said
+    /// for a message still on this phone.
+    func confirmSends(_ sent: [ChatSend]) {
+        guard let model = messagesModel, let first = sent.first else { return }
+        // Each chat's thread stays loaded while its message is watched.
+        let watched = sent.map(\.conversation)
+        let service = model as? MessagesServiceModel
+        service?.holdThreads(watched)
+        Task { [weak self] in
+            defer { service?.releaseThreads(watched) }
+            let deadline = ContinuousClock.now + FixedChoices.messagesSendConfirmWait
+            @MainActor func deliveries() -> [ChatDelivery?] {
+                sent.map { s in model.messages(in: s.conversation).first { $0.id == s.message }?.delivery }
+            }
+            while ContinuousClock.now < deadline, deliveries().contains(where: { $0 == nil || $0 == .sending }) {
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            guard let self else { return }
+            let states = deliveries()
+            let line: String
+            var haptic: Haptic? = .success
+            if let failed = zip(sent, states).first(where: { $0.1 == .failed })?.0 {
+                line = String(localized: "Not sent to \(failed.name)")
+                haptic = .failed
+            } else if let held = zip(sent, states).first(where: { $0.1 == .waitingForAccept })?.0 {
+                // Held until the other side accepts: it has not reached them.
+                line = String(localized: "Waiting for \(held.name) to accept")
+                haptic = nil
+            } else if states.contains(where: { $0 == nil || $0 == .sending }) {
+                line = sent.count == 1 ? String(localized: "Waiting to send to \(first.name)") : String(localized: "Waiting to send")
+                haptic = nil
+            } else {
+                line = sent.count == 1 ? String(localized: "Sent to \(first.name)") : String(localized: "Sent to \(sent.count) conversations")
+            }
+            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(line, haptic: haptic) }
+        }
+    }
+
+    /// The Passport and Site Comments meet Messages here, once per window, when the app gave a
+    /// service: the Passport behind the chip while signed out, its friends and requests screens
+    /// behind the list's rows, a conversation it opens, and Site Comments' Send in Messages. A hook the app already set is left alone.
+    private func connectPassport() {
+        guard MessagesEntry.designScenario == nil, let service = MessagesEntry.service else { return }
+        if !PassportHost.shared.isInstalled { installPassport(messages: service) }
+        let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
+        if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
+        // Each row opens the screen it names, not the Passport's home (review M27).
+        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriend) } }
+        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .requests) } }
+        if PassportHost.shared.onOpenConversation == nil {
+            PassportHost.shared.onOpenConversation = { [weak self] id in self?.openMessages(conversationID: id) }
+        }
+        var hooks = siteCommentsHooks
+        if hooks.sendInMessages == nil {
+            hooks.sendInMessages = { [weak self] card, over in self?.sendInMessages(card: card, from: over) }
+            if hooks.messages == nil { hooks.messages = service }
+            siteCommentsHooks = hooks
+        }
+    }
+
+    /// The Send in Plain sheet for the page on screen.
+    func showSendInPlain(source: String) {
+        guard let model = messagesModel, let url = pageAddress, presentedViewController == nil else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesSendPage, "\(source)")
+        let title = currentTab?.title
+        let host = SendPageView.makeController(
+            model: model, url: url, title: title,
+            onCancel: { [weak self] in self?.closeSheet() },
+            onSent: { [weak self] sent in
+                self?.closeSheet { [weak self] in self?.confirmSends(sent) }
+            }
+        )
+        present(host, signpost: Signposts.messagesSendPage)
+    }
+}
+
+/// The conversation as the card zoom's source: the gallery's requirements, answered by Messages
+/// (`TabGalleryUI.CardZoomSource`).
+final class MessagesZoomSource: CardZoomSource {
+    private let controller: MessagesViewController
+
+    init(_ controller: MessagesViewController) {
+        self.controller = controller
+    }
+
+    var transitionView: UIView { controller.view }
+
+    /// The shell has already put the conversation at the message (`preparePost`).
+    func prepareForTransition(to id: UUID, revealFully: Bool) {
+        controller.view.layoutIfNeeded()
+    }
+
+    func thumbnailFrame(for id: UUID, in target: UIView) -> CGRect? {
+        controller.postFrame(for: id, in: target)
+    }
+
+    func setThumbnailHidden(for id: UUID?) {
+        controller.setPostHidden(id)
+    }
+
+    /// The card's picture has no edge of its own.
+    func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) { (0, nil) }
+
+    /// The history zooms as one surface with the card; the header and the composer fade. The
+    /// paper ground stays, so the zoomed history never runs under the status bar.
+    var transitionContent: [UIView] { controller.postTransitionContent }
+
+    func setTransitionLock(_ locked: Bool) {
+        controller.setPostLocked(locked)
+    }
+
+    /// A conversation has no title rows over its cards, no backdrop and no card shadow.
+    func setHeaderFade(_ fade: CGFloat) {}
+    func setBackdropFade(_ fade: CGFloat) {}
+    func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {}
+    func endTransitionShadowFade(for id: UUID) {}
+    func stopTransitionFades() {}
+
+    /// Cards never overlap here.
+    var transitionStacksCards: Bool { false }
+    var transitionHost: UIView { controller.postHost }
+    var transitionCardWidth: CGFloat { controller.postCardWidth }
+    func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] { [] }
+    func returnHeldCards() {}
+}
+
+/// Messages as the side pane's fourth section, beside Reader, Find and History.
+final class SidePaneMessages: UIViewController, SidePaneContent {
+    private weak var browser: BrowserViewController?
+    private(set) var messages: MessagesViewController?
+
+    init(browser: BrowserViewController?) {
+        self.browser = browser
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        guard let messages = browser?.makeMessagesController(style: .pane) else { return }
+        self.messages = messages
+        addChild(messages)
+        messages.view.frame = view.bounds
+        messages.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(messages.view)
+        messages.didMove(toParent: self)
+    }
+
+    func sectionDidShow() {
+        Signposts.signposter.emitEvent(Signposts.messagesOpen, "pane")
+        messages?.isShown = true
+    }
+
+    func pageDidChange() {}
+
+    func paneWillHide() {
+        view.endEditing(true)
+        messages?.isShown = false
+    }
+
+    func focus() {
+        messages?.focusComposer()
+    }
+}
+#endif

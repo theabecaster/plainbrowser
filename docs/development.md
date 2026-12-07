@@ -197,6 +197,13 @@ export with the API key, as `scripts/testflight.sh` does. Nothing more to do unl
 deleted. If a new variant ever stops with "doesn't include the App Groups capability", sign in to
 Xcode with the team's Apple ID and build it once for the device with `-allowProvisioningUpdates`.
 Xcode Cloud's managed signing uses the registered IDs.
+On 2026-12-06 the Messages extensions needed the same: `.share` was registered and App Groups
+switched on for `.notifications` and `.share` through the API, then a device build with
+`-allowProvisioningUpdates` on macdesk (Xcode signed in there) attached the group and made their
+development profiles. This Mac's Xcode has no account, so those two profiles were copied from
+macdesk's `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; the archive then signs here.
+Over plain ssh, macdesk's login keychain is locked (`errSecInternalComponent`), so archives stay
+on this Mac.
 
 Simulator builds sign without a team, and the group works there too. Tests:
 
@@ -461,3 +468,19 @@ Xcode Cloud builds for TestFlight when this Mac is busy. It uses only the 25 com
 4. Stop there. Don't press Start Build, and push nothing until the next step: the default workflow builds on every change to the default branch.
 
 Then right away put the product and workflow ids in `scripts/local.env` and run `node scripts/xcode-cloud.mjs setup`. It disables any other workflow first, then makes this one manual-only. Check with `scripts/testflight.sh <notes> --cloud --dry-run`.
+
+## Site Comments
+
+- **The top-level domain list.** `CommentHost` (the app) and the server's check read the same
+  IANA list. Refresh both with each release: replace
+  `server/internal/handles/tlds-alpha-by-domain.txt` with
+  `https://data.iana.org/TLD/tlds-alpha-by-domain.txt`, then rewrite the names in
+  `Packages/PlainKit/Sources/BrowserCore/SiteComments/CommentHostTLDs.swift` (lowercase,
+  separated by spaces). `SiteCommentsRulesTests` fails while the two differ.
+- **Shared fixtures.** `docs/messages-fixtures/comment-*.json` (host keys, links, the index and
+  the wire answers) are read by the Go tests and by `SiteCommentsRulesTests` and
+  `SiteCommentsClientTests`.
+- **The sheet on a scripted client** (Debug builds): `-PlainTestComments <state>` (the states of
+  `SiteCommentsFixture`), with `-PlainTestCommentsOpen` to open it once a page has loaded and
+  `-PlainTestCommentsHost <host>` to name the host. Captures:
+  `PLAIN_CAPTURE=1 scripts/matrix.sh -only-testing:PlainUITests/SiteCommentsCaptureTests`.

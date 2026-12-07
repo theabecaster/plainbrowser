@@ -1,4 +1,5 @@
 import Foundation
+import DesignSystem
 import Testing
 @testable import FeatureUI
 
@@ -80,7 +81,15 @@ import Testing
             let ring = try asset("ring.svg"), curl = try asset("curl.svg"), view = try asset("view.svg")
             for c in theme.paper + [theme.paperWarm, theme.flapShade] { #expect(ring.contains(hex(c)), "\(choice) ring \(hex(c))") }
             for c in theme.curl { #expect(curl.contains(hex(c)), "\(choice) curl \(hex(c))") }
-            for c in theme.sky + theme.planet + theme.sun + [theme.rim] { #expect(view.contains(hex(c)), "\(choice) view \(hex(c))") }
+            for c in theme.sky + theme.planet + [theme.rim] { #expect(view.contains(hex(c)), "\(choice) view \(hex(c))") }
+            // The sun is drawn by `SunArt` (brand sun, 2026-12-05): the icon carries its graded
+            // stops, not the three raw colors.
+            for stop in SunArt.sunStops(theme.sunColors) {
+                let c = stop.color
+                let h = String(format: "#%02X%02X%02X", Int((max(0, min(1, c.r)) * 255).rounded()),
+                               Int((max(0, min(1, c.g)) * 255).rounded()), Int((max(0, min(1, c.b)) * 255).rounded()))
+                #expect(view.contains(h), "\(choice) sun stop \(h)")
+            }
         }
     }
 }

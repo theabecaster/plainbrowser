@@ -12,13 +12,25 @@ import UIKit
 @Observable
 final class IntroModel {
     enum Step: String, CaseIterable {
-        case promise, inside, icon, blocking, browseForMe, defaultBrowser
+        case promise, inside, icon, blocking, browseForMe, messages, defaultBrowser
     }
+
+    /// The first-run intro, or an update intro (docs/research/update-intro.md §4.1): the same
+    /// steps, views and motion; the update flavor has fixed slides, "New in Plain" in the rings'
+    /// place, Skip only between slides, and "Done" at the end.
+    enum Flavor {
+        case firstRun
+        case update(UpdateIntro)
+    }
+
+    let flavor: Flavor
+    var isUpdate: Bool { if case .update = flavor { true } else { false } }
 
     /// The steps in order. Browse for Me only where Apple Intelligence can run (`IntroSetup`),
     /// decided once before the first step; the icon step only where the icon can change
-    /// (`AppIconSupport`: not for an iPhone app on a Mac); the default-browser step only when its
-    /// prompts are on.
+    /// (`AppIconSupport`: not for an iPhone app on a Mac); Messages only where it ships
+    /// (`FixedChoices.updateIntroMessagesShips`); the default-browser step only when its prompts
+    /// are on. An update intro's slides are fixed.
     private(set) var steps: [Step]
     /// The step on screen; nil during the splash and after the intro ends.
     private(set) var step: Step?
@@ -39,6 +51,10 @@ final class IntroModel {
     /// The safe area's leading x in the view: the steps (laid out inside the safe area) place the
     /// wide mode's columns, which are in the view's coordinates, from it.
     var safeMinX: CGFloat = 0
+    /// The page the steps are on (`IntroLayout.spread`): its top from the safe area's top, and its
+    /// height (the safe area's on a phone). Set by the view controller with the mode.
+    var spreadTop: CGFloat = 0
+    var spreadHeight: CGFloat = 0
     /// The step that was on screen when the mode last changed (a fold, an unfold, a rotation): its
     /// parts are rebuilt in the new arrangement and show at once instead of arriving again.
     var modeChangedOnStep: Step?
@@ -55,26 +71,78 @@ final class IntroModel {
 
     /// Runs on every step change, for the view controller's mark, field and VoiceOver.
     @ObservationIgnored var onStepChange: ((Step?) -> Void)?
-    /// Runs once when the user finishes or skips.
-    @ObservationIgnored var onFinish: (() -> Void)?
+    /// Runs once when the user finishes or skips; true for a completion (Let's Go), false for
+    /// Skip, Not Now and Set as Default.
+    @ObservationIgnored var onFinish: ((Bool) -> Void)?
     @ObservationIgnored private var didFinish = false
+    /// How an update intro was left, for its close (`onFinish` reports a completion only).
+    private(set) var exitReason = UpdateIntroCloseReason.done
 
-    init(defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice) {
-        steps = Self.initialSteps(defaultBrowserStep: defaultBrowserStep, iconStep: iconStep)
+    // MARK: Messages (IntroMessagesStep)
+
+    /// The step's sign-in (Passport's flow, in place on the step), made by the view controller
+    /// when the step comes and dropped when it goes.
+    var messagesFlow: PassportFlow?
+    /// What the step says when it has no sign-in (no engine wired).
+    private(set) var messagesLine: String?
+    /// Bumped whenever a step is left and at the end: a callback from a step that was left draws
+    /// nothing and cannot advance (update-intro.md §3.4, "Slide generation").
+    private(set) var slideGeneration = 0
+
+    /// A field of the sign-in is open (the keyboard is up): the step makes room for it.
+    var messagesEngaged: Bool { messagesFlow?.formPhase.isEngaged ?? false }
+
+    /// A Messages field is open in the phone's layout: the dawn window closes to a band for the
+    /// keyboard (`IntroLayout.windowHeight`).
+    var typingOnPhone: Bool { mode == .phone && step == .messages && messagesEngaged }
+
+    /// The view controller moves the dawn window when `typingOnPhone` changes (the steps' SwiftUI
+    /// reports it: the flow lives in the step).
+    @ObservationIgnored var onTypingChange: (() -> Void)?
+
+    init(defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice, messagesStep: Bool = IntroModel.offersMessagesStep()) {
+        flavor = .firstRun
+        steps = Self.initialSteps(defaultBrowserStep: defaultBrowserStep, iconStep: iconStep, messagesStep: messagesStep)
         self.icon = icon
     }
 
+    /// An update intro: its slides, fixed. No icon step, so the icon is only the mark's colors.
+    init(update intro: UpdateIntro, slides: [Step], icon: AppIconChoice) {
+        flavor = .update(intro)
+        steps = slides
+        self.icon = icon
+    }
+
+    /// Messages is in onboarding where it ships (every build since the Messages release). An
+    /// isolated test run gets it only with `-PlainIntroMessages` (Debug), as the default-browser
+    /// step needs its own argument there: the intro's walk-throughs keep their fixed steps.
+    static func offersMessagesStep(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+        if TestIsolation.mode(for: arguments) != .off {
+            #if DEBUG
+            return arguments.contains("-PlainIntroMessages")
+            #else
+            return false
+            #endif
+        }
+        return FixedChoices.updateIntroMessagesShips
+    }
+
     /// The steps before the model's answer (Browse for Me is added by `setAIAvailability`).
-    static func initialSteps(defaultBrowserStep: Bool, iconStep: Bool) -> [Step] {
+    static func initialSteps(defaultBrowserStep: Bool, iconStep: Bool, messagesStep: Bool = false) -> [Step] {
         Step.allCases.filter { step in
             switch step {
             case .browseForMe: false
             case .icon: iconStep
+            case .messages: messagesStep
             case .defaultBrowser: defaultBrowserStep
             case .promise, .inside, .blocking: true
             }
         }
     }
+
+    /// Skip shows on every onboarding step, and on every update slide but the last (whose own
+    /// exit is the way out; one slide has none).
+    var showsSkip: Bool { !isUpdate || (steps.count > 1 && !isLastStep) }
 
     /// What the Browse for Me step asks of the user now; nil when the step is left out.
     var browseForMe: IntroSetup.BrowseForMe? { aiAvailability.flatMap(IntroSetup.browseForMe) }
@@ -83,7 +151,7 @@ final class IntroModel {
     /// step is in the intro (after the blocking demo, before the default-browser step); later it
     /// only changes what the step shows, so the steps never change under the user.
     func setAIAvailability(_ answer: AIAvailability) {
-        guard answer != aiAvailability else { return }
+        guard answer != aiAvailability, !isUpdate else { return }
         let before = aiAvailability
         if step == nil, !didFinish {
             let wanted = IntroSetup.browseForMe(answer) != nil
@@ -143,20 +211,77 @@ final class IntroModel {
 
     func skip() {
         Signposts.signposter.emitEvent(Signposts.introSkip, "\(self.step?.rawValue ?? "splash", privacy: .public)")
-        finish(completed: false)
+        finish(completed: false, reason: .skip)
+    }
+
+    // MARK: Messages
+
+    /// The step has no sign-in to show: it says so over Not Now.
+    func messagesUnreachable() {
+        messagesLine = messagesUnreachableLine
+    }
+
+    /// The sign-in on the step ended. A step that was left in the meantime takes nothing from it.
+    func passportEnded(_ outcome: PassportSignInOutcome, generation: Int) {
+        guard generation == slideGeneration, step == .messages, !didFinish else { return }
+        switch outcome {
+        case .finished:
+            next()
+        case .notNow:
+            messagesNotNow()
+        case .banned:
+            if isUpdate { finish(completed: false, reason: .banned) } else { next() }
+        }
+    }
+
+    /// A link arrived: the intro is over with no exit of its own, and nothing a step started
+    /// draws again.
+    func cut() {
+        didFinish = true
+        slideGeneration += 1
+    }
+
+    /// Not Now: on to the next step, or the end on the last one (no completion).
+    func messagesNotNow() {
+        Signposts.signposter.emitEvent(Signposts.introMessagesAction, "notNow")
+        notNow()
+    }
+
+    /// A step's Not Now: the next step, or on the last one, the end without a completion.
+    func notNow() {
+        if isLastStep { finish(completed: false, reason: .notNow) } else { next() }
+    }
+
+    /// The escape gesture or Esc (update-intro.md §4.2): Skip where it shows, else the step's own
+    /// way out.
+    func escape() {
+        guard step != nil, !didFinish else { return }
+        if showsSkip {
+            skip()
+        } else if step == .messages {
+            notNow()
+        } else {
+            finish(completed: false, reason: .escape)
+        }
     }
 
     /// Ends the intro. Let's Go plays the one success that marks a completion, as the dissolve
     /// starts; Skip, Not Now and Set as Default (which leaves for Settings) end it silently.
-    func finish(completed: Bool = true) {
+    func finish(completed: Bool = true, reason: UpdateIntroCloseReason? = nil) {
         guard !didFinish else { return }
         didFinish = true
+        exitReason = reason ?? (completed ? .done : .notNow)
+        slideGeneration += 1
         if completed { Haptic.success.play() }
         go(to: nil)
-        onFinish?()
+        onFinish?(completed)
     }
 
     private func go(to next: Step?) {
+        if next != step {
+            slideGeneration += 1
+            messagesLine = nil
+        }
         withAnimation(Motion.prefersCrossfade ? IntroMotion.crossfade : IntroMotion.exit) { step = next }
         onStepChange?(next)
         guard let next else { return }
@@ -193,6 +318,16 @@ final class IntroModel {
         guard steps.contains(.icon) else { return }
         for choice in AppIconChoice.allCases where iconPreviews[choice] == nil {
             iconPreviews[choice] = await AppIcons.preview(choice)
+        }
+    }
+}
+
+extension UpdateIntroSlide {
+    /// The intro step this slide is.
+    var step: IntroModel.Step {
+        switch self {
+        case .messages: .messages
+        case .inside: .inside
         }
     }
 }

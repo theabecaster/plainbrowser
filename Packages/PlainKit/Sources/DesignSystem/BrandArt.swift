@@ -27,6 +27,8 @@ public enum BrandArt {
     public static let rim = UIColor(rgb: 0x9CFFE8)
     /// Sunrise: core, middle, edge.
     public static let sun = [UIColor(rgb: 0xFFF8E8), UIColor(rgb: 0xFF9A78), UIColor(rgb: 0xFF5A4C)]
+    /// The sun as `SunArt` draws it: a disc with a coral corona and a haze along the horizon.
+    public static let sunColors = SunArt.Colors(sun.map(\.cgColor))
 
     // MARK: The intro's field
 

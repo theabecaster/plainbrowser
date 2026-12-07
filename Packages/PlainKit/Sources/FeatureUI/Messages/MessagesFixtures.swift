@@ -1,0 +1,677 @@
+import BrowserCore
+import CoreGraphics
+import Foundation
+import ImageIO
+import Observation
+import UniformTypeIdentifiers
+
+/// Messages on made-up data, in memory: what the interface shows under `-PlainMessagesFixtures`
+/// (captures, UI tests, the design's review) until the real service is joined through its
+/// adapter. It behaves like the service where the interface can tell: sends show at once and
+/// then deliver, a failed one stays failed until Retry, and cards show their text first and their picture after.
+@Observable
+public final class MessagesFixtureModel: MessagesUIModel {
+    /// Which made-up world to show.
+    nonisolated public enum Scenario: String, Sendable, CaseIterable {
+        /// A handful of conversations in every state the list and a conversation can show.
+        case standard
+        /// Signed in, nobody yet.
+        case empty
+        /// The standard world, offline.
+        case offline
+        /// The standard world with the delivery states: a group the user was removed from, the
+        /// server out of reach, and drafts at and past the text limit.
+        case delivery
+        /// The standard world with key changes: Leo's waits for Accept (his DM and Run club),
+        /// Dad's was accepted earlier. Accept releases what Leo sent meanwhile.
+        case keychange
+        /// A new phone waiting for its account key (review N4): nothing on it yet.
+        case setupWaiting = "setup-waiting"
+        /// The key did not come: the standard world restored so far, with the line to the choices.
+        case setupMissing = "setup-missing"
+    }
+
+    public private(set) var me: ChatPerson
+    public private(set) var conversations: [ChatSummary] = []
+    public private(set) var friends: [ChatPerson] = []
+    public private(set) var requestCount = 0
+    public private(set) var connection: ChatConnection = .online
+    public private(set) var setup: ChatSetup?
+    public let capabilities: ChatCapabilities = .all
+    public private(set) var failure: ChatFailure?
+
+    private var history: [UUID: [ChatMessage]] = [:]
+    private var membership: [UUID: [ChatMember]] = [:]
+    private var drafts: [UUID: String] = [:]
+    /// What a person sent while their key change waited, shown on Accept, by conversation.
+    private var held: [UUID: [UUID: [ChatMessage]]] = [:]
+    /// Fixed "now": captures do not change from run to run. Sends use the real clock.
+    @ObservationIgnored private let now: Date
+    /// How long a made-up send takes to leave and to arrive.
+    @ObservationIgnored private let sendDelay: Duration
+    /// Messages whose next send fails (the "Not sent" state is reachable by hand: any text that
+    /// is exactly "fail").
+    @ObservationIgnored private var picturesTask: Task<Void, Never>?
+
+    public init(_ scenario: Scenario = .standard, now: Date = MessagesFixtureModel.referenceNow, sendDelay: Duration = .milliseconds(600)) {
+        self.now = now
+        self.sendDelay = sendDelay
+        me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
+        setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing ? .keyMissing : nil
+        guard scenario != .empty, scenario != .setupWaiting else { return }
+        connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
+        build()
+        if scenario == .delivery { buildDelivery() }
+        if scenario == .keychange { buildKeyChange() }
+        loadPictures()
+    }
+
+    /// Friday 5 December 2026, 9:41 in the morning, local time.
+    nonisolated public static var referenceNow: Date {
+        var parts = DateComponents()
+        (parts.year, parts.month, parts.day, parts.hour, parts.minute) = (2026, 12, 5, 9, 41)
+        return Calendar.current.date(from: parts) ?? Date(timeIntervalSince1970: 1_796_463_660)
+    }
+
+    // MARK: Reads
+
+    public func clearFailure() { failure = nil }
+    public func setVisible(_ visible: Bool, conversation: UUID) {
+        if visible { markRead(conversation) }
+    }
+    public func hasEarlier(in conversation: UUID) -> Bool { false }
+    public func loadEarlier(in conversation: UUID) async {}
+
+    public func messages(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
+    public func members(of conversation: UUID) -> [ChatMember] { membership[conversation] ?? [] }
+    public func draft(in conversation: UUID) -> String { drafts[conversation] ?? "" }
+
+    public func setDraft(_ text: String, in conversation: UUID) {
+        let kept = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        guard drafts[conversation] != kept else { return }
+        drafts[conversation] = kept
+        update(conversation) { $0.draft = kept }
+    }
+
+    // MARK: Messages
+
+    @discardableResult
+    public func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
+        let id = UUID()
+        let quote = replyingTo.flatMap { original in
+            history[conversation]?.first { $0.id == original }.map { ChatQuote(of: $0) }
+        }
+        // After everything in the made-up world (its clock is fixed): a send is the newest message.
+        let newest = conversations.map(\.date).max() ?? now
+        let message = ChatMessage(
+            id: id, sender: me, isOwn: true, text: text, card: card, date: max(Date(), newest.addingTimeInterval(1)), delivery: .sending, quote: quote,
+            canEdit: !text.isEmpty, canUnsend: true
+        )
+        history[conversation, default: []].append(message)
+        refreshSummary(conversation)
+        deliver(id, in: conversation, fails: text == "fail" || connection != .online)
+        return id
+    }
+
+    public func retry(_ message: UUID, in conversation: UUID) {
+        change(message, in: conversation) { $0.delivery = .sending }
+        deliver(message, in: conversation, fails: connection != .online)
+    }
+
+    public func discard(_ message: UUID, in conversation: UUID) {
+        history[conversation]?.removeAll { $0.id == message }
+        refreshSummary(conversation)
+    }
+
+    public func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
+        change(message, in: conversation) { message in
+            // One reaction per person: a new one replaces the user's old one.
+            if let index = message.reactions.firstIndex(where: { $0.isMine }) {
+                let old = message.reactions[index]
+                if old.count <= 1 { message.reactions.remove(at: index) } else {
+                    message.reactions[index].count -= 1
+                    message.reactions[index].isMine = false
+                }
+                if old.emoji == emoji { return }
+            }
+            if let index = message.reactions.firstIndex(where: { $0.emoji == emoji }) {
+                message.reactions[index].count += 1
+                message.reactions[index].isMine = true
+            } else {
+                message.reactions.append(ChatReaction(emoji: emoji, count: 1, isMine: true))
+            }
+        }
+    }
+
+    public func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool {
+        change(message, in: conversation) {
+            $0.text = text
+            $0.isEdited = true
+        }
+        refreshSummary(conversation)
+        return true
+    }
+
+    public func unsend(_ message: UUID, in conversation: UUID) {
+        history[conversation]?.removeAll { $0.id == message }
+        refreshSummary(conversation)
+    }
+
+    // MARK: Conversations
+
+    public func markRead(_ conversation: UUID) {
+        guard summary(conversation)?.isUnread == true else { return }
+        update(conversation) {
+            $0.unreadCount = 0
+            $0.isMarkedUnread = false
+        }
+    }
+
+    public func markUnread(_ conversation: UUID) {
+        update(conversation) { $0.isMarkedUnread = true }
+    }
+
+    public func setMute(_ mute: ChatMute?, for conversation: UUID) {
+        update(conversation) { $0.mutedUntil = mute?.until(from: Date()) }
+    }
+
+    public func setPinned(_ pinned: Bool, for conversation: UUID) {
+        update(conversation) { $0.isPinned = pinned }
+    }
+
+    public func delete(_ conversation: UUID) {
+        conversations.removeAll { $0.id == conversation }
+        history[conversation] = nil
+        membership[conversation] = nil
+        drafts[conversation] = nil
+    }
+
+    public func startConversation(with people: [UUID], name: String?) async -> UUID? {
+        let picked = friends.filter { people.contains($0.id) }
+        if picked.count == 1, let existing = conversations.first(where: { !$0.isGroup && $0.people.first?.id == picked[0].id }) {
+            return existing.id
+        }
+        let id = UUID()
+        let isGroup = picked.count > 1
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = isGroup ? (trimmed.isEmpty ? picked.map(\.name).joined(separator: ", ") : trimmed) : (picked.first?.name ?? "")
+        conversations.insert(
+            ChatSummary(id: id, title: title, isGroup: isGroup, people: picked, preview: "", date: Date()), at: 0
+        )
+        history[id] = []
+        membership[id] = [ChatMember(person: me, isAdmin: isGroup, isMe: true)]
+            + picked.map { ChatMember(person: $0, isAdmin: false, isMe: false) }
+        return id
+    }
+
+    public func rename(_ conversation: UUID, to name: String) {
+        update(conversation) { $0.title = name }
+    }
+
+    public func add(_ people: [UUID], to conversation: UUID) {
+        let current = Set(membership[conversation]?.map(\.id) ?? [])
+        let added = friends.filter { people.contains($0.id) && !current.contains($0.id) }
+        guard !added.isEmpty else { return }
+        membership[conversation, default: []].append(contentsOf: added.map { ChatMember(person: $0, isAdmin: false, isMe: false) })
+        update(conversation) {
+            $0.people.append(contentsOf: added)
+            $0.memberCount += added.count
+        }
+        for person in added { note("You added \(person.name).", in: conversation) }
+    }
+
+    public func remove(_ person: UUID, from conversation: UUID) {
+        guard let member = membership[conversation]?.first(where: { $0.id == person }) else { return }
+        membership[conversation]?.removeAll { $0.id == person }
+        update(conversation) {
+            $0.people.removeAll { $0.id == person }
+            $0.memberCount -= 1
+        }
+        note("You removed \(member.person.name).", in: conversation)
+    }
+
+    public func leave(_ conversation: UUID) {
+        delete(conversation)
+    }
+
+    /// The account was removed from a group, or it can't be verified, as another device or the
+    /// server would make it (tests: a read-only chat drops its draft, review N11).
+    func markReadOnly(_ conversation: UUID, reason: ChatReadOnlyReason) {
+        update(conversation) {
+            $0.isReadOnly = true
+            $0.readOnlyReason = reason
+        }
+    }
+
+    public func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
+        for summary in conversations where summary.keyChanged.contains(where: { $0.id == person }) {
+            update(summary.id) { $0.keyChanged.removeAll { $0.id == person } }
+            guard var messages = history[summary.id] else { continue }
+            for index in messages.indices where messages[index].kind == .keyChange && messages[index].sender.id == person {
+                messages[index].keyChange?.isPending = false
+            }
+            // What waited goes; what they sent meanwhile shows, in its place.
+            for index in messages.indices where messages[index].isOwn && !messages[index].notDeliveredTo.isEmpty {
+                messages[index].notDeliveredTo = []
+                if messages[index].delivery == .waitingForAccept { messages[index].delivery = .delivered }
+            }
+            messages += held[person]?[summary.id] ?? []
+            messages.sort { $0.date < $1.date }
+            history[summary.id] = messages
+            refreshSummary(summary.id)
+        }
+        held[person] = nil
+    }
+
+    public func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
+        guard let link = SocialLink(url) else { return nil }
+        var card = PostCard(
+            url: link.canonicalURL, platform: link.platform, authorName: "Plain Studio", handle: link.handle ?? "plainstudio",
+            caption: "A made-up post, as its card shows it before it is sent.", imageAspect: link.isVideoByAddress ? 0.5625 : 1,
+            isVideo: link.isVideoByAddress || link.platform == .youtube
+        )
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return nil }
+        textReady(card)
+        let aspect = card.imageAspect ?? 1
+        let picture = await Task.detached { FixturePictures.jpeg(index: abs(link.id.hashValue) % 6, aspect: aspect) }.value
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled else { return nil }
+        card.imageData = picture
+        return card
+    }
+
+    // MARK: Internals
+
+    private func update(_ conversation: UUID, _ change: (inout ChatSummary) -> Void) {
+        guard let index = conversations.firstIndex(where: { $0.id == conversation }) else { return }
+        change(&conversations[index])
+    }
+
+    private func change(_ message: UUID, in conversation: UUID, _ change: (inout ChatMessage) -> Void) {
+        guard let index = history[conversation]?.lastIndex(where: { $0.id == message }) else { return }
+        change(&history[conversation]![index])
+        if index == (history[conversation]?.count ?? 0) - 1 { refreshSummary(conversation) }
+    }
+
+    private func note(_ text: String, in conversation: UUID) {
+        history[conversation, default: []].append(
+            ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: text, date: Date())
+        )
+    }
+
+    /// The list's row follows the conversation's last message.
+    private func refreshSummary(_ conversation: UUID) {
+        guard let last = history[conversation]?.last(where: { $0.kind != .notice }) else {
+            return update(conversation) { $0.preview = "" }
+        }
+        update(conversation) { summary in
+            summary.preview = Self.preview(last, inGroup: summary.isGroup)
+            summary.date = last.date
+            summary.isWaitingToSend = last.isOwn && last.delivery == .sending
+            summary.hasFailed = last.isOwn && last.delivery == .failed
+        }
+        // The conversation with the newest message leads the list.
+        conversations.sort { $0.date > $1.date }
+    }
+
+    private func deliver(_ message: UUID, in conversation: UUID, fails: Bool) {
+        Task { [weak self, sendDelay] in
+            try? await Task.sleep(for: sendDelay)
+            self?.change(message, in: conversation) { $0.delivery = fails ? .failed : .sent }
+            guard !fails else { return }
+            try? await Task.sleep(for: sendDelay)
+            self?.change(message, in: conversation) { if $0.delivery == .sent { $0.delivery = .delivered } }
+        }
+    }
+
+    nonisolated static func preview(_ message: ChatMessage, inGroup: Bool) -> String {
+        let body: String
+        if message.kind == .waiting {
+            body = MessagesWording.waitingForMessage
+        } else if !message.text.isEmpty {
+            body = message.text
+        } else if message.card != nil {
+            body = MessagesWording.sentALink
+        } else {
+            body = ""
+        }
+        if message.isOwn { return MessagesWording.you(body) }
+        return inGroup ? "\(message.sender.name): \(body)" : body
+    }
+
+    /// A stable id for the made-up world, so a capture and a test can name a conversation.
+    nonisolated public static func id(_ number: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", number)) ?? UUID()
+    }
+
+    /// The pictures of the made-up cards, drawn off the main thread and set when they are ready,
+    /// as a real card's picture lands after its text.
+    private func loadPictures() {
+        picturesTask = Task { [weak self] in
+            let pictures = await Task.detached { (0..<6).map { FixturePictures.jpeg(index: $0, aspect: FixturePictures.aspects[$0]) } }.value
+            guard let self else { return }
+            for (conversation, messages) in history {
+                var changed = messages
+                var any = false
+                for index in changed.indices {
+                    guard var card = changed[index].card, card.imageAspect != nil, card.imageData == nil, !card.isFallback else { continue }
+                    card.imageData = pictures[FixturePictures.index(for: card)]
+                    changed[index].card = card
+                    any = true
+                }
+                if any { history[conversation] = changed }
+            }
+        }
+    }
+}
+
+// MARK: - The made-up world
+
+extension MessagesFixtureModel {
+    /// The conversation ids of the standard world.
+    nonisolated public enum Conversation {
+        public static let ana = MessagesFixtureModel.id(101)
+        public static let runClub = MessagesFixtureModel.id(102)
+        public static let leo = MessagesFixtureModel.id(103)
+        public static let mia = MessagesFixtureModel.id(104)
+        public static let dad = MessagesFixtureModel.id(105)
+        /// 1,000 messages with a card every few, for the scroll test.
+        public static let long = MessagesFixtureModel.id(106)
+        public static let studio = MessagesFixtureModel.id(107)
+        /// The delivery scenario's group the user was removed from.
+        public static let bookClub = MessagesFixtureModel.id(108)
+    }
+
+    private func build() {
+        let ana = ChatPerson(id: Self.id(1), name: "Ana Reyes", handle: "ana")
+        let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
+        let mia = ChatPerson(id: Self.id(3), name: "Mia Chen", handle: "mia")
+        let dad = ChatPerson(id: Self.id(4), name: "Dad", handle: "ramon")
+        let sam = ChatPerson(id: Self.id(5), name: "Sam Okafor", handle: "sam")
+        let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
+        let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
+        friends = [ana, leo, mia, dad, sam, ivy, noor]
+        requestCount = 2
+
+        func at(_ daysAgo: Int, _ hour: Int, _ minute: Int) -> Date {
+            let day = Calendar.current.date(byAdding: .day, value: -daysAgo, to: now) ?? now
+            return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        }
+        var counter = 1000
+        func next() -> UUID {
+            counter += 1
+            return Self.id(counter)
+        }
+        func theirs(_ person: ChatPerson, _ text: String, _ date: Date, card: PostCard? = nil, quote: ChatQuote? = nil,
+                    reactions: [ChatReaction] = [], edited: Bool = false) -> ChatMessage {
+            ChatMessage(id: next(), sender: person, isOwn: false, text: text, card: card, date: date, quote: quote,
+                        reactions: reactions, isEdited: edited)
+        }
+        func mine(_ text: String, _ date: Date, _ delivery: ChatDelivery = .read, card: PostCard? = nil, quote: ChatQuote? = nil,
+                  reactions: [ChatReaction] = [], edited: Bool = false) -> ChatMessage {
+            ChatMessage(id: next(), sender: me, isOwn: true, text: text, card: card, date: date, delivery: delivery, quote: quote,
+                        reactions: reactions, isEdited: edited,
+                        canEdit: !text.isEmpty && delivery != .failed && now.timeIntervalSince(date) < 15 * 60,
+                        canUnsend: now.timeIntervalSince(date) < 24 * 3600)
+        }
+
+        // Ana: cards of every kind, a reply, reactions, an edit, two unread.
+        let reel = Self.cards[0]
+        var anaMessages: [ChatMessage] = [
+            ChatMessage(id: next(), kind: .notice, sender: ana, isOwn: false, text: "Earlier messages aren't on this iPhone.", date: at(2, 18, 2)),
+            theirs(ana, "Are you still coming Saturday?", at(2, 18, 2)),
+            mine("Yes. I'll bring the good coffee.", at(2, 18, 5)),
+            theirs(ana, "Perfect", at(2, 18, 5), reactions: [ChatReaction(emoji: "❤️", count: 1, isMine: true)]),
+            theirs(ana, "", at(1, 20, 14), card: reel),
+            theirs(ana, "This is the place I told you about. The light in the afternoon is unreal.", at(1, 20, 14)),
+            mine("Okay that looks incredible", at(1, 20, 31), reactions: [ChatReaction(emoji: "😂", count: 1, isMine: false)]),
+            mine("", at(1, 20, 32), card: Self.cards[1]),
+            mine("Their whole channel is like this", at(1, 20, 32), edited: true),
+        ]
+        let asked = theirs(ana, "Did you see what they posted this morning?", at(0, 9, 12))
+        anaMessages.append(asked)
+        anaMessages.append(mine("Not yet, send it", at(0, 9, 30), .read, quote: ChatQuote(of: asked)))
+        anaMessages.append(theirs(ana, "", at(0, 9, 38), card: Self.cards[2]))
+        anaMessages.append(theirs(ana, "The second half is the good part", at(0, 9, 38)))
+        add(Conversation.ana, title: ana.name, people: [ana], messages: anaMessages, unread: 2, pinned: true)
+
+        // Run club: a group the user made.
+        let route = theirs(sam, "Route for Sunday. 14k, flat, coffee at the end.", at(0, 8, 2))
+        add(
+            Conversation.runClub, title: "Run club", people: [sam, ivy, noor, leo], group: true, admin: true,
+            messages: [
+                ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
+                ChatMessage(id: next(), kind: .notice, sender: sam, isOwn: false, text: "Sam Okafor added Noor Haddad.", date: at(2, 19, 4)),
+                theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
+                theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
+                theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
+                // Leo's identity change waits for Accept: it has not reached him yet.
+                { var m = mine("In.", at(1, 8, 10), .delivered); m.notDeliveredTo = [leo.name]; return m }(),
+                route,
+                theirs(sam, "", at(0, 8, 3), card: Self.cards[3]),
+                theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: ChatQuote(of: route)),
+                // The group's last word is the user's and ten minutes old: its menu offers Edit
+                // (own text under 15 minutes), for the Edit shot (`KeyboardCaptureTests`).
+                mine("We always do", at(0, 9, 31), .delivered, reactions: [ChatReaction(emoji: "😂", count: 2, isMine: false)]),
+            ],
+            pinned: true
+        )
+
+        add(Conversation.leo, title: leo.name, people: [leo], messages: [
+            theirs(leo, "Sending you the recording now", at(0, 7, 15)),
+            mine("Thanks. I'll listen on the train.", at(0, 7, 18), .delivered),
+        ])
+
+        // Mia: muted, one unread, a message that cannot be opened yet.
+        add(Conversation.mia, title: mia.name, people: [mia], messages: [
+            mine("Happy birthday!", at(3, 10, 0)),
+            theirs(mia, "Thank you!!", at(3, 10, 4)),
+            ChatMessage(id: next(), kind: .notice, sender: mia, isOwn: false, text: "Mia added a device.", date: at(1, 16, 0)),
+            ChatMessage(id: next(), kind: .waiting, sender: mia, isOwn: false, text: "", date: at(1, 16, 1)),
+            theirs(mia, "Look at this one", at(1, 16, 2), card: Self.cards[5]),
+        ], unread: 1, mutedUntil: .distantFuture)
+
+        // Dad: the last one failed.
+        add(Conversation.dad, title: dad.name, people: [dad], messages: [
+            theirs(dad, "Call me when you land", at(4, 21, 12)),
+            mine("Landed. Calling in ten.", at(4, 23, 40), .read),
+            mine("The printer is on the same Wi-Fi now, try it", at(2, 12, 3), .failed),
+        ])
+
+        // A conversation still waiting to leave, with a link that reads as nothing (the fallback).
+        add(Conversation.studio, title: "Noor Haddad", people: [noor], messages: [
+            theirs(noor, "", at(5, 14, 20), card: Self.cards[4]),
+            mine("Can't open it, is it private?", at(5, 14, 26), .sending),
+        ])
+
+        // The long one: two voices, short and long lines, a card every eighth message.
+        var long: [ChatMessage] = []
+        long.reserveCapacity(1000)
+        let lines = [
+            "On my way", "Did you read the thing I sent?", "Yes", "Not yet, tonight",
+            "That makes sense. I think the second option is better, because it keeps the old one working while we move.",
+            "Ha", "Okay", "Let me check and get back to you in a bit",
+            "I looked at it again this morning and I think we should just ship it. It isn't perfect, and nothing is.",
+            "👍", "Where are you?", "Two minutes away",
+        ]
+        let start = at(40, 9, 0)
+        for index in 0..<1000 {
+            let own = (index / 3) % 2 == 1
+            let date = start.addingTimeInterval(TimeInterval(index) * 3400)
+            let card = index % 8 == 5 ? Self.cards[index / 8 % Self.cards.count] : nil
+            let text = card == nil ? lines[index % lines.count] : ""
+            long.append(own ? mine(text, date, .read, card: card) : theirs(sam, text, date, card: card))
+        }
+        add(Conversation.long, title: sam.name, people: [sam], messages: long)
+        conversations.sort { $0.date > $1.date }
+        drafts[Conversation.leo] = "Did you get home ok"
+        update(Conversation.leo) { $0.draft = "Did you get home ok" }
+    }
+
+    /// The delivery scenario's extras, over the standard world.
+    private func buildDelivery() {
+        let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
+        let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
+        let day = Calendar.current.date(byAdding: .minute, value: -12, to: now) ?? now
+        // A group an admin removed the user from: the history stays, the composer says why.
+        add(Conversation.bookClub, title: "Book club", people: [ivy, noor], group: true, messages: [
+            ChatMessage(id: Self.id(9001), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran created the group.", date: day.addingTimeInterval(-3600)),
+            ChatMessage(id: Self.id(9002), sender: noor, isOwn: false, text: "Next one is the lighthouse book", date: day.addingTimeInterval(-1800)),
+            ChatMessage(id: Self.id(9003), kind: .notice, sender: noor, isOwn: false, text: "Noor Haddad left the group.", date: day.addingTimeInterval(-600)),
+            ChatMessage(id: Self.id(9004), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran removed you.", date: day),
+        ])
+        update(Conversation.bookClub) {
+            $0.isReadOnly = true
+            $0.readOnlyReason = .removed
+        }
+        conversations.sort { $0.date > $1.date }
+        // Drafts at the limit's edge: one with a little room left, one past it.
+        let sentence = "The light in the afternoon is unreal and I keep thinking about it. "
+        let near = String(String(repeating: sentence, count: 60).prefix(MessagesTextLimit.scalars - 120))
+        let over = String(String(repeating: sentence, count: 61).prefix(MessagesTextLimit.scalars + 24))
+        drafts[Conversation.leo] = near
+        update(Conversation.leo) { $0.draft = near }
+        drafts[Conversation.dad] = over
+        update(Conversation.dad) { $0.draft = over }
+    }
+
+    /// The key change scenario's extras, over the standard world.
+    private func buildKeyChange() {
+        let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
+        let dad = ChatPerson(id: Self.id(4), name: "Dad", handle: "ramon")
+        let morning = Calendar.current.date(bySettingHour: 9, minute: 2, second: 0, of: now) ?? now
+        func keyRow(_ id: Int, _ person: ChatPerson, _ date: Date, pending: Bool, quiet: Bool = false) -> ChatMessage {
+            var row = ChatMessage(id: Self.id(id), kind: .keyChange, sender: person, isOwn: false, text: "", date: date)
+            row.keyChange = ChatKeyChange(isPending: pending, isQuiet: quiet)
+            return row
+        }
+        // Leo's DM (a friend the user verified): the change, then the user's message that waits
+        // for Accept.
+        history[Conversation.leo, default: []].append(keyRow(9101, leo, morning, pending: true))
+        var waiting = ChatMessage(
+            id: Self.id(9102), sender: me, isOwn: true, text: "Did you get home ok", date: morning.addingTimeInterval(240),
+            delivery: .waitingForAccept
+        )
+        waiting.notDeliveredTo = [leo.name]
+        history[Conversation.leo, default: []].append(waiting)
+        drafts[Conversation.leo] = nil
+        update(Conversation.leo) {
+            $0.draft = nil
+            $0.keyChanged = [leo]
+        }
+        held[leo.id] = [Conversation.leo: [
+            ChatMessage(id: Self.id(9103), sender: leo, isOwn: false, text: "New phone! Same me.", date: morning.addingTimeInterval(120)),
+        ]]
+        // Run club: the same change, as a row among the group's messages.
+        // What Leo sent there since waits for Accept too.
+        if var group = history[Conversation.runClub], let index = group.firstIndex(where: { $0.text == "In." }) {
+            group.insert(keyRow(9104, leo, group[index].date.addingTimeInterval(-60), pending: true), at: index)
+            let late = group.filter { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
+            group.removeAll { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
+            history[Conversation.runClub] = group
+            held[leo.id]?[Conversation.runClub] = late
+        }
+        update(Conversation.runClub) { $0.keyChanged = [leo] }
+        // Dad, whom nobody verified, got a new phone: his key was taken by itself, and the chat
+        // says so quietly ("hold only verified friends").
+        if var chat = history[Conversation.dad], chat.count >= 2 {
+            chat.insert(keyRow(9105, dad, chat[1].date.addingTimeInterval(-600), pending: false, quiet: true), at: 1)
+            history[Conversation.dad] = chat
+        }
+        refreshSummary(Conversation.leo)
+    }
+
+    private func add(
+        _ id: UUID, title: String, people: [ChatPerson], group: Bool = false, admin: Bool = false, messages: [ChatMessage],
+        unread: Int = 0, pinned: Bool = false, mutedUntil: Date? = nil
+    ) {
+        history[id] = messages
+        membership[id] = [ChatMember(person: me, isAdmin: admin, isMe: true)]
+            + people.map { ChatMember(person: $0, isAdmin: false, isMe: false) }
+        let last = messages.last { $0.kind != .notice }
+        conversations.append(ChatSummary(
+            id: id, title: title, isGroup: group, people: people, preview: last.map { Self.preview($0, inGroup: group) } ?? "",
+            date: last?.date ?? now, unreadCount: unread, mutedUntil: mutedUntil, isPinned: pinned,
+            isWaitingToSend: last?.delivery == .sending, hasFailed: last?.delivery == .failed
+        ))
+    }
+
+    /// The made-up posts: a reel, a YouTube video, a TikTok, an X post with no picture, a link
+    /// nothing could be read from, and a square photo.
+    nonisolated static let cards: [PostCard] = [
+        PostCard(
+            url: URL(string: "https://www.instagram.com/reel/DAbc123xyz/")!, platform: .instagram, authorName: "Casa Lumen",
+            handle: "casalumen", caption: "Golden hour on the terrace. Open Thursday to Sunday, no bookings, bring friends.",
+            imageAspect: 0.8, isVideo: true, durationSeconds: 34
+        ),
+        PostCard(
+            url: URL(string: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")!, platform: .youtube, authorName: "Field Notes",
+            title: "Building a cabin by hand, part 4: the roof goes on", imageAspect: 16.0 / 9.0, isVideo: true, durationSeconds: 1126
+        ),
+        PostCard(
+            url: URL(string: "https://www.tiktok.com/@marlo.cooks/video/7301234567890123456")!, platform: .tiktok,
+            authorName: "Marlo Cooks", handle: "marlo.cooks", caption: "Three ingredients, ten minutes, no oven. You have no excuse.",
+            imageAspect: 0.5625, isVideo: true, durationSeconds: 58
+        ),
+        PostCard(
+            url: URL(string: "https://x.com/cityrunners/status/1790000000000000001")!, platform: .x, authorName: "City Runners",
+            handle: "cityrunners", caption: "Sunday long run moves to the river path while the bridge is closed. Same time, same coffee."
+        ),
+        PostCard(url: URL(string: "https://www.instagram.com/p/CPrivate000/")!, platform: .instagram),
+        PostCard(
+            url: URL(string: "https://www.instagram.com/p/DSquare4567/")!, platform: .instagram, authorName: "Ivy Tran", handle: "ivy.tran",
+            caption: "Found this little guy on the trail.", imageAspect: 1
+        ),
+    ]
+}
+
+/// The made-up cards' pictures: soft two-color washes with a sun, drawn once.
+nonisolated enum FixturePictures {
+    static let aspects: [Double] = [0.8, 16.0 / 9.0, 0.5625, 1, 1, 1]
+
+    static func index(for card: PostCard) -> Int {
+        MessagesFixtureModel.cards.firstIndex { $0.url == card.url } ?? 0
+    }
+
+    private static let washes: [(UInt32, UInt32, UInt32)] = [
+        (0xFFC08E, 0xFF6E5E, 0xFFF6E6), (0x3F86FF, 0x121552, 0x9CFFE8), (0x33DBC7, 0x16344A, 0xFFF6E6),
+        (0xFFB096, 0x3A2FCF, 0xFFF8E8), (0xDCE5EC, 0x0A2133, 0xFFC08E), (0x9CFFE8, 0x2973FF, 0xFFF6E6),
+    ]
+
+    static func jpeg(index: Int, aspect: Double) -> Data? {
+        let width = 480
+        let height = Int(Double(width) / max(aspect, 0.3))
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        let wash = washes[index % washes.count]
+        func color(_ rgb: UInt32) -> CGColor {
+            CGColor(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+        }
+        if let gradient = CGGradient(colorsSpace: space, colors: [color(wash.1), color(wash.0)] as CFArray, locations: [0, 1]) {
+            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: CGFloat(width) * 0.3, y: CGFloat(height)), options: [])
+        }
+        let sun = CGFloat(width) * 0.22
+        context.setFillColor(color(wash.2).copy(alpha: 0.9) ?? color(wash.2))
+        context.fillEllipse(in: CGRect(x: CGFloat(width) * 0.6, y: CGFloat(height) * 0.58, width: sun, height: sun))
+        context.setFillColor(color(wash.1).copy(alpha: 0.55) ?? color(wash.1))
+        context.move(to: CGPoint(x: 0, y: 0))
+        context.addLine(to: CGPoint(x: 0, y: CGFloat(height) * 0.28))
+        context.addCurve(
+            to: CGPoint(x: CGFloat(width), y: CGFloat(height) * 0.2),
+            control1: CGPoint(x: CGFloat(width) * 0.35, y: CGFloat(height) * 0.42),
+            control2: CGPoint(x: CGFloat(width) * 0.7, y: CGFloat(height) * 0.08)
+        )
+        context.addLine(to: CGPoint(x: CGFloat(width), y: 0))
+        context.closePath()
+        context.fillPath()
+        guard let image = context.makeImage() else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+}

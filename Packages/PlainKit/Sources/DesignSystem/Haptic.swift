@@ -55,6 +55,25 @@ extension Haptic {
         set { Gate.recorder = newValue }
     }
 
+    /// A second listener beside `recorder`, for something that makes room for UI haptics (the
+    /// intro's haptic music ducks under them). Called after the recorder for every play that
+    /// passed the gates. Remove it with the token it returned, so a stale owner's cleanup never
+    /// removes a newer owner's observer. None outside an intro run: one nil check per haptic.
+    public struct ObserverToken: Sendable, Equatable {
+        fileprivate let id: Int
+    }
+
+    @discardableResult
+    public static func observe(_ observer: @escaping (Haptic) -> Void) -> ObserverToken {
+        Gate.nextObserver += 1
+        Gate.observer = (Gate.nextObserver, observer)
+        return ObserverToken(id: Gate.nextObserver)
+    }
+
+    public static func removeObserver(_ token: ObserverToken) {
+        if Gate.observer?.id == token.id { Gate.observer = nil }
+    }
+
     /// Runs `body` with every haptic suppressed: key commands (a keyboard means a desk), the
     /// threshold paths of VoiceOver custom actions, state restoration. Nests.
     public static func withoutFeedback<T>(_ body: () throws -> T) rethrows -> T {
@@ -87,6 +106,7 @@ extension Haptic {
         }
         Gate.lastPlay = now
         Gate.recorder?(self)
+        Gate.observer?.call(self)
         Signposts.signposter.emitEvent(Signposts.haptic, "\(rawValue, privacy: .public)")
         return true
     }
@@ -95,6 +115,8 @@ extension Haptic {
 private enum Gate {
     static var timing = Haptic.Timing()
     static var recorder: ((Haptic) -> Void)?
+    static var observer: (id: Int, call: (Haptic) -> Void)?
+    static var nextObserver = 0
     static var suppression = 0
     static var now: () -> CFTimeInterval = CACurrentMediaTime
     static var lastPlay: CFTimeInterval = -.infinity

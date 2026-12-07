@@ -84,6 +84,8 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 1]` Settings > App Icon: a tick on the tile, then the system's own alert. If iOS refuses, a bump as the check goes back.
 - [ ] `[run 1]` Intro (`-PlainShowIntro`): a light tap when the mark lands, a tick on an icon tile, success on Let’s Go. Skip, Not Now and Set as Default: silent.
 
+- [ ] `[run 1]` Intro with the haptic music on (the glyph before Skip): each of the haptics above is still felt clearly, alone, with the music quiet for a moment after it. The full list for the haptic music is in `intro-haptics.md`, "Device check list".
+
 ## Timing (Instruments, Points of Interest)
 
 - [ ] `[run 1]` Record a few slow bar swipes: each `haptic` event sits on the frame where `tabSwipe`'s page crosses half the width, and no `haptic` event appears inside `tabSwipe.settle`.

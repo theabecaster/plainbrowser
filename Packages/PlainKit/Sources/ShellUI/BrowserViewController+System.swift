@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import FeatureUI
 import Foundation
 import PerfSignposts
 import PlainShared
@@ -18,6 +19,12 @@ extension BrowserViewController {
         // A later command supersedes a Show Tabs still waiting for the saved tabs: the gallery
         // must not pop up over what the user asked for next.
         if command != .showTabs { showTabsAwaitingSession = false }
+        // A Passport link (a friend's code, an invite) opens the Passport, not a page.
+        if case .open(let url, _) = command, PassportLinkCenter.shared.take(url) { return }
+        // A comment's link (`plainbrowser.com/c#<host>/<id>`) opens its thread, not a page.
+        if case .open(let url, _) = command, let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil {
+            return openSiteComments(host: target.host, comment: target.comment)
+        }
         if case .open(let url, let origin) = command {
             return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system)
         }

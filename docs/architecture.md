@@ -43,9 +43,11 @@ writes to the App Group (`SharedFavoritesFile`).
 | `FeatureUI` | MainActor | SwiftUI | `SettingsView`, `HistoryView`, `ReadingListView`, `FavoritesEditor`, `AboutView`, `ImportView` and their `@Observable` models; store protocols in `Stores.swift`; the first-run intro (`Intro/`) and the launch splash (`Splash/`: `LaunchSplash`, `SplashArt`, `SplashTimeline`, `SplashRenderer`, plain values tested on macOS; Core Animation and Metal, no SwiftUI) |
 | `DesignSystem` | MainActor | UIKit, SwiftUI | `Palette` (brand + semantic colors), `Spacing`/`Radius`/`Metrics`/`TabPlateEdge`, `Motion` (named springs, Reduce Motion crossfade), `SpringDriver` (frame-by-frame spring at 80–120 Hz), `Haptic` (eight kinds on per-window generators, throttled and recorded; `ThresholdLatch` for both-ways thresholds), `Glass` (the one Liquid Glass helper and its container), `ChromeScrim` (the paper glow under floating glass), `Paper` (the textured Paper background: `apply(to:)`, `PaperBackground`) and `PaperTexture` (the tile, CoreGraphics only) |
 | `PerfSignposts` | nonisolated | os | signpost subsystem, category and names |
+| `Soundtrack` | nonisolated; `Soundtrack` and `SoundtrackRun` MainActor, `SoundtrackPlayer` an actor on its own serial queue | AVFAudio, BrowserCore (`FixedChoices`), PerfSignposts | The intro's music (docs/research/intro-sound.md): `Soundtrack` (begin a run, events, audibility), `SoundtrackRun` (move to a cue, accent, end), `SoundtrackRules` (pure: conditions in, commands out), `SoundtrackGraph` (one engine, a player per stem and four one-shot voices on one clock), `SoundtrackTimeline` and `SoundtrackEvent` (the clock a follower reads), `SoundtrackScore` (score.json beside the clips). A leaf the UI calls; nothing below the UI does |
 | `PlainShared` | nonisolated (`CommandInbox` MainActor) | Foundation, BrowserCore (TestIsolation) | `PlainCommand` (what the system asks for), `PlainLink` (`plainbrowser:` links both ways), `CommandInbox` (App Intents to the scene), `AppGroup`, `SharedFavorite`/`SharedFavoritesFile` (the App Group file), `SearchWidgetContent` |
 | `BrowserImport` | nonisolated | Storage, BrowserCore, PerfSignposts, Compression | Import from another browser (docs/research/import.md): `ImportReader` (files recognized by content: Safari's export zip, bookmark HTML, Safari and Takeout history JSON), `ZipReader` (central directory, raw deflate, ZIP64, CRC, caps), `NetscapeBookmarks`, `HistoryFile`, `ImportContents`/`ImportCollector` (also the system's BrowserKit stream), `BrowserImporter` (writes through Storage's `importFavorites`, `importReadingList`, `importHistory`) |
 | `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: Spotlight, the App Group file, widget timelines; Clear History empties Spotlight), `SpotlightIndexing` seam + `CoreSpotlightIndex`, `WidgetReloading` seam, `SystemActivity` (Handoff and Spotlight activities to commands) |
+| `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/nearby.md): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` and `NearbySection` show it in the Passport |
 | `WidgetUI` | views MainActor | SwiftUI, WidgetKit, PlainShared, DesignSystem | `SearchWidget` (small, medium, Lock Screen), `SearchProvider` (one entry, `.never`), `SearchWidgetView` and its parts (`DawnWindow`, `SearchField`, `FavoriteDisc`) |
 
 `BrowserCore` and `Storage` never import UIKit or WebKit, so `swift test` runs their tests on macOS.
@@ -399,6 +401,50 @@ BrowserCore's `SystemAccess.swift`).
      before an automatic archive or close.
    - *Downloads UI:* FeatureUI's `DownloadsView` and `FilePreviewController` (Quick Look) read
      `DownloadListSource`/`DownloadListItem`, which `DownloadCoordinator`/`Download` match exactly.
+
+## Messages engine (phase 1)
+
+`Messages` is an engine-layer target (Foundation, ImageIO, CryptoKit through `MessagesCore`; no
+UIKit, no WebKit). The UI talks to one class and never sees the store, the network or a key.
+
+- **Seam:** `MessagesService` (`@Observable @MainActor`) publishes `account`, `conversations`,
+  `requests`, `friends`, `unreadCount`, `connection`; `thread(for:)` gives one conversation's
+  paged `MessagesThread`. Values are plain and built off the main thread. Extensions hold
+  accounts and passkeys, invites and groups. `MessagesService.live()` is the real engine;
+  `MessagesService.preview()` the fixtures (`-PlainMessagesFixtures`).
+- **Engine:** `MessagesEngine` (an actor, `Engine/`) behind the `MessagesBackend` protocol.
+  `MessagesStore` is `messages.sqlite` on PlainSQLite with the schema of
+  `docs/messages-storage.md`; `MessagesAPI` the typed wire client over a `MessagesTransport`
+  seam (URLSession, or a scripted server in tests); `SecretStore` (MessagesCore) the Keychain.
+- **Receive:** the event stream while the app is active, the queue on every connect. Each row is
+  opened and checked by MessagesCore (`Envelope.open`, `Opening.check`, `MembershipChain`,
+  `ContactTrust`), then its effect, its replay record and the queue cursor commit in one
+  transaction, and only then is it acknowledged.
+- **Send:** every send is an outbox row first; the outbox seals one envelope per recipient
+  device, posts, and follows the wire spec's action for each answer, with backoff when there is
+  none. The server by build: `FixedChoices.MessagesServer`.
+- Nothing runs at launch: the service is made after the first frame and reads its session file
+  on the first observer; the database opens only when signed in.
+
+## The post frame
+
+A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, not as a page
+(`docs/research/messages.md` §4, §6).
+
+- **BrowserCore** (`PostFrame/`): `FramedPost` (the post, from Plain's recognizer and the card's
+  text), `EmbedHostPage` (the local page around the official embed, one fixed template per
+  platform), `PostFrameWatch` (what the embed's own signs say: shown, unavailable, stopped; pure).
+- **WebEngine**: `PostFrame` is a tab's frame (`Tab.postFrame`, `Tab.showsPostFrame`). The pool
+  owns the embed's web view (`WebViewPool+Embeds`: its own configuration, a non-persistent store,
+  none of Plain's scripts or rule lists, at most `FixedChoices.postFrameMaxLiveEmbeds`). The embed
+  is asked for when the tab is attached and released when it is detached or closed; the tab's
+  own web view stays empty under the frame until the user goes on to the full site
+  (any navigation in the tab: `leavePostFrame`). `Tab.returnToPostFrame()` is Back from that
+  site's first page.
+- **ShellUI**: `PostFrameView` is the view the pool places over the tab's web view
+  (`WebViewPool.makePostFrameSurface`): the header, the embed's web view, the fallback and "Tap
+  to reload". `PostFrames` keeps each tab's frame in the app's defaults for a relaunch. The card's
+  tap is `BrowserViewController.openPost(_:in:)`.
 
 ## Duo layouts (M3)
 

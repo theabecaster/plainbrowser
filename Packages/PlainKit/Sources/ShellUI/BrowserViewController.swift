@@ -85,8 +85,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #if DEBUG
     /// UI tests' stand-in for the screenshot editor (`FullPageProbe`).
     var fullPageProbe: FullPageProbe?
+    /// The Messages phase 0 proofs (`-PlainProofs`, isolated runs only; `Proofs/`).
+    var proofs: ProofsController?
     #endif
+    /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
+    let messagesUI = MessagesShellState()
     let summaryUI = SummaryUIState()
+    /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
+    let siteCommentsUI = SiteCommentsUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
     let tabsUI = TabsUIState()
     /// Dark Pages' suggestion and crossfades (`+DarkPages`).
@@ -208,6 +214,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         super.init(nibName: nil, bundle: nil)
         launchUI.plan = launch
         session.pool.host = self
+        startPostFrames()
         (session.translator as? AppleTranslator)?.presenter = self
     }
 
@@ -2045,7 +2052,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         let tabPlaces = newTabItemForMore(rules) + tabItems
         if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
-        tail.append(.chips([history, readingList, favorites, settings]))
+        // Messages leads the app's places, for everyone (`messages-placement.md`, Option A).
+        let messages = messagesMenuItem()
+        if !sheets.isReady { messages?.attributes = .disabled }
+        tail.append(.chips((messages.map { [$0] } ?? []) + [history, readingList, favorites, settings]))
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {
             // An empty pane of a split can still be swapped or closed, and the side pane opened.
@@ -2161,6 +2171,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             keep += siteItems
         }
         var rows: [PageSheetModel.Row] = []
+        // Send in Plain: the page to a conversation, above what keeps the page.
+        if let send = sendInPlainMenuItem(rules) { rows.append(.action(send)) }
         switch keep.count {
         case 0: break
         case 1:
@@ -2172,6 +2184,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         default: rows.append(.chips(keep))
         }
         if rules.zoom { rows.append(.stepper(zoomActions(for: tab))) }
+        // Site Comments, right after Zoom (`SiteComments/`).
+        if let row = siteCommentsRow(for: tab, rules: rules) { rows.append(row) }
         if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
         let paneItems = paneMenuItems(for: tab, rules: rules) + sidePaneMenuItems(rules)
         rows += paneItems.compactMap { ($0 as? UIAction).map { .action($0) } }

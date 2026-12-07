@@ -1,0 +1,510 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/testpg"
+)
+
+func TestEmbeddedMigrationsLoad(t *testing.T) {
+	ms, err := db.Migrations()
+	if err != nil || len(ms) == 0 {
+		t.Fatalf("%v, %d", err, len(ms))
+	}
+	for i, m := range ms {
+		if m.Version != i+1 || m.SQL == "" || len(m.Sum) != 64 {
+			t.Fatalf("migration %d: %+v", i, m.Version)
+		}
+	}
+}
+
+func TestLoadMigrationsRefusesGapsAndBadNames(t *testing.T) {
+	file := &fstest.MapFile{Data: []byte("SELECT 1")}
+	for name, fsys := range map[string]fstest.MapFS{
+		"gap":       {"0001_a.sql": file, "0003_b.sql": file},
+		"duplicate": {"0001_a.sql": file, "0001_b.sql": file},
+		"from zero": {"0000_a.sql": file},
+		"bad name":  {"1_a.sql": file},
+		"not sql":   {"0001_a.sql": file, "README.md": file},
+	} {
+		if _, err := db.LoadMigrations(fsys); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func load(t *testing.T, files map[string]string) []db.Migration {
+	t.Helper()
+	fsys := fstest.MapFS{}
+	for n, s := range files {
+		fsys[n] = &fstest.MapFile{Data: []byte(s)}
+	}
+	ms, err := db.LoadMigrations(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ms
+}
+
+func TestMigrateOrderedTransactionalAndRepeatable(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	// The second step depends on the first: order matters. The third fails
+	// half-way: its first statement must roll back with it.
+	ms := load(t, map[string]string{
+		"0001_a.sql": `CREATE TABLE a (id int PRIMARY KEY);`,
+		"0002_b.sql": `CREATE TABLE b (a_id int REFERENCES a(id)); INSERT INTO a VALUES (1); INSERT INTO b VALUES (1);`,
+		"0003_c.sql": `CREATE TABLE c (id int); SELECT 1/0;`,
+	})
+	err = db.Migrate(ctx, pool, ms)
+	if err == nil || !strings.Contains(err.Error(), "0003_c") {
+		t.Fatalf("want failure naming 0003_c, got %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("applied %d, %v", n, err)
+	}
+	var exists bool
+	_ = pool.QueryRow(ctx, `SELECT to_regclass('c') IS NOT NULL`).Scan(&exists)
+	if exists {
+		t.Fatal("a failed migration left its table behind")
+	}
+
+	// Running again applies nothing twice.
+	if err := db.Migrate(ctx, pool, ms[:2]); err != nil {
+		t.Fatal(err)
+	}
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM b`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("migration ran twice: %d rows", n)
+	}
+
+	// An applied migration whose text changed is refused.
+	changed := load(t, map[string]string{
+		"0001_a.sql": `CREATE TABLE a (id bigint PRIMARY KEY);`,
+		"0002_b.sql": ms[1].SQL,
+	})
+	if err := db.Migrate(ctx, pool, changed); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("changed migration: %v", err)
+	}
+
+	// A database ahead of the binary is refused.
+	if err := db.Migrate(ctx, pool, ms[:1]); !errors.Is(err, db.ErrSchemaAhead) {
+		t.Fatalf("schema ahead: %v", err)
+	}
+}
+
+func TestMigrateConcurrentProcesses(t *testing.T) {
+	ctx := context.Background()
+	url := testpg.EmptyURL(t)
+	ms := load(t, map[string]string{
+		"0001_a.sql": `CREATE TABLE a (id int PRIMARY KEY); INSERT INTO a VALUES (1);`,
+		"0002_b.sql": `SELECT pg_sleep(0.2); INSERT INTO a VALUES (2);`,
+	})
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pool, err := db.Open(ctx, url, 2)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer pool.Close()
+			errs[i] = db.Migrate(ctx, pool, ms)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool, _ := db.Open(ctx, url, 2)
+	defer pool.Close()
+	var n int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM a`).Scan(&n)
+	if n != 2 {
+		t.Fatalf("rows: %d", n)
+	}
+}
+
+func TestEmbeddedMigrationsApply(t *testing.T) {
+	pool := testpg.Pool(t)
+	var n int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	ms, _ := db.Migrations()
+	if n != len(ms) {
+		t.Fatalf("applied %d of %d", n, len(ms))
+	}
+	// Idempotent on a migrated database.
+	if err := db.Migrate(context.Background(), pool, ms); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTxRollsBackOnError(t *testing.T) {
+	ctx := context.Background()
+	pool := testpg.Pool(t)
+	if _, err := pool.Exec(ctx, `CREATE TABLE x (id int PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO x VALUES (1)`); err != nil {
+			return err
+		}
+		return boom
+	})
+	if err != boom {
+		t.Fatalf("%v", err)
+	}
+	var n int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM x`).Scan(&n)
+	if n != 0 {
+		t.Fatal("not rolled back")
+	}
+}
+
+// Two transactions that lock two rows in opposite orders deadlock; Postgres
+// aborts one, and Tx runs it again so both commit.
+func TestTxRetriesDeadlock(t *testing.T) {
+	ctx := context.Background()
+	pool := testpg.Pool(t)
+	if _, err := pool.Exec(ctx, `CREATE TABLE x (id int PRIMARY KEY, n int NOT NULL); INSERT INTO x VALUES (1,0),(2,0)`); err != nil {
+		t.Fatal(err)
+	}
+	var runs atomic.Int32
+	var ready sync.WaitGroup
+	ready.Add(2)
+	var once [2]sync.Once
+	work := func(i, first, second int) error {
+		return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			runs.Add(1)
+			if _, err := tx.Exec(ctx, `UPDATE x SET n = n + 1 WHERE id = $1`, first); err != nil {
+				return err
+			}
+			once[i].Do(ready.Done)
+			ready.Wait() // both hold their first row before either asks for its second
+			_, err := tx.Exec(ctx, `UPDATE x SET n = n + 1 WHERE id = $1`, second)
+			return err
+		})
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	wg.Add(2)
+	go func() { defer wg.Done(); errs[0] = work(0, 1, 2) }()
+	go func() { defer wg.Done(); errs[1] = work(1, 2, 1) }()
+	wg.Wait()
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("%v / %v", errs[0], errs[1])
+	}
+	if runs.Load() < 3 {
+		t.Fatalf("no retry happened: %d runs", runs.Load())
+	}
+	var sum int
+	_ = pool.QueryRow(ctx, `SELECT sum(n) FROM x`).Scan(&sum)
+	if sum != 4 {
+		t.Fatalf("sum %d", sum)
+	}
+}
+
+func TestTxGivesUpAfterThreeRetries(t *testing.T) {
+	ctx := context.Background()
+	pool := testpg.Pool(t)
+	var runs int
+	err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		runs++
+		_, err := tx.Exec(ctx, `DO $$ BEGIN RAISE EXCEPTION 'x' USING ERRCODE = '40001'; END $$`)
+		return err
+	})
+	if !errors.Is(err, db.ErrRetriesExhausted) || runs != 1+db.MaxRetries {
+		t.Fatalf("%v after %d runs", err, runs)
+	}
+}
+
+func TestOpenErrorHidesURL(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := db.Open(ctx, "postgres://user:hunter2secret@127.0.0.1:1/x?sslmode=disable&connect_timeout=1", 2)
+	if err == nil || strings.Contains(err.Error(), "hunter2secret") {
+		t.Fatalf("%v", err)
+	}
+	_, err = db.Open(ctx, "postgres://user:hunter2secret@127.0.0.1:port/x", 2)
+	if err == nil || strings.Contains(err.Error(), "hunter2secret") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A panic inside the callback must still return the connection: a pool of
+// one would hang on the next use otherwise.
+func TestTxPanicReleasesConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, testpg.URL(t), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for i := 0; i < 5; i++ {
+		func() {
+			defer func() { _ = recover() }()
+			_ = db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
+					t.Fatal(err)
+				}
+				panic("boom")
+			})
+		}()
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("%d connections leaked", st.AcquiredConns())
+	}
+	var one int
+	if err := pool.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetriesExhaustedIsUnavailable(t *testing.T) {
+	var u interface{ Unavailable() bool }
+	if !errors.As(db.ErrRetriesExhausted, &u) || !u.Unavailable() {
+		t.Fatal("not marked unavailable")
+	}
+}
+
+// prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
+// server-prod = 6bf3bc29, promoted 2026-12-06. Move it, and productionSums, after each promotion.
+const prodVersion = 22
+
+// The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
+// (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
+// old build then refuses to start rather than serve a schema it does not know; and while it
+// still serves during the deploy overlap, its Delete Account (which knows nothing of 0017's
+// tables) still deletes an account that has history and settings.
+func TestUpgradeFromProduction(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) <= prodVersion {
+		t.Skipf("no migrations past production's %04d to dry-run", prodVersion)
+	}
+	openAt := func(version int) *pgxpool.Pool {
+		pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := db.Migrate(ctx, pool, ms[:version]); err != nil {
+			t.Fatalf("schema at %04d: %v", version, err)
+		}
+		return pool
+	}
+	open := func() *pgxpool.Pool { return openAt(prodVersion) }
+	// An account with account data, as the new build writes it once it serves.
+	account := [16]byte{0xAC, 1}
+	withData := func(pool *pgxpool.Pool) {
+		t.Helper()
+		blob := make([]byte, 45)
+		blob[0] = 1
+		id, forgotten := make([]byte, 16), append(make([]byte, 15), 1)
+		for _, st := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, []any{account, id}},
+			{`INSERT INTO account_settings (account_id, revision, blob, updated_at) VALUES ($1, 1, $2, now())`, []any{account, blob}},
+			{`INSERT INTO history_logs (account_id, head, bytes) VALUES ($1, 1, 45)`, []any{account}},
+			{`INSERT INTO history_records (account_id, pos, record_id, blob) VALUES ($1, 1, $2, $3)`, []any{account, id, blob}},
+			{`INSERT INTO history_forgotten (account_id, record_id) VALUES ($1, $2)`, []any{account, forgotten}},
+		} {
+			if _, err := pool.Exec(ctx, st.sql, st.args...); err != nil {
+				t.Fatalf("%s: %v", st.sql, err)
+			}
+		}
+	}
+	// The old build's last step of Delete Account (auth/delete.go at e7990a79).
+	oldDelete := func(pool *pgxpool.Pool) error {
+		_, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, account)
+		return err
+	}
+
+	// 0018's fix is needed: at 0017 alone, a pre-0017 build's delete fails on the new foreign
+	// keys. (Production passed 0018 on 2026-12-06; this keeps the reason checked.)
+	before := openAt(17)
+	withData(before)
+	if err := oldDelete(before); err == nil || !strings.Contains(err.Error(), "23503") {
+		t.Fatalf("at 0017 the old delete: %v", err)
+	}
+
+	// History already stored when 0020 runs is charged its rows, and the running total starts
+	// at the sum (review round 2: caps count per-row overhead; no global lock).
+	if len(ms) >= 20 {
+		charged := open()
+		withData(charged)
+		if err := db.Migrate(ctx, charged, ms); err != nil {
+			t.Fatalf("upgrade with history: %v", err)
+		}
+		var bytes, space int64
+		if err := charged.QueryRow(ctx, `SELECT (SELECT bytes FROM history_logs WHERE account_id = $1),
+			(SELECT sum(bytes) FROM history_space)`, account).Scan(&bytes, &space); err != nil || bytes != 45+256 || space != bytes {
+			t.Fatalf("0020 charged %d, total %d: %v", bytes, space, err)
+		}
+		// The previous build's delete during the overlap takes the total down with it.
+		if err := oldDelete(charged); err != nil {
+			t.Fatal(err)
+		}
+		if err := charged.QueryRow(ctx, `SELECT sum(bytes) FROM history_space`).Scan(&space); err != nil || space != 0 {
+			t.Fatalf("total after the old delete: %d %v", space, err)
+		}
+	}
+
+	pool := open()
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatalf("upgrade from %04d: %v", prodVersion, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(ms) {
+		t.Fatalf("applied %d of %d: %v", n, len(ms), err)
+	}
+	// The old build cannot start again on this schema: fix forward, never restart it.
+	if err := db.Migrate(ctx, pool, ms[:prodVersion]); !errors.Is(err, db.ErrSchemaAhead) {
+		t.Fatalf("old build on the new schema: %v", err)
+	}
+	// During the overlap the old build's Delete Account still works, and takes the data along.
+	withData(pool)
+	if err := oldDelete(pool); err != nil {
+		t.Fatalf("old delete after the upgrade: %v", err)
+	}
+	for _, table := range []string{"account_settings", "history_logs", "history_records", "history_forgotten"} {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE account_id = $1`, account).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s kept %d rows: %v", table, n, err)
+		}
+	}
+	// 0019 during the overlap: the old build's pending case (handle as text, no handle_tag)
+	// still writes, and its delete is not held by group_declines (no foreign keys).
+	other := [16]byte{0xAC, 2}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		other, make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO group_declines (account_id, requester, n) VALUES ($1, $1, 1)`, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO pending_cases (account_id, tags, handle, created_at) VALUES ($1, '{}', 'ana', now())`, other); err != nil {
+		t.Fatalf("the old build's pending case: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, other); err != nil {
+		t.Fatalf("the old build's delete with group_declines rows: %v", err)
+	}
+}
+
+// productionSums are the checksums of migrations 1 to 22 as production applied them
+// (server-prod = 6bf3bc29). The dry run above builds production's state from this tree's files;
+// this pins those files to what production ran, so an edited applied migration (which
+// production would refuse at start) fails here first.
+var productionSums = map[int]string{
+	1:  "227a3ce536d6241491f8f3a5612c5423157d7992f5107b4b936462e3c7f0786c",
+	2:  "3dacd39a2117c777f6f6e87ee4b4c23e2ef40d176c7ea91a34cb0e9fc7feae39",
+	3:  "d4a97bc78f4a19a96b1b1368f36ee7004ffa66d305f624063863788b04bd94a8",
+	4:  "07d7adc879b9d5b4b635d02c66e5931596c0855d60f0d6d386a6c07287294aec",
+	5:  "6aeb6163d9ce91dbab226f9f0c5727d9255200fbbc3e0fc1f4a039c97042fcd0",
+	6:  "4e33d168d00abf196991751be272539b12a5d2da0f734f8ba878111c62bf1b4d",
+	7:  "164b5138f32473e1714b28f55dd4049900430b8641c62135beee4c027886c08e",
+	8:  "b217de23c905955e36b0c4099d0fe75d89f06ee1bd83d3c750c27994c6a247b0",
+	9:  "d3232c446103d08d39d6f188721a3bff0ad27318cfd41476bb2785873206726e",
+	10: "091da88fe23fed8af695396c6528d2322cfb64a5c9138a07cccd474d171f4538",
+	11: "adfd1de9d3371b4fe35a4b27b6a99546eb9902cffcb0b40b61a456a2f6a6cb9b",
+	12: "915081fd4779e04052839f4f6ddaa00fc2b48ba8cb5832c7ee445b136364671a",
+	13: "a4e39a9790c0ed999afab9127339ebcc72d38d864054c62b1d83cf39b47b2ad6",
+	14: "84c7f0bd14bd59efcd9b7fc35fbed7dae8326d986c12b25015632500b325a1a9",
+	15: "8c48b10ab4a7d0f1911b2934f5e14d06458313d9a714a428bda98f754dbd04ef",
+	16: "7e66cd42ec643c48c304198d9987b4fee9560915f57910b51b13b6cfdd869488",
+	17: "8a5d12a287da22ac93a864c1d986eccd5c819e82437a1b616a9f02bc1df3ef7a",
+	18: "96d2bffc3f88176678ccb57ea9a8d8c30099c6e65666fe1f782a229fd474615d",
+	19: "63e08da5cb3e6ee85d1af7c4a29db96bf82f8fa6fb26e81eed42c418940376e5",
+	20: "5b69089e9e22a1957692ff1d4488ee3e9376ef74f7e9a006a4d67823ec235efa",
+	21: "54ba4912e6cbbe00941367fc78652c90a4325d84cafeca4c1b8895ac82dd04ae",
+	22: "1ff662f3b863e71afdf912c5c7f69e06112a7c3dbc81efe08112356d12a6f356",
+}
+
+func TestProductionMigrationsUnchanged(t *testing.T) {
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(productionSums) != prodVersion {
+		t.Fatalf("%d pinned sums for production at %04d", len(productionSums), prodVersion)
+	}
+	for _, m := range ms[:prodVersion] {
+		if m.Sum != productionSums[m.Version] {
+			t.Errorf("%04d_%s differs from what production applied", m.Version, m.Name)
+		}
+	}
+}
+
+// 0018 caps its wait for the accounts lock at 3 seconds; while the old build holds a write on
+// accounts (here 4 seconds), the migration times out, rolls back and is tried again, and the
+// deploy goes on instead of failing half-way.
+func TestMigrationWaitsOutAnAccountWrite(t *testing.T) {
+	ctx := context.Background()
+	ms, _ := db.Migrations()
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:17]); err != nil {
+		t.Fatal(err)
+	}
+	account := [16]byte{0xAC, 2}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		account, []byte("w")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE accounts SET auth_version = auth_version + 1 WHERE id = $1`, account); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(4 * time.Second)
+		_ = tx.Commit(ctx)
+	}()
+	start := time.Now()
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatalf("migrate behind an account write: %v", err)
+	}
+	if took := time.Since(start); took < 3*time.Second {
+		t.Fatalf("took %v: the lock was never waited for", took)
+	}
+	var n int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n)
+	if n != len(ms) {
+		t.Fatalf("applied %d of %d", n, len(ms))
+	}
+}

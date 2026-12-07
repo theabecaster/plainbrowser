@@ -24,8 +24,6 @@ public enum Palette {
         /// The planet, rim to depth, and its thin atmosphere line.
         public static let planet: [UIColor] = [UIColor(rgb: 0x1B2A8F), UIColor(rgb: 0x121552)]
         public static let atmosphere = UIColor(rgb: 0x9CFFE8)
-        /// The rising sun, core to edge.
-        public static let sun: [UIColor] = [UIColor(rgb: 0xFFF8E8), UIColor(rgb: 0xFF5A4C)]
         /// The ring's shadow on the page under it.
         public static let shadow = UIColor(rgb: 0x0A2133)
         /// The coral fold, crease to free edge.
@@ -166,6 +164,10 @@ public enum Palette {
     /// `accentOnGlass` by day (Lagoon is 3.9:1 on paper glass), a step lighter by night (the
     /// glass over a white page lifts toward the blue).
     public static let accentTextOnGlass = UIColor(light: UIColor(rgb: 0x1A52D0), dark: UIColor(rgb: 0xB3CEFF))
+
+    /// Lagoon Blue as a filled button's ground under white words: one step deeper (`#2366F0`),
+    /// 5.0:1 with white in both modes, where Lagoon itself gives 4.2:1.
+    public static let accentFill = UIColor(rgb: 0x2366F0)
 
     /// The soft shadow under tab cards, so they lift off the Paper background.
     public static let floatingShadow = UIColor(light: UIColor(rgb: 0x0A2133), dark: .black)

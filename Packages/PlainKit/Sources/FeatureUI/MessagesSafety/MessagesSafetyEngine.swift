@@ -1,0 +1,82 @@
+import Foundation
+import Messages
+
+/// What Messages' safety screens need from the engine: `MessagesService` in the app, a fake in
+/// tests. Plain types only, so a test can stand in for the whole engine.
+public protocol MessagesSafetyEngine: AnyObject {
+    /// Accepted conversations: a report of a whole conversation reads its title here.
+    var conversations: [ConversationSummary] { get }
+    func thread(for conversationID: String) -> MessagesThread
+    func block(accountID: String) async throws
+    func unblock(accountID: String) async throws
+    func blockedPeople() async throws -> [Friend]
+    /// True: the server took the report. False: it is queued on this device and sends by itself.
+    func report(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String], seenThroughSeq: Int64?
+    ) async throws -> Bool
+    func readReceipts() async -> Bool
+    func setReadReceipts(_ on: Bool) async throws
+    /// The ban's rule, or nil while the account is active (moderation §7.4).
+    func banRule() async throws -> Int?
+}
+
+extension MessagesService: MessagesSafetyEngine {}
+
+/// What a report is about. Msg-ui's menus build it from what was long-pressed.
+public enum ReportTarget: Hashable, Sendable {
+    /// One message: it starts chosen.
+    case message(MessageItem)
+    /// A whole conversation: its latest message from someone else starts chosen.
+    case conversation(id: String)
+    /// A person: their latest message in your DM starts chosen. Phase 1 reports messages, not
+    /// profiles (moderation §14), so a person with no message to send offers Block alone.
+    case person(Friend)
+
+    var conversationID: String? {
+        switch self {
+        case .message(let m): m.conversationID
+        case .conversation(let id): id
+        case .person(let f): f.conversationID
+        }
+    }
+}
+
+/// A one-line preview of a message as the report sheet lists it.
+extension MessageItem {
+    var reportText: String? {
+        switch content {
+        case .text(let text): text
+        case .card(let card, let text):
+            [card.title ?? card.caption ?? card.url.host(), text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        case .unsent, .unreadable, .unsupported, .notice: nil
+        }
+    }
+
+    /// Every text field a report of it sends: the text, and a card's title, caption, author,
+    /// handle and address (moderation §6.3 prints them all).
+    var reportFullText: String {
+        switch content {
+        case .card(let card, let text):
+            [text, card.title, card.caption, card.authorName, card.handle.map { "@\($0)" }, card.url.absoluteString]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        default: reportText ?? ""
+        }
+    }
+
+    /// A message this device received with text in it, inside the 30 days its evidence is kept
+    /// (storage D6): the ones a report can send.
+    func isReportable(now: Date) -> Bool {
+        !sender.isMe && reportText != nil && now.timeIntervalSince(sentAt) < 30 * 24 * 3600
+    }
+}
+
+extension Friend {
+    /// "@ana": the handle is what a person is known by in Messages.
+    var atHandle: String { handle.isEmpty ? String(localized: "this person") : "@\(handle)" }
+    var displayName: String { (name?.isEmpty == false ? name : nil) ?? atHandle }
+}
+
+extension MessageItem.Sender {
+    var person: Friend { Friend(id: accountID, handle: handle ?? "", name: name) }
+}

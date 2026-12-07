@@ -3,6 +3,7 @@ import BrowserKit
 import CloudSync
 import FeatureUI
 import Foundation
+import Messages
 import PerfSignposts
 import PlainShared
 import ShellUI
@@ -56,6 +57,12 @@ final class AppServices {
     /// iCloud sync (docs/decisions.md, "iCloud sync"): nil until it starts, and for good in a build
     /// without the iCloud container or in an isolated test run.
     private(set) var cloudSync: CloudKitSync?
+    /// Messages' engine: nil until after the first frame (`startMessages`, AppMessages.swift).
+    var messages: MessagesService?
+    /// A notification's tap waiting for the window and the account (`openFromNotification`).
+    var notificationOpen: Task<Void, Never>?
+    /// The windows Messages has met (`connectMessages`), once each.
+    let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
@@ -158,25 +165,33 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// The first-run intro's window, above the browser's, only while the intro is up.
     private var introWindow: UIWindow?
+    /// This scene showed the intro: its music (and its ending's ring) is this scene's to cut.
+    private var showedIntro = false
     /// The browser was built (on launch, or when the intro finished).
     private var browserShown = false
-    private weak var browser: BrowserViewController?
+    weak var browser: BrowserViewController?
     /// What the system asked for before the browser could do it: web links from other apps,
     /// widget links, App Intents, Spotlight results and Handoff (docs/research/system-integration.md).
-    private var pendingCommands: [PlainCommand] = []
+    var pendingCommands: [PlainCommand] = []
     /// Another browser's data the system brought before the browser was up (`receiveBrowserData`).
-    private var pendingImportToken: UUID?
+    var pendingImportToken: UUID?
     /// The address bar has the saved search engine, so a search goes to the right engine.
     private var addressBarReady = false
     /// A new window was asked for ("Open in New Window"): its page, or nil for the start page, and
     /// whether it is private. Nil when the scene was not made for that.
-    private var newWindowRequest: (url: URL?, isPrivate: Bool)?
+    var newWindowRequest: (url: URL?, isPrivate: Bool)?
     /// When the scene last went to the background: a long absence opens a fresh search on return.
     private var leftAt: Date?
     private var currentMemory: LaunchMemory?
     /// The launch splash, from the scene connecting until it is gone (a cold launch's first
     /// scene only; docs/state-rules.md, "Launch splash").
     private var launchSplash: LaunchSplash?
+    /// An update intro's window, above the browser's, only while one is up
+    /// (docs/research/update-intro.md; `SceneDelegate+UpdateIntro`).
+    var updateIntroWindow: UIWindow?
+    var updateIntroController: IntroViewController?
+    var replayObserver: (any NSObjectProtocol)?
+    var showedUpdateIntro = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -200,6 +215,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         newWindowRequest = options.userActivities.lazy.compactMap(Windows.request(in:)).first
+        // Another window opening for a link or as a new window: an update intro in the first
+        // one gives way (docs/research/update-intro.md §3.4, "Any scene's command ends it").
+        if newWindowRequest != nil || !options.urlContexts.isEmpty || !options.userActivities.isEmpty {
+            UpdateIntroAttempt.shared.commandArrived()
+            IntroMusic.commandArrived()
+        }
         // A window an isolated test run asks for is marked, so the owner never sees it.
         SceneState.sessionDidConnect(session, isNewWindow: newWindowRequest != nil)
         _ = services.database
@@ -215,18 +236,25 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // App Intents run in this process; their commands come to the window that connected or
         // became active last (waiting ones arrive now).
         takeCommandInbox(in: windowScene)
-        // The launch splash, if this launch has one: its pictures and shaders start off the main
-        // thread now, while the browser is built. A link from another app (or a widget, a
-        // shortcut) and a new window get none.
-        launchSplash = LaunchSplash(
-            scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
-            isNewWindow: newWindowRequest != nil
-        )
-        launchSplash?.onEnd = { [weak self] in self?.launchSplash = nil }
         // After the intro was seen this is one defaults read; no intro code runs. A link from
         // another app (or a widget, a shortcut) opens at once: the intro waits for the next launch.
         // So does a new window.
-        if pendingCommands.isEmpty, newWindowRequest == nil, pendingImportToken == nil, IntroGate.shouldShow(arguments: arguments) {
+        let showsIntro = pendingCommands.isEmpty && newWindowRequest == nil && pendingImportToken == nil
+            && IntroGate.shouldShow(arguments: arguments)
+        // The launch splash, if this launch has one: its pictures and shaders start off the main
+        // thread now, while the browser is built. A link from another app (or a widget, a
+        // shortcut) and a new window get none. Over the intro, the P's corner folds first.
+        launchSplash = LaunchSplash(
+            scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
+            isNewWindow: newWindowRequest != nil, firstRun: showsIntro
+        )
+        launchSplash?.onEnd = { [weak self] ending in
+            self?.launchSplash = nil
+            // A calm startup's update intro comes in as the splash goes (§3.4).
+            UpdateIntroAttempt.shared.splashEnded(ending.rawValue)
+        }
+        observeUpdateIntroReplay(in: windowScene)
+        if showsIntro {
             showIntro(in: windowScene)
         } else {
             showBrowser(in: windowScene)
@@ -240,6 +268,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// takes focus and the keyboard rises) while the intro dissolves off the top.
     private func showIntro(in windowScene: UIWindowScene) {
         let intro = IntroViewController(aiAvailability: OnDeviceAI.availabilityCheck())
+        intro.messagesEngine = messagesEngine
+        showedIntro = true
         let window = UIWindow(windowScene: windowScene)
         window.windowLevel = .normal + 1
         AppAppearance.prepare(window)
@@ -298,10 +328,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 Signposts.signposter.endInterval(Signposts.launch, launchInterval, "\(launch.opening.name)")
             }
             // Links that launched the app open once the launch focus is done, so the search
-            // field never comes up over their page. A new window's page opens the same way.
+            // field never comes up over their page. A new window's page opens the same way. Each
+            // meets Messages first when it has something to open (`meetMessages`).
             self?.openNewWindowRequest()
             self?.performPendingCommands()
             self?.performPendingImport()
+            // This runs before the first frame is committed (`viewIsAppearing`): Messages and the
+            // update intro's check wait for the frame to be on screen (`LaunchFirstFrame`).
+            LaunchFirstFrame.afterFirstFrame { [weak self] in
+                self?.meetMessages()
+                self?.updateIntroAfterFirstFrame()
+            }
         }
         // The navigation controller gives the page buttons a place in the system's vertical bar
         // (iPhone Duo). Its navigation bar stays hidden; the browser shows its toolbar only where
@@ -311,6 +348,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let launchSplash {
             browser.holdLaunchKeyboard()
             launchSplash.onOpening = { [weak browser] in browser?.releaseLaunchKeyboard() }
+            // A second hold when an update intro might come in as the splash ends.
+            beginUpdateIntroAttempt(browser: browser, opening: launch.opening)
         }
         let navigation = UINavigationController(rootViewController: browser)
         navigation.setNavigationBarHidden(true, animated: false)
@@ -448,6 +487,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func receiveBrowserData(_ activity: NSUserActivity, in scene: UIScene) -> Bool {
         guard let token = Self.importToken(in: activity) else { return false }
+        UpdateIntroAttempt.shared.commandArrived()
+        IntroMusic.commandArrived()
         launchSplash?.end()
         if let browser, browser.viewIfLoaded?.window != nil {
             browser.receiveBrowserData(token: token)
@@ -466,7 +507,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// shows now and the intro comes back on the next launch.
     private func receive(_ commands: [PlainCommand], in scene: UIScene) {
         guard !commands.isEmpty else { return }
-        // A link always wins: the splash gives way at once.
+        // A link always wins: an update intro and the splash give way at once.
+        UpdateIntroAttempt.shared.commandArrived()
         launchSplash?.end()
         pendingCommands += commands
         if browser?.viewIfLoaded?.window != nil {
@@ -488,12 +530,24 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// In order. A search waits (with what follows it) until the saved engine is in, so it never
     /// goes to the default engine by mistake on a cold launch.
     private func performPendingCommands() {
-        guard let browser else { return }
+        guard let browser, !pendingCommands.isEmpty else { return }
+        // Before the links: a comment's link (`/c#`) finds Site Comments.
+        meetMessages()
         while let command = pendingCommands.first {
             if case .search = command, !addressBarReady { return }
             pendingCommands.removeFirst()
+            // The command's page is the change: the intro's ending, if it still rings, goes.
+            IntroMusic.commandArrived()
             browser.perform(command)
         }
+    }
+
+    /// Messages comes into being (once per process) and meets this window (once per window):
+    /// after the first frame, or sooner when a link opens and might need Site Comments.
+    private func meetMessages() {
+        guard let browser else { return }
+        services.startMessages()
+        services.connectMessages(to: browser)
     }
 
     /// A window made by "Open in New Window" opens its page (a private one in a private tab), or
@@ -502,11 +556,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let browser, let request = newWindowRequest else { return }
         newWindowRequest = nil
         guard let url = request.url else { return }
+        meetMessages()
         browser.openInThisWindow(url, isPrivate: request.isPrivate)
     }
 
     private static func commands(urls: [URL], activities: [NSUserActivity]) -> [PlainCommand] {
-        urls.compactMap(PlainLink.command(from:)) + activities.compactMap(SystemActivity.command(from:))
+        // Passport's own-scheme links (add a friend, an invite) travel as an open command, so
+        // they wait for the browser like any link and the Passport takes them there.
+        urls.compactMap { url in PassportLink.isPassportLink(url) ? .open(url, from: .otherApp) : PlainLink.command(from: url) }
+            + activities.compactMap(SystemActivity.command(from:))
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
@@ -575,6 +633,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Intents wait in the inbox for the next window.
     func sceneDidDisconnect(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
+        if showedIntro || showedUpdateIntro { IntroMusic.introSceneDisconnected() }
+        UpdateIntroAttempt.shared.sceneDisconnected(self)
+        if let replayObserver { NotificationCenter.default.removeObserver(replayObserver) }
         CommandInbox.shared.handler = nil
         browser?.privateSceneDidLeave()
         session?.sceneDidDisconnect()
@@ -588,6 +649,18 @@ private enum LaunchFirstFrame {
     private static var pending = true
     /// The `launch` interval ended (the first window's screen was ready).
     static var launchEnded = false
+    /// The interval ended: the first frame is on screen.
+    private static var ended = false
+    /// Work that waits for the first frame (`afterFirstFrame`).
+    private static var waiting: [@MainActor () -> Void] = []
+
+    /// Runs `work` once the first frame is on screen, on the main queue's next turn after it
+    /// (at once when it already is), so nothing in it is inside `launch.firstFrame` or delays
+    /// that frame.
+    static func afterFirstFrame(_ work: @escaping @MainActor () -> Void) {
+        guard ended else { return waiting.append(work) }
+        work()
+    }
 
     static func endAtNextFrame() {
         guard pending else { return }
@@ -603,6 +676,12 @@ private enum LaunchFirstFrame {
         @objc func fire(_ link: CADisplayLink) {
             link.invalidate()
             Signposts.signposter.endInterval(Signposts.launchFirstFrame, launchFirstFrameInterval)
+            ended = true
+            let work = waiting
+            waiting = []
+            DispatchQueue.main.async {
+                for item in work { item() }
+            }
         }
     }
 }
@@ -818,6 +897,8 @@ enum TestIsolationMarker {
         HapticSetup.installLog(in: window)
         // `-PlainBarLog`: how the phone bar placed Forward, for StateRulesTests.
         BarLog.install(in: window)
+        // `-PlainSoundtrack silent`: what the intro's music did, for IntroTests.
+        SoundtrackLog.install(in: window)
         #if DEBUG
         BrowserWindow.keyEventReached = {
             keyEvents += 1

@@ -38,7 +38,9 @@ public enum FixedChoices {
     public static let cosmeticBlocklist = "blocklist-02"
     /// HTTPS is always tried first; nobody wants plain HTTP when HTTPS works.
     public static let httpsUpgradeAlwaysOn = true
-    /// Haptics follow the iOS system setting, so there is no second switch to find.
+    /// Haptics follow the iOS system setting, so there is no second switch to find. The one
+    /// exception is the intro's haptic music (`introHaptics…` below), decorative and with its own
+    /// glyph on the screens it plays on.
     public static let hapticsFollowSystem = true
     /// Text size follows Dynamic Type, which people already set once for every app.
     public static let textFollowsDynamicType = true
@@ -125,6 +127,39 @@ public enum FixedChoices {
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
 
+    // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
+
+    /// On the first-run launch only (the intro is under the splash), the P's corner lies flat as
+    /// paper on the first frame and turns over to the icon's fold before the dive (the owner's
+    /// ask, 2026-12-05). Every other launch is unchanged: no fold, no extra pictures, no delay.
+    public static let splashFoldsOnFirstRun = true
+    /// On that launch only, the most the first frame waits for the splash's and the fold's
+    /// pictures (drawn off the main thread as the scene connects). The intro is up far sooner
+    /// than the browser, so without it the fresh install outran them and had no fold and no
+    /// haptics (owner's Duo, 2026-12-05). The system's launch screen covers the wait; past it
+    /// the launch goes on without them, as before.
+    public static let splashFirstRunWait: Double = 0.35
+    /// The corner's roll over the crease (`SplashFold.curve`): a little quicker than the intro
+    /// mark's 0.46 s fold (the splash is the way in, and the intro's mark folds again
+    /// soon after). Long enough to read the paper turning over, coral side up.
+    public static let splashFoldDuration: TimeInterval = 0.36
+    /// The beat between the fold landing and the dive's first movement, so the landing reads as
+    /// one event and the dive as the next. The renderer swaps in here (it needs
+    /// `splashRendererLead`), so this is never shorter than that. Fold and beat add 0.46 s.
+    public static let splashFoldSettle: TimeInterval = 0.1
+    /// The fold lands as one crisp tap: strong and defined, but under the dive's peak, which is
+    /// the moment the app arrives.
+    public static let splashFoldHaptic: (intensity: Double, sharpness: Double) = (0.8, 0.7)
+    /// The dive is felt as a build-up: this many taps from the camera's first movement to the
+    /// opening clearing the screen, closer together each time (their times go as
+    /// `(i / (n - 1))^spacing`, so the gaps shrink from about 0.15 s to 0.07 s, never under
+    /// `hapticMinimumGap`), rising in strength and sharpness, the last and strongest one as the
+    /// zoom completes. Then nothing: the intro's mark lands with its own tap a second later.
+    public static let splashDiveHapticTaps = 7
+    public static let splashDiveHapticSpacing: Double = 0.75
+    public static let splashDiveHapticIntensity: (from: Double, to: Double) = (0.3, 1.0)
+    public static let splashDiveHapticSharpness: (from: Double, to: Double) = (0.3, 0.9)
+
     // MARK: First run
 
     /// A short intro on first launch only (the owner's choice, docs/ui-reference.md, "First run"),
@@ -144,6 +179,174 @@ public enum FixedChoices {
     /// Pro 13-inch in landscape, 1376 pt) the words and the picture drift into two islands, so the
     /// pair keeps to the middle. The Duo's inner screen (951) and an iPad mini (1133) are near it.
     public static let introWideMaxWidth: Double = 1000
+    /// The tallest the two-column intro grows: past it (an iPad Pro 13-inch in landscape, about
+    /// 1000 pt) the picture, the headline and the buttons drift apart over empty paper, so the
+    /// spread keeps to the middle, about 4:3 with `introWideMaxWidth`. The Duo's inner screen
+    /// (668) and an iPad mini (744) are under it and fill their height.
+    public static let introWideMaxHeight: Double = 760
+    /// The two-column intro's outer margin, between the screen's safe edge and the spread (the
+    /// dawn window on one side, Skip's word on the other). The phone's 24 pt side margin; on an
+    /// iPad the spread's centering adds to it.
+    public static let introWideMargin: Double = 24
+    // MARK: Intro soundtrack (docs/research/intro-sound.md)
+
+    /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet
+    /// bossa under their slides (the owner's ask, 2026-12-04). It plays whether the ringer is on
+    /// or off, the volume buttons set its level, and one glyph turns it and the haptic music off
+    /// or back on for the app's session, never saved (owner, 2026-12-05: "by default play unless
+    /// user toggles it, and it shouldn't save its state on restart").
+    public static let soundtrackEnabled = true
+    /// The music never starts at full level: it comes in over this long on an equal-power curve
+    /// (clearly there within 0.2 s), from its first rendered sample, so the engine's warm-up sits
+    /// in the quiet start of the curve. The same fade brings it back after a mute, a lock, a
+    /// return to the front, another app's audio ending or a call. Owner, 2026-12-05: longer than
+    /// expected, not so long it seems gone.
+    public static let soundtrackFadeIn: Double = 1.6
+    /// The glyph or Settings turning the music Off: out over this long, equal-power. Owner,
+    /// 2026-12-05: longer than expected, not so long it seems gone.
+    public static let soundtrackMuteFade: Double = 1.2
+    /// Another app's audio began: out over this long. Owner, 2026-12-05: longer than expected,
+    /// not so long it seems gone.
+    public static let soundtrackOtherAudioFade: Double = 0.8
+    /// A link or a page takes over (a command arrived, the intro's scene ended it): out over this
+    /// long instead of a cut. Owner, 2026-12-05.
+    public static let soundtrackTakeoverFade: Double = 0.3
+    /// A slide change's mix moves over this long: it ends as the new step's parts settle
+    /// (`IntroMotion.stepSettle`, 0.72 s).
+    public static let soundtrackSceneFade: Double = 0.6
+    /// The stems fade out over the step's lift (0.22 s) plus the dissolve (0.5 s): silent when
+    /// the intro is gone.
+    public static let soundtrackEndFade: Double = 0.7
+    /// Out when Plain is no longer in front (an alert, the app switcher, a lock: iOS may suspend
+    /// Plain before it ends, which is fine), back with the fade-in's length. Owner, 2026-12-05:
+    /// longer than expected, not so long it seems gone.
+    public static let soundtrackDuckFade: Double = 0.5
+    /// The music's level while VoiceOver runs: about 8 dB down, so speech sits clearly on top
+    /// while the music still carries the intro (lead, 2026-12-05, after the owner kept the
+    /// music on under VoiceOver). Turning VoiceOver on or off mid-intro moves it over
+    /// `soundtrackVoiceOverFade`, never a jump.
+    public static let soundtrackVoiceOverLevel: Double = 0.4
+    public static let soundtrackVoiceOverFade: Double = 0.8
+    public static let soundtrackReturnFade: Double = soundtrackFadeIn
+    /// "At once" for sound: short enough to read as a cut, long enough not to click. Also the
+    /// least time before an ending chord, so a cleared stinger is gone before it lands.
+    public static let soundtrackCutFade: Double = 0.06
+    /// How far ahead the players' shared start is set once the engine runs, so every player is
+    /// told its first sample before that sample comes.
+    public static let soundtrackStartLead: Double = 0.05
+    /// A one-shot is scheduled two I/O buffers plus this margin ahead (never more than the cut
+    /// fade), so it is never asked for a moment already rendered.
+    public static let soundtrackSchedulingMargin: Double = 0.01
+    /// Moving levels are stepped this often; the mixer smooths between steps (a 0.4 s ramp stays
+    /// within -40 dB of the ideal one, SoundtrackGraphTests).
+    public static let soundtrackLevelStep: Double = 0.005
+    /// Plain's own audio changes (the music glyph's category, the engines starting or stopping)
+    /// can reach Plain as "other audio" (the silence-secondary-audio hint): for this long after
+    /// one the hint is not believed, and only whether another app plays is asked afterwards
+    /// (owner's Duo, 2026-12-05: one tap on the glyph silenced the run for good).
+    public static let soundtrackOwnChangeQuiet: Double = 1.0
+    /// While the user's own audio keeps the run silent, Plain asks this often whether it still
+    /// plays (one property read), so the music and both glyphs come back when it stops.
+    public static let soundtrackOtherAudioPoll: Double = 2.0
+    /// The engine is released this long after a fade has ended, so its last buffer is out.
+    public static let soundtrackReleasePadding: Double = 0.03
+    /// A slide change's figure is skipped when the last one began under this many beats before:
+    /// tapping Next quickly gives a moving mix, not a pile of figures.
+    public static let soundtrackStingerGapBeats: Double = 2
+
+    // MARK: Intro haptic music (docs/research/intro-haptics.md)
+
+    /// The intro's music is also felt: a haptic companion made from the soundtrack's own notes
+    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, and the music's
+    /// one glyph turns it off and on with the sound.
+    public static let introHapticsEnabled = true
+    /// The haptic music's strength and definition: owner, on the Duo, 2026-12-05: stronger,
+    /// better felt and defined. Every hit is crisp, not mushy; the limits below (spacing, motor
+    /// duty, UI haptics first, nothing under the keyboard) are unchanged.
+    ///
+    /// A bass note is a sharp tap on its onset (a transient) with a brief tail under it, so the
+    /// beat is clearly defined and never a swell. A note held a beat or more gets the longer
+    /// tail; the short pickup notes between get the shorter one.
+    public static let introHapticsBassDuration: Double = 0.06
+    public static let introHapticsBassPickupDuration: Double = 0.04
+    /// The tail's strength against its onset's: body under the tap, never louder than it.
+    public static let introHapticsBassTailLevel: Double = 0.6
+    /// Louder notes are felt a little more: intensity = base + span x velocity (0 to 1).
+    public static let introHapticsBassIntensity: (base: Double, span: Double) = (0.75, 0.25)
+    /// The bass line's contour, not its pitch: sharpness from `low` at D2 (MIDI 38) to `high` an
+    /// octave up.
+    public static let introHapticsBassSharpness: (low: Double, high: Double, lowPitch: Int, octave: Int) = (0.25, 0.55, 38, 12)
+    /// How fast the tail dies away (Core Haptics' decay time, seconds): over its own length.
+    public static let introHapticsBassDecay: Double = 0.06
+    /// The brushes' cross-stick: crisp, clearly not the bass.
+    public static let introHapticsRhythmIntensity: (base: Double, span: Double) = (0.60, 0.20)
+    public static let introHapticsRhythmSharpness: Double = 0.80
+    /// The drum in score.json that is felt (not the shaker or the swirl: constant eighths buzz).
+    public static let introHapticsRhythmDrum = "sideStick"
+    /// A slide change's figure: four taps rising in sharpness.
+    public static let introHapticsStingerIntensity: Double = 0.90
+    public static let introHapticsStingerSharpness: (first: Double, step: Double) = (0.60, 0.10)
+    public static let introHapticsStingerNotes = 4
+    /// One warm, full close on the ending's chord.
+    public static let introHapticsEnding: (duration: Double, intensity: Double, sharpness: Double, decay: Double) = (0.20, 1.0, 0.10, 0.8)
+    /// The loop's notes stay just under the downbeats, the figures and the ending, which may use
+    /// the full motor.
+    public static let introHapticsLoopIntensityCap: Double = 0.95
+    public static let introHapticsPeakIntensity: Double = 1.0
+    /// A pluck, never a buzz.
+    public static let introHapticsMaxContinuous: Double = 0.20
+    /// The motor is on for at most this share of any 20 s: felt as music, not as a phone that
+    /// keeps vibrating. A transient counts as `introHapticsTransientLength`.
+    public static let introHapticsMaxDuty: Double = 0.20
+    public static let introHapticsDutyWindow: Double = 20
+    public static let introHapticsTransientLength: Double = 0.03
+    /// Two touches this close read as one, as in the UI. A touch also never starts while a pluck
+    /// still sounds, so two never stack into something stronger than either.
+    public static let introHapticsMinimumGap: TimeInterval = hapticMinimumGap
+    /// The companion plays as long as the music plays on a slide (owner, on the Duo,
+    /// 2026-12-05: "keep them going the whole time, it feels like it goes away"). One pattern
+    /// covers this far ahead (more than the 16-bar loop's 40 s); a fresh one replaces it a lead
+    /// before each loop's start, and never later than `introHapticsRefresh`, so the engine never
+    /// holds an endless pattern, every loop starts from the clock, and the duty and spacing hold
+    /// across the swap.
+    public static let introHapticsPatternLength: Double = 50
+    public static let introHapticsRefresh: Double = 45
+    /// The bass note on each bar's first beat is the chord change (one chord a bar, the Rhodes
+    /// lands there too): it is struck at the full motor and a little crisper, so the bar is felt.
+    /// Owner, on the Duo, 2026-12-05: more of the music, every hit matching a note.
+    public static let introHapticsDownbeat: (intensity: Double, sharpness: Double) = (1.0, 0.15)
+    /// Where the brushes rest, the guitar's comping is the rhythm that is heard: its strums are
+    /// felt as the rhythm's taps (one tap a strum, its first string). Not where the bass doubles
+    /// it: the bass's pluck is that note.
+    public static let introHapticsGuitarStrumBeats: Double = 0.1
+    /// After a UI haptic the music is quiet this long: the UI haptic is felt alone, and the
+    /// music is back on its next note.
+    public static let introHapticsDuckHold: Double = 0.18
+    /// How long a resolve waits for the ending's clip to be scheduled before it just ends.
+    public static let introHapticsEndingWait: Double = 0.5
+    /// A new pattern starts this far ahead, so its first touch is never asked for the past.
+    public static let introHapticsLead: Double = 0.025
+    /// The Taptic Engine's own delay from a scheduled event to the felt hit, taken off every
+    /// touch's time. Source: Apple publishes no figure, and Core Haptics schedules on its own
+    /// engine clock, which already includes its output path; 0 until measured on the Duo with
+    /// `-PlainIntroHapticsOffsetMs` variants (owner, 2026-12-05: "not in time with the music").
+    public static let introHapticsTapticLatency: Double = 0
+    /// The design target for felt against heard (judged on the device).
+    public static let introHapticsSyncTarget: Double = 0.02
+    /// One recovery of the haptic engine per run; after that the intro matters more.
+    public static let introHapticsEngineRestarts = 1
+    /// The user asked the phone to save power: decorative haptics are the first thing to drop.
+    public static let introHapticsOffInLowPower = true
+    /// The same for a hot phone: off at `ProcessInfo.ThermalState.serious` and above.
+    public static let introHapticsOffAtSeriousThermal = true
+    /// iOS cannot tell an app the Silent switch's state (Apple QA1417), so the companion plays
+    /// along with the music instead of only when it is muted.
+    public static let introHapticsFollowSilentSwitch = false
+    /// Scenes with no companion though their bass plays: typing a handle (the keyboard has its
+    /// own key haptics, which Plain cannot observe).
+    /// The splash is the guitar alone, and the mark's landing `tap` is its haptic.
+    public static let introHapticsQuietScenes: Set<String> = ["passportHandle", "splash"]
+
     /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. On since
     /// Apple granted Plain the default-browser entitlement (`com.apple.developer.web-browser`,
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have

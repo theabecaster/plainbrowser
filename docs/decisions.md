@@ -11515,6 +11515,51 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   list. P3 left: in right-to-left, a segment added by `messagesDidArrive` while the track also
   changes width moves with the track during its fade. The app never takes that path (the segment
   is there from the first frame wherever Messages is offered).
+
+## Messages is a button of Plain's own bar (2026-12-07, messages-bar)
+
+- **Owner:** "the side button in the duo outer screen should change when in messages also I want
+  to add the messages button to the side bar and equivalent in other screens and take messages out
+  from in the three dots menu. this will make it more accessible and that other navigation will be
+  pointless at that point. really ensure it fits in well in all screens and phones we support".
+- **Chosen:** `PageButton.messages` (`Glyph.messages`) in every bar: the phone bar's trailing
+  capsule by the pill (Messages, Tabs, More), the start screen's capsule beside the pill, the top
+  bar's trailing group (Messages, Tabs, New Tab, More), the skinny bar, the Duo's vertical bar
+  after Back and Forward. Red dot with unread; selected (`messagesShown`, accent) while Messages is
+  on screen, where a tap goes back to the page. Beside the Duo's vertical bar (the outer screen,
+  where Messages fills the window and the system's bar stays), the page's buttons rest and the
+  selected Messages button is the way back.
+- **Removed:** the pill's Messages glyph (Site Comments stays), More's dot and the page sheet's
+  Messages chip, and the start screen's Messages shortcut. One way in, always in the same place:
+  a second way that is sometimes there taught the user nothing (the pill's glyph came and went
+  with unread). The start screen's bar has the button, so the shortcut under the mark would only
+  repeat it.
+- **Private tabs keep it:** Messages is a place, not a page; nothing of the private tab reaches it.
+- **Fit:** the phone bar's pill gives the button its 44 pt (the SE's pill is the tightest; captures
+  in the lane). Every target stays 44 pt.
+
+## The SE's phone bar: Forward leaves the row, a private pill may drop Not Secure's symbol (2026-12-07)
+
+The lead's call, open to the owner's veto. With the bar's Messages button the SE's pill gave up
+44 pt: about 119 pt with Forward showing, and a private page that is not secure read "…lhost".
+
+- **Forward on a narrow phone:** below `FixedChoices.phoneBarForwardMinWidth` (390 pt: the SE and
+  the mini, upright) the phone bar has one place for history. Back has it while it can act; then
+  Back's long press lists the pages forward in a section of their own after the pages back, and
+  the page sheet's address row keeps Forward. With nowhere back (one Back from a tab's second
+  page) Forward takes Back's place, so going forward again is still one tap.
+  Landscape and every wider phone keep it in the row. Forward is the least used of the bar's
+  buttons (Safari 26 hides it until Back is used); the address is used on every page.
+- **Not Secure on a private narrow pill:** only on a private page, only when keeping the warning's
+  symbol would leave the host fewer than `FixedChoices.privatePillKeepsHostCharacters` (10)
+  characters, the symbol goes and the host keeps that room. Acceptable because the warning
+  protects the user from typing into an unprotected page they think is someone else's; a host cut
+  to five letters is itself the bigger risk (the user can no longer tell where they are). Not
+  Secure is still in the page sheet's address row (VoiceOver hears the address itself, http://),
+  and the private glass and mark stay. A pill that is not private never drops it: there the symbol stays
+  and the host is cut, as before.
+||||||| 8888776c
+
 ## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
 
 - **Why:** owner, TestFlight 2612071607: messages to a friend who had not accepted his request

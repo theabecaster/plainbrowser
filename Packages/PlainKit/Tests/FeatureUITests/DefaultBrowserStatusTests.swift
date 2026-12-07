@@ -180,6 +180,33 @@ import Testing
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: true, onMac: false))
     }
 
+    /// An answer kept by a build from before the count (only its date) counts against the budget,
+    /// so an upgrade never spends the answers the return from Settings needs.
+    @Test func anAnswerFromBeforeTheCountCounts() {
+        let defaults = freshDefaults()
+        DefaultBrowserStatus.record(.notDefault, now: start, defaults: defaults)
+        #expect(defaults.object(forKey: DefaultBrowserStatus.answerDatesKey) == nil)
+        #expect(DefaultBrowserStatus.answers(since: start.addingTimeInterval(-60), defaults: defaults) == [start])
+        DefaultBrowserStatus.noteSystemAnswer(now: start.addingTimeInterval(60), defaults: defaults)
+        #expect(!DefaultBrowserStatus.isDue(now: start.addingTimeInterval(60 + FixedChoices.defaultBrowserRecheckInterval), defaults: defaults))
+    }
+
+    /// A web link that proves "is the default" while the system is being asked wins over the
+    /// system's older "not the default".
+    @Test func aLinkDuringTheAskWins() async {
+        nonisolated(unsafe) let defaults = freshDefaults()
+        let start = start
+        let read: @Sendable () -> DefaultBrowserStatus.Reading = {
+            DefaultBrowserStatus.recordLinkFromAnotherApp(
+                [URL(string: "https://example.com")!], now: start.addingTimeInterval(1), arguments: [],
+                defaults: defaults, entitled: true, onMac: false)
+            return .notDefault
+        }
+        #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: read))
+        #expect(DefaultBrowserStatus.cached(defaults: defaults) == true)
+        #expect(DefaultBrowserPrompts.offersIntroStep(arguments: [], defaults: defaults, entitled: true) == false)
+    }
+
     /// The link retires the card even in the forced test run, which is how the UI test proves it.
     @Test func aWebLinkRetiresTheForcedCard() {
         let defaults = freshDefaults()

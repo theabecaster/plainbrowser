@@ -176,9 +176,12 @@ public nonisolated enum DefaultBrowserStatus {
             < FixedChoices.defaultBrowserScheduledAnswers
     }
 
-    /// The system's true or false answers since `start`.
+    /// The system's true or false answers since `start`. A build from before the count kept only
+    /// the last answer's date: that one counts.
     static func answers(since start: Date, defaults: UserDefaults) -> [Date] {
-        ((defaults.array(forKey: answerDatesKey) as? [Date]) ?? []).filter { $0 >= start }
+        let dates = defaults.array(forKey: answerDatesKey) as? [Date]
+            ?? (defaults.object(forKey: answeredAtKey) as? Date).map { [$0] } ?? []
+        return dates.filter { $0 >= start }
     }
 
     /// Counts one of the system's answers against its yearly budget, dropping those past it.
@@ -263,6 +266,11 @@ public nonisolated enum DefaultBrowserStatus {
         guard isDue(now: askedAt, defaults: defaults) else { return false }
         let reading = await Task.detached(priority: .utility) { read() }.value
         if reading == .isDefault || reading == .notDefault { noteSystemAnswer(now: now(), defaults: defaults) }
+        // A web link proved "is the default" while the system was asked: that answer is newer.
+        if let answered = defaults.object(forKey: answeredAtKey) as? Date, answered > askedAt {
+            NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
+            return true
+        }
         if record(reading, now: now(), askedAt: askedAt, defaults: defaults) {
             DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
         } else {

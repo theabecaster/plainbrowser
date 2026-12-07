@@ -36,7 +36,8 @@ public protocol NearbyDirectory: Sendable {
     func resolve(_ ids: [Data]) async throws(NearbyFailure) -> [NearbyEntry]
     /// Who else is on the view behind this phone's network address (the caller's own live `id`).
     /// The cards in the answer stay sealed: only a heard token opens one.
-    func around(id: Data) async throws(NearbyFailure) -> [NearbyEntry]
+    /// - Parameter lan: this phone's local network key (`NearbyCard.lanKey`).
+    func around(id: Data, lan: String) async throws(NearbyFailure) -> [NearbyEntry]
     /// This phone's meet code for a published id: an Add that carries it shows here live.
     func allowMeetCode(_ code: String) async
     /// The view closed, or this id was never advertised. Best effort: the token expires by itself.
@@ -69,8 +70,8 @@ public struct NearbyServerDirectory: NearbyDirectory {
         try Self.people(try await send("POST", "/v1/nearby/resolve", ["ids": ids.map { Base64URL.encode($0) }]))
     }
 
-    public func around(id: Data) async throws(NearbyFailure) -> [NearbyEntry] {
-        try Self.people(try await send("POST", "/v1/nearby/around", ["id": Base64URL.encode(id)]))
+    public func around(id: Data, lan: String) async throws(NearbyFailure) -> [NearbyEntry] {
+        try Self.people(try await send("POST", "/v1/nearby/around", ["id": Base64URL.encode(id), "lan": lan]))
     }
 
     public func allowMeetCode(_ code: String) async {

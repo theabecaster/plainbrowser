@@ -281,11 +281,23 @@ extension MessagesEngine {
         } else {
             return
         }
+        // Only in the DM between the two: Add sends `met` nowhere else, and a `met` in a group
+        // must never show its sender with an Accept that would accept the group.
+        guard let own, conversation == Identifiers.dmConversationID(own.account, account) else { return }
         let from = await friend(account)
         guard !from.isBlocked, let store else { return }
-        let isRequest = (try? await store.read { db in
+        var isRequest = (try? await store.read { db in
             try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state = 1", [conversation.uuidString])
         } ?? nil) != nil
+        if !isRequest, via == .nearby {
+            // The DM can land here before its first message made it a request at the server
+            // (both members start accepted; the first bundle makes the other a request), and a
+            // stored conversation never turns back into a request. The server says.
+            let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+            }
+            isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
+        }
         let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
         for c in scanContinuations.values { c.yield(scan) }
     }

@@ -231,10 +231,10 @@ private struct NearbyPersonRow: View {
         switch relation {
         case .none, .failed:
             NearbyRowButton(title: "Add", label: "Add \(shown)", id: "passportNearbyAdd.\(handle)", action: action)
-        case .adding, .accepting:
+        case .adding, .accepting, .checking:
             ProgressView().controlSize(.small)
                 .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                .accessibilityLabel(relation == .adding ? "Adding \(shown)" : "Accepting \(shown)")
+                .accessibilityLabel(relation == .adding ? "Adding \(shown)" : relation == .accepting ? "Accepting \(shown)" : "@\(handle)")
         case .sent:
             Image(systemName: "checkmark")
                 .font(.body.weight(.semibold))

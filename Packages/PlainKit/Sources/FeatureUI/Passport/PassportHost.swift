@@ -363,7 +363,7 @@ public final class PassportHost {
                 radioOnStart: name == "nearby-off" ? .off : name == "nearby-network" ? .unauthorized : .ready
             )
             radio.runsByItself = true
-            radio.localNetwork = name == "nearby-network"
+            radio.localNetwork = name == "nearby-network" ? "capture-lan" : nil
             let server = ScriptedNearbyDirectory()
             if name == "nearby-offline" { Task { await server.setPublishFailure(.offline) } }
             let session = NearbySession(transport: radio, directory: server, me: PassportNearby.me(service))

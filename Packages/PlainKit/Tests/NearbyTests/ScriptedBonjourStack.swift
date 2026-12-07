@@ -7,15 +7,18 @@ import Network
 final class ScriptedBonjourStack: @unchecked Sendable {
     final class Browser: BonjourBrowsing, @unchecked Sendable {
         var onState: ((BonjourPartState) -> Void)?
-        var onResults: (([BonjourFound]) -> Void)?
+        var onResultsChanged: (() -> Void)?
+        var listed: [BonjourFound] = []
         var queue: DispatchQueue?
+        func results(limit: Int) -> [BonjourFound] { Array(listed.prefix(limit)) }
         var cancelled = false
         func start(queue: DispatchQueue) { self.queue = queue }
         func cancel() { cancelled = true }
         func say(_ state: BonjourPartState) { queue?.async { self.onState?(state) } }
         func list(_ names: [String]) {
             queue?.async {
-                self.onResults?(names.map { BonjourFound(name: $0, endpoint: .service(name: $0, type: BonjourNearbyTransport.serviceType, domain: "local.", interface: nil)) })
+                self.listed = names.map { BonjourFound(name: $0, endpoint: .service(name: $0, type: BonjourNearbyTransport.serviceType, domain: "local.", interface: nil)) }
+                self.onResultsChanged?()
             }
         }
     }
@@ -43,8 +46,8 @@ final class ScriptedBonjourStack: @unchecked Sendable {
     }
 
     final class Path: BonjourPathWatching, @unchecked Sendable {
-        var onChange: ((Bool) -> Void)?
-        func start(queue: DispatchQueue) { queue.async { self.onChange?(true) } }
+        var onChange: ((String?) -> Void)?
+        func start(queue: DispatchQueue) { queue.async { self.onChange?("192.168.1.0/24") } }
         func cancel() {}
     }
 

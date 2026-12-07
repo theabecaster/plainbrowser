@@ -29,6 +29,8 @@ public final class PassportNearby {
         case accepting
         /// Friends now (or already): Message opens the conversation.
         case friends(conversationID: String?)
+        /// A friend on this phone whose acceptance the server is asked about (a moment).
+        case checking
         /// The one line under the row; Add again tries again.
         case failed(String)
     }
@@ -69,6 +71,8 @@ public final class PassportNearby {
     /// never accepted, so still "Sent"). Asked once per person while shown.
     private var confirmed: [String: Bool] = [:]
     @ObservationIgnored private var confirming: Set<String> = []
+    /// When a confirmation last failed, per account: asked again only after a while.
+    @ObservationIgnored private var confirmFailed: [String: Date] = [:]
 
     public init(session: NearbySession, service: (any PassportService)? = nil) {
         self.session = session
@@ -121,11 +125,15 @@ public final class PassportNearby {
             listen()
         } else {
             session.close()
+            // Nothing is told while nothing shows it: a late add is an ordinary request.
+            for listener in listeners { listener.cancel() }
+            listeners = []
+            incoming = []
             if !isExpanded && shownElsewhere == 0 {
                 steps = [:]
-                incoming = []
                 confirmed = [:]
                 confirming = []
+                confirmFailed = [:]
             }
         }
     }
@@ -136,7 +144,10 @@ public final class PassportNearby {
         let scans = service.scans(), accepts = service.accepts()
         listeners.append(Task { [weak self] in
             for await scan in scans where scan.via == .nearby {
-                guard let self, let requestID = scan.requestID, !scan.from.isBlocked else { continue }
+                guard let self, !Task.isCancelled, self.session.isOpen, let requestID = scan.requestID, !scan.from.isBlocked else { continue }
+                // Only someone this phone found nearby: the meet code comes from an id the server
+                // knows, so an add from anyone else is an ordinary request, never "nearby".
+                guard self.session.people.contains(where: { $0.accountID.lowercased() == scan.from.id.lowercased() }) else { continue }
                 self.incoming.removeAll { $0.from.id == scan.from.id }
                 self.incoming.append(Incoming(from: scan.from, requestID: requestID))
                 Signposts.signposter.emitEvent(Signposts.nearbyIncoming)
@@ -145,7 +156,7 @@ public final class PassportNearby {
         })
         listeners.append(Task { [weak self] in
             for await account in accepts {
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 let account = account.lowercased()
                 self.confirmed[account] = true
                 guard case .sent(let conversation)? = self.steps[account] else { continue }
@@ -175,7 +186,9 @@ public final class PassportNearby {
         if let live = incoming.first(where: { $0.from.id.lowercased() == account }) {
             return .wantsYou(requestID: live.requestID)
         }
-        if case .sent? = steps[account] { return .sent }
+        if case .sent(let conversation)? = steps[account] {
+            return confirmed[account] == true ? .friends(conversationID: conversation) : .sent
+        }
         if service?.requests.contains(where: { $0.direction == .outgoing && $0.from.id.lowercased() == account }) == true { return .sent }
         if let friend = service?.friends.first(where: { $0.id.lowercased() == account }) {
             // A DM this account started lists as a friend before the other side accepts.
@@ -183,8 +196,9 @@ public final class PassportNearby {
             case true?: return .friends(conversationID: friend.conversationID)
             case false?: return .sent
             case nil:
+                // Unknown is never "Friends": a DM this account started lists as a friend early.
                 confirm(account)
-                return .friends(conversationID: friend.conversationID)
+                return .checking
             }
         }
         if case .failed(let line)? = steps[account] { return .failed(line) }
@@ -192,12 +206,29 @@ public final class PassportNearby {
     }
 
     private func confirm(_ account: String) {
-        guard let service, confirming.insert(account).inserted else { return }
+        guard let service, !confirming.contains(account) else { return }
+        if let failed = confirmFailed[account], Date().timeIntervalSince(failed) < FixedChoices.nearbyRetryInterval { return }
+        confirming.insert(account)
         Task { [weak self] in
             let accepted = await service.peerAccepted(accountID: account)
             guard let self else { return }
-            if let accepted { self.confirmed[account] = accepted } else { self.confirming.remove(account) }
+            self.confirming.remove(account)
+            if let accepted {
+                self.confirmed[account] = accepted
+            } else {
+                // No answer: asked again a little later (a relation read then retries).
+                self.confirmFailed[account] = Date()
+                self.confirmed[account] = nil
+            }
         }
+    }
+
+    /// The incoming side only: whether they added this phone, whatever this phone is doing.
+    private func relationIgnoringStep(_ account: String) -> Relation? {
+        if let request = service?.requests.first(where: { $0.direction == .incoming && $0.from.id.lowercased() == account && !$0.isGroup }) {
+            return .wantsYou(requestID: request.id)
+        }
+        return incoming.first { $0.from.id.lowercased() == account }.map { .wantsYou(requestID: $0.requestID) }
     }
 
     /// The first build's per-row state, for the Passport's row.
@@ -233,11 +264,21 @@ public final class PassportNearby {
             let check = try await withPassportTimeout(FixedChoices.scanCheckTimeout) {
                 try await service.check(code, scanned: false)
             }
+            // They may have added this phone while the check ran: accept theirs, never a second request.
+            if case .wantsYou(let requestID) = relationIgnoringStep(account) {
+                steps[account] = nil
+                return await accept(requestID: requestID, from: check.friend)
+            }
             switch check.state {
             case .new, .contact:
                 let conversation = try await service.addFromNearby(check, meetCode: person.meetCode)
-                steps[account] = check.state == .contact && check.friend.conversationID != nil
-                    ? .matched(conversationID: conversation) : .sent(conversationID: conversation)
+                // Their accept may have arrived during the add; an existing DM is not an accept.
+                if confirmed[account] == true {
+                    steps[account] = .matched(conversationID: conversation)
+                } else {
+                    steps[account] = .sent(conversationID: conversation)
+                    if check.state == .contact { confirmed[account] = nil; confirm(account) }
+                }
                 Haptic.success.play()
             default:
                 steps[account] = nil

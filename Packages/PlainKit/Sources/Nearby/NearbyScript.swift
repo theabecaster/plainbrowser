@@ -23,7 +23,7 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
     /// Beats on their own (Debug captures); tests deliver events themselves.
     public var runsByItself = false
     /// Reported after `start` when the script runs by itself: on a local network or not.
-    public var localNetwork: Bool?
+    public var localNetwork: String?
     private var loop: Task<Void, Never>?
 
     public init(authorization: NearbyAuthorization = .allowed, radioOnStart: NearbyRadio? = nil) {
@@ -95,6 +95,7 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
     /// Accounts the server sees behind the caller's network address (`around`).
     public private(set) var sameNetwork: Set<String> = []
     public private(set) var aroundAsked: [Data] = []
+    public private(set) var aroundLans: [String] = []
     public private(set) var meetCodes: [String] = []
     /// Accounts the server leaves out (a block).
     public var hidden: Set<String> = []
@@ -139,8 +140,9 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
         }
     }
 
-    public func around(id: Data) async throws(NearbyFailure) -> [NearbyEntry] {
+    public func around(id: Data, lan: String) async throws(NearbyFailure) -> [NearbyEntry] {
         aroundAsked.append(id)
+        aroundLans.append(lan)
         if let aroundFailure { throw aroundFailure }
         return people.compactMap { person in
             guard sameNetwork.contains(person.accountID), !hidden.contains(person.accountID),

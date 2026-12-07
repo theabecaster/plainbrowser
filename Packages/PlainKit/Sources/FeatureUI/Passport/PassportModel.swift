@@ -287,6 +287,8 @@ public final class PassportFixtureService: PassportService {
         public var existingHandle: String?
         /// People a check finds, by handle.
         public var people: [String: PassportCheck] = [:]
+        /// What `peerAccepted` answers; nil: accepted when they are a friend.
+        public var peerAccepted: Bool?
         /// Delete Account asks for a fresh sign-in first.
         public var needsReauth = true
         /// The account state lands this long after a sign-in or a username returns, one state
@@ -554,7 +556,7 @@ public final class PassportFixtureService: PassportService {
     }
 
     public func peerAccepted(accountID: String) async -> Bool? {
-        friends.contains { $0.id == accountID } ? true : nil
+        script.peerAccepted ?? (friends.contains { $0.id.lowercased() == accountID.lowercased() } ? true : nil)
     }
 
     public func accepts() -> AsyncStream<String> {

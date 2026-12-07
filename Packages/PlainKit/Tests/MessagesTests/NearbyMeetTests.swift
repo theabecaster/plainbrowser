@@ -87,4 +87,26 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         #expect(await benScans.all.isEmpty)
     }
+
+    /// A `met` anywhere but the DM between the two (a group request) shows nothing: its Accept
+    /// would accept the group (Codex privacy round, 2026-12-07).
+    @Test func aMeetCodeInAnyOtherConversationShowsNothing() async throws {
+        let server = FakeServer()
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        let benScans = listen(ben)
+        let code = NearbyCard.meetCode(NearbyCard.id(NearbyCard.makeToken()))
+        await ben.engine.allowNearbyMeetCode(code)
+        try await Task.sleep(for: .milliseconds(100))
+        let anaID = try #require(ID16(uuidString: await ana.accountID))
+        let benID = try #require(ID16(uuidString: await ben.accountID))
+        await ben.engine.noteScan(n: code, from: anaID, conversation: Identifiers.dmConversationID(anaID, anaID))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await benScans.all.isEmpty)
+        // The DM itself does.
+        await ben.engine.noteScan(n: code, from: anaID, conversation: Identifiers.dmConversationID(benID, anaID))
+        try await eventually("the DM's met shows") { await benScans.all.count == 1 }
+    }
 }

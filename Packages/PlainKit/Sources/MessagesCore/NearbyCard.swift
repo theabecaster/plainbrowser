@@ -58,6 +58,13 @@ public enum NearbyCard {
         Base64URL.encode(Data(SHA256.hash(data: Data("plain.nearby.met.v1\u{0}".utf8) + id)).prefix(tokenBytes))
     }
 
+    /// What the phone tells the server of its local network for `around`: a hash of its subnet
+    /// ("192.168.1.0/24", or an IPv6 /64), 22 characters. With the public address, two homes
+    /// behind one carrier's shared address don't match unless their subnets do too.
+    public static func lanKey(_ subnet: String) -> String {
+        Base64URL.encode(Data(SHA256.hash(data: Data("plain.nearby.lan.v1\u{0}".utf8) + Data(subnet.utf8))).prefix(tokenBytes))
+    }
+
     static func key(_ token: Data) -> SymmetricKey {
         SymmetricKey(data: Data(SHA256.hash(data: Data("plain.nearby.card.v1\u{0}".utf8) + token)))
     }

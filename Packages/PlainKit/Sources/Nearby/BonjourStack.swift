@@ -23,7 +23,11 @@ struct BonjourFound: Sendable {
 
 protocol BonjourBrowsing: AnyObject {
     var onState: ((BonjourPartState) -> Void)? { get set }
-    var onResults: (([BonjourFound]) -> Void)? { get set }
+    /// The list changed. Nothing is read here: a list that changes all the time is read at
+    /// most once a second (`results`), so a flood of fake services costs one read a second.
+    var onResultsChanged: (() -> Void)? { get set }
+    /// The list now, at most `limit` services.
+    func results(limit: Int) -> [BonjourFound]
     func start(queue: DispatchQueue)
     func cancel()
 }
@@ -46,9 +50,10 @@ protocol BonjourProbing: AnyObject {
     func cancel()
 }
 
-/// Whether the phone is on a local network (Wi-Fi or wired) right now.
+/// The local network the phone is on right now (Wi-Fi or wired, not a phone's hotspot): its
+/// subnet, as "192.168.1.0/24" or an IPv6 /64; nil when there is none.
 protocol BonjourPathWatching: AnyObject {
-    var onChange: ((Bool) -> Void)? { get set }
+    var onChange: ((String?) -> Void)? { get set }
     func start(queue: DispatchQueue)
     func cancel()
 }
@@ -86,7 +91,7 @@ private var nearbyParameters: NWParameters {
 
 private final class NetworkBrowser: BonjourBrowsing, @unchecked Sendable {
     var onState: ((BonjourPartState) -> Void)?
-    var onResults: (([BonjourFound]) -> Void)?
+    var onResultsChanged: (() -> Void)?
     private let browser = NWBrowser(for: .bonjour(type: BonjourNearbyTransport.serviceType, domain: nil), using: nearbyParameters)
 
     func start(queue: DispatchQueue) {
@@ -98,13 +103,18 @@ private final class NetworkBrowser: BonjourBrowsing, @unchecked Sendable {
             default: break
             }
         }
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            self?.onResults?(results.compactMap { result in
-                guard case .service(let name, _, _, _) = result.endpoint else { return nil }
-                return BonjourFound(name: name, endpoint: result.endpoint)
-            })
-        }
+        browser.browseResultsChangedHandler = { [weak self] _, _ in self?.onResultsChanged?() }
         browser.start(queue: queue)
+    }
+
+    func results(limit: Int) -> [BonjourFound] {
+        var found: [BonjourFound] = []
+        for result in browser.browseResults {
+            guard found.count < limit else { break }
+            guard case .service(let name, _, _, _) = result.endpoint else { continue }
+            found.append(BonjourFound(name: name, endpoint: result.endpoint))
+        }
+        return found
     }
 
     func cancel() {
@@ -180,15 +190,16 @@ private final class NetworkProbe: BonjourProbing, @unchecked Sendable {
 }
 
 private final class NetworkPath: BonjourPathWatching, @unchecked Sendable {
-    var onChange: ((Bool) -> Void)?
+    var onChange: ((String?) -> Void)?
     private let monitor = NWPathMonitor()
 
     func start(queue: DispatchQueue) {
         monitor.pathUpdateHandler = { [weak self] path in
             // A local network: Wi-Fi or wired (the simulator's network is the Mac's). Never
-            // cellular, where one public address is shared by strangers.
-            let local = path.status == .satisfied && (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
-            self?.onChange?(local)
+            // cellular or a phone's hotspot, where one public address is shared by strangers.
+            guard path.status == .satisfied, !path.isExpensive else { return (self?.onChange?(nil)) ?? () }
+            let local = path.availableInterfaces.filter { $0.type == .wifi || $0.type == .wiredEthernet }.map(\.name)
+            self?.onChange?(local.lazy.compactMap(Self.subnet).first)
         }
         monitor.start(queue: queue)
     }
@@ -196,5 +207,34 @@ private final class NetworkPath: BonjourPathWatching, @unchecked Sendable {
     func cancel() {
         monitor.pathUpdateHandler = nil
         monitor.cancel()
+    }
+
+    /// The interface's IPv4 subnet ("192.168.1.0/24"), else its global IPv6 /64, from getifaddrs.
+    static func subnet(of interface: String) -> String? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        defer { freeifaddrs(list) }
+        var v6: String?
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let a = entry.pointee
+            guard String(cString: a.ifa_name) == interface, let address = a.ifa_addr else { continue }
+            switch Int32(address.pointee.sa_family) {
+            case AF_INET:
+                guard let mask = a.ifa_netmask else { continue }
+                let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                let m = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                let net = ip & m
+                return "\(net >> 24).\(net >> 16 & 255).\(net >> 8 & 255).\(net & 255)/\(m.nonzeroBitCount)"
+            case AF_INET6:
+                let bytes = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { p in
+                    withUnsafeBytes(of: p.pointee.sin6_addr) { Array($0) }
+                }
+                // Global unicast only (2000::/3): never the link-local fe80::/10.
+                guard bytes[0] & 0xE0 == 0x20 else { continue }
+                v6 = v6 ?? bytes.prefix(8).map { String(format: "%02x", $0) }.joined() + "::/64"
+            default: continue
+            }
+        }
+        return v6
     }
 }

@@ -172,7 +172,8 @@ import Testing
         #expect(heard.broadcasts.contains(ana))
         #expect(!heard.broadcasts.contains(gone))
         #expect(!heard.broadcasts.contains(mine))
-        #expect(heard.events.contains(.localNetwork(true)))
+        // The subnet reaches the session only as its key, never as an address.
+        #expect(heard.events.contains(.localNetwork(NearbyCard.lanKey("192.168.1.0/24"))))
     }
 
     /// Two transports in one process find each other over Bonjour, never themselves, and a

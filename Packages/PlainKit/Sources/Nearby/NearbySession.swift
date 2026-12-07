@@ -98,6 +98,8 @@ public final class NearbySession {
     /// This phone is on a local network (Wi-Fi or wired): the server also matches people behind
     /// the same address, which needs no Local Network permission.
     public private(set) var onLocalNetwork = false
+    /// The local network's key (`NearbyCard.lanKey`), for the server's match.
+    @ObservationIgnored private var lan: String?
 
     @ObservationIgnored let transport: any NearbyTransport
     @ObservationIgnored let directory: any NearbyDirectory
@@ -204,6 +206,7 @@ public final class NearbySession {
         people = []
         isQuiet = false
         onLocalNetwork = false
+        lan = nil
         emptySince = nil
         aroundInFlight = false
         lastAround = -.infinity
@@ -350,9 +353,11 @@ public final class NearbySession {
                 people[index].lastHeard = max(people[index].lastHeard, t)
             }
             if account == nil { resolveSoon() }
-        case .localNetwork(let local):
-            onLocalNetwork = local
-            if !local { dropNetwork() }
+        case .localNetwork(let key):
+            // Another network (or none): whoever the server matched on the last one goes.
+            if key != lan { dropNetwork() }
+            lan = key
+            onLocalNetwork = key != nil
         }
     }
 
@@ -513,20 +518,20 @@ public final class NearbySession {
     /// On a local network, asks the server who else is on the view behind this phone's address:
     /// quickly while the view is new, then slower.
     private func aroundSoon() {
-        guard onLocalNetwork, aroundSupported, !aroundInFlight, let token, now() >= holdUntil else { return }
+        guard let lan, aroundSupported, !aroundInFlight, let token, now() >= holdUntil else { return }
         let t = now()
         let every = t - openedAt < FixedChoices.nearbyAroundFastFor ? FixedChoices.nearbyAroundInterval : FixedChoices.nearbyAroundSlowInterval
         guard t - lastAround >= every else { return }
         aroundInFlight = true
         lastAround = t
         let mine = generation, id = NearbyCard.id(token)
-        Task { await around(id: id, generation: mine) }
+        Task { await around(id: id, lan: lan, generation: mine) }
     }
 
-    private func around(id: Data, generation mine: Int) async {
+    private func around(id: Data, lan: String, generation mine: Int) async {
         let answer: Result<[NearbyEntry], NearbyFailure>
         do {
-            answer = .success(try await directory.around(id: id))
+            answer = .success(try await directory.around(id: id, lan: lan))
         } catch {
             answer = .failure(error)
         }
@@ -543,7 +548,7 @@ public final class NearbySession {
         case .failure:
             lastAround = now() + 4
         case .success(let entries):
-            guard onLocalNetwork else { return }
+            guard self.lan == lan else { return }
             let t = now()
             for entry in entries {
                 let handle = entry.handle.lowercased()

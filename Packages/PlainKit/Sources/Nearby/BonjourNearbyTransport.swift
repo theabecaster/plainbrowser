@@ -92,8 +92,6 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     /// Bonjour can keep a rotated one, so they are never checked or heard.
     private var ownNames: [String] = []
     private var peers: [String: Peer] = [:]
-    /// The browser's latest list, read at most once a second.
-    private var results: [BonjourFound]?
     private var lastIngest: TimeInterval = -.infinity
     private var ingestScheduled = false
     private var attempts = 0
@@ -134,7 +132,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             lastRadio = nil
             startBrowser()
             let watch = stack.path()
-            watch.onChange = { [weak self] local in self?.emit(.localNetwork(local)) }
+            watch.onChange = { [weak self] subnet in self?.emit(.localNetwork(subnet.map(NearbyCard.lanKey))) }
             watch.start(queue: queue)
             pathWatch = watch
             let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -168,7 +166,6 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             pathWatch = nil
             for peer in peers.values { peer.probe?.cancel() }
             peers.removeAll()
-            results = nil
             ingestScheduled = false
             events = nil
             broadcast = nil
@@ -211,9 +208,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             guard let self, let browser, browser === self.browser else { return }
             browserChanged(state)
         }
-        browser.onResults = { [weak self, weak browser] results in
+        browser.onResultsChanged = { [weak self, weak browser] in
             guard let self, let browser, browser === self.browser else { return }
-            self.results = results
             ingestSoon()
         }
         self.browser = browser
@@ -329,8 +325,10 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     /// Follows the phones advertising Plain's service, each by its name: at most
     /// `nearbyPeersAtMost`, and a newcomer takes the place of one that keeps missing its checks.
     private func ingest() {
-        guard isStarted, let results else { return }
+        guard isStarted, let browser else { return }
         lastIngest = now
+        // Bounded: the followed phones' names and a few hundred more (each has up to a few ways in).
+        let results = browser.results(limit: FixedChoices.nearbyPeersAtMost * 8)
         var listed: [String: [NWEndpoint]] = [:]
         for result in results {
             let name = result.name

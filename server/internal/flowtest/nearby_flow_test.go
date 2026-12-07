@@ -215,9 +215,17 @@ func TestNearbyAccountDeleted(t *testing.T) {
 	e.want(e.nearbyPublish(btok, anaID), 409, "exists")
 }
 
+// homeLAN is a phone's hash of its subnet: 16 bytes, base64url.
+const homeLAN, otherLAN = "aG9tZS1zdWJuZXQtMTIzNA", "b3RoZXItc3VibmV0LTk4Nw"
+
 func (e *env) nearbyAround(addr, token, id string) resp {
 	e.t.Helper()
-	return e.callFrom(addr, "POST", "/v1/nearby/around", token, map[string]any{"id": id})
+	return e.nearbyAroundLAN(addr, homeLAN, token, id)
+}
+
+func (e *env) nearbyAroundLAN(addr, lan, token, id string) resp {
+	e.t.Helper()
+	return e.callFrom(addr, "POST", "/v1/nearby/around", token, map[string]any{"id": id, "lan": lan})
 }
 
 // TestNearbyAround: phones on the view behind one network address find each
@@ -316,9 +324,24 @@ func TestNearbyAround(t *testing.T) {
 		t.Fatalf("%d expired rows keep a network", n)
 	}
 
+	// One public address is not one network: another home behind the same
+	// carrier address (CGNAT) has another subnet, and never matches.
+	cgnat := "100.64.9.9"
+	r1, r2 := nearbyID(), nearbyID()
+	e.want(e.nearbyPublish(btok, r1), 200, "")
+	e.want(e.nearbyPublish(ctok, r2), 200, "")
+	e.want(e.nearbyAroundLAN(cgnat, homeLAN, btok, r1), 200, "")
+	if got := nearbyHandles(e.want(e.nearbyAroundLAN(cgnat, otherLAN, ctok, r2), 200, "")); len(got) != 0 {
+		t.Fatalf("Cat in another home behind the same carrier address found %v", got)
+	}
+	if got := nearbyHandles(e.want(e.nearbyAroundLAN(cgnat, homeLAN, ctok, r2), 200, "")); !sameHandles(got, "ben") {
+		t.Fatalf("same address and subnet: %v, want ben", got)
+	}
+
 	// Malformed, and the limit: 900 asks an hour.
-	e.want(e.call("POST", "/v1/nearby/around", atok, map[string]any{"id": "c2hvcnQ"}), 400, "malformed")
-	e.want(e.call("POST", "/v1/nearby/around", "", map[string]any{"id": anaNew}), 401, "session_invalid")
+	e.want(e.call("POST", "/v1/nearby/around", atok, map[string]any{"id": "c2hvcnQ", "lan": homeLAN}), 400, "malformed")
+	e.want(e.call("POST", "/v1/nearby/around", atok, map[string]any{"id": anaNew}), 400, "malformed")
+	e.want(e.call("POST", "/v1/nearby/around", "", map[string]any{"id": anaNew, "lan": homeLAN}), 401, "session_invalid")
 	e.clock.Advance(time.Hour)
 	last := nearbyID()
 	e.want(e.nearbyPublish(atok, last), 200, "")
@@ -332,4 +355,25 @@ func TestNearbyAround(t *testing.T) {
 func b64std(s string) string {
 	raw, _ := base64.RawURLEncoding.DecodeString(s)
 	return base64.StdEncoding.EncodeToString(raw)
+}
+
+// TestNearbyNetworkForgottenByAnyWriter: a row the old build ends during
+// the deploy overlap (an UPDATE that knows nothing of the network columns)
+// forgets its network too.
+func TestNearbyNetworkForgottenByAnyWriter(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ana.first(atok)
+	id := nearbyID()
+	e.want(e.nearbyPublish(atok, id), 200, "")
+	e.want(e.nearbyAround("203.0.113.7", atok, id), 200, "")
+	if n := e.count(`SELECT count(*) FROM nearby_presence WHERE network IS NOT NULL`); n != 1 {
+		t.Fatalf("%d rows with a network, want 1", n)
+	}
+	// The old build's end, rotation and anonymization statements, as they were.
+	e.exec(`UPDATE nearby_presence SET ended = true WHERE account_id = $1 AND NOT ended`, ana.account)
+	if n := e.count(`SELECT count(*) FROM nearby_presence WHERE network IS NOT NULL OR network_at IS NOT NULL`); n != 0 {
+		t.Fatal("an old build's end left the network")
+	}
 }

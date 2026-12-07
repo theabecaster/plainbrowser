@@ -57,6 +57,8 @@ const (
 	AroundFresh = 15 * time.Second
 	// AroundMax is the most people one around answers.
 	AroundMax = 16
+	// LANLen is the phone's hash of its local subnet (16 bytes).
+	LANLen = 16
 )
 
 var b64 = base64.RawURLEncoding
@@ -258,9 +260,12 @@ func (s *Service) HandleResolve(w http.ResponseWriter, r *http.Request) error {
 
 // Network is the stored key of the caller's network: HMAC-SHA256 under the
 // rate key of its IPv4 address, or of its IPv6 address's /64 (a home or
-// office network hands each phone its own IPv6 address inside one /64).
-// An unknown address has no network: it never matches.
-func Network(rateKey []byte, addr netip.Addr) []byte {
+// office network hands each phone its own IPv6 address inside one /64),
+// and of lan, the phone's hash of its own local subnet. The public address
+// alone is not one network: a carrier's shared address (CGNAT) or a VPN's
+// exit holds many homes; the subnet tells most of them apart. An unknown
+// address has no network: it never matches.
+func Network(rateKey []byte, addr netip.Addr, lan []byte) []byte {
 	addr = addr.Unmap().WithZone("")
 	var raw []byte
 	switch {
@@ -275,13 +280,16 @@ func Network(rateKey []byte, addr netip.Addr) []byte {
 	}
 	m := hmac.New(sha256.New, rateKey)
 	m.Write([]byte("plain.nearby.network.v1\x00"))
+	m.Write([]byte{byte(len(raw))})
 	m.Write(raw)
+	m.Write(lan)
 	return m.Sum(nil)
 }
 
-// HandleAround is POST /v1/nearby/around: {"id"}, the caller's own live
-// id. The caller is on Wi-Fi (the app asks only then) and wants who else is
-// on the view behind the same address: phones on one network share it. The
+// HandleAround is POST /v1/nearby/around: {"id", "lan"}, the caller's own
+// live id and its hash of its local subnet. The caller is on Wi-Fi (the app
+// asks only then) and wants who else is on the view on the same network:
+// the same public address and the same subnet. The
 // row keeps a keyed hash of the network and when it asked; the answer is
 // the other live rows whose network matches and asked within AroundFresh,
 // never across a block, at most AroundMax, in resolve's shape. The cards
@@ -294,7 +302,8 @@ func (s *Service) HandleAround(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var body struct {
-		ID string `json:"id"`
+		ID  string `json:"id"`
+		LAN string `json:"lan"`
 	}
 	if err := httpx.Body(w, r, 1024, &body); err != nil {
 		return err
@@ -303,7 +312,11 @@ func (s *Service) HandleAround(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpx.ErrMalformed
 	}
-	network := Network(s.RateKey, httpx.ClientAddr(r))
+	lan, ok := decode(body.LAN, LANLen, LANLen)
+	if !ok {
+		return httpx.ErrMalformed
+	}
+	network := Network(s.RateKey, httpx.ClientAddr(r), lan)
 	type person struct {
 		ID      string `json:"id"`
 		Account ids.ID `json:"account_id"`

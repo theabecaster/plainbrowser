@@ -147,9 +147,17 @@ public final class BrowserWindow: UIWindow {
     public static var keyEventReached: (@MainActor () -> Void)?
     #endif
 
+    /// A touch reached this window. The launch splash keeps the touch that ends it, so a launch's
+    /// first touch never sets this; the update intro reads it (docs/research/update-intro.md §3.1:
+    /// a touch that reached the app means the person is already at work).
+    public private(set) var hasBeenTouched = false
+
     override public func sendEvent(_ event: UIEvent) {
         // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
-        if event.type == .touches { MainThreadQuiet.lastTouch = CACurrentMediaTime() }
+        if event.type == .touches {
+            MainThreadQuiet.lastTouch = CACurrentMediaTime()
+            hasBeenTouched = true
+        }
         #if DEBUG
         // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }

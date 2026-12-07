@@ -143,34 +143,33 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
 @Suite struct UpdateIntroRulesTests {
     private func might(
         _ current: UpdateIntro? = intro(), override: UpdateIntroOverride = .none, introSeen: Bool = true, seen: Bool = false,
-        onboarded: Bool = false, instance: Bool = true, opening: OpeningScreen = .search, command: Bool = false, splash: Bool = true
+        onboarded: Bool = false, instance: Bool = true, command: Bool = false, splash: Bool = true
     ) -> Bool {
         UpdateIntroRules.mightShow(
             current: current, override: override, introSeen: introSeen, seen: seen, onboardedThisLaunch: onboarded,
-            instanceMightShow: instance, opening: opening, launchedForCommand: command, hasSplash: splash)
+            instanceMightShow: instance, launchedForCommand: command, hasSplash: splash)
     }
 
-    /// update-intro.md §2.4 and §3.1, one row each.
+    /// update-intro.md §2.4 and §3.1, one row each. The opening screen is not an input (owner,
+    /// 2026-12-07): `.search`, `.searchOverLastTab` and `.lastTab` all may show it.
     @Test func whoAndWhen() {
         #expect(might())
-        #expect(might(opening: .searchOverLastTab))
         #expect(!might(nil), "no current intro")
         #expect(!might(intro(ships: false)), "ships off")
         #expect(!might(introSeen: false), "never finished onboarding: still a new user")
         #expect(!might(seen: true), "seen")
         #expect(!might(onboarded: true), "never onboarding and an update intro in one launch")
         #expect(!might(instance: false))
-        #expect(!might(opening: .lastTab), "mid-task")
         #expect(!might(command: true), "a link always wins")
         #expect(!might(splash: false), "no splash: a return, a new window, a link")
         #expect(!might(override: .off))
     }
 
-    /// The forced arguments skip the keys and the ships flag, never the calm startup.
+    /// The forced arguments skip the keys and the ships flag, never the splash or the link.
     @Test func forcedArguments() {
         #expect(might(intro(ships: false), override: .show, introSeen: false, seen: true))
         #expect(might(intro(ships: false), override: .due(scriptedCheck: false), seen: true))
-        #expect(!might(override: .show, opening: .lastTab))
+        #expect(!might(override: .show, command: true))
         #expect(!might(override: .due(scriptedCheck: true), splash: false))
         // Respect: the keys decide, in a build where it does not ship.
         #expect(might(intro(ships: false), override: .respectSeen))
@@ -189,7 +188,11 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(validate() == nil)
         #expect(validate(ending: "iris") == nil)
         #expect(validate(ending: "crossfade") == nil)
-        for ending in ["skipped", "left", "missed"] { #expect(validate(ending: ending) == "splash:\(ending)") }
+        // Owner, 2026-12-07: a touch, typing or a resize that cut the splash short, and a splash
+        // whose pictures were late, still show it; only the app leaving defers it.
+        #expect(validate(ending: "skipped") == nil)
+        #expect(validate(ending: "missed") == nil)
+        #expect(validate(ending: "left") == "splash:left")
         #expect(validate(check: nil) == "late")
         #expect(validate(seen: true) == "seen")
         #expect(validate(stillDue: false) == "stillDue")
@@ -200,7 +203,8 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(validate(check: nil, override: .show, seen: true, stillDue: false) == nil)
         #expect(validate(check: nil, override: .due(scriptedCheck: false)) == "late")
         #expect(validate(override: .due(scriptedCheck: false), seen: true) == nil)
-        #expect(validate(ending: "skipped", override: .show) == "splash:skipped")
+        #expect(validate(ending: "left", override: .show) == "splash:left")
+        #expect(validate(blocker: "touched") == "touched")
         #expect(validate(override: .show, blocker: "busy") == "busy")
     }
 
@@ -213,6 +217,17 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
             return true
         }
         #expect(!claimed)
+    }
+
+    /// A splash that ends before the check answered waits for it (a `missed` splash always
+    /// does); the app leaving never waits, and a scripted check has its answer already.
+    @Test func waitsForTheCheck() {
+        #expect(UpdateIntroRules.waitsForCheck(ending: "missed", check: nil, override: .none))
+        #expect(UpdateIntroRules.waitsForCheck(ending: "skipped", check: nil, override: .none))
+        #expect(UpdateIntroRules.waitsForCheck(ending: "metal", check: nil, override: .due(scriptedCheck: false)))
+        #expect(!UpdateIntroRules.waitsForCheck(ending: "metal", check: .show, override: .none))
+        #expect(!UpdateIntroRules.waitsForCheck(ending: "left", check: nil, override: .none))
+        #expect(!UpdateIntroRules.waitsForCheck(ending: "missed", check: nil, override: .show))
     }
 }
 
@@ -278,29 +293,65 @@ private final class FakeHost: UpdateIntroHost {
         #expect(notNow.phase == .abandoned)
     }
 
-    @Test func checkAfterTheSplashIsLate() {
+    /// The splash ended first: the intro waits for the check, then shows (a `missed` splash ends
+    /// before the first frame, the check starts after it).
+    @Test func waitsForALateCheck() {
+        for ending in ["missed", "metal", "skipped"] {
+            let (attempt, host, defaults) = pending()
+            attempt.splashEnded(ending, checkWait: .seconds(60))
+            #expect(attempt.phase == .pending, "\(ending)")
+            #expect(host.presented.isEmpty)
+            attempt.checkAnswered(.show, generation: attempt.generation)
+            #expect(attempt.phase == .shown, "\(ending)")
+            #expect(UpdateIntroGate.isSeen(intro(), defaults: defaults))
+        }
+        // A late "not needed" still marks it; a late "not now" defers it.
+        let (needed, _, neededDefaults) = pending()
+        needed.splashEnded("missed", checkWait: .seconds(60))
+        needed.checkAnswered(.notNeeded("session"), generation: needed.generation)
+        #expect(needed.phase == .abandoned)
+        #expect(UpdateIntroGate.isSeen(intro(), defaults: neededDefaults))
+    }
+
+    /// A check that does not answer within the wait: abandoned, nothing written; its answer
+    /// arriving later is ignored.
+    @Test func checkPastTheWaitIsLate() async throws {
         let (attempt, host, defaults) = pending()
-        attempt.splashEnded("metal")
+        attempt.splashEnded("metal", checkWait: .milliseconds(20))
+        #expect(attempt.phase == .pending)
+        for _ in 0 ..< 100 where attempt.phase == .pending { try await Task.sleep(for: .milliseconds(20)) }
         #expect(attempt.phase == .abandoned)
         #expect(host.presented.isEmpty)
-        // Its answer arrives later: ignored.
+        #expect(host.releases == [true])
         attempt.checkAnswered(.notNeeded("session"), generation: attempt.generation)
         #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
     }
 
+    /// Every ending but the app leaving shows it (owner, 2026-12-07).
     @Test func everyEnding() {
-        for ending in ["metal", "iris", "crossfade"] {
+        for ending in ["metal", "iris", "crossfade", "skipped", "missed"] {
             let (attempt, host, _) = pending(override: .show)
             attempt.startCheck()
             attempt.splashEnded(ending)
             #expect(attempt.phase == .shown, "\(ending) \(attempt.phase) \(host.presented)")
         }
-        for ending in ["skipped", "left", "missed"] {
-            let (attempt, host, _) = pending(override: .show)
+        let (attempt, host, _) = pending(override: .show)
+        attempt.startCheck()
+        attempt.splashEnded("left")
+        #expect(attempt.phase == .abandoned)
+        #expect(host.releases == [true])
+    }
+
+    /// A touch that reached the app under the splash, or a screen the person changed (typed,
+    /// closed the search, opened the bar or another tab): the next cold launch.
+    @Test func aTouchOrAChangeDefersIt() {
+        for blocker in ["touched", "busy"] {
+            let (attempt, host, defaults) = pending(override: .show)
+            host.blocker = blocker
             attempt.startCheck()
-            attempt.splashEnded(ending)
-            #expect(attempt.phase == .abandoned, "\(ending)")
-            #expect(host.releases == [true])
+            attempt.splashEnded("skipped")
+            #expect(attempt.phase == .abandoned, "\(blocker)")
+            #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
         }
     }
 
@@ -309,6 +360,7 @@ private final class FakeHost: UpdateIntroHost {
     @Test func abandonReloadsUnlessAbrupt() {
         let (attempt, host, _) = pending(override: .show)
         host.searchUnchanged = false
+        host.blocker = "busy"
         attempt.splashEnded("skipped")
         #expect(host.releases == [true])
         let (gone, goneHost, _) = pending(override: .show)

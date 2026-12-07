@@ -6,35 +6,47 @@ import PerfSignposts
 /// The rules of when an update intro shows, as pure functions (docs/research/update-intro.md §2,
 /// §3).
 public nonisolated enum UpdateIntroRules {
-    /// The splash endings that ran to their end: a calm startup (§3.1).
-    public static let naturalEndings: Set<String> = ["metal", "iris", "crossfade"]
+    /// The splash endings an update intro may follow (§3.1; owner, 2026-12-07): every one but
+    /// `left`. A dive that ran to its end, one a touch, typing or a resize cut short (`skipped`:
+    /// the splash keeps the touch that ends it, so that touch never acts on the app), and one
+    /// whose pictures were late (`missed`). The app leaving the foreground (`left`) defers it to
+    /// the next cold launch.
+    public static let showingEndings: Set<String> = ["metal", "iris", "crossfade", "skipped", "missed"]
 
     /// Before the first frame, from values already in memory (§3.2): whether the launch may end
     /// in the current intro. True takes the browser's second keyboard hold.
     ///
-    /// The calm startup's first half is here: a launch splash, no link or command, opening to a
-    /// search (never the last tab). The forced test arguments skip the keys and the ships flag,
-    /// never the calm startup; `-PlainRespectUpdateIntroSeen` skips only the ships flag, so the
-    /// "never twice" tests run in any build.
+    /// The first cold launch after an update with an unseen intro (owner, 2026-12-07), whatever it
+    /// opens to (`.search`, `.searchOverLastTab` or `.lastTab`): a launch splash, no link or
+    /// command. The forced test arguments skip the keys and the ships flag, never the splash or
+    /// the link; `-PlainRespectUpdateIntroSeen` skips only the ships flag, so the "never twice"
+    /// tests run in any build.
     public static func mightShow(
         current: UpdateIntro?, override: UpdateIntroOverride, introSeen: Bool, seen: Bool, onboardedThisLaunch: Bool,
-        instanceMightShow: Bool, opening: OpeningScreen, launchedForCommand: Bool, hasSplash: Bool
+        instanceMightShow: Bool, launchedForCommand: Bool, hasSplash: Bool
     ) -> Bool {
         guard let current, override != .off, !onboardedThisLaunch else { return false }
-        guard hasSplash, !launchedForCommand, opening != .lastTab else { return false }
+        guard hasSplash, !launchedForCommand else { return false }
         if override.forcesDue { return true }
         let ships = current.ships || override == .respectSeen
         return ships && introSeen && !seen && instanceMightShow
     }
 
-    /// The splash's end (§3.4 validation, steps 1 to 6): nil to show, else the abandon reason for
-    /// the `updateIntro.decide` signpost. `claimTipSlot` runs last, and only when every other step
-    /// passed (it spends the launch's one tip).
+    /// The splash ended before the check answered (a `missed` splash always does: it ends before
+    /// the first frame, and the check starts after it): validation waits for the answer, at most
+    /// `FixedChoices.updateIntroCheckWait`.
+    public static func waitsForCheck(ending: String, check: UpdateIntroCheck?, override: UpdateIntroOverride) -> Bool {
+        showingEndings.contains(ending) && check == nil && !override.scriptsCheck
+    }
+
+    /// The splash's end, or the check's answer after it (§3.4 validation, steps 1 to 6): nil to
+    /// show, else the abandon reason for the `updateIntro.decide` signpost. `claimTipSlot` runs
+    /// last, and only when every other step passed (it spends the launch's one tip).
     public static func validate(
         ending: String, check: UpdateIntroCheck?, override: UpdateIntroOverride, seen: Bool, stillDue: Bool,
         blocker: String?, claimTipSlot: () -> Bool
     ) -> String? {
-        guard naturalEndings.contains(ending) else { return "splash:\(ending)" }
+        guard showingEndings.contains(ending) else { return "splash:\(ending)" }
         if !override.scriptsCheck, check != .show { return "late" }
         if !override.forcesDue {
             if seen { return "seen" }
@@ -62,12 +74,15 @@ public nonisolated enum UpdateIntroCloseReason: String, Sendable {
 /// The scene that holds the attempt: the app's window scene with the launch splash.
 @MainActor
 public protocol UpdateIntroHost: AnyObject {
-    /// Validation steps 4 and 5: nil when the scene is foreground active and its browser is still
-    /// in its untouched launch search; else `inactive` or `busy`.
+    /// Validation steps 4 and 5: nil when the scene is foreground active, no touch reached the
+    /// app (the splash keeps the one that ends it), and its browser is still on its launch screen
+    /// as the launch left it (the empty search, or the last tab with the bar resting); else
+    /// `inactive`, `touched` or `busy`.
     func updateIntroBlocker() -> String?
     /// Validation step 6: the launch's one tip slot.
     func claimUpdateIntroTipSlot() -> Bool
-    /// The launch search is as it was when the hold was taken: focus may come back to it.
+    /// The launch search is as it was when the hold was taken: focus may come back to it. Never
+    /// on a launch to the last tab: its page comes back with the bar resting.
     var updateIntroSearchUnchanged: Bool { get }
     /// Removes the `.updateIntro` keyboard hold (nothing when not held).
     func releaseUpdateIntroHold(reload: Bool)
@@ -100,6 +115,9 @@ public final class UpdateIntroAttempt {
     private var answer: UpdateIntroCheck?
     private weak var host: (any UpdateIntroHost)?
     private var checkTask: Task<Void, Never>?
+    /// The splash's ending while validation waits for the check (`waitsForCheck`).
+    private var waitingEnding: String?
+    private var waitTask: Task<Void, Never>?
     private var checkInterval: OSSignpostIntervalState?
     private let defaults: UserDefaults
 
@@ -147,7 +165,8 @@ public final class UpdateIntroAttempt {
         self.answer = answer
         switch answer {
         case .show:
-            break
+            // The splash ended first: validate now.
+            if let ending = waitingEnding { decide(ending) }
         case .notNeeded(let reason):
             UpdateIntroGate.markSeen(intro, defaults: defaults)
             abandon("notNeeded:\(reason)")
@@ -156,9 +175,29 @@ public final class UpdateIntroAttempt {
         }
     }
 
-    /// The launch splash ended (`LaunchSplash.Ending`'s raw value): validate, then show or abandon.
-    public func splashEnded(_ ending: String) {
+    /// The launch splash ended (`LaunchSplash.Ending`'s raw value): validate, then show or
+    /// abandon. When the check has not answered yet, validation waits for it, at most
+    /// `FixedChoices.updateIntroCheckWait`.
+    public func splashEnded(_ ending: String, checkWait: Duration = FixedChoices.updateIntroCheckWait) {
+        guard phase == .pending, waitingEnding == nil else { return }
+        if UpdateIntroRules.waitsForCheck(ending: ending, check: answer, override: override) {
+            waitingEnding = ending
+            let generation = generation
+            waitTask = Task { [weak self] in
+                try? await Task.sleep(for: checkWait)
+                guard !Task.isCancelled, let self, generation == self.generation else { return }
+                self.abandon("late")
+            }
+            return
+        }
+        decide(ending)
+    }
+
+    /// Validation (§3.4 steps 1 to 6), then step 7 or the abandon.
+    private func decide(_ ending: String) {
         guard phase == .pending, let intro, let host else { return }
+        waitTask?.cancel()
+        waitTask = nil
         let build = Signposts.signposter.beginInterval(Signposts.updateIntroBuild, "\(intro.id, privacy: .public)")
         let reason = UpdateIntroRules.validate(
             ending: ending, check: answer, override: override,
@@ -186,6 +225,8 @@ public final class UpdateIntroAttempt {
         phase = .abandoned
         checkTask?.cancel()
         checkTask = nil
+        waitTask?.cancel()
+        waitTask = nil
         let id = intro?.id ?? ""
         Signposts.signposter.emitEvent(Signposts.updateIntroDecide, "\(id, privacy: .public) \(reason, privacy: .public)")
         guard let host else { return }

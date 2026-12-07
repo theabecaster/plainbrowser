@@ -250,7 +250,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         )
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
-            // A calm startup's update intro comes in as the splash goes (§3.4).
+            // The update intro comes in as the splash goes (§3.4).
             UpdateIntroAttempt.shared.splashEnded(ending.rawValue)
         }
         observeUpdateIntroReplay(in: windowScene)
@@ -349,7 +349,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             browser.holdLaunchKeyboard()
             launchSplash.onOpening = { [weak browser] in browser?.releaseLaunchKeyboard() }
             // A second hold when an update intro might come in as the splash ends.
-            beginUpdateIntroAttempt(browser: browser, opening: launch.opening)
+            beginUpdateIntroAttempt(browser: browser)
         }
         let navigation = UINavigationController(rootViewController: browser)
         navigation.setNavigationBarHidden(true, animated: false)

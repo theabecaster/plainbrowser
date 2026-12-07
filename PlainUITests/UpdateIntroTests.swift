@@ -3,7 +3,7 @@ import XCTest
 /// The update intro (docs/research/update-intro.md) and the intro's Messages step
 /// (messages-placement.md §7), with screenshots of each state for the lead to read.
 /// `-PlainShowUpdateIntro` makes it due whatever the keys say; the splash must play, since an
-/// update intro comes in only as a splash ends on its own.
+/// update intro comes in only as a launch splash ends.
 @MainActor
 final class UpdateIntroTests: XCTestCase {
     override func setUp() {
@@ -112,6 +112,69 @@ final class UpdateIntroTests: XCTestCase {
         pause(1.2)
         shot("update-fixture-one-\(tag)")
         done.tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// The first cold launch after an update shows it even when the launch reopens the last tab
+    /// (owner, 2026-12-07): the page waits behind it, and closing it returns to the page as it
+    /// was, the bar resting with no keyboard. The real keys and check decide
+    /// (`-PlainRespectUpdateIntroSeen`), so a later launch never shows it again.
+    func testShowsOverTheLastTabAndClosesToThePage() throws {
+        let server = try startTestServer()
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen"]
+        // The build before: a page left open (no splash, so no update intro).
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(server.address("/launch") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCUIApplication.leaveForAnotherApp()
+        // The app saves its tabs and launch picture on leaving; nothing shows that from outside.
+        pause(3)
+        app.terminate()
+
+        // The update's first cold launch opens the last tab, under the intro.
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 15), "the update intro did not show over the last tab")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the update intro")
+        pause(1.2)
+        shot("update-over-last-tab-\(tag)")
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
+        pause(0.8)
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10), "the page is not back")
+        XCTAssertEqual(app.buttons["addressPill"].firstMatch.value as? String, "http://" + server.address("/launch"))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab comes back with the bar resting, no keyboard")
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the search took focus over the last tab")
+        shot("update-over-last-tab-closed-\(tag)")
+        app.terminate()
+
+        // Never twice: the next cold launch, with the same splash, shows the page alone.
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash"]
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 10), "the splash did not end")
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro showed a second time")
+    }
+
+    /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still
+    /// comes in as the splash goes, and closes to the untouched search.
+    func testATouchDuringTheSplashStillShowsIt() {
+        let app = launchUpdate(["-PlainSplashHold", "20"])
+        pause(1)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro came before the splash ended")
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 3))
+        XCTAssertEqual((report.value as? String)?.hasPrefix("skipped"), true)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 5), "a touch during the splash deferred the update intro")
+        app.buttons["introNotNow"].tap()
         assertSearchFieldFocused(app)
     }
 

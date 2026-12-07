@@ -9,15 +9,16 @@ import UIKit
 // `UpdateIntroAttempt`); this places the window, holds the keyboard and gives focus back.
 extension SceneDelegate: UpdateIntroHost {
     /// Before the first frame, from values in memory (§3.2): when an update intro might show, the
-    /// browser takes a second keyboard hold, which stays until the attempt ends.
-    func beginUpdateIntroAttempt(browser: BrowserViewController, opening: OpeningScreen) {
+    /// browser takes a second keyboard hold, which stays until the attempt ends. Whatever the
+    /// launch opens to: on the last tab the page waits behind the intro (owner, 2026-12-07).
+    func beginUpdateIntroAttempt(browser: BrowserViewController) {
         guard let current = UpdateIntros.current else { return }
         let override = UpdateIntroOverride.from(ProcessInfo.processInfo.arguments)
         let defaults = TestIsolation.defaults
         let might = UpdateIntroRules.mightShow(
             current: current, override: override, introSeen: defaults.bool(forKey: IntroGate.seenKey),
             seen: UpdateIntroGate.isSeen(current, defaults: defaults), onboardedThisLaunch: IntroGate.wasSeenThisLaunch,
-            instanceMightShow: current.eligibility.mightShow(), opening: opening,
+            instanceMightShow: current.eligibility.mightShow(),
             launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil || newWindowRequest != nil,
             hasSplash: true
         )
@@ -37,7 +38,10 @@ extension SceneDelegate: UpdateIntroHost {
 
     func updateIntroBlocker() -> String? {
         guard window?.windowScene?.activationState == .foregroundActive else { return "inactive" }
-        guard let browser, browser.isInUntouchedLaunchSearch, pendingCommands.isEmpty, pendingImportToken == nil,
+        // A touch reached the app: the person is already at work (the splash kept the touch that
+        // ended it, so that one never counts).
+        if (window as? BrowserWindow)?.hasBeenTouched == true { return "touched" }
+        guard let browser, browser.isOnUntouchedLaunchScreen, pendingCommands.isEmpty, pendingImportToken == nil,
               newWindowRequest == nil else { return "busy" }
         return nil
     }

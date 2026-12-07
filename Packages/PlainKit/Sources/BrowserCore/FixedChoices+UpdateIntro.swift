@@ -9,4 +9,10 @@ extension FixedChoices {
     /// on 2026-12-06, and the invite gate is off since 2026-12-05, so anyone can sign up from them.
     /// Onboarding marks the update intro seen either way, so nobody who onboards meets it later.
     public static let updateIntroMessagesShips = true
+
+    /// How long an update intro waits for its check once the splash has ended. The check (two
+    /// Keychain reads, one network path answer) takes milliseconds, and the splash's dive gives it
+    /// most of a second; only a `missed` splash ends before it starts. Past this the person is
+    /// already in the page or the search, and the intro waits for the next cold launch.
+    public static let updateIntroCheckWait: Duration = .seconds(1)
 }

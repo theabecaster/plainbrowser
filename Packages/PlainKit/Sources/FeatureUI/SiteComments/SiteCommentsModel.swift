@@ -140,6 +140,13 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     /// and after a sign-in calls `signedIn(as:resuming:)`.
     @ObservationIgnored public var onNeedsPassport: (SiteCommentsIntent) -> Void = { _ in }
     @ObservationIgnored public var onSendInMessages: (SiteComment) -> Void = { _ in }
+    /// "Add @leo": Add Friends with the author found (docs/research/add-friends-redesign.md §3.5).
+    /// Nil: the menu leaves it out.
+    @ObservationIgnored public var onAddFriend: ((String) -> Void)?
+    /// "Message @leo" for an author who is a friend: their conversation.
+    @ObservationIgnored public var onMessageFriend: ((String) -> Void)?
+    /// The conversation with an author who is a friend (by account id); nil for anyone else.
+    @ObservationIgnored public var friendConversation: (String) -> String? = { _ in nil }
     /// Block @ana: the Messages block of the comment's author. True once the server has it; on
     /// false the shell has said why, and the author's comments stay.
     @ObservationIgnored public var onBlock: (SiteComment) async -> Bool = { _ in true }
@@ -265,6 +272,16 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     public func canSendInMessages(_ comment: SiteComment) -> Bool {
         guard comment.state == .visible, !comment.isPending, case .signedIn(_, let hasConversations) = account else { return false }
         return hasConversations
+    }
+
+    /// Add or Message the author: signed in, someone else's visible comment with a username.
+    public func canAddFriend(_ comment: SiteComment) -> Bool {
+        isSignedIn && !comment.isOwn && comment.state == .visible && comment.handle != nil && onAddFriend != nil
+    }
+
+    /// The author's conversation when they are a friend: the menu says Message instead of Add.
+    public func conversation(withAuthorOf comment: SiteComment) -> String? {
+        comment.authorID.flatMap(friendConversation)
     }
 
     public func canBlock(_ comment: SiteComment) -> Bool {

@@ -49,11 +49,12 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Mute (action), Unmute and Notifications | `mute`, `notifications` | `bell.slash`, `bell` |
 | Pin, Unpin, Mark Unread, Mark Read | `pin`, `unpin`, `markUnread`, `markRead` | `pin`, `pin.slash`, `message.badge`, `message` |
 | Send in Plain (from outside a chat) | `sendInPlain` | `paperplane` |
-| Send (composer) | `send` | `arrow.up` on an ink plate |
+| Send (composer) | `send` | `arrow.up` on a round plate: ink in Messages (the own bubble's ink), accent in Site Comments (a public post) |
 | Go on from a field | `submit` | `arrow.forward.circle.fill`, hierarchical |
 | Back, open a screen, open in place | `back`, `disclosure`, `expand` | `chevron.backward`, `chevron.forward`, `chevron.down` |
 | Close a sheet or card / end a line above a field | `close`, `dismiss` | `xmark`, `xmark.circle.fill` |
 | New Message, Search | `newMessage`, `search` | `square.and.pencil`, `magnifyingglass` |
+| More actions, My Code, Scan a Code | `more`, `myCode`, `scanCode` | `ellipsis`, `qrcode`, `qrcode.viewfinder` |
 | Yes (picked, a field that is right, a step done) / not picked | `checked`, `unchecked` | `checkmark.circle.fill`, `circle` |
 | Not sent, waiting to send | `notSent`, `waiting` | `exclamationmark.circle.fill` (Coral), `clock` |
 | Muted, pinned, key changed, offline | `muted`, `pinned`, `keyChanged`, `offline` | `bell.slash.fill`, `pin.fill`, `person.badge.key.fill`, `wifi.slash` |
@@ -110,7 +111,12 @@ plates.
   on (Requests 2). In the row's trailing meta, secondary ink; a capsule only in the list's count.
 - **A corner mark asks for something:** a pinned avatar's lower corner carries Not sent (Coral)
   or Key changed (accent), one at a time, in that order.
-- Never a red badge: red is failure, and failure is Coral.
+- **Outside Messages, unread is the system's red** (`UnreadMark`, `UnreadDot`,
+  `UnreadCountBadge`): on the entry points only (the pill's glyph, More, the pane's Messages
+  segment, the start screen's shortcut), as iOS badges an app icon, while inside the list it is
+  the accent dot, as in Messages. That red means unread and nothing else; failure is Coral and
+  never sits on an entry point. One signal per place: where the pill's glyph shows its dot,
+  nothing else on the same bar should repeat it (open: More's dot, the owner's pick).
 
 ### 2.4 Symbol effects
 
@@ -133,7 +139,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Kind | Token | Value | Why |
 |---|---|---|---|
 | Small state change: a highlight, an armed mark, a symbol's tint, a line under a field | `Motion.quick` | snappy 0.15 s | Answers in the next frames; too short to watch |
-| Selection pill or segment moving | `Motion.segmentChange` (lands with the messages-entry lane; not on `messages` yet) | spring 0.32 s, bounce 0 | A tap, not a flick; the leaving word fades in `segmentLabelOut` (0.1 s), the arriving one after `segmentLabelInDelay` |
+| Selection pill or segment moving | `Motion.selection` | spring 0.32 s, bounce 0 (`content`'s) | A tap, not a flick; the leaving word fades in `selectionLabelOut` (0.06 s), the arriving one from `selectionLabelInDelay` (0.2 s, the pill nearly its width) over `selectionLabelIn` (0.12 s) |
 | A selection mark in a list (the strip's Lagoon ring, a checkmark) | `Motion.quick` + `.replace` | snappy 0.15 s | Nothing slides; the mark fades out on one and in on the other |
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
@@ -262,6 +268,18 @@ Design so it passes:
 From the code and the phone captures (`final-batch/run1-phone/17`, 2026-12-06). Each line is a
 fix for the lane that owns the file; the lead routes them.
 
+**Status (2026-12-07, glyph-sweep):** fixed in code no lane owns: Block and Unblock
+(`nosign`, `person.crop.circle.badge.checkmark`) in the safety menus, the Blocked list and the
+Passport's Blocked row; the closed account's screen (a crossed-out person, not the hand); Open
+Blocked Pages (`shield.slash`); X's mark (`quote.bubble`); the message menu's Open; the email
+step's Submit; the page sheet's chevron; Report's "not picked" and its chevron; the card's Play
+as a plate; the conversation's, the key change's, the print's and the notifications card's
+springs; Reduce Motion in the Blocked list, Report and People Nearby (a crossfade, nothing slides); Accept's
+`success`, which now plays when the engine settles the row (`KeyChangeAccepts`). Items in files
+that add-friends-ux, media-send, share-grid, messages-entry and profile-photo are rewriting went
+to the lead per lane. Jump to Latest keeps its 15 pt glyph and 13 pt count: it is fixed chrome (a
+44 pt glass control), like the button bar.
+
 ### 6.1 One symbol meaning two things
 
 | Symbol | Meanings | Fix |
@@ -280,7 +298,7 @@ fix for the lane that owns the file; the lead routes them.
 | Open in a tab | `arrow.up.forward.app` (History, Archive, Reading List, Favorites); `arrow.up.forward.square` (message menu, `ConversationViewController.swift:789`) | `Glyph.open` |
 | Group | `person.2.fill` (avatar); `person.3` (New Group, `MessagesSheets.swift:451`) | `Glyph.group` |
 | Go on from a field | `arrow.right.circle.fill` (`PassportSignInForm.swift:470`, does not mirror); `arrow.forward.circle.fill` (`PassportView.swift:625`) | `Glyph.submit` |
-| Send | ink plate with `arrow.up` (Messages composer); accent `arrow.up.circle.fill` (`SiteCommentsComposer.swift:95`) | Messages' ink plate in both (`.plate(diameter:)`) |
+| Send | ink plate with `arrow.up` (Messages composer); accent `arrow.up.circle.fill` (`SiteCommentsComposer.swift:95`) | Kept (design call, 2026-12-07): one shape, an up arrow in a circle; the color says where it goes, ink for a private message (the bubble it becomes), accent for a public post. Only the arrow's weight should match when Site Comments' composer is next touched |
 | Not picked | `circle` (New Message, New Group); `plus.circle` (`ReportView.swift:317`) | `Glyph.unchecked` |
 | Disclosure | `chevron.forward` (Messages, Passport); `chevron.right` (`PageSheet.swift:491`, does not mirror) | `Glyph.disclosure` |
 

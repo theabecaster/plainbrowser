@@ -274,7 +274,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
             card.isHidden = false
             let lines = [lineLabel, quietReasonLabel, quietCheckButton]
             for view in lines { view.alpha = 0 }
-            Motion.animate(.spring(duration: 0.32, bounce: 0), crossfading: contentView) {
+            Motion.animate(Motion.content, crossfading: contentView) {
                 self.card.alpha = 0
                 self.card.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
                 for view in lines { view.alpha = 1 }
@@ -407,7 +407,8 @@ final class ChatKeyChangeCell: UICollectionViewCell {
 
     private func accept() {
         guard let message, let change = message.keyChange, change.isPending else { return }
-        Haptic.success.play(in: self)
+        // No haptic here: Accept's `success` waits for the engine to settle the row
+        // (`KeyChangeAccepts`, docs/ui-motion.md §6.5).
         onAccept?(message.sender, change)
     }
 

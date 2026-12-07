@@ -196,6 +196,21 @@ extension BrowserViewController {
             // deleting the comment later does not change it.
             send(MessageCard(url: url, title: host, caption: comment.body, handle: comment.handle), hosting)
         }
+        // Add @leo and Message @leo (docs/research/add-friends-redesign.md §3.5): Add Friends over
+        // the sheet with the author found; a friend's conversation in Messages.
+        if siteCommentsUI.hooks.messages != nil, PassportHost.shared.isInstalled {
+            model.onAddFriend = { handle in _ = PassportHost.shared.present(route: .find(handle)) }
+            model.friendConversation = { [weak self] account in
+                self?.siteCommentsUI.hooks.messages?.friends.first { $0.id.lowercased() == account.lowercased() }?.conversationID
+            }
+            model.onMessageFriend = { [weak self] conversation in
+                self?.closeSheet { [weak self] in self?.openMessages(conversationID: conversation) }
+            }
+        }
+        #if DEBUG
+        // Captures of the scripted states show the menu's Add as a signed-in reader sees it.
+        if SiteCommentsFixtures.requested != nil, model.onAddFriend == nil { model.onAddFriend = { _ in } }
+        #endif
         model.onBlock = { [weak self, weak model] comment in
             guard let messages = self?.siteCommentsUI.hooks.messages, let account = comment.authorID else { return false }
             do {

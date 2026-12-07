@@ -36,6 +36,8 @@ extension MessagesEngine {
             var friends: [Friend] = []
             var blocked: Set<String> = []
             var unsent = 0
+            /// Friends' photos as stored: account id and file name.
+            var photos: [(account: String, file: String)] = []
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
         }
@@ -45,6 +47,10 @@ extension MessagesEngine {
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
             out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") ?? 0)
+            out.photos = try Row.fetchAll(
+                db,
+                sql: "SELECT c.account_id, a.file_name FROM contact c JOIN attachment a ON a.id = c.avatar_attachment_id WHERE a.state = 2 AND a.file_name IS NOT NULL"
+            ).map { (account: $0["account_id"], file: $0["file_name"]) }
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -195,6 +201,7 @@ extension MessagesEngine {
         emit(.friends(lists.friends))
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
+        publishPhotos(friends: lists.photos)
         if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
         await writeTrustSnapshotIfNeeded()
     }

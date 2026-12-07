@@ -41,7 +41,7 @@ nonisolated enum MessagesWording {
     static let setupOptions = String(localized: "Open Passport")
     static let checkAgain = String(localized: "Check Again")
     static let tryAgain = String(localized: "Try Again")
-    static let addFriend = String(localized: "Add a Friend")
+    static let addFriend = String(localized: "Add Friends")
     static let passport = String(localized: "Passport")
     static let noMatches = String(localized: "No conversations match.")
     static let messagePlaceholder = String(localized: "Message")
@@ -189,7 +189,7 @@ nonisolated enum MessagesWording {
     /// The frame's header says the same ("Open in Instagram"): one name for one action.
     static func openOn(_ platform: String) -> String { String(localized: "Open in \(platform)") }
     static func requests(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 Request") : String(localized: "\(count) Requests")
+        count == 1 ? String(localized: "1 friend request") : String(localized: "\(count) friend requests")
     }
     static func waiting(_ count: Int) -> String { String(localized: "\(count) waiting to send") }
     static func newBelow(_ count: Int) -> String {

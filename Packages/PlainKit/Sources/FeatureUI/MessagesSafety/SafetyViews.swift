@@ -24,11 +24,11 @@ public struct BlockedPeopleView: View {
             case .loading:
                 Color.clear
             case .failed:
-                ReadFailedView(message: String(localized: "Couldn't load blocked people."), systemImage: "hand.raised") {
+                ReadFailedView(message: String(localized: "Couldn't load blocked people."), systemImage: Glyph.block.rawValue) {
                     await model.load()
                 }
             case .loaded where model.people.isEmpty:
-                PaperEmptyState(message: String(localized: "No one is blocked."), systemImage: "hand.raised")
+                PaperEmptyState(message: String(localized: "No one is blocked."), systemImage: Glyph.block.rawValue)
             case .loaded:
                 List {
                     Section {
@@ -43,10 +43,14 @@ public struct BlockedPeopleView: View {
                     }
                     .paperRows()
                 }
-                .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3), value: model.people)
+                // Under Reduce Motion the rows take their places at once inside a crossfade.
+                .animation(reduceMotion ? nil : Motion.reflow, value: model.people)
             }
         }
         .paperSheet()
+        // Under Reduce Motion the rows, and the list giving way to its empty state, change at
+        // once inside a crossfade of the sheet: a marker outside the list, so it outlives it.
+        .crossfadesUnderReduceMotion("\(model.phase) \(model.people.map(\.id))")
         .modifier(BlockedTitle(onDone: onDone))
         .navigationTitle(String(localized: "Blocked"))
         .task { if model.phase == .loading { await model.load() } }
@@ -206,8 +210,10 @@ public struct BannedNoticeView: View {
     public var body: some View {
         ScrollView {
             VStack(spacing: Spacing.l) {
-                Image(systemName: "hand.raised")
-                    .font(.system(size: 40))
+                // The account is closed: a person, crossed out. Not the hand, which is private
+                // browsing (docs/ui-motion.md §2.1).
+                Image(systemName: "person.crop.circle.badge.xmark")
+                    .font(.largeTitle)
                     .foregroundStyle(Style.inkSecondary)
                     .accessibilityHidden(true)
                 VStack(spacing: Spacing.s) {

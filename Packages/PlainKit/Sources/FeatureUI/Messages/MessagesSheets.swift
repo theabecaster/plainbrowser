@@ -7,7 +7,8 @@ import SwiftUI
 import UIKit
 
 // Messages' low-frequency screens, in SwiftUI on Plain's paper sheets (AGENTS.md: SwiftUI for
-// low-frequency screens): a conversation's info, the people picker, and Send in Plain.
+// low-frequency screens): a conversation's info and the people picker. Send in Plain is in
+// SendPageView.swift.
 
 /// An avatar in a SwiftUI row.
 struct ChatAvatar: UIViewRepresentable {
@@ -35,6 +36,12 @@ struct ChatInfoView: View {
     /// Safety's items for this conversation (Report, and Block for a DM), read each time the
     /// sheet draws so Block follows the person's state.
     var moreActions: () -> [UIMenuElement] = { [] }
+    /// Add People's Add Friends row: Add Friends over the picker.
+    var onAddFriend: (() -> Void)?
+    /// Where Mute's section ends, in the window (a list's rows are hosted apart, so a named
+    /// space does not reach them): the sheet opens to there, so its first height never cuts a
+    /// row in half (`InfoFold`).
+    var onFold: ((CGFloat) -> Void)?
 
     @State private var name = ""
     @State private var isAdding = false
@@ -90,8 +97,16 @@ struct ChatInfoView: View {
                 }
                 Section {
                     muteRow(summary)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
+                            if !summary.isGroup { onFold?(y) }
+                        }
                 } footer: {
-                    if summary.isGroup { Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary) }
+                    if summary.isGroup {
+                        Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
+                                onFold?(y)
+                            }
+                    }
                 }
                 .paperRows()
                 if summary.isGroup, !members.isEmpty {
@@ -154,6 +169,7 @@ struct ChatInfoView: View {
             PeoplePickerView(
                 model: model, mode: .add(excluding: Set(members.map(\.id)), room: MessagesGroupLimit.members - max(members.count, summary?.memberCount ?? 0)),
                 onCancel: { isAdding = false },
+                onAddFriend: onAddFriend,
                 onPick: { people, _ in
                     isAdding = false
                     Signposts.signposter.emitEvent(Signposts.messagesInfo, "add")
@@ -377,9 +393,11 @@ struct PeoplePickerView: View {
     let model: any MessagesUIModel
     var mode: Mode = .new
     var onCancel: () -> Void
-    /// New Message's way to someone who is not a friend yet: the Passport's Add a Friend. Nil
-    /// where the Passport's flow is not connected, and in Add People.
+    /// The way to someone who is not a friend yet: Add Friends, over this sheet (closing it comes
+    /// back here). Nil where the Passport's flow is not connected.
     var onAddFriend: (() -> Void)?
+    /// New Message's "Add @ben" for a typed username that is no friend: Add Friends with it found.
+    var onFind: ((String) -> Void)?
     /// Add People: the people picked.
     var onPick: ([UUID], String?) -> Void = { _, _ in }
     /// New Message: makes the conversation (one person) or the group (several, with its name),
@@ -398,20 +416,25 @@ struct PeoplePickerView: View {
 
     init(
         model: any MessagesUIModel, mode: Mode = .new, onCancel: @escaping () -> Void, onAddFriend: (() -> Void)? = nil,
+        onFind: ((String) -> Void)? = nil,
         onPick: @escaping ([UUID], String?) -> Void = { _, _ in }, onStart: (([UUID], String?) async -> Bool)? = nil
     ) {
         self.model = model
         self.mode = mode
         self.onCancel = onCancel
         self.onAddFriend = onAddFriend
+        self.onFind = onFind
         self.onPick = onPick
         self.onStart = onStart
         _picking = State(initialValue: PeoplePicking(mode: mode, allowsGroups: model.capabilities.contains(.groups)))
     }
 
+    /// Friends, and for a group the people asked who have not answered yet: a group invite
+    /// reaches them as a request (api §8; docs/research/add-friends-redesign.md §3.5).
     private var candidates: [ChatPerson] {
         let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
-        return model.friends.filter { person in
+        let people = picking.picksSeveral ? model.friends + model.requested.filter { asked in !model.friends.contains { $0.id == asked.id } } : model.friends
+        return people.filter { person in
             !excluded.contains(person.id) && (query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
                 || person.handle.localizedCaseInsensitiveContains(query))
         }
@@ -440,24 +463,34 @@ struct PeoplePickerView: View {
             }
             // Someone who is not a friend yet, and a group: the two ways on from a plain pick,
             // right here (not only on the empty list).
-            if query.isEmpty, picking.offersGroup || (mode == .new && !picking.isGroup && onAddFriend != nil) {
+            if query.isEmpty, picking.offersGroup || (!picking.isGroup && onAddFriend != nil) {
                 Section {
                     if picking.offersGroup, model.friends.count >= 2 {
                         Button {
                             Signposts.signposter.emitEvent(Signposts.messagesNew, "group")
-                            withAnimation(Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : .snappy(duration: 0.25)) {
+                            withAnimation(Motion.orCrossfade(Motion.content)) {
                                 picking.startGroup()
                             }
-                        } label: { actionLabel(MessagesWording.newGroup, "person.3") }
+                        } label: { actionLabel(MessagesWording.newGroup, Glyph.group.rawValue) }
                         .accessibilityIdentifier("messages.people.newGroup")
                     }
                     if let onAddFriend {
                         Button {
                             Signposts.signposter.emitEvent(Signposts.messagesNew, "addFriend")
                             onAddFriend()
-                        } label: { actionLabel(MessagesWording.addFriend, "person.badge.plus") }
+                        } label: { actionLabel(MessagesWording.addFriend, Glyph.addFriend.rawValue) }
                         .accessibilityIdentifier("messages.people.addFriend")
                     }
+                }
+                .paperRows()
+            }
+            if let handle = findableHandle(among: friends), let onFind {
+                Section {
+                    Button {
+                        Signposts.signposter.emitEvent(Signposts.messagesNew, "find")
+                        onFind(handle)
+                    } label: { actionLabel(AddFriendsWording.addHandle(handle), Glyph.addFriend.rawValue) }
+                    .accessibilityIdentifier("messages.people.find")
                 }
                 .paperRows()
             }
@@ -476,7 +509,7 @@ struct PeoplePickerView: View {
         .listStyle(.insetGrouped)
         .disabled(starting != nil)
         .overlay {
-            if friends.isEmpty, !(mode == .new && query.isEmpty && onAddFriend != nil) {
+            if friends.isEmpty, !(query.isEmpty && onAddFriend != nil), findableHandle(among: friends) == nil {
                 PaperEmptyState(
                     message: query.isEmpty ? MessagesWording.noFriends : MessagesWording.noMatches, systemImage: "person.2"
                 )
@@ -487,7 +520,7 @@ struct PeoplePickerView: View {
             if picking.isGroup {
                 // Back to New Message: one tap on a person opens their conversation again.
                 Button {
-                    withAnimation(Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : .snappy(duration: 0.25)) {
+                    withAnimation(Motion.orCrossfade(Motion.content)) {
                         picking.leaveGroup()
                         groupName = ""
                     }
@@ -527,6 +560,15 @@ struct PeoplePickerView: View {
         }
     }
 
+    /// A typed username that could be someone new: valid, and no one listed has it exactly.
+    private func findableHandle(among shown: [ChatPerson]) -> String? {
+        guard case .new = mode, !picking.isGroup else { return nil }
+        let handle = HandleRules.normalize(query)
+        guard !handle.isEmpty, HandleRules.problem(handle) == nil || HandleRules.problem(handle) == .digitsOnly else { return nil }
+        guard !model.friends.contains(where: { $0.handle == handle }), handle != model.me.handle else { return nil }
+        return handle
+    }
+
     private func actionLabel(_ title: String, _ symbol: String) -> some View {
         Label {
             Text(title).foregroundStyle(Style.accent)
@@ -544,7 +586,8 @@ struct PeoplePickerView: View {
                 ChatAvatar(person: person).frame(width: 40, height: 40).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(person.name).foregroundStyle(Style.ink)
-                    Text("@\(person.handle)").font(.footnote).foregroundStyle(Style.inkSecondary)
+                    Text(model.friends.contains { $0.id == person.id } ? "@\(person.handle)" : AddFriendsWording.stateLine(person.handle, AddFriendsWording.requested))
+                        .font(.footnote).foregroundStyle(Style.inkSecondary)
                 }
                 Spacer(minLength: Spacing.s)
                 if starting == .person(person.id) {
@@ -599,279 +642,4 @@ struct PeoplePickerView: View {
     }
 }
 
-// MARK: - Send in Plain
-
-/// Send in Plain: the page as its card, who gets it, a line to go with it, and an explicit Send
-/// (`messages-placement.md`, "Composer"). Recent conversations lead as avatars; every
-/// conversation is in the list under them. Send is live as soon as someone is picked: the card
-/// never gates a send.
-/// One message Send in Plain handed to the outbox: where, which, and the conversation's name.
-nonisolated public struct ChatSend: Hashable, Sendable {
-    public var conversation: UUID
-    public var message: UUID
-    public var name: String
-}
-
-public struct SendPageView: View {
-    let model: any MessagesUIModel
-    let url: URL
-    let title: String?
-    var onCancel: () -> Void
-    /// Handed to the outbox: what went where. Whoever shows the sheet says "Sent" once they left.
-    var onSent: ([ChatSend]) -> Void
-
-    @State private var card: PostCard
-    @State private var picked: [UUID] = []
-    @State private var text = ""
-    /// The note grew past what fits beside the link and was cut (review M7): said under it.
-    @State private var noteCut = false
-    @State private var query = ""
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    /// The card is ready and stays as it is (a Site Comment's): nothing is fetched for it.
-    private let isCardFixed: Bool
-
-    public init(
-        model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
-        onSent: @escaping ([ChatSend]) -> Void
-    ) {
-        self.model = model
-        self.url = url
-        self.title = title
-        self.onCancel = onCancel
-        self.onSent = onSent
-        isCardFixed = card != nil
-        let link = SocialLink(url)
-        _card = State(initialValue: card ?? PostCard(
-            url: link?.canonicalURL ?? url, platform: link?.platform, handle: link?.handle,
-            title: title?.isEmpty == false ? title : nil, isVideo: link?.isVideoByAddress ?? false
-        ))
-    }
-
-    /// The sheet, ready to present: paper, a medium and a large detent.
-    public static func makeController(
-        model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
-        onSent: @escaping ([ChatSend]) -> Void
-    ) -> UIViewController {
-        let host = UIHostingController(rootView: NavigationStack {
-            SendPageView(model: model, url: url, title: title, card: card, onCancel: onCancel, onSent: onSent)
-        })
-        host.view.backgroundColor = .clear
-        host.modalPresentationStyle = .pageSheet
-        if let presentation = host.sheetPresentationController {
-            presentation.detents = [.medium(), .large()]
-            // At the accessibility text sizes half the screen holds the card and little else:
-            // the sheet opens tall, so who to send to is on screen from the start.
-            if UITraitCollection.current.preferredContentSizeCategory.isAccessibilityCategory {
-                presentation.selectedDetentIdentifier = .large
-            }
-            presentation.prefersGrabberVisible = true
-        }
-        return host
-    }
-
-    /// Where something can be sent: not a group this account left or can't verify.
-    private var sendable: [ChatSummary] { model.conversations.filter { !$0.isReadOnly } }
-
-    private var conversations: [ChatSummary] {
-        sendable.filter { query.isEmpty || ConversationListViewController.matches($0, query) }
-    }
-
-    /// A card carries only an https page (protocol §9 `card`): any other page goes as its link.
-    private var sendsCard: Bool { card.url.scheme?.lowercased() == "https" }
-
-    public var body: some View {
-        let all = conversations
-        let recent = Array(sendable.prefix(8))
-        List {
-            Section {
-                SendCardPreview(card: card)
-                    .listRowInsets(EdgeInsets(top: Spacing.s, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m))
-                TextField(MessagesWording.addMessage, text: $text, axis: .vertical)
-                    .lineLimit(typeSize.isAccessibilitySize ? 1...3 : 1...5)
-                    .onChange(of: text) { _, typed in fitNote(typed) }
-                    .accessibilityIdentifier("sendPage.message")
-            } footer: {
-                if noteCut {
-                    Text(MessagesWording.noteCut).foregroundStyle(Style.inkSecondary)
-                        .accessibilityIdentifier("sendPage.noteCut")
-                }
-            }
-            .paperRows()
-            if query.isEmpty, recent.count > 1 {
-                Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: Spacing.m) {
-                            ForEach(recent) { summary in
-                                recentTile(summary)
-                            }
-                        }
-                        .padding(.horizontal, Spacing.xs)
-                        .padding(.vertical, Spacing.xs)
-                    }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                }
-            }
-            Section {
-                SheetSearchRow(prompt: MessagesWording.search, text: $query, identifier: "sendPage.search")
-                ForEach(all) { summary in
-                    Button {
-                        toggle(summary.id)
-                    } label: {
-                        HStack(spacing: Spacing.m) {
-                            ChatAvatar(summary: summary).frame(width: 36, height: 36).accessibilityHidden(true)
-                            Text(summary.title).foregroundStyle(Style.ink)
-                            Spacer(minLength: Spacing.s)
-                            Image(systemName: picked.contains(summary.id) ? "checkmark.circle.fill" : "circle")
-                                .font(.title3)
-                                .foregroundStyle(picked.contains(summary.id) ? Style.accent : Style.inkSecondary.opacity(0.5))
-                                .contentTransition(.symbolEffect(.replace))
-                        }
-                    }
-                    .accessibilityAddTraits(picked.contains(summary.id) ? .isSelected : [])
-                    .accessibilityLabel(MessagesWording.sendToName(summary.title))
-                    .accessibilityIdentifier("sendPage.row")
-                }
-                .paperRows()
-            }
-        }
-        .listStyle(.insetGrouped)
-        // One tight gap between the card, the recents and the list: the list starts higher.
-        .listSectionSpacing(Spacing.l)
-        .overlay {
-            if sendable.isEmpty {
-                PaperEmptyState(message: MessagesWording.emptyList, systemImage: "bubble.left.and.bubble.right")
-            }
-        }
-        .paperSheet()
-        .sheetTitle(MessagesWording.sendTo) {
-            Button(MessagesWording.cancel, action: onCancel)
-                .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
-                .accessibilityIdentifier("sendPage.cancel")
-        } trailing: {
-            Button(MessagesWording.send, action: send)
-                .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
-                .disabled(picked.isEmpty)
-                .accessibilityIdentifier("sendPage.send")
-        }
-        .task {
-            // The card's text, then its picture, as they are read. The basic card stands meanwhile.
-            guard !isCardFixed, sendsCard else { return }
-            if let built = await model.card(for: url, textReady: { card = $0 }) { card = built }
-        }
-    }
-
-    private func recentTile(_ summary: ChatSummary) -> some View {
-        let isPicked = picked.contains(summary.id)
-        return Button {
-            toggle(summary.id)
-        } label: {
-            VStack(spacing: Spacing.xs) {
-                ChatAvatar(summary: summary)
-                    .frame(width: 56, height: 56)
-                    .overlay {
-                        Circle().strokeBorder(Style.accent, lineWidth: isPicked ? 2.5 : 0).padding(-4)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if isPicked {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.body)
-                                .foregroundStyle(.white, Style.accent)
-                                .offset(x: 4, y: 4)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                    .padding(4)
-                Text(summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title))
-                    .font(.caption)
-                    .foregroundStyle(Style.ink)
-                    .lineLimit(1)
-            }
-            .frame(width: 72)
-        }
-        .buttonStyle(.plain)
-        .animation(.snappy(duration: 0.2), value: isPicked)
-        .accessibilityLabel(MessagesWording.sendToName(summary.title))
-        .accessibilityAddTraits(isPicked ? .isSelected : [])
-        .accessibilityIdentifier("sendPage.recent")
-    }
-
-    private func toggle(_ id: UUID) {
-        if let index = picked.firstIndex(of: id) { picked.remove(at: index) } else { picked.append(id) }
-    }
-
-    /// What the note may hold: all of a message beside a card, else what is left beside the link,
-    /// which goes in the same text and is never cut (review M7).
-    private var noteRoom: Int { sendsCard ? MessagesTextLimit.scalars : MessagesNote.room(beside: card.url.absoluteString) }
-
-    /// A note past its room is cut as it is typed or pasted, and the line under it says so.
-    private func fitNote(_ typed: String) {
-        guard typed.unicodeScalars.count > noteRoom else { return }
-        text = MessagesNote.prefix(typed, scalars: noteRoom)
-        if !noteCut {
-            withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) { noteCut = true }
-            UIAccessibility.post(notification: .announcement, argument: MessagesWording.noteCut)
-        }
-    }
-
-    private func send() {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let link = card.url.absoluteString
-        var sent: [ChatSend] = []
-        // Each conversation gets its own message: nothing tells one of them about the others.
-        for id in picked {
-            let message = sendsCard
-                ? model.send(text: MessagesNote.prefix(trimmed, scalars: MessagesTextLimit.scalars), card: card, replyingTo: nil, in: id)
-                : model.send(text: MessagesNote.join(trimmed, link).text, card: nil, replyingTo: nil, in: id)
-            sent.append(ChatSend(conversation: id, message: message, name: model.summary(id)?.title ?? ""))
-        }
-        Signposts.signposter.emitEvent(Signposts.messagesSendPageSent)
-        onSent(sent)
-    }
-}
-
-/// The page's card in the Send in Plain sheet: its mark, title and address, the picture when it
-/// has landed.
-private struct SendCardPreview: View {
-    let card: PostCard
-    @State private var picture: UIImage?
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        HStack(spacing: Spacing.m) {
-            ZStack {
-                RoundedRectangle(cornerRadius: Radius.large, style: .continuous).fill(Color(uiColor: Palette.iconLetterFill))
-                if let picture {
-                    Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
-                } else {
-                    Image(systemName: MessageCardView.symbol(for: card.platform)).foregroundStyle(Style.inkSecondary)
-                }
-            }
-            .frame(width: 52, height: 52)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.large, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                // At the accessibility sizes the card is one line: the picker is what matters.
-                Text(card.authorName ?? card.title ?? ChatCardLayout.cardKind(card))
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
-                if !typeSize.isAccessibilitySize {
-                    Text(ChatCardLayout.addressText(card.url))
-                        .font(.footnote)
-                        .foregroundStyle(Style.inkSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("sendPage.card")
-        .task(id: card.imageData) {
-            guard let data = card.imageData else { return }
-            let image = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: 200) }.value
-            withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) { picture = image }
-        }
-    }
-}
 #endif

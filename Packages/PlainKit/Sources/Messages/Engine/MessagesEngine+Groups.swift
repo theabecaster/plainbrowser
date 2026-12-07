@@ -169,6 +169,9 @@ extension MessagesEngine {
             if op == .add, decision == .reseal, let title, !title.isEmpty {
                 await sendGroupName(title, conversation: conversation, hash: signed.commitHash)
             }
+            // And this account's name and photo (the commit's own row does it on the other
+            // devices, `handleCommit`).
+            if op == .add, decision == .reseal { await resendProfile(to: conversation) }
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))
             wakeOutbox()

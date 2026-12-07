@@ -237,6 +237,8 @@ public protocol PassportService: AnyObject, Observable {
     func scans() -> AsyncStream<PassportScan>
     /// The account ids of people who accept this account's requests, live.
     func accepts() -> AsyncStream<String>
+    /// Whether the person accepted this account's DM (nil: no DM, or no answer).
+    func peerAccepted(accountID: String) async -> Bool?
 
     func accept(_ request: FriendRequest) async throws
     func delete(_ request: FriendRequest) async throws
@@ -549,6 +551,10 @@ public final class PassportFixtureService: PassportService {
         requests.remove(at: index)
         friends.append(friend)
         for continuation in acceptContinuations { continuation.yield(friend.id) }
+    }
+
+    public func peerAccepted(accountID: String) async -> Bool? {
+        friends.contains { $0.id == accountID } ? true : nil
     }
 
     public func accepts() -> AsyncStream<String> {

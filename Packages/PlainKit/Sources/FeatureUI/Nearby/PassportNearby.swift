@@ -65,6 +65,10 @@ public final class PassportNearby {
     @ObservationIgnored private weak var service: (any PassportService)?
     @ObservationIgnored private var listeners: [Task<Void, Never>] = []
     private var steps: [String: Step] = [:]
+    /// Friends on this phone whose acceptance the server confirmed (true) or denied (false: they
+    /// never accepted, so still "Sent"). Asked once per person while shown.
+    private var confirmed: [String: Bool] = [:]
+    @ObservationIgnored private var confirming: Set<String> = []
 
     public init(session: NearbySession, service: (any PassportService)? = nil) {
         self.session = session
@@ -120,6 +124,8 @@ public final class PassportNearby {
             if !isExpanded && shownElsewhere == 0 {
                 steps = [:]
                 incoming = []
+                confirmed = [:]
+                confirming = []
             }
         }
     }
@@ -139,7 +145,10 @@ public final class PassportNearby {
         })
         listeners.append(Task { [weak self] in
             for await account in accepts {
-                guard let self, case .sent(let conversation)? = self.steps[account] else { continue }
+                guard let self else { return }
+                let account = account.lowercased()
+                self.confirmed[account] = true
+                guard case .sent(let conversation)? = self.steps[account] else { continue }
                 self.steps[account] = .matched(conversationID: conversation)
                 Haptic.success.play()
             }
@@ -169,10 +178,26 @@ public final class PassportNearby {
         if case .sent? = steps[account] { return .sent }
         if service?.requests.contains(where: { $0.direction == .outgoing && $0.from.id.lowercased() == account }) == true { return .sent }
         if let friend = service?.friends.first(where: { $0.id.lowercased() == account }) {
-            return .friends(conversationID: friend.conversationID)
+            // A DM this account started lists as a friend before the other side accepts.
+            switch confirmed[account] {
+            case true?: return .friends(conversationID: friend.conversationID)
+            case false?: return .sent
+            case nil:
+                confirm(account)
+                return .friends(conversationID: friend.conversationID)
+            }
         }
         if case .failed(let line)? = steps[account] { return .failed(line) }
         return .none
+    }
+
+    private func confirm(_ account: String) {
+        guard let service, confirming.insert(account).inserted else { return }
+        Task { [weak self] in
+            let accepted = await service.peerAccepted(accountID: account)
+            guard let self else { return }
+            if let accepted { self.confirmed[account] = accepted } else { self.confirming.remove(account) }
+        }
     }
 
     /// The first build's per-row state, for the Passport's row.

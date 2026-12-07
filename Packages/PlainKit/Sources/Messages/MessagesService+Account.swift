@@ -222,6 +222,9 @@ extension MessagesService {
     public func allowNearbyMeetCode(_ code: String) async { await backend.allowNearbyMeetCode(code) }
     /// The account id (lowercase) of each person who accepts this account's request, live.
     public var accepts: AsyncStream<String> { backend.accepts() }
+    /// Whether the person accepted this account's DM: true, false (still a request on their side),
+    /// nil (no DM, or no answer).
+    public func peerAccepted(accountID: String) async -> Bool? { await backend.peerAccepted(accountID: accountID) }
     /// Add from People Nearby: as `add`, and the person's phone is told live (`met` with their
     /// meet code). Never verified: a network can be relayed, a code on a screen can't.
     public func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String {

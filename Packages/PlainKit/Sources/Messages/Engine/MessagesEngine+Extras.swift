@@ -249,6 +249,18 @@ extension MessagesEngine {
     private func setAccept(_ key: UUID, _ continuation: AsyncStream<String>.Continuation?) { acceptContinuations[key] = continuation }
     private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
+    /// Whether the person accepted this account's DM, as the server says: true, false (their side
+    /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
+    /// friend here before the other side accepts; People Nearby asks so it never says "Friends" early.
+    func peerAccepted(accountID: String) async -> Bool? {
+        guard let own, let account = ID16(uuidString: accountID) else { return nil }
+        let conversation = Identifiers.dmConversationID(own.account, account)
+        guard let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
+            try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+        }), let member = info.members.first(where: { $0.accountID == account }) else { return nil }
+        return member.state == .accepted
+    }
+
     func allowNearbyMeetCode(_ code: String) async {
         let now = ContinuousClock.now
         nearbyCodes.removeAll { $0.n == code || now - $0.issued > .seconds(FixedChoices.nearbyCodeLife) }

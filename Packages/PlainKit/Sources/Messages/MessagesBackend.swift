@@ -112,6 +112,7 @@ protocol MessagesBackend: Sendable {
     func scans() -> AsyncStream<CodeScan>
     func allowNearbyMeetCode(_ code: String) async
     func accepts() -> AsyncStream<String>
+    func peerAccepted(accountID: String) async -> Bool?
     func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String
 
     // Invites.

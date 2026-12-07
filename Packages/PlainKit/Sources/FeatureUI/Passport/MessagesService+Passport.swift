@@ -102,6 +102,7 @@ public final class MessagesPassportService: PassportService {
     }
 
     public func accepts() -> AsyncStream<String> { messages.accepts }
+    public func peerAccepted(accountID: String) async -> Bool? { await messages.peerAccepted(accountID: accountID) }
 
     public func accept(_ request: FriendRequest) async throws { try await messages.accept(request) }
     public func delete(_ request: FriendRequest) async throws { try await messages.delete(request) }

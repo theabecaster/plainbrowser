@@ -38,7 +38,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
             let app = launch(state: state)
             // The report sheet covers the thread it was opened from.
             let shown = state == "report" ? app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch : sheet(in: app)
-            XCTAssertTrue(shown.waitForExistence(timeout: 30), "\(state): the sheet opens")
+            XCTAssertTrue(shown.waitFor(timeout: 30), "\(state): the sheet opens")
             // The scenario's own setup (a post, a sub-thread, the keyboard) runs after the read.
             pause(2.5)
             shot(state)
@@ -50,15 +50,15 @@ final class SiteCommentsCaptureTests: XCTestCase {
     func testCaptureEntry() throws {
         let app = launch(state: "loaded", opens: false)
         let more = app.buttons["more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 20))
+        XCTAssertTrue(more.waitFor(timeout: 20))
         pause(2)
         more.tap()
         let row = app.buttons["menu.siteComments"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the page sheet has the Site Comments row")
+        XCTAssertTrue(row.waitFor(timeout: 10), "the page sheet has the Site Comments row")
         pause(1)
         shot("entry-row")
         row.tap()
-        XCTAssertTrue(sheet(in: app).waitForExistence(timeout: 10), "the row opens the thread")
+        XCTAssertTrue(sheet(in: app).waitFor(timeout: 10), "the row opens the thread")
         pause(2)
         shot("entry-opened")
         app.terminate()
@@ -67,7 +67,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
     /// A comment's menu from its ellipsis button: someone else's, then one's own.
     func testCaptureMenus() throws {
         let app = launch(state: "loaded")
-        XCTAssertTrue(sheet(in: app).waitForExistence(timeout: 30))
+        XCTAssertTrue(sheet(in: app).waitFor(timeout: 30))
         pause(2)
         let buttons = app.buttons.matching(identifier: "siteComment.more")
         buttons.element(boundBy: 0).tap()
@@ -84,7 +84,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
     /// What VoiceOver reads (section 8, "Accessibility"), on the loaded thread.
     func testVoiceOverLabels() throws {
         let app = launch(state: "loaded")
-        XCTAssertTrue(sheet(in: app).waitForExistence(timeout: 30))
+        XCTAssertTrue(sheet(in: app).waitFor(timeout: 30))
         pause(2)
         let comment = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH %@", "@ana, 4 hours ago, The crossword page")
@@ -109,7 +109,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Public comments from people who use Plain. Not run by nytimes.com."].exists)
         // At a large text size the second comment is below the fold.
         if !link.exists { sheet(in: app).swipeUp() }
-        XCTAssertTrue(link.waitForExistence(timeout: 5), "a link reads as its host")
+        XCTAssertTrue(link.waitFor(timeout: 5), "a link reads as its host")
         app.terminate()
     }
 
@@ -124,9 +124,9 @@ final class SiteCommentsCaptureTests: XCTestCase {
         app.launch()
         // The page the sheet opens over; the scripted run waits for it.
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
         return app
     }
 

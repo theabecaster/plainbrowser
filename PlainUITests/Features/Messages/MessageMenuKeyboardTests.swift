@@ -16,10 +16,10 @@ final class MessageMenuKeyboardTests: XCTestCase {
         app.launch()
         XCTAssertTrue(openRunClub(in: app), "Run club opens")
         let field = app.textViews["chat.composer.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitFor(timeout: 10))
         field.tap()
         let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the keyboard is up for typing")
+        XCTAssertTrue(keyboard.waitFor(timeout: 5), "the keyboard is up for typing")
         pause(1)
 
         XCTAssertTrue(app.openOwnMessageMenu(showing: "chat.menu.reply"), "an own message's menu opens with the keyboard up")
@@ -33,7 +33,7 @@ final class MessageMenuKeyboardTests: XCTestCase {
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
             .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
         history.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).tap()
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the keyboard comes back when the menu closes")
+        XCTAssertTrue(keyboard.waitFor(timeout: 5), "the keyboard comes back when the menu closes")
         XCTAssertFalse(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.exists, "the menu closed")
     }
 
@@ -41,7 +41,7 @@ final class MessageMenuKeyboardTests: XCTestCase {
     /// message is the user's and short, so it is in view over the keyboard on every screen.
     private func openRunClub(in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
-        guard list.waitForExistence(timeout: 30) else { return false }
+        guard list.waitFor(timeout: 30) else { return false }
         pause(1)
         // On a wide window the start page's search can hold the keyboard over the pane.
         if app.keyboards.firstMatch.exists {
@@ -56,12 +56,12 @@ final class MessageMenuKeyboardTests: XCTestCase {
             pause(0.5)
         }
         if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
-        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10)
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
     }
 
     private func gone(_ element: XCUIElement) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
-        return XCTWaiter().wait(for: [expectation], timeout: 4) == .completed
+        return fastWait(for: [expectation], timeout: 4) == .completed
     }
 
     private func shot(_ name: String) {

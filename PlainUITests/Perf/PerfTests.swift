@@ -127,7 +127,7 @@ final class PerfTests: XCTestCase {
         app.launch()
         let focus = app.buttons["referenceFocus"]
         let done = app.buttons["referenceDone"]
-        XCTAssertTrue(focus.waitForExistence(timeout: 5))
+        XCTAssertTrue(focus.waitFor(timeout: 5))
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "keyboard up")], timeout: Self.keyboardWait)
         measure(metrics: [XCTMemoryMetric(application: app)], options: options) {
             done.tap()
@@ -153,7 +153,7 @@ final class PerfTests: XCTestCase {
         app.launchArguments += ["-PlainPerfReference"]
         app.launch()
         let field = app.textFields["referenceField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "keyboard up")], timeout: Self.keyboardWait)
         field.typeText("Plain Tes")
         let metric = XCTOSSignpostMetric(
@@ -179,7 +179,7 @@ final class PerfTests: XCTestCase {
         app.launch()
         let focus = app.buttons["referenceFocus"]
         let done = app.buttons["referenceDone"]
-        XCTAssertTrue(focus.waitForExistence(timeout: 5))
+        XCTAssertTrue(focus.waitFor(timeout: 5))
         done.tap()
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "keyboard down")], timeout: Self.keyboardWait)
         let metrics = [Signposts.referenceReady, Signposts.referenceKeyboardStart].map {
@@ -209,9 +209,9 @@ final class PerfTests: XCTestCase {
         let setup = Self.emptyStoreApp()
         setup.launch()
         let field = setup.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(setup.webViews.staticTexts["Long Read"].waitForExistence(timeout: 10))
+        XCTAssertTrue(setup.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
         // Leaving the app keeps the page and its picture for the next launch.
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 3)
@@ -260,21 +260,21 @@ final class PerfTests: XCTestCase {
         app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         // The tabs slot's long-press menu (in every layout: the outer bottom bar, the inner top
         // bar), then its New Tab by identifier: a label match could find another "New Tab".
         app.buttons["tabs"].press(forDuration: 1)
         let newTab = app.buttons["menu.newTab"]
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
+        XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
         // Two tabs: the slot is Tabs, so a tap opens the gallery (docs/state-rules.md §3).
         let tabs = app.buttons["tabs"]
-        guard tabs.waitForExistence(timeout: 3), tabs.label == "Tabs" else {
+        guard tabs.waitFor(timeout: 3), tabs.label == "Tabs" else {
             XCTFail("setup did not reach two tabs; the tabs slot reads \(tabs.label)")
             throw SetupFailed()
         }
@@ -348,9 +348,9 @@ final class PerfTests: XCTestCase {
         app.launchArguments += extraArguments
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 20), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 20), "page \"\(heading)\" did not show")
         return app
     }
 
@@ -395,9 +395,9 @@ final class PerfTests: XCTestCase {
         let app = launchOnPage(server, "/a", heading: "Page A")
         let field = app.textFields["searchField"]
         app.buttons["addressPill"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitFor(timeout: 3))
         field.typeText(server.address("/b") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
         // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "history written")], timeout: 2.5)
         let metric = XCTOSSignpostMetric(
@@ -574,9 +574,9 @@ final class PerfTests: XCTestCase {
         for (path, heading) in pages.dropFirst() {
             openNewTab(app)
             let typing = XCTNSPredicateExpectation(predicate: focused, object: field)
-            XCTAssertEqual(XCTWaiter().wait(for: [typing], timeout: 5), .completed, "the new tab's field is not focused")
+            XCTAssertEqual(fastWait(for: [typing], timeout: 5), .completed, "the new tab's field is not focused")
             field.typeText(server.address(path) + "\n")
-            XCTAssertTrue(app.webViews.staticTexts[heading].firstMatch.waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+            XCTAssertTrue(app.webViews.staticTexts[heading].firstMatch.waitFor(timeout: 10), "page \"\(heading)\" did not show")
         }
         let done = app.buttons["galleryDone"]
         let gallery = app.scrollViews["tabGallery"]
@@ -599,10 +599,10 @@ final class PerfTests: XCTestCase {
         setAppearanceDark(app)
         let field = app.textFields["searchField"]
         app.buttons["addressPill"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitFor(timeout: 3))
         field.typeText(server.address("/big") + "\n")
         let webView = app.webViews.firstMatch
-        XCTAssertTrue(webView.staticTexts["Big Page"].waitForExistence(timeout: 20), "the big page did not load")
+        XCTAssertTrue(webView.staticTexts["Big Page"].waitFor(timeout: 20), "the big page did not load")
         // Dark pages finish judging the page after load (docs/research/dark-mode.md: well under 1 s).
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "page darkened")], timeout: 2)
 
@@ -655,36 +655,37 @@ final class PerfTests: XCTestCase {
     /// Settings > Appearance > Dark, then Done (the isolated store keeps it for this launch).
     private func setAppearanceDark(_ app: XCUIApplication) {
         let more = app.buttons["more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        XCTAssertTrue(more.waitFor(timeout: 3))
         more.tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let row = app.buttons["settings.appearance"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "Appearance is in Settings")
+        XCTAssertTrue(row.waitFor(timeout: 3), "Appearance is in Settings")
         // The row waits for the saved settings.
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: row)
-        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed)
+        XCTAssertEqual(fastWait(for: [enabled], timeout: 10), .completed)
         row.tap()
         let dark = app.buttons["Dark"]
-        XCTAssertTrue(dark.waitForExistence(timeout: 2))
+        XCTAssertTrue(dark.waitFor(timeout: 2))
         dark.tap()
         // No page appearance is chosen at first; the darkened page metric needs Dark.
         let pages = app.buttons["settings.pageAppearance"]
-        XCTAssertTrue(pages.waitForExistence(timeout: 2))
+        XCTAssertTrue(pages.waitFor(timeout: 2))
         pages.tap()
         let darkPages = app.buttons["Dark"]
-        XCTAssertTrue(darkPages.waitForExistence(timeout: 2))
+        XCTAssertTrue(darkPages.waitFor(timeout: 2))
         darkPages.tap()
         app.buttons["Done"].tap()
-        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        XCTAssertTrue(more.waitFor(timeout: 3))
     }
 
     /// Summarize Page with Apple's on-device model, from the tap to the first words of the summary
     /// on screen (`summary.firstWords`: reading the page, fitting it, the model's first tokens).
     /// Skips where the model can't run (the item is left out): on a simulator it runs only when the
-    /// Mac has Apple Intelligence on, and the Mac's model is not the phone's. Report-only: no
-    /// budget yet in perf/budgets.json.
+    /// Mac has Apple Intelligence on, and the Mac's model is not the phone's. No budget in
+    /// perf/budgets.json and no gate reports it, so it is not in Perf.xctestplan: run it by name
+    /// (`-only-testing:PlainUITests/PerfTests/testSummaryStart`) when Summarize's start matters.
     func testSummaryStart() throws {
         let server = try TestServer()
         try server.start()
@@ -692,13 +693,13 @@ final class PerfTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/article") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitFor(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         let more = app.buttons["more"]
         more.tap()
-        guard app.buttons["menu.summarize"].waitForExistence(timeout: 3) else {
+        guard app.buttons["menu.summarize"].waitFor(timeout: 3) else {
             app.tapOutsideOverlay()
             throw XCTSkip("Apple Intelligence isn't available here")
         }
@@ -709,7 +710,7 @@ final class PerfTests: XCTestCase {
         // every measured run starts from the same warm state.
         more.tap()
         let probe = app.buttons["menu.summarize"]
-        guard probe.waitForExistence(timeout: 3) else {
+        guard probe.waitFor(timeout: 3) else {
             // The item follows the model's answer, which can change between two menus (a phone's
             // model loading or busy). On the same article (checked) that is not a regression.
             XCTAssertTrue(app.buttons["menu.settings"].exists, "More did not open the page menu again")
@@ -761,13 +762,13 @@ final class PerfTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText("en.wikipedia.org/wiki/Web_browser\n")
 
         let webView = app.webViews.firstMatch
-        XCTAssertTrue(webView.waitForExistence(timeout: 10))
+        XCTAssertTrue(webView.waitFor(timeout: 10))
         // Wait for real content, not just the view.
-        XCTAssertTrue(webView.staticTexts["Web browser"].firstMatch.waitForExistence(timeout: 20),
+        XCTAssertTrue(webView.staticTexts["Web browser"].firstMatch.waitFor(timeout: 20),
                       "page did not load; the hitch test needs the network")
 
         let options = self.options

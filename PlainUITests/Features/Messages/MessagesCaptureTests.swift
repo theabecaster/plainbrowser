@@ -24,13 +24,13 @@ final class MessagesCaptureTests: XCTestCase {
     func testCapture1ListAndConversation() throws {
         let app = launch(scenario: "standard", open: "list")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 30), "Messages opens on its list")
+        XCTAssertTrue(list.waitFor(timeout: 30), "Messages opens on its list")
         pause(2)
         shot("messages-list")
 
         // The row's actions, behind a swipe each way.
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.waitFor(timeout: 10))
         row.swipeLeft()
         pause(1)
         shot("messages-list-swipe-trailing")
@@ -48,7 +48,7 @@ final class MessagesCaptureTests: XCTestCase {
         let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").element(boundBy: 0)
         if pinned.exists { pinned.tap() } else { row.tap() }
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
-        XCTAssertTrue(conversation.waitForExistence(timeout: 10), "a tap opens the conversation")
+        XCTAssertTrue(conversation.waitFor(timeout: 10), "a tap opens the conversation")
         pause(2)
         shot("conversation")
 
@@ -62,10 +62,10 @@ final class MessagesCaptureTests: XCTestCase {
         }
         // A link in the composer gets its card: text first, the picture after.
         let field = app.textViews["chat.composer.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.tap()
         field.typeText("Look at this https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-        XCTAssertTrue(app.descendants(matching: .any)["chat.composer.card"].firstMatch.waitForExistence(timeout: 8), "a link gets a card")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.composer.card"].firstMatch.waitFor(timeout: 8), "a link gets a card")
         pause(1.5)
         shot("composer-reply-card")
         app.buttons["chat.composer.send"].firstMatch.tap()
@@ -82,8 +82,8 @@ final class MessagesCaptureTests: XCTestCase {
         // A pinned tile, or a row where the tiles give way (the largest text sizes).
         let groups = app.descendants(matching: .any)
             .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))
-        if groups.firstMatch.waitForExistence(timeout: 5) { onScreen(groups).tap() }
-        XCTAssertTrue(conversation.waitForExistence(timeout: 10))
+        if groups.firstMatch.waitFor(timeout: 5) { onScreen(groups).tap() }
+        XCTAssertTrue(conversation.waitFor(timeout: 10))
         pause(1.5)
         shot("group")
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
@@ -92,7 +92,7 @@ final class MessagesCaptureTests: XCTestCase {
         // On a short screen the members are under the medium sheet's fold: the sheet goes up by
         // its title (a swipe on the app can land on the page beside it).
         let infoTitle = app.staticTexts["Info"].firstMatch
-        if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitForExistence(timeout: 5) {
+        if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitFor(timeout: 5) {
             infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.1, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.08)))
             pause(1)
@@ -104,7 +104,7 @@ final class MessagesCaptureTests: XCTestCase {
             (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
             pause(0.6)
         }
-        XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitForExistence(timeout: 8), "the admin can add people")
+        XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitFor(timeout: 8), "the admin can add people")
         pause(1)
         shot("group-info")
         app.buttons["chat.info.add"].firstMatch.tap()
@@ -118,7 +118,7 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1)
 
         app.buttons["messages.new"].firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "messages.people.row").firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "messages.people.row").firstMatch.waitFor(timeout: 8))
         pause(1)
         let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
         // One tap on a person opens their conversation: a group starts with New Group.
@@ -136,7 +136,7 @@ final class MessagesCaptureTests: XCTestCase {
     func testCapture2ConversationStates() throws {
         for (index, name) in [(5, "failed"), (3, "waiting-muted"), (6, "fallback-sending"), (4, "long")] {
             let app = launch(scenario: "standard", open: "conversation:\(index)")
-            XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 30), name)
+            XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30), name)
             pause(2)
             shot("conversation-\(name)")
             if name == "long" {
@@ -144,7 +144,7 @@ final class MessagesCaptureTests: XCTestCase {
                 let messages = onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages"))
                 messages.swipeDown(velocity: .fast)
                 pause(1.5)
-                XCTAssertTrue(app.descendants(matching: .any)["chat.jump"].firstMatch.waitForExistence(timeout: 5), "Jump to latest shows")
+                XCTAssertTrue(app.descendants(matching: .any)["chat.jump"].firstMatch.waitFor(timeout: 5), "Jump to latest shows")
                 shot("conversation-long-scrolled")
             }
             app.terminate()
@@ -153,12 +153,12 @@ final class MessagesCaptureTests: XCTestCase {
 
     func testCapture3EmptyAndOffline() throws {
         var app = launch(scenario: "empty", open: "list")
-        XCTAssertTrue(app.descendants(matching: .any)["messages.empty"].firstMatch.waitForExistence(timeout: 30), "the empty list says so")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.empty"].firstMatch.waitFor(timeout: 30), "the empty list says so")
         pause(1.5)
         shot("messages-empty")
         app.terminate()
         app = launch(scenario: "offline", open: "list")
-        XCTAssertTrue(app.descendants(matching: .any)["messages.banner"].firstMatch.waitForExistence(timeout: 30), "offline is said once")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.banner"].firstMatch.waitFor(timeout: 30), "offline is said once")
         pause(1.5)
         shot("messages-offline")
         app.terminate()
@@ -168,20 +168,20 @@ final class MessagesCaptureTests: XCTestCase {
     func testCapture4PageSheetAndSend() throws {
         let app = launch(scenario: "standard", open: nil)
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
         let more = app.buttons["more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.waitFor(timeout: 10))
         more.tap()
         let chip = app.buttons["menu.messages"].firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 10), "the page sheet has the Messages chip")
+        XCTAssertTrue(chip.waitFor(timeout: 10), "the page sheet has the Messages chip")
         pause(1.2)
         shot("page-sheet")
         let send = app.buttons["menu.sendInPlain"].firstMatch
         XCTAssertTrue(send.exists, "a page with someone to send to has Send in Plain")
         send.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sendPage.person").firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sendPage.person").firstMatch.waitFor(timeout: 10))
         pause(1.2)
         app.descendants(matching: .any).matching(identifier: "sendPage.person").element(boundBy: 0).tap()
         pause(0.8)
@@ -191,9 +191,9 @@ final class MessagesCaptureTests: XCTestCase {
         shot("send-in-plain-sent")
         // The chip opens Messages.
         more.tap()
-        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertTrue(chip.waitFor(timeout: 10))
         chip.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitForExistence(timeout: 10), "the chip opens Messages")
+        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitFor(timeout: 10), "the chip opens Messages")
         pause(1.5)
         shot("messages-from-chip")
         app.terminate()
@@ -206,14 +206,14 @@ final class MessagesCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
         app.launch()
         endLaunchSearch(app)
-        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(2)
         shot("service-list")
         let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row"))
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "the engine's conversations show")
+        XCTAssertTrue(row.waitFor(timeout: 10), "the engine's conversations show")
         row.tap()
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
-        XCTAssertTrue(conversation.waitForExistence(timeout: 10))
+        XCTAssertTrue(conversation.waitFor(timeout: 10))
         pause(2)
         shot("service-conversation")
         let field = app.textViews["chat.composer.field"].firstMatch
@@ -233,20 +233,20 @@ final class MessagesCaptureTests: XCTestCase {
         app.launch()
         endLaunchSearch(app)
         let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row"), timeout: 30)
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "the engine's conversations show")
+        XCTAssertTrue(row.waitFor(timeout: 30), "the engine's conversations show")
         row.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10))
         pause(1.5)
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1.2)
         // The sheet opens at its medium height: drag it up by its title to see every row.
         let title = app.staticTexts["Info"].firstMatch
-        if title.waitForExistence(timeout: 5) {
+        if title.waitFor(timeout: 5) {
             let from = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
             pause(1)
         }
-        XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitForExistence(timeout: 8), "Info has Block")
+        XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitFor(timeout: 8), "Info has Block")
         XCTAssertTrue(app.buttons["chat.info.menu.report"].firstMatch.exists, "Info has Report")
         pause(0.8)
         shot("service-info-safety")
@@ -260,22 +260,22 @@ final class MessagesCaptureTests: XCTestCase {
     func testCapture6CardOpensAndBackReturns() throws {
         let app = launch(scenario: "standard", open: "conversation:3")
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
-        XCTAssertTrue(conversation.waitForExistence(timeout: 30))
+        XCTAssertTrue(conversation.waitFor(timeout: 30))
         pause(2)
         // The card's own button: the list under the conversation also names Ivy Tran.
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")
+        XCTAssertTrue(card.waitFor(timeout: 5), "the card is on screen")
         card.tap()
         pause(1.5)
         shot("post-open")
         let back = app.buttons["back"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "the post's tab has Back")
+        XCTAssertTrue(back.waitFor(timeout: 10), "the post's tab has Back")
         // Beside the page (the side pane) the conversation stays where it is.
         let beside = app.descendants(matching: .any)["sidePane"].firstMatch.exists
         if !beside { XCTAssertFalse(conversation.isHittable, "the tab covers the conversation") }
         back.tap()
         pause(1.5)
-        XCTAssertTrue(conversation.waitForExistence(timeout: 10) && conversation.isHittable, "Back returns to the conversation")
+        XCTAssertTrue(conversation.waitFor(timeout: 10) && conversation.isHittable, "Back returns to the conversation")
         shot("post-back")
         app.terminate()
     }
@@ -284,7 +284,7 @@ final class MessagesCaptureTests: XCTestCase {
     /// user was removed from with its notices, and drafts near and past the text limit.
     func testCapture7DeliveryStates() throws {
         let app = launch(scenario: "delivery", open: "list")
-        XCTAssertTrue(app.descendants(matching: .any)["messages.banner"].firstMatch.waitForExistence(timeout: 30), "unreachable is said")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.banner"].firstMatch.waitFor(timeout: 30), "unreachable is said")
         pause(1.5)
         shot("delivery-list")
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
@@ -301,9 +301,9 @@ final class MessagesCaptureTests: XCTestCase {
                 app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
                 pause(0.5)
             }
-            XCTAssertTrue(row.waitForExistence(timeout: 10), title)
+            XCTAssertTrue(row.waitFor(timeout: 10), title)
             row.tap()
-            XCTAssertTrue(conversation.waitForExistence(timeout: 10), name)
+            XCTAssertTrue(conversation.waitFor(timeout: 10), name)
             pause(1.5)
             if name != "removed" {
                 // The field's end, where the count shows.
@@ -325,7 +325,7 @@ final class MessagesCaptureTests: XCTestCase {
     /// an unverified friend's, taken by itself with the quiet notice.
     func testCapture8KeyChange() throws {
         let app = launch(scenario: "keychange", open: "list")
-        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
         let cancel = app.buttons["Cancel"].firstMatch
         if cancel.exists, cancel.isHittable {
@@ -341,9 +341,9 @@ final class MessagesCaptureTests: XCTestCase {
                 app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
                 pause(0.5)
             }
-            XCTAssertTrue(row.waitForExistence(timeout: 10), title)
+            XCTAssertTrue(row.waitFor(timeout: 10), title)
             row.tap()
-            XCTAssertTrue(conversation.waitForExistence(timeout: 10), title)
+            XCTAssertTrue(conversation.waitFor(timeout: 10), title)
             pause(1.5)
         }
         func back() {
@@ -353,20 +353,20 @@ final class MessagesCaptureTests: XCTestCase {
         }
         open("Leo Park")
         let accept = app.buttons["chat.keyChange.accept"].firstMatch
-        XCTAssertTrue(accept.waitForExistence(timeout: 5), "the row offers Accept")
+        XCTAssertTrue(accept.waitFor(timeout: 5), "the row offers Accept")
         XCTAssertTrue(app.buttons["chat.keyChange.check"].firstMatch.exists, "and Check Code")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertEqual(field.label, "Waiting for you to accept Leo Park's new key", "the composer says what sending waits for")
         shot("keychange-dm")
         accept.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.settled"].firstMatch.waitForExistence(timeout: 5), "the row settles")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.settled"].firstMatch.waitFor(timeout: 5), "the row settles")
         pause(1.2)
         XCTAssertFalse(app.buttons["chat.keyChange.accept"].firstMatch.exists)
         shot("keychange-dm-accepted")
         back()
         shot("keychange-list-accepted")
         open("Dad")
-        XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.quiet"].firstMatch.waitForExistence(timeout: 5), "the quiet notice")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.quiet"].firstMatch.waitFor(timeout: 5), "the quiet notice")
         XCTAssertTrue(app.buttons["chat.keyChange.quietCheck"].firstMatch.exists, "with Check Code")
         XCTAssertFalse(app.buttons["chat.keyChange.accept"].firstMatch.exists, "and nothing to accept")
         XCTAssertEqual(app.textViews["chat.composer.field"].firstMatch.label, "Message", "nothing waits")
@@ -376,7 +376,7 @@ final class MessagesCaptureTests: XCTestCase {
 
         // The group, fresh: Leo's change waits among the messages.
         let again = launch(scenario: "keychange", open: "list")
-        XCTAssertTrue(again.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(again.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(1.5)
         let cancelAgain = again.buttons["Cancel"].firstMatch
         if cancelAgain.exists, cancelAgain.isHittable {
@@ -387,9 +387,9 @@ final class MessagesCaptureTests: XCTestCase {
         let group = again.descendants(matching: .any)
             .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))
             .firstMatch
-        XCTAssertTrue(group.waitForExistence(timeout: 10))
+        XCTAssertTrue(group.waitFor(timeout: 10))
         group.tap()
-        XCTAssertTrue(again.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(again.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10))
         pause(1)
         let row = again.descendants(matching: .any)["chat.keyChange.text"].firstMatch
         let history = again.descendants(matching: .any)["chat.messages"].firstMatch
@@ -407,7 +407,7 @@ final class MessagesCaptureTests: XCTestCase {
     /// The copy of an element that is on screen: beside the page (the side pane) the full-screen
     /// Messages keeps a hidden copy of the same rows and controls.
     private func onScreen(_ query: XCUIElementQuery, timeout: TimeInterval = 10) -> XCUIElement {
-        _ = query.firstMatch.waitForExistence(timeout: timeout)
+        _ = query.firstMatch.waitFor(timeout: timeout)
         for _ in 0..<10 {
             if let element = query.allElementsBoundByIndex.first(where: { $0.isHittable }) { return element }
             pause(0.5)
@@ -428,7 +428,7 @@ final class MessagesCaptureTests: XCTestCase {
     /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
     private func endLaunchSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 3), cancel.isHittable {
+        if cancel.waitFor(timeout: 3), cancel.isHittable {
             cancel.tap()
             pause(1)
         }

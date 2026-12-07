@@ -29,7 +29,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
             var app = launch(scenario, [])
             app.go(to: server.address("/long"), heading: "Long Read")
             let glyph = app.buttons["pill.messages"].firstMatch
-            XCTAssertTrue(glyph.waitForExistence(timeout: 20), "the pill has the Messages glyph")
+            XCTAssertTrue(glyph.waitFor(timeout: 20), "the pill has the Messages glyph")
             pause(2)
             if scenario == "standard" {
                 XCTAssertEqual(glyph.value as? String, "2 unread", "VoiceOver hears the count")
@@ -43,7 +43,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
             pause(1.2)
             // Editing: the field takes the pill.
             let pill = app.descendants(matching: .any)["addressPill"].firstMatch
-            if pill.waitForExistence(timeout: 5) { pill.tap() }
+            if pill.waitFor(timeout: 5) { pill.tap() }
             pause(1.2)
             XCTAssertFalse(glyph.isHittable, "the glyph steps aside while typing")
             shot("entry-editing-\(unread)")
@@ -52,7 +52,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
             // Private.
             app = launch(scenario, ["-PlainPrivate"])
             app.go(to: server.address("/long"), heading: "Long Read")
-            XCTAssertTrue(app.buttons["pill.messages"].firstMatch.waitForExistence(timeout: 20))
+            XCTAssertTrue(app.buttons["pill.messages"].firstMatch.waitFor(timeout: 20))
             pause(2)
             shot("entry-private-\(unread)")
             app.terminate()
@@ -60,9 +60,9 @@ final class MessagesEntryCaptureTests: XCTestCase {
             // The start screen, the keyboard down.
             app = launch(scenario, [])
             let field = app.textFields["searchField"]
-            if field.waitForExistence(timeout: 8), field.hasKeyboardFocus { app.closeSearchSheet() }
+            if field.waitFor(timeout: 8), field.hasKeyboardFocus { app.closeSearchSheet() }
             let shortcut = app.buttons["start.messages"].firstMatch
-            XCTAssertTrue(shortcut.waitForExistence(timeout: 10), "the start screen offers Messages")
+            XCTAssertTrue(shortcut.waitFor(timeout: 10), "the start screen offers Messages")
             pause(1.5)
             shot("entry-start-\(unread)")
             // The shortcut opens Messages (beside the page on a wide screen).
@@ -79,7 +79,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
         let app = launch("standard", [])
         app.go(to: server.address("/long"), heading: "Long Read")
         let glyph = app.buttons["pill.messages"].firstMatch
-        XCTAssertTrue(glyph.waitForExistence(timeout: 20))
+        XCTAssertTrue(glyph.waitFor(timeout: 20))
         pause(2)
         glyph.tap()
         pause(2)
@@ -103,11 +103,11 @@ final class MessagesEntryCaptureTests: XCTestCase {
             if size == "AX3" { extra += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
             let app = launch("standard", extra)
             let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
-            guard picker.waitForExistence(timeout: 20) else { app.terminate(); throw XCTSkip("no side pane here") }
+            guard picker.waitFor(timeout: 20) else { app.terminate(); throw XCTSkip("no side pane here") }
             pause(2)
             for section in ["reader", "find", "history", "messages"] {
                 let segment = app.buttons["sidePane.section.\(section)"].firstMatch
-                XCTAssertTrue(segment.waitForExistence(timeout: 5))
+                XCTAssertTrue(segment.waitFor(timeout: 5))
                 segment.tap()
                 pause(1.2)
                 XCTAssertTrue(segment.isSelected, "\(section) is selected")
@@ -128,7 +128,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
     private func walk(width: String) throws {
         let app = launch("standard", ["-PlainSidePane", "find", "-PlainSidePaneWidth", width, "-PlainPaneWalk", "3"])
         let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
-        guard picker.waitForExistence(timeout: 20) else { app.terminate(); throw XCTSkip("no side pane here") }
+        guard picker.waitFor(timeout: 20) else { app.terminate(); throw XCTSkip("no side pane here") }
         // A screen recording on the test Mac starts on this mark (the capture job's recorder).
         FileManager.default.createFile(atPath: "/tmp/plain-entry-walk.flag", contents: Data())
         defer { try? FileManager.default.removeItem(atPath: "/tmp/plain-entry-walk.flag") }
@@ -146,9 +146,9 @@ final class MessagesEntryCaptureTests: XCTestCase {
     func testCapture5LinkMakesWay() throws {
         let app = launch("standard", ["-PlainOpen", server.address("/long"), "-PlainMessagesOpen", "conversation:3"])
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
-        XCTAssertTrue(conversation.waitForExistence(timeout: 30))
+        XCTAssertTrue(conversation.waitFor(timeout: 30))
         let expand = app.buttons["sidePane.expand"].firstMatch
-        guard expand.waitForExistence(timeout: 5) else { app.terminate(); throw XCTSkip("no side pane here") }
+        guard expand.waitFor(timeout: 5) else { app.terminate(); throw XCTSkip("no side pane here") }
         expand.tap()
         pause(1.5)
         // A screen recording on the test Mac runs while this mark is there (the job's recorder).
@@ -157,7 +157,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
         pause(1)
         shot("link-full-before")
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")
+        XCTAssertTrue(card.waitFor(timeout: 5), "the card is on screen")
         card.tap()
         for index in 0..<6 {
             shot("link-full-after-\(index)")

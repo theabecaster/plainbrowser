@@ -33,7 +33,7 @@ final class MessagesUXCaptureTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 15), "the update intro shows")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "the update intro shows")
         pause(3)
         shot("update-intro")
         app.terminate()
@@ -44,7 +44,7 @@ final class MessagesUXCaptureTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
         app.launch()
-        XCTAssertTrue(app.buttons["introNotNow"].waitForExistence(timeout: 15), "the Messages step shows")
+        XCTAssertTrue(app.buttons["introNotNow"].waitFor(timeout: 15), "the Messages step shows")
         pause(3)
         shot("onboarding-messages")
         app.terminate()

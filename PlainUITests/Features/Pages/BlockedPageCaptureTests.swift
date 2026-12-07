@@ -15,16 +15,16 @@ final class BlockedPageCaptureTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 20))
 
         // A fresh simulator compiles the lists at first launch: until the pages list is in, the
         // page still opens, so try again until it is blocked.
         let message = app.staticTexts["Plain's ad and tracker blocking stopped this page."]
         for _ in 0..<8 where !message.exists {
             type(server.address("/_meetups/r.php?click_id=1"), in: app)
-            if message.waitForExistence(timeout: 6) { break }
+            if message.waitFor(timeout: 6) { break }
             Thread.sleep(forTimeInterval: 3)
         }
         XCTAssertTrue(message.exists)
@@ -35,13 +35,13 @@ final class BlockedPageCaptureTests: XCTestCase {
 
         // Go Back: Page A again, as it was.
         app.buttons["pageState.button"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5))
         XCTAssertFalse(message.exists)
 
         type(server.address("/_meetups/r.php?click_id=1"), in: app)
-        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        XCTAssertTrue(message.waitFor(timeout: 10))
         app.buttons["pageState.secondary"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Ad Landing"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Ad Landing"].waitFor(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         shot("blocked-page-opened")
     }
@@ -52,8 +52,8 @@ final class BlockedPageCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             let pill = app.buttons["addressPill"]
-            if pill.waitForExistence(timeout: 3) { pill.tap() } else { field.tap() }
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            if pill.waitFor(timeout: 3) { pill.tap() } else { field.tap() }
+            XCTAssertTrue(field.waitFor(timeout: 3))
         }
         field.typeText(address + "\n")
     }

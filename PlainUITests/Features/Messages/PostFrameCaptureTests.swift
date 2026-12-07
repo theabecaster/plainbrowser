@@ -18,13 +18,13 @@ final class PostFrameCaptureTests: XCTestCase {
     func testCapture1InstagramPostOpenAndBack() throws {
         let app = launch("https://www.instagram.com/p/BJBGjUSDf2T/", author: "National Geographic")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
-        XCTAssertTrue(frame.waitForExistence(timeout: 30), "the post opens in the frame")
+        XCTAssertTrue(frame.waitFor(timeout: 30), "the post opens in the frame")
         pause(8)
         shot("frame-instagram-post")
         XCTAssertFalse(app.descendants(matching: .any)["postFrame.fallback"].firstMatch.exists, "the post shows, not the fallback")
 
         let open = app.buttons["postFrame.open"].firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 5), "the header has Open in Instagram")
+        XCTAssertTrue(open.waitFor(timeout: 5), "the header has Open in Instagram")
         XCTAssertEqual(open.label, "Open in Instagram")
         open.tap()
         pause(6)
@@ -32,9 +32,9 @@ final class PostFrameCaptureTests: XCTestCase {
         shot("frame-instagram-full-site")
 
         let back = app.buttons["back"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10) && back.isEnabled, "the full site has Back")
+        XCTAssertTrue(back.waitFor(timeout: 10) && back.isEnabled, "the full site has Back")
         back.tap()
-        XCTAssertTrue(frame.waitForExistence(timeout: 10), "Back returns to the frame")
+        XCTAssertTrue(frame.waitFor(timeout: 10), "Back returns to the frame")
         pause(8)
         shot("frame-instagram-back-to-frame")
         app.terminate()
@@ -44,7 +44,7 @@ final class PostFrameCaptureTests: XCTestCase {
     func testCapture2InstagramReel() throws {
         let app = launch("https://www.instagram.com/reel/DDmBy_zRria/", author: "sunshinenateastro")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
-        XCTAssertTrue(frame.waitForExistence(timeout: 30))
+        XCTAssertTrue(frame.waitFor(timeout: 30))
         pause(8)
         shot("frame-instagram-reel")
         frame.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)).tap()
@@ -57,7 +57,7 @@ final class PostFrameCaptureTests: XCTestCase {
     func testCapture3TikTok() throws {
         let app = launch("https://www.tiktok.com/@nba/video/7255379108241198378", author: nil)
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
-        XCTAssertTrue(frame.waitForExistence(timeout: 30))
+        XCTAssertTrue(frame.waitFor(timeout: 30))
         pause(8)
         shot("frame-tiktok")
         frame.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -70,7 +70,7 @@ final class PostFrameCaptureTests: XCTestCase {
     func testCapture4X() throws {
         let app = launch("https://x.com/NASA/status/1383221042504638464", author: "NASA")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
-        XCTAssertTrue(frame.waitForExistence(timeout: 30))
+        XCTAssertTrue(frame.waitFor(timeout: 30))
         pause(8)
         shot("frame-x")
         app.terminate()
@@ -80,7 +80,7 @@ final class PostFrameCaptureTests: XCTestCase {
     func testCapture5Fallback() throws {
         let app = launch("https://www.instagram.com/p/CU5Ok8WhUNm/", author: nil)
         let fallback = app.descendants(matching: .any)["postFrame.fallback"].firstMatch
-        XCTAssertTrue(fallback.waitForExistence(timeout: 40), "a removed post shows the fallback")
+        XCTAssertTrue(fallback.waitFor(timeout: 40), "a removed post shows the fallback")
         pause(1)
         shot("frame-fallback")
         XCTAssertTrue(app.buttons["postFrame.fallback.open"].firstMatch.exists)
@@ -92,7 +92,7 @@ final class PostFrameCaptureTests: XCTestCase {
     func testCapture6TapToReload() throws {
         let app = launch("https://www.instagram.com/p/BJBGjUSDf2T/", author: "National Geographic", extra: ["-PlainPostFrameKill"])
         let reload = app.buttons["postFrame.reload"].firstMatch
-        XCTAssertTrue(reload.waitForExistence(timeout: 60), "a killed embed shows Tap to reload")
+        XCTAssertTrue(reload.waitFor(timeout: 60), "a killed embed shows Tap to reload")
         pause(1)
         shot("frame-tap-to-reload")
         reload.tap()
@@ -108,25 +108,25 @@ final class PostFrameCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3"]
         app.launch()
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
-        XCTAssertTrue(conversation.waitForExistence(timeout: 30))
+        XCTAssertTrue(conversation.waitFor(timeout: 30))
         pause(2)
         // The card's own button: the list under the conversation also names Ivy Tran.
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")
+        XCTAssertTrue(card.waitFor(timeout: 5), "the card is on screen")
         card.tap()
         pause(0.25)
         shot("card-zoom-midway")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
-        XCTAssertTrue(frame.waitForExistence(timeout: 10), "an Instagram card opens in the frame")
+        XCTAssertTrue(frame.waitFor(timeout: 10), "an Instagram card opens in the frame")
         pause(6)
         shot("card-frame")
         let back = app.buttons["back"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "the post's tab has Back")
+        XCTAssertTrue(back.waitFor(timeout: 10), "the post's tab has Back")
         let beside = app.descendants(matching: .any)["sidePane"].firstMatch.exists
         back.tap()
         pause(1.5)
         if !beside {
-            XCTAssertTrue(conversation.waitForExistence(timeout: 10) && conversation.isHittable, "Back returns to the conversation")
+            XCTAssertTrue(conversation.waitFor(timeout: 10) && conversation.isHittable, "Back returns to the conversation")
         }
         shot("card-back")
         app.terminate()
@@ -141,7 +141,7 @@ final class PostFrameCaptureTests: XCTestCase {
         ]
         app.launch()
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
-        XCTAssertTrue(frame.waitForExistence(timeout: 30))
+        XCTAssertTrue(frame.waitFor(timeout: 30))
         pause(6)
         // Home first: the tabs and the frame are saved as Plain leaves the screen.
         XCUIDevice.shared.press(.home)
@@ -151,7 +151,7 @@ final class PostFrameCaptureTests: XCTestCase {
         app = XCUIApplication.isolated()
         app.launchArguments += [IsolatedApplication.testStoreArgument, "-PlainIntroSeen", "YES"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitForExistence(timeout: 30), "the frame is the tab's page again")
+        XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitFor(timeout: 30), "the frame is the tab's page again")
         pause(8)
         shot("frame-after-relaunch")
         XCTAssertTrue(app.buttons["postFrame.open"].firstMatch.exists)

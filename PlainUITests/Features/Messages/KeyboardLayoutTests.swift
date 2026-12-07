@@ -19,7 +19,7 @@ final class KeyboardLayoutTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", scene]
             app.launch()
             let field = app.textFields[scene == "email" || scene == "email-typo" ? "passportEmailField" : "passportCodeField"].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 15), scene)
+            XCTAssertTrue(field.waitFor(timeout: 15), scene)
             pause(4)
             let keyboard = app.keyboards.firstMatch
             let apple = app.descendants(matching: .any)["passportContinueWithApple"].firstMatch
@@ -70,7 +70,7 @@ final class KeyboardLayoutTests: XCTestCase {
             let field = app.textFields["passportCodeField"].firstMatch
             // The code, not Not Now: at the accessibility sizes Not Now is out of sight (and out of
             // the accessibility tree) while the keyboard is up.
-            XCTAssertTrue(field.waitForExistence(timeout: 20), scene)
+            XCTAssertTrue(field.waitFor(timeout: 20), scene)
             pause(4)
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
@@ -90,7 +90,7 @@ final class KeyboardLayoutTests: XCTestCase {
     /// settles, and a frame read mid-scroll is not the layout.
     private func settle(_ condition: @escaping () -> Bool) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        return XCTWaiter().wait(for: [expectation], timeout: 6) == .completed
+        return fastWait(for: [expectation], timeout: 6) == .completed
     }
 
     private enum Spacing {

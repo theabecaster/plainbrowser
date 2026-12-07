@@ -21,7 +21,7 @@ final class SystemAccessTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += extra
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app
     }
 
@@ -29,10 +29,10 @@ final class SystemAccessTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
     private var site: String { "http://localhost:\(server.port)" }
@@ -43,13 +43,13 @@ final class SystemAccessTests: XCTestCase {
         let app = try launch(["-PlainSystemAccess", "location=denied"])
         go(app, to: "/location", heading: "Location denied")
         let toast = app.staticTexts["Location is off for Plain"]
-        XCTAssertTrue(toast.waitForExistence(timeout: 3))
+        XCTAssertTrue(toast.waitFor(timeout: 3))
         XCTAssertEqual(app.buttons["toastButton"].label, "Settings")
         shot("l1-location-off")
         XCTAssertTrue(toast.waitForNonExistence(timeout: 8))
 
         go(app, to: "/location", heading: "Location denied")
-        XCTAssertFalse(toast.waitForExistence(timeout: 2), "no nag on the next page")
+        XCTAssertFalse(toast.waitFor(timeout: 2), "no nag on the next page")
     }
 
     /// An iframe already loaded when location goes off for Plain (Settings, while Plain was away;
@@ -58,28 +58,28 @@ final class SystemAccessTests: XCTestCase {
     func testFrameLoadedBeforeLocationWentOffSaysSo() throws {
         let app = try launch(["-PlainSystemAccessOnReturn", "location=denied"])
         go(app, to: "/framed-location", heading: "Framed Location")
-        XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitFor(timeout: 5))
         XCUIDevice.shared.press(.home)
         let left = app.wait(for: .runningBackgroundSuspended, timeout: 8) || app.state == .runningBackground
         // The iPhone Duo simulator's Home leaves Plain in the foreground: nothing to check there.
         guard left else { throw XCTSkip("Home didn't send Plain to the background on this simulator") }
         app.activate()
-        XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitFor(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         app.webViews.buttons["Find Me"].tap()
-        XCTAssertTrue(app.staticTexts["Location is off for Plain"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Location is off for Plain"].waitFor(timeout: 4))
         shot("l2-frame-location-off")
         // The simulator really has location undecided, so the request may still raise the
         // system's question: answer it, or it stays up into the next test's launch.
         let dontAllow = app.alerts.buttons["Don't Allow"]
-        if dontAllow.waitForExistence(timeout: 3) { dontAllow.tap() }
+        if dontAllow.waitFor(timeout: 3) { dontAllow.tap() }
     }
 
     /// Camera and microphone both off: one line names both.
     func testCameraAndMicrophoneOff() throws {
         let app = try launch(["-PlainSystemAccess", "camera=denied,microphone=denied"])
         go(app, to: "/camera", heading: "Camera denied")
-        XCTAssertTrue(app.staticTexts["Camera and mic are off for Plain"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Camera and mic are off for Plain"].waitFor(timeout: 3))
         XCTAssertTrue(app.buttons["toastButton"].exists)
         shot("c1-camera-off")
     }
@@ -88,7 +88,7 @@ final class SystemAccessTests: XCTestCase {
     func testScreenTimeRestrictionHasNoButton() throws {
         let app = try launch(["-PlainSystemAccess", "camera=restricted,microphone=restricted"])
         go(app, to: "/camera", heading: "Camera denied")
-        XCTAssertTrue(app.staticTexts["Camera and mic are restricted"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Camera and mic are restricted"].waitFor(timeout: 3))
         XCTAssertFalse(app.buttons["toastButton"].isHittable)
         shot("c2-camera-restricted")
     }
@@ -101,9 +101,9 @@ final class SystemAccessTests: XCTestCase {
         let field = app.textFields["searchField"]
         field.typeText(server.address("/location") + "\n")
         let dontAllow = app.alerts.buttons["Don't Allow"]
-        if dontAllow.waitForExistence(timeout: 5) { dontAllow.tap() }
-        XCTAssertTrue(app.webViews.staticTexts["Location denied"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.otherElements["toast"].waitForExistence(timeout: 2))
+        if dontAllow.waitFor(timeout: 5) { dontAllow.tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Location denied"].waitFor(timeout: 10))
+        XCTAssertFalse(app.otherElements["toast"].waitFor(timeout: 2))
     }
 
     /// Cellular data off for Plain with no Wi-Fi: the error page says so, with Open Settings and
@@ -114,7 +114,7 @@ final class SystemAccessTests: XCTestCase {
         let field = app.textFields["searchField"]
         // A closed port that isn't one WebKit refuses outright (port 1 is restricted).
         field.typeText("localhost:65530/nothing\n")
-        XCTAssertTrue(app.staticTexts["Cellular data is off for Plain."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Cellular data is off for Plain."].waitFor(timeout: 10))
         XCTAssertEqual(app.buttons["pageState.button"].label, "Open Settings")
         XCTAssertEqual(app.buttons["pageState.secondary"].label, "Try Again")
         shot("n1-cellular-off")
@@ -136,10 +136,10 @@ final class SystemAccessTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         app.buttons["more"].tap()
         let siteSettings = app.buttons["menu.siteSettings"]
-        XCTAssertTrue(siteSettings.waitForExistence(timeout: 3))
+        XCTAssertTrue(siteSettings.waitFor(timeout: 3))
         siteSettings.tap()
         let camera = app.buttons["menu.permission.camera"]
-        XCTAssertTrue(camera.waitForExistence(timeout: 3))
+        XCTAssertTrue(camera.waitFor(timeout: 3))
         XCTAssertTrue(camera.label.contains("Off in Settings") || (camera.value as? String)?.contains("Off in Settings") == true, camera.label)
         let location = app.buttons["menu.permission.location"]
         XCTAssertTrue(location.label.contains("Not Allowed") || (location.value as? String)?.contains("Not Allowed") == true, location.label)
@@ -161,25 +161,25 @@ final class SystemAccessTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         let camera = app.buttons["menu.permission.camera"]
         openSiteSettings(app)
-        XCTAssertTrue(camera.waitForExistence(timeout: 3), "the seeded answer is listed")
+        XCTAssertTrue(camera.waitFor(timeout: 3), "the seeded answer is listed")
         closeMenus(app)
 
         app.buttons["more"].tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
         // The row sits low in Settings, past the fold since Music joined it; a list makes rows
         // only as they come on screen (as DownloadsTests).
-        for _ in 0..<6 where !clear.firstMatch.waitForExistence(timeout: 1) {
+        for _ in 0..<6 where !clear.firstMatch.waitFor(timeout: 1) {
             app.otherElements["settingsSheet"].exists ? app.otherElements["settingsSheet"].swipeUp() : app.swipeUp()
         }
-        XCTAssertTrue(clear.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(clear.firstMatch.waitFor(timeout: 3))
         clear.firstMatch.tap()
         // The confirmation's own button, over the row of the same name.
         let confirm = app.sheets.buttons["Clear History and Data"].exists
             ? app.sheets.buttons["Clear History and Data"] : clear.element(boundBy: clear.count - 1)
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        XCTAssertTrue(confirm.waitFor(timeout: 3))
         confirm.tap()
         Thread.sleep(forTimeInterval: 2)
         shot("c1-cleared")
@@ -188,14 +188,14 @@ final class SystemAccessTests: XCTestCase {
 
         openSiteSettings(app)
         XCTAssertTrue(app.buttons["menu.siteSettings"].exists || app.buttons["menu.settings"].exists)
-        XCTAssertFalse(camera.waitForExistence(timeout: 2), "no answer is left after the clear")
+        XCTAssertFalse(camera.waitFor(timeout: 2), "no answer is left after the clear")
         shot("c2-site-settings-after-clear")
     }
 
     private func openSiteSettings(_ app: XCUIApplication) {
         app.buttons["more"].tap()
         let siteSettings = app.buttons["menu.siteSettings"]
-        XCTAssertTrue(siteSettings.waitForExistence(timeout: 3))
+        XCTAssertTrue(siteSettings.waitFor(timeout: 3))
         siteSettings.tap()
     }
 
@@ -220,9 +220,9 @@ final class SystemAccessTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         app.webViews.links.firstMatch.press(forDuration: 1.2)
         let save = app.buttons["Save Image"]
-        guard save.waitForExistence(timeout: 6) else { throw XCTSkip("the link menu didn't open on this simulator") }
+        guard save.waitFor(timeout: 6) else { throw XCTSkip("the link menu didn't open on this simulator") }
         save.tap()
-        XCTAssertTrue(app.staticTexts["Saving to Photos is off for Plain"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Saving to Photos is off for Plain"].waitFor(timeout: 4))
         XCTAssertEqual(app.buttons["toastButton"].label, "Settings")
         shot("p1-photos-off")
     }
@@ -234,9 +234,9 @@ final class SystemAccessTests: XCTestCase {
         let field = app.textFields["searchField"]
         field.typeText("trail running shoes")
         let row = app.buttons["browseForMe"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.waitFor(timeout: 3))
         row.tap()
-        XCTAssertTrue(app.otherElements["summaryScreen"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.otherElements["summaryScreen"].firstMatch.waitFor(timeout: 5))
         XCUIDevice.shared.press(.home)
         let left = app.wait(for: .runningBackgroundSuspended, timeout: 8) || app.state == .runningBackground
         // The iPhone Duo simulator's Home leaves Plain in the foreground: nothing to check there.
@@ -244,15 +244,15 @@ final class SystemAccessTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         app.activate()
         let failure = app.staticTexts["summaryFailure"]
-        XCTAssertTrue(failure.waitForExistence(timeout: 5))
+        XCTAssertTrue(failure.waitFor(timeout: 5))
         XCTAssertEqual(failure.label, "Summaries aren't available right now.")
         XCTAssertFalse(app.buttons["summaryTryAgain"].exists)
         shot("a1-summary-ended")
         app.buttons["Done"].tap()
         app.buttons["addressPill"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText("trail running shoes")
-        XCTAssertFalse(row.waitForExistence(timeout: 2), "the entry is gone while the model can't run")
+        XCTAssertFalse(row.waitFor(timeout: 2), "the entry is gone while the model can't run")
         shot("a2-row-gone")
     }
 

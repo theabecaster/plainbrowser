@@ -38,8 +38,8 @@ final class UpdateIntroTests: XCTestCase {
 
     private func assertSearchFieldFocused(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "no search field", file: file, line: line)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard is not up after the update intro", file: file, line: line)
+        XCTAssertTrue(field.waitFor(timeout: 5), "no search field", file: file, line: line)
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "keyboard is not up after the update intro", file: file, line: line)
         XCTAssertTrue(field.hasKeyboardFocus, "search field is not first responder", file: file, line: line)
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro is still up", file: file, line: line)
     }
@@ -47,7 +47,7 @@ final class UpdateIntroTests: XCTestCase {
     /// One slide: "New in Plain", no Skip; Not Now ends in the focused search, keyboard up.
     func testMessagesNotNowEndsInTheSearch() {
         let app = launchUpdate()
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 10), "the update intro did not show")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10), "the update intro did not show")
         XCTAssertFalse(app.buttons["introSkip"].exists, "one slide has no Skip")
         XCTAssertTrue(app.buttons["introMessagesApple"].exists)
         XCTAssertFalse(app.buttons["introMessagesPasskey"].exists, "Apple is the only way in")
@@ -66,11 +66,14 @@ final class UpdateIntroTests: XCTestCase {
     func testContinueWithAppleStartsTheSignIn() {
         let app = launchUpdate()
         let apple = app.buttons["introMessagesApple"]
-        XCTAssertTrue(apple.waitForExistence(timeout: 10))
+        XCTAssertTrue(apple.waitFor(timeout: 10))
+        // The step's parts are still arriving when the button first exists (`arrive()`): a tap on
+        // it while it moves highlights it and starts nothing. Tap once it rests.
+        XCTAssertTrue(apple.waitForStableFrame(), "Continue with Apple came to rest")
         apple.tap()
         let line = app.staticTexts["introMessagesLine"]
         let started = NSPredicate { _, _ in line.exists || (apple.value as? String) == "In progress" }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: 8), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: 8), .completed,
                        "the tap neither started the sign-in nor said Messages can't be reached")
         pause(0.6)
         shot("update-messages-line-\(tag)")
@@ -80,7 +83,7 @@ final class UpdateIntroTests: XCTestCase {
         // the app: closed here, or it sits over the next test's launch.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let close = springboard.alerts.buttons["Close"].exists ? springboard.alerts.buttons["Close"] : springboard.buttons["Close"]
-        if close.waitForExistence(timeout: 5) {
+        if close.waitFor(timeout: 5) {
             close.tap()
             XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the system's sign-in alert stayed")
         }
@@ -91,12 +94,12 @@ final class UpdateIntroTests: XCTestCase {
     /// the last; its own Not Now ends it.
     func testTwoSlideFixture() {
         let app = launchUpdate(["-PlainUpdateIntroFixture", "two"])
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10))
         XCTAssertTrue(app.buttons["introSkip"].exists, "Skip between slides")
         pause(1.2)
         shot("update-fixture-first-\(tag)")
         app.buttons["introNext"].tap()
-        XCTAssertTrue(app.buttons["introMessagesApple"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5))
         pause(1.2)
         XCTAssertFalse(app.buttons["introSkip"].exists, "no Skip on the last slide")
         shot("update-fixture-last-\(tag)")
@@ -108,7 +111,7 @@ final class UpdateIntroTests: XCTestCase {
     func testOneSlideFixtureDone() {
         let app = launchUpdate(["-PlainUpdateIntroFixture", "one"])
         let done = app.buttons["updateIntroDone"]
-        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(done.waitFor(timeout: 10))
         pause(1.2)
         shot("update-fixture-one-\(tag)")
         done.tap()
@@ -121,9 +124,9 @@ final class UpdateIntroTests: XCTestCase {
         app.launchArguments += arguments + ["-PlainResetStore"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/launch") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         XCUIApplication.leaveForAnotherApp()
         // The app saves its tabs and launch picture on leaving; nothing shows that from outside.
         pause(3)
@@ -141,10 +144,10 @@ final class UpdateIntroTests: XCTestCase {
         app.launch()
         pause(1.5)
         app.windowPoint(CGVector(dx: 0.5, dy: 0.45)).doubleTap()
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 5), "a double tap that started nothing deferred the update intro")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a double tap that started nothing deferred the update intro")
         app.buttons["introNotNow"].tap()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the last tab")
     }
 
@@ -161,14 +164,14 @@ final class UpdateIntroTests: XCTestCase {
         var app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 15), "the update intro did not show over the last tab")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "the update intro did not show over the last tab")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the update intro")
         pause(1.2)
         shot("update-over-last-tab-\(tag)")
         app.buttons["introNotNow"].tap()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
         pause(0.8)
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10), "the page is not back")
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
         XCTAssertEqual(app.buttons["addressPill"].firstMatch.value as? String, "http://" + server.address("/launch"))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab comes back with the bar resting, no keyboard")
         let field = app.textFields["searchField"]
@@ -181,7 +184,7 @@ final class UpdateIntroTests: XCTestCase {
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
-        XCTAssertTrue(report.waitForExistence(timeout: 10), "the splash did not end")
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro showed a second time")
     }
@@ -194,9 +197,9 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro came before the splash ended")
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
-        XCTAssertTrue(report.waitForExistence(timeout: 3))
+        XCTAssertTrue(report.waitFor(timeout: 3))
         XCTAssertEqual((report.value as? String)?.hasPrefix("skipped"), true)
-        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 5), "a touch during the splash deferred the update intro")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a touch during the splash deferred the update intro")
         app.buttons["introNotNow"].tap()
         assertSearchFieldFocused(app)
     }
@@ -206,7 +209,7 @@ final class UpdateIntroTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro"]
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         pause(2)
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists)
     }
@@ -216,12 +219,12 @@ final class UpdateIntroTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
         app.launch()
-        XCTAssertTrue(app.buttons["introMessagesApple"].waitForExistence(timeout: 15), "the Messages step did not show")
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 15), "the Messages step did not show")
         XCTAssertTrue(app.buttons["introSkip"].exists, "onboarding keeps Skip")
         pause(1.2)
         shot("onboarding-messages-\(tag)")
         app.buttons["introNotNow"].tap()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.waitFor(timeout: 8))
     }
 }

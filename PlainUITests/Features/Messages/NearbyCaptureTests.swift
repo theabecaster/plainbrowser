@@ -45,7 +45,7 @@ final class NearbyCaptureTests: XCTestCase {
         app.launch()
         // The drop-down opens by itself in these scenes and brings its rows on screen.
         let row = app.buttons["passportNearby"].firstMatch
-        _ = row.waitForExistence(timeout: 10)
+        _ = row.waitFor(timeout: 10)
         // At the accessibility sizes, and in the Duo's inner sheet, the scene opens it below the
         // fold: scrolled to by hand, on the Passport itself (a swipe on the app can land beside
         // the sheet on the inner screen).

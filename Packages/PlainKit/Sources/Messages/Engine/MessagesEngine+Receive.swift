@@ -346,7 +346,7 @@ extension MessagesEngine {
                     let pendingOrGone = current == .request || current == .deleted
                     let moves = switch state {
                     case .active: pendingOrGone
-                    case .request: pendingOrGone || (current == .active && (try Self.neverAnswered(id, own: ownAccount, in: db)))
+                    case .request: try pendingOrGone || (current == .active && Self.neverAnswered(id, own: ownAccount, in: db))
                     case .deleted: pendingOrGone
                     default: false
                     }

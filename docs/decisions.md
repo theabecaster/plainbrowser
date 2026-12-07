@@ -2971,7 +2971,16 @@ launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Spla
 - **The dive never waits for the fold's shaders.** The kit builds the dive's part first; when the
   fold's pictures missed the first frame it skips the fold's part (`SplashKit(wantsFold:)`), so a
   launch without the fold has the dive's renderer as soon as before (Codex review).
-- **Measured:** MEASURED_PLACEHOLDER
+- **Measured (simulator, 2026-12-07).** Launch signposts, this branch against `messages`
+  855ef85d (Release, iPhone Duo closed, two interleaved rounds of five): first frame 677 vs 713
+  ms median, search field focused 307.5 vs 314.5 ms, first frame with the last tab 453.5 vs 458
+  ms: the same within noise. The splash's own main-thread time (iPhone 17, from the report):
+  its first frame 1.7 to 4.0 ms with the fold's layers, the haptic player 0.1 to 1.6 ms after
+  the first frame, choosing the GPU fold (with the swap) 1.2 ms, Core Animation's fold set up
+  once in 5 to 8 ms while the mark is still, 80 ms before it turns. On the GPU the fold and dive
+  encode in 0.07 ms (p50) and draw in 0.13 ms, no frame done after its due time; every normal
+  launch in the UI tests folded on the GPU. Frame strips: iPhone 17 and the Duo's inner screen,
+  light and dark.
 
 ## Duo inner screen: the sidebar, in both orientations (2026-11-27)
 

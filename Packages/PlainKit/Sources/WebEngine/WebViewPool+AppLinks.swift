@@ -137,6 +137,15 @@ extension WebViewPool {
         slot.appLinks.recognizer = recognizer
     }
 
+    /// A link or form the user tapped started a page load in this window (a new window's too).
+    /// The update intro reads it at launch: a tapped link started something
+    /// (docs/research/update-intro.md §3.1).
+    func noteTappedNavigation(_ tab: Tab, _ action: WKNavigationAction) {
+        guard action.navigationType == .linkActivated || action.navigationType == .formSubmitted,
+              isTapped(tab, isLinkActivation: true) else { return }
+        tappedNavigations &+= 1
+    }
+
     /// Whether the user tapped for the navigation being decided now (`AppLinkRules.isTapped`).
     /// `assistive` also counts a link activation while VoiceOver or Switch Control runs.
     func isTapped(_ tab: Tab, isLinkActivation: Bool, assistive: Bool = true) -> Bool {

@@ -88,7 +88,7 @@ struct NearbySection: View {
             incomingRows
             peopleRows
             NearbyLine(
-                text: session.onLocalNetwork ? "Local Network is off for Plain, so only people on your Wi-Fi show." : "Local Network is off for Plain.",
+                text: session.onLocalNetwork ? "To find more people nearby, allow Local Network." : "Local Network is off for Plain.",
                 button: "Open Settings"
             ) {
                 guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
@@ -223,7 +223,7 @@ private struct NearbyPersonRow: View {
     private var subtitle: String {
         switch relation {
         case .wantsYou: "Wants to add you"
-        case .sent: "Sent. They can accept now."
+        case .sent: "Request sent"
         case .friends: "Friends"
         default: name.isEmpty ? "" : "@" + handle
         }

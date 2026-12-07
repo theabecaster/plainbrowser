@@ -481,7 +481,7 @@ above still says what it shows, and the splash only covers it.
 | The app leaves the foreground while it plays, or was launched in the background and never came forward | Gone at once, nothing drawn in the background; no splash when it comes forward later | That is a return, not a startup. |
 | Reduce Motion | The icon's world, then a 0.2 s crossfade to the app; no dive | The motion table's rule. |
 | An isolated test run | None, unless `-PlainSplash` is given | Hundreds of UI tests launch the app; the perf launch tests and the splash's own tests pass it. |
-| A startup where an update intro is due | Plays; the dive opens onto the browser with its keyboard held; the update intro comes in as the splash ends | Nothing is built during the dive. |
+| A startup where an update intro is due | Plays; the dive opens onto the browser (the search with its keyboard held, or the last tab) and the update intro comes in as the splash ends | Nothing is built during the dive. |
 
 The splash follows the Home Screen icon as it is (`AppIcons.current`), not the app's own
 Appearance setting. Every icon looks the same on a light and a dark Home Screen, so the splash
@@ -497,10 +497,14 @@ feature (rarely a few), with "New in Plain" in the rings' place, and Done. The f
 
 | Situation | Shows | Why |
 |---|---|---|
-| A cold launch to a search whose splash ran to its end | Yes, as the splash ends; the keyboard waits under it | Between tasks |
-| A launch to the last tab within 4 hours | No, next time | Mid-task |
-| A touch or typing during the splash, a fold, the splash missed | No, next time | The user acted first |
-| A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time | A link always wins |
+| The first cold launch after the update, to a search | Yes, as the splash ends; the keyboard waits under it | Owner, 2026-12-07: the first launch of the new build |
+| The first cold launch after the update, to the last tab | Yes, over the page; closing it leaves the page as it was, the bar resting, no keyboard | The same: the page only waits behind it |
+| A touch during the splash | Yes: the splash keeps the touch that ends it, so it starts nothing | The touch did nothing |
+| A second touch during the splash's fade that starts nothing (a tap on nothing, a scroll) | Yes, once the finger is up | Nothing started |
+| Typing or a key command during the splash, a tapped link, a closed or opened search, another tab, a sheet | No, next time | The person started something |
+| A fold or rotation during the splash, the splash missed (its pictures late) | Yes | Nothing the person started |
+| The app left during the splash | No, next time | They went elsewhere |
+| A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time, whatever that launch opens to | A link always wins |
 | A return from the background | Never | Not a startup |
 | The intro's own "not now" conditions (e.g. offline) | No, next time | It could only fail |
 | The intro's own "not needed" conditions (e.g. already signed in) | Never | They know the feature |

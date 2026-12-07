@@ -53,9 +53,9 @@ struct AddressPillLeadFitTests {
         for (translated, notSecure) in [(true, false), (false, true)] {
             let pill = pill(width: 230, url: "http://longwalk.example/a", translated: translated, notSecure: notSecure)
             let text = try shown(pill)
-            #expect(text.hasSuffix("longwalk.example"), text)
-            #expect(text.hasPrefix("Translated — ") || text.hasPrefix("Not Secure — ") || text.hasPrefix("\u{FFFC} "), text)
-            #expect(pill.restingHostFits, text)
+            #expect(text.hasSuffix("longwalk.example"), "\(text)")
+            #expect(text.hasPrefix("Translated — ") || text.hasPrefix("Not Secure — ") || text.hasPrefix("\u{FFFC} "), "\(text)")
+            #expect(pill.restingHostFits, "\(text)")
         }
     }
 
@@ -74,9 +74,9 @@ struct AddressPillLeadFitTests {
     @Test func aPrivateReaderPillNeverCutsTheWordPrivateOrTheMode() throws {
         let pill = pill(width: 260, reader: true, isPrivate: true)
         let text = try shown(pill)
-        #expect(!text.contains("…ader"), text)
+        #expect(!text.contains("…ader"), "\(text)")
         #expect(text.hasSuffix("longwalk.example") || text.contains("…"), "the host keeps its end")
-        #expect(pill.restingHostFits, text)
+        #expect(pill.restingHostFits, "\(text)")
     }
 }
 #endif

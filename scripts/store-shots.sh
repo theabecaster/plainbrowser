@@ -72,13 +72,11 @@ for key in ${(s:,:)only}; do
   sim_boot $udid
   xcrun simctl ui $udid appearance light
   xcrun simctl keychain $udid add-root-cert $out/cert/ca.pem
-  # Apple's own screenshots' status bar: 9:41 (12-hour, US English, on the Messages world's
-  # Saturday), full signal, a full battery.
+  # Apple's own screenshots' status bar: 9:41 (12-hour, US English), full signal, a full battery.
   xcrun simctl spawn $udid defaults write -g AppleLocale en_US
   xcrun simctl spawn $udid defaults write -g AppleLanguages -array en-US
   xcrun simctl spawn $udid defaults write -g AppleICUForce12HourTime -bool true
-  at=$(date -u -r $(date -j -f %Y-%m-%dT%H:%M:%S 2026-12-05T09:41:00 +%s) +%Y-%m-%dT%H:%M:%SZ)
-  xcrun simctl status_bar $udid override --time $at --dataNetwork wifi --wifiMode active --wifiBars 3 \
+  xcrun simctl status_bar $udid override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
     --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
   if [[ $key == duo ]]; then
     scripts/duo-fold.sh $name Open > $out/raw/duo-fold.log 2>&1 \

@@ -44,6 +44,18 @@ nonisolated struct SplashPlan: Sendable, Equatable {
         firstFrameWait = firstRun && folds ? FixedChoices.splashFirstRunWait : 0
         haptics = FixedChoices.splashHaptics && !reduceMotion
     }
+
+    /// How long the still splash shows after the first frame before anything moves, given the
+    /// seconds since the process started. The dive waits out the system's fade from its launch
+    /// screen (`splashHandoff`) and starts no sooner than `splashMinimumTime`. With the fold first,
+    /// the mark is on screen through the turn, so the minimum counts the turn, and the corner, a
+    /// small motion, starts once the fade is over (`splashFoldHandoff`): the dive comes about
+    /// 0.3 s later than without the fold, not 0.46 s (design review, 2026-12-07).
+    static func stillHold(elapsed: Double, folds: Bool) -> Double {
+        folds
+            ? max(FixedChoices.splashMinimumTime - SplashFold.added - elapsed, FixedChoices.splashFoldHandoff)
+            : max(FixedChoices.splashMinimumTime - elapsed, FixedChoices.splashHandoff)
+    }
 }
 
 /// Debug-build launch arguments for the splash (docs/development.md): `-PlainSplashIcon
@@ -412,7 +424,7 @@ public final class LaunchSplash {
         view.layoutIfNeeded()
         guard let layout = view.layout else { return finish(.missed) }
         let elapsed = Self.processUptime() ?? 0
-        var delay = max(FixedChoices.splashMinimumTime - elapsed, FixedChoices.splashHandoff) + debug.hold
+        var delay = SplashPlan.stillHold(elapsed: elapsed, folds: view.hasFold) + debug.hold
         // The taps' engine starts now, off the main thread, well before the first tap. The fold's
         // pictures missed: the dive is still felt.
         if plan.haptics {
@@ -423,7 +435,7 @@ public final class LaunchSplash {
             mainCost.append(("haptics", CACurrentMediaTime() - began))
             signposter.endInterval(Signposts.launchSplashBuild, made)
         }
-        // The corner folds first, when the dive would have started, and the dive starts once it
+        // The corner folds first, once the system's fade is over, and the dive starts once it
         // has landed and settled. Whoever draws the dive draws the fold, so the choice is made
         // before the fold starts.
         let folds = view.hasFold

@@ -96,6 +96,22 @@ import simd
         #expect(FixedChoices.splashFirstRunWait <= 0.35)
     }
 
+    /// The fold starts once the system's fade is over, sooner than the dive alone would, and the
+    /// dive still starts after the fade and no sooner than the minimum time.
+    @Test func theFoldStartsAfterTheSystemsFade() {
+        for elapsed in [0.1, 0.25, 0.4, 0.8, 2.0] {
+            let fold = SplashPlan.stillHold(elapsed: elapsed, folds: true)
+            let dive = SplashPlan.stillHold(elapsed: elapsed, folds: false)
+            #expect(fold >= FixedChoices.splashFoldHandoff && fold <= dive, "elapsed \(elapsed)")
+            #expect(fold + SplashFold.added >= FixedChoices.splashHandoff)
+            #expect(elapsed + fold + SplashFold.added >= FixedChoices.splashMinimumTime - 1e-9)
+            // The fold adds at most its own length to the dive's start.
+            #expect(fold + SplashFold.added - dive <= SplashFold.added + 1e-9)
+        }
+        #expect(FixedChoices.splashFoldHandoff < FixedChoices.splashHandoff)
+        #expect(FixedChoices.splashFoldHandoff >= 0.17)
+    }
+
     /// Reduce Motion: the folded mark and a crossfade, no turn and no taps, and nothing waits.
     @Test func reduceMotionHasNoFoldAndNoTaps() {
         for firstRun in [true, false] {

@@ -170,7 +170,7 @@ final class LaunchSplashTests: XCTestCase {
     /// A touch while the corner turns over ends the splash at once, as it does the dive: the app
     /// underneath is untouched and the keyboard comes.
     func testATouchDuringTheFoldEndsIt() {
-        // Twenty times slower: the turn starts 0.3 to 0.55 s after the first frame and lasts 7.2 s,
+        // Twenty times slower: the turn starts about 0.2 s after the first frame and lasts 7.2 s,
         // then a 2 s beat before the dive.
         let app = launch(["-PlainSplashSlow", "20"])
         // The turn has begun (it is chosen just before it starts); nothing on screen marks it.

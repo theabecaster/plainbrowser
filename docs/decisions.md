@@ -2934,9 +2934,13 @@ launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Spla
   switcher only; none on a return from the background, a second window, or a launch by a link,
   a widget, a shortcut, Spotlight or Handoff.
 - **What it plays, every time:** the corner turns over (0.36 s, a tap as it lands), a 0.1 s
-  beat, then the dive with its build-up of taps, exactly as on the first run. The dive starts
-  0.46 s later than it did on a normal launch, and so does a search-first launch's keyboard
-  (it rises as the dive lands, as before: iOS draws the keyboard above the splash's window).
+  beat, then the dive with its build-up of taps, as on the first run. The corner starts turning
+  0.2 s after the first frame (`splashFoldHandoff`: iOS's fade from the launch screen is over by
+  then), not at the dive's 0.3 s, and `splashMinimumTime` counts the turn, since the mark is on
+  screen through it (`SplashPlan.stillHold`; the design review found 0.3 s of still mark before
+  the turn read as waiting). So the dive, and a search-first launch's keyboard with it (it rises
+  as the dive lands: iOS draws the keyboard above the splash's window), come about 0.3 s later
+  than without the fold, not 0.46 s. The first run gets the same, shorter hold.
   Nothing waits for that: the app is whole and interactive underneath from its first frame,
   and a touch or typing ends the splash, fold included, at once (a 0.12 s fade), the keyboard
   rising with it.

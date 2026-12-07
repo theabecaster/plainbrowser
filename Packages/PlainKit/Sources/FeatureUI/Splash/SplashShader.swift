@@ -263,6 +263,11 @@ fragment float4 corner_fragment(CornerOut in [[stage_in]], bool front [[front_fa
                                 constant Uniforms &u [[buffer(0)]]) {
     // Still flat: the picture's own texels, so the first frame is the Core Animation splash's.
     if (in.s <= 0.0 && front) { return paper.sample(exact, in.uv); }
+    // The paper's top faces the eye only on the rising half of the roll. Past it, a front face
+    // is a mesh cell stretched across a roll tighter than a cell (the radius tightens to 0.05 pt,
+    // a cell is ~2 pt): it drew the top's light texels as a dashed sliver along the crease
+    // mid-turn (design review, 2026-12-07). The turned flap's underside covers that line.
+    if (front && in.s > 0.5 * M_PI_F * u.curl.y + 0.05) { discard_fragment(); }
     float4 c = front ? paper.sample(smooth, in.uv, level(0.0)) : under.sample(smooth, in.uv, level(0.0));
     if (c.a <= 0.002) { discard_fragment(); }
     float3 n = normalize(in.n);

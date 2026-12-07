@@ -1345,8 +1345,10 @@ final class AddressPill: UIView {
     /// end, the host at the middle), so only the glass changes size. While the scale is not 1 the
     /// content is clipped to the glass, so a long address never draws outside it. `restWidth`:
     /// the resting pill's width, for the host's room. Transform only: no layout per frame.
-    func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?) {
-        let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001
+    /// `landing`: the pill is on its way to rest (the field closed), from its first frame, when
+    /// the scale is still 1: the host is laid out as it will rest from then on.
+    func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?, landing: Bool = false) {
+        let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 || (landing && restWidth != nil)
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
         // The glyphs yield as they will at rest, from the morph's first frame (a quick fade).
@@ -1377,9 +1379,20 @@ final class AddressPill: UIView {
                 continue
             }
             let x = view.center.x
-            // Pinned to its edge: the leading or trailing end it sits at; the host at the middle.
-            let edge = view === hostLabel ? x : view === textField || x < bounds.midX ? bounds.minX : bounds.maxX
-            let shift = (x - edge) * (1 - sx) / sx
+            let shift: CGFloat
+            if view === hostLabel, let restWidth {
+                // Where the host will rest from the pill's middle: centered, unless the glyphs or
+                // Reload push it (`hostLeading`, `hostTrailing`), so it lands without a shift.
+                let w = view.bounds.width
+                let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + messagesReserve
+                let lead = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
+                let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
+                shift = ((rest - restWidth / 2) - (x - bounds.midX) * sx) / sx
+            } else {
+                // Pinned to its edge: the leading or trailing end it sits at.
+                let edge = view === textField || x < bounds.midX ? bounds.minX : bounds.maxX
+                shift = (x - edge) * (1 - sx) / sx
+            }
             view.transform = CGAffineTransform(translationX: shift, y: 0).scaledBy(x: 1 / sx, y: 1 / sy)
         }
     }

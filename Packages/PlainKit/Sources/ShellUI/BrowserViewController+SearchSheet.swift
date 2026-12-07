@@ -330,7 +330,8 @@ extension BrowserViewController {
         let ui = sheetUI
         let rest = ui.rest ?? ui.open
         let scale = SearchSheetGeometry.scale(open: ui.open, rest: rest, progress: progress)
-        pill.setMorphScale(x: scale.width, y: scale.height, restWidth: rest.width)
+        // Closing (Go, Cancel): the pill lands as it will rest from the close's first frame.
+        pill.setMorphScale(x: scale.width, y: scale.height, restWidth: rest.width, landing: !isEditingAddress)
     }
 
     /// Whether the bar rests beside the pill (the start screen's shape), by the rules without the

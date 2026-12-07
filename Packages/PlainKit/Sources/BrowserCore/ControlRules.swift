@@ -180,6 +180,8 @@ public struct ChromeState: Sendable, Equatable {
     public var offersMessages = false
     /// Messages is the side pane's section, on screen.
     public var isMessagesInPane = false
+    /// Messages fills the window (its full-screen surface), the page under it.
+    public var isMessagesSurfaceOpen = false
     /// The page's address has a Site Comments thread (`CommentHost.key`: the web's schemes, a
     /// public host). False in a private tab, where there is none.
     public var hasCommentThread = false
@@ -604,8 +606,9 @@ public struct ControlRules: Sendable, Equatable {
     public var startShortcuts: [StartShortcut] {
         guard isStart else { return [] }
         var shortcuts: [StartShortcut] = [moreNewTabOpensPrivate ? .privateTab : .regularTab]
-        // Messages second, always in that place: a place, not a page (owner, 2026-12-07).
-        if state.offersMessages { shortcuts.append(.messages) }
+        // No Messages shortcut: the bar's Messages button is on the start screen too, one tap
+        // away in the same place as on a page (owner, 2026-12-07: "that other navigation will
+        // be pointless at that point").
         if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
         if state.offersImport, !state.isPrivate { shortcuts.append(.importData) }

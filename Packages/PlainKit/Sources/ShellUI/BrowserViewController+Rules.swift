@@ -27,6 +27,7 @@ extension BrowserViewController {
         state.offersImport = offersImport
         state.offersMessages = offersMessages
         state.isMessagesInPane = isMessagesInPane
+        state.isMessagesSurfaceOpen = messagesUI.isSurfaceShown
         state.usesAssistiveTech = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = isEditingAddress && Self.isSearch(pill.textField.text ?? "")
@@ -139,12 +140,16 @@ extension BrowserViewController {
         // Under the gallery the page's own buttons rest; Tabs goes back to the page.
         let onPage = !isShowingGallery
         let tabsSlot: ControlVisibility = rules.tabsSlot == .hidden ? .hidden : .shown
+        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons: the
+        // Messages button, selected, is the way back to the page.
+        let rests = rules.barRestsForMessages
         let visibility: [PageButton: ControlVisibility] = [
-            .back: rules.back,
-            .forward: rules.forward,
-            .tabs: tabsSlot,
-            .newTab: rules.newTab,
-            .more: rules.more,
+            .back: rests ? .hidden : rules.back,
+            .forward: rests ? .hidden : rules.forward,
+            .messages: rules.messagesButton,
+            .tabs: rests ? .hidden : tabsSlot,
+            .newTab: rests ? .hidden : rules.newTab,
+            .more: rests ? .hidden : rules.more,
         ]
         let phoneBar = usesSingleRow
         var forwardInBar = ControlVisibility.hidden

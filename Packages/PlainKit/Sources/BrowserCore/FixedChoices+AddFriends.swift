@@ -14,9 +14,6 @@ extension FixedChoices {
     /// Friend requests shown before Show All: enough to answer at a glance, few enough that
     /// Nearby and the in-person ways stay on the first screen.
     public static let addFriendsRequestsShown = 3
-    /// People Nearby alone this long says what the other person needs to do: a first scan of the
-    /// network finds a phone that is there within a few seconds.
-    public static let addFriendsLookingHintDelay: TimeInterval = 5
     /// Add's spinner shows only when the wait is noticeable (the slow line's rule).
     public static let addFriendsSpinnerDelay: TimeInterval = 1
 }

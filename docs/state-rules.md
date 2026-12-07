@@ -929,7 +929,9 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 | Nearby | The app can look for people nearby (Info.plist's Local Network string and Bonjour service) | Left out |
 | Nearby's Turn On row | Never asked, or turned off | People, Looking…, or one line (Wi-Fi off; Local Network off with Open Settings; a failure with Try Again) |
 | Nearby's ••• (Turn Off) and visibility footer | On | Left out |
-| "Ask them to open Add Friends." | Looking with nobody found for 5 s | Left out |
+| "Looking…" with the pulse | On, nobody listed yet | Left out once someone is listed (the people are the answer) |
+| "No one nearby yet." / "Ask them to open Add Friends, on the same Wi-Fi or close by." (no symbol) | Looking a while with nobody (`NearbySession.isQuiet`) | — |
+| People with Local Network off | Matched on the same Wi-Fi by the server, with "To find more people nearby, allow Local Network." and Open Settings | — |
 | Scan Code tile, Scan Their Code | The device has a back camera | Left out |
 | Requested | Someone asked earlier has not answered (not counting rows added on this screen) | Left out |
 | Setup line | This phone is still setting up | The screen's parts |

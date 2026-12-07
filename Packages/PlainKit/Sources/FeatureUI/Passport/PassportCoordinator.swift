@@ -183,7 +183,7 @@ public final class PassportCoordinator {
     var root = Root.home
     /// Add Friends' state, one per presented sheet: its rows stay as they were left while the
     /// person moves between it and the Passport.
-    @ObservationIgnored private(set) lazy var addFriends = AddFriendsModel(service: service, home: home, nearby: nearby?.session)
+    @ObservationIgnored private(set) lazy var addFriends = AddFriendsModel(service: service, home: home, nearby: nearby)
     /// A link's or a typed handle's found card.
     var found: PassportFoundModel?
     var showsScanner = false

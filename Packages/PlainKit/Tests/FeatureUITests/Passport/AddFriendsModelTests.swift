@@ -13,7 +13,7 @@ import Testing
 @Suite struct AddFriendsModelTests {
     let service = PassportFixtureService.signedIn()
 
-    private func make(nearby: NearbySession? = nil, defaults: UserDefaults? = nil) -> AddFriendsModel {
+    private func make(nearby: PassportNearby? = nil, defaults: UserDefaults? = nil) -> AddFriendsModel {
         let home = PassportHomeModel(service: service, authorizer: ScriptedAuthorizer(), environment: .dev, isOnline: { true })
         let model = AddFriendsModel(
             service: service, home: home, nearby: nearby, defaults: defaults ?? Self.defaults(), isOnline: { true }
@@ -248,8 +248,9 @@ import Testing
     }
 
     @Test func nearbyStaysPausedUntilEveryCoverHasGone() {
-        let session = nearby()
-        let model = make(nearby: session)
+        let nearby = nearby()
+        let session = nearby.session
+        let model = make(nearby: nearby)
         model.setShown(true)
         model.setCovered(true, by: "share")
         model.setCovered(true)
@@ -262,19 +263,20 @@ import Testing
 
     // MARK: People Nearby
 
-    private func nearby() -> NearbySession {
-        NearbySession(
+    private func nearby() -> PassportNearby {
+        PassportNearby(session: NearbySession(
             transport: ScriptedNearbyTransport(authorization: .allowed, radioOnStart: .ready), directory: ScriptedNearbyDirectory(),
             me: { NearbySession.Me(name: "Abe", handle: "abe", k: nil) }, runsTimer: false
-        )
+        ), service: service)
     }
 
     /// On by default once iOS has answered; it runs only while the screen shows, and Turn Off
     /// is kept for the next screen.
     @Test func nearbyRunsWhileShownAndTurnsOff() {
-        let session = nearby()
+        let nearby = nearby()
+        let session = nearby.session
         let defaults = Self.defaults()
-        let model = make(nearby: session, defaults: defaults)
+        let model = make(nearby: nearby, defaults: defaults)
         #expect(model.nearbyOn)
         #expect(!session.isOpen)
         model.setShown(true)

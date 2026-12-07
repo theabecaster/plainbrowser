@@ -80,7 +80,11 @@ public final class AddFriendsModel {
 
     @ObservationIgnored let service: any PassportService
     @ObservationIgnored let home: PassportHomeModel
-    @ObservationIgnored let nearby: NearbySession?
+    /// People Nearby (nearby-v2's API, docs/research/nearby.md "The API"); nil where the app can't
+    /// look for people nearby.
+    @ObservationIgnored let nearby: PassportNearby?
+    /// Whether this screen has told People Nearby it shows it (`setShown` counts).
+    @ObservationIgnored private var showsNearby = false
     @ObservationIgnored let isOnline: @Sendable () -> Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var cache: [String: Search] = [:]
@@ -101,7 +105,7 @@ public final class AddFriendsModel {
     static let nearbyOffKey = "plain.addFriends.nearbyOff"
 
     public init(
-        service: any PassportService, home: PassportHomeModel, nearby: NearbySession?, defaults: UserDefaults = TestIsolation.defaults,
+        service: any PassportService, home: PassportHomeModel, nearby: PassportNearby?, defaults: UserDefaults = TestIsolation.defaults,
         isOnline: (@Sendable () -> Bool)? = nil
     ) {
         self.service = service
@@ -288,41 +292,6 @@ public final class AddFriendsModel {
         Signposts.signposter.endInterval(Signposts.addFriendsAdd, interval)
     }
 
-    /// Add on someone nearby: the same check as a typed username, with the key their own phone
-    /// sent. True when it went through; false when the person card has to say why (a key that
-    /// doesn't match, a block): the caller opens it.
-    public func add(nearby person: NearbySession.Person) async -> Bool {
-        let account = person.accountID.lowercased()
-        guard steps[account] != .adding else { return true }
-        let friend = Friend(id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name)
-        if case .wantsYou(let request) = relation(of: friend) {
-            _ = await accept(request)
-            return true
-        }
-        steps[account] = .adding
-        let service = service
-        let code = PassportCode(handle: person.handle, k: person.k)
-        do {
-            let check = try await withPassportTimeout(FixedChoices.scanCheckTimeout) {
-                try await service.check(code, scanned: false)
-            }
-            stagedHandle = person.handle
-            switch check.state {
-            case .new, .contact:
-                steps[account] = nil
-                await add(check, from: "nearby")
-                return true
-            default:
-                steps[account] = nil
-                return false
-            }
-        } catch {
-            steps[account] = .failed(Self.addLine(PassportFailure(error, isOnline: isOnline()), handle: person.handle))
-            Haptic.failed.play()
-            return true
-        }
-    }
-
     static func addLine(_ failure: PassportFailure, handle: String) -> String {
         switch failure {
         case .offline: MessagesWording.offline
@@ -384,12 +353,36 @@ public final class AddFriendsModel {
     public var nearbyPeople: [NearbySession.Person] {
         guard let nearby else { return [] }
         let asking = Set(requests.map { $0.from.id.lowercased() })
-        return nearby.people
+        return nearby.session.people
             .filter { !asking.contains($0.accountID.lowercased()) }
             .sorted { $0.firstHeard == $1.firstHeard ? $0.accountID < $1.accountID : $0.firstHeard < $1.firstHeard }
     }
 
-    public var nearbyPhase: NearbySession.Phase { nearby?.phase ?? .unsupported }
+    public var nearbyPhase: NearbySession.Phase { nearby?.session.phase ?? .unsupported }
+
+    /// Looking a while with nobody found: the row says what to try, and the pulse stops.
+    public var nearbyIsQuiet: Bool { nearby?.session.isQuiet ?? false }
+
+    /// Where the user stands with someone nearby, in this screen's terms: People Nearby's own
+    /// answer (live adds and accepts), with the conversation of a request sent.
+    public func relation(nearby person: NearbySession.Person) -> Relation {
+        guard let nearby else { return .none }
+        let account = person.accountID.lowercased()
+        switch nearby.relation(person) {
+        case .none: return .none
+        case .adding, .accepting, .checking: return .adding
+        case .sent:
+            let request = service.requests.first { $0.direction == .outgoing && $0.from.id.lowercased() == account }
+            return .requested(conversationID: request?.id)
+        case .wantsYou(let requestID):
+            let from = Friend(id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name)
+            let request = service.requests.first { $0.id == requestID }
+                ?? FriendRequest(id: requestID, direction: .incoming, from: from, preview: nil, receivedAt: Date())
+            return .wantsYou(request)
+        case .friends(let conversation): return .friends(conversationID: conversation)
+        case .failed(let line): return .failed(line)
+        }
+    }
 
     /// Turn On: People Nearby runs from now on whenever Add Friends is on top. The first time,
     /// iOS asks for Local Network.
@@ -398,7 +391,7 @@ public final class AddFriendsModel {
         nearbyOn = true
         defaults.removeObject(forKey: Self.nearbyOffKey)
         apply()
-        if nearby?.phase == .explaining { nearby?.allow() }
+        if nearby?.session.phase == .explaining { nearby?.session.allow() }
     }
 
     /// Turn Off from the section's menu: the first-time row comes back.
@@ -430,14 +423,13 @@ public final class AddFriendsModel {
 
     private func apply() {
         guard let nearby else { return }
-        if nearbyOn && isShown && isActive && covers.isEmpty {
-            nearby.open()
-        } else {
-            nearby.close()
-        }
+        let shows = nearbyOn && isShown && isActive && covers.isEmpty
+        guard shows != showsNearby else { return }
+        showsNearby = shows
+        nearby.setShown(shows)
     }
 
     /// The Nearby section's first-time row shows: never asked, or turned off.
-    public var nearbyAsks: Bool { !nearbyOn || nearby?.phase == .explaining }
+    public var nearbyAsks: Bool { !nearbyOn || nearby?.session.phase == .explaining }
 }
 #endif

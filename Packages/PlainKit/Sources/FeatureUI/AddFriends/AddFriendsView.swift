@@ -248,29 +248,18 @@ struct AddFriendsView: View {
     @ViewBuilder private var nearbyContent: some View {
         switch model.nearbyPhase {
         case .idle, .starting, .looking, .explaining:
-            ForEach(model.nearbyPeople) { person in
-                let friend = Friend(id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name)
-                PersonRow(friend: friend, relation: model.relation(of: friend), isSlow: model.slowAdds.contains(person.accountID.lowercased())) { action in
-                    switch action {
-                    case .add, .accept, .retry:
-                        Task {
-                            if await !model.add(nearby: person) {
-                                coordinator.showFound(PassportCode(handle: person.handle, k: person.k), source: .link)
-                            }
-                        }
-                    default:
-                        act(action, friend: friend, check: nil)
-                    }
-                }
-                .transition(.opacity)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("addFriends.nearbyPerson")
-            }
-            LookingRow(hasPeople: !model.nearbyPeople.isEmpty)
+            nearbyPeopleRows
+            // The pulse only while nobody is listed: people on screen are the answer.
+            if model.nearbyPeople.isEmpty { LookingRow(isQuiet: model.nearbyIsQuiet) }
         case .wifiOff:
             NearbyLineRow(text: AddFriendsWording.wifiOff)
         case .denied:
-            NearbyLineRow(text: AddFriendsWording.localNetworkOff, button: AddFriendsWording.openSettings) {
+            // People on the same Wi-Fi still show, matched by the server.
+            nearbyPeopleRows
+            NearbyLineRow(
+                text: model.nearby?.session.onLocalNetwork == true ? AddFriendsWording.localNetworkMore : AddFriendsWording.localNetworkOff,
+                button: AddFriendsWording.openSettings
+            ) {
                 guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
                 UIApplication.shared.open(url)
             }
@@ -278,8 +267,28 @@ struct AddFriendsView: View {
             EmptyView()
         case .failed(let failure):
             NearbyLineRow(text: NearbySection.line(failure), button: failure == .other ? AddFriendsWording.tryAgain : nil) {
-                model.nearby?.retry()
+                model.nearby?.session.retry()
             }
+        }
+    }
+
+    @ViewBuilder private var nearbyPeopleRows: some View {
+        ForEach(model.nearbyPeople) { person in
+            let friend = Friend(id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name)
+            PersonRow(friend: friend, relation: model.relation(nearby: person), isSlow: true) { action in
+                guard let nearby = model.nearby else { return }
+                switch action {
+                case .add, .accept, .retry:
+                    Task { await nearby.add(person, coordinator: coordinator) }
+                case .message(let conversation):
+                    if let conversation { coordinator.open(conversation: conversation) } else { nearby.open(accountID: person.accountID, coordinator: coordinator) }
+                case .unblock:
+                    break
+                }
+            }
+            .transition(.opacity)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("addFriends.nearbyPerson")
         }
     }
 
@@ -657,35 +666,32 @@ private struct NearbyAskRow: View {
     }
 }
 
-/// "Looking…" under the people: the radio's pulse shows the search without words changing.
-/// Alone for a while, it says what the other person needs to do.
+/// "Looking…" while nobody is listed: the radio's pulse shows the search without words changing.
+/// Quiet (a while with nobody): what to try, in words only, and the pulse stops.
 private struct LookingRow: View {
-    var hasPeople: Bool
-    @State private var showsHint = false
+    var isQuiet: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: Spacing.m) {
-            Image(glyph: .looking)
-                .foregroundStyle(Style.accent)
-                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
-                .frame(width: 40)
-                .accessibilityHidden(true)
+            if !isQuiet {
+                Image(glyph: .looking)
+                    .foregroundStyle(Style.accent)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                    .frame(width: 40)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
-                Text(AddFriendsWording.looking).foregroundStyle(Style.inkSecondary)
-                if showsHint && !hasPeople {
+                Text(isQuiet ? AddFriendsWording.nobodyYet : AddFriendsWording.looking).foregroundStyle(Style.inkSecondary)
+                if isQuiet {
                     Text(AddFriendsWording.lookingHint).font(.footnote).foregroundStyle(Style.inkSecondary)
-                        .transition(.opacity)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(.vertical, Spacing.xs)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("addFriends.looking")
-        .task {
-            try? await Task.sleep(for: .seconds(FixedChoices.addFriendsLookingHintDelay))
-            withAnimation(Motion.quick) { showsHint = true }
-        }
     }
 }
 

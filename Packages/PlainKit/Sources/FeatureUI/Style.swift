@@ -117,6 +117,8 @@ private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier 
         content
             .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
+            // The hidden bar took the swipe back with it: pushed screens keep it (`SwipeBack`).
+            .keepsSwipeBack()
             .safeAreaInset(edge: .top, spacing: 0) {
                 SheetHeader(title: title, leading: leading, trailing: trailing)
             }

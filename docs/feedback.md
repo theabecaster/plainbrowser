@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The Messages glyph in the address pill reads as part of the page (2026-12-07):** on
+  `pill-comments`, a hotfix for the next TestFlight. Build 2612070846, owner: "looking at the
+  latest build the message in the address bubble is weird. seems like the messages relate to the
+  page I am on so to make it make more sense only show the message bubble there when there's
+  unread messages and add a site comments on there too that will always be there, this will make
+  more sense". The Messages glyph now shows in the pill only while something is unread, with its
+  red dot, and fades out once read; the start screen's shortcut and More's dot are as they were.
+  Site Comments' glyph (`text.bubble`) is in the pill on every page that has a thread, and opens
+  it. Order from the pill's edge: Messages, Site Comments, Page Appearance, then the address;
+  Reload at the other end. Where only one glyph fits beside the address (the phone bar's narrower
+  pills), the unread Messages glyph takes Site Comments' spot until read. Also in the hotfix: the
+  pill's lead word ("Reader —", "Not Secure —") becomes its symbol instead of reading "…ader —"
+  (pill-fit). (docs/decisions.md, "The pill: Messages only while unread, Site Comments always")
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

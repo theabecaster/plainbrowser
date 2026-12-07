@@ -10912,3 +10912,63 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
   longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
   nothing. The symbol keeps the mode said in the room there is.
+
+## App Review: the review accounts (2026-12-07, review-ready)
+
+App Review must reach Messages, Site Comments and Delete Account without our help (Guideline
+2.1(a): "include demo account info (and turn on your back-end service!)"; the demo account "must
+not expire"). Plain signs in with Apple or an emailed 6-digit code, and a reviewer reads no inbox
+of ours. Guide: `docs/app-review-guide.md`.
+
+- **Chosen: a fixed code for two allowlisted addresses** (`auth/review.go`, migration 0024).
+  `PLAIN_REVIEW_EMAIL`/`PLAIN_REVIEW_CODE` (the reviewer) and `PLAIN_REVIEW_TEAM_EMAIL`/
+  `PLAIN_REVIEW_TEAM_CODE` (the bot) are production variables. The address goes in App Store
+  Connect's user name, the code in its password, and the notes say no email arrives.
+- **Why this is safe on production:**
+  - The code works only on an account `plain-server review setup` made and marked
+    (`email_identities.review`). A review code never creates an account. An address that belongs
+    to a person is never marked: setup refuses it, and the code refuses it, even when the setting
+    names that address by mistake.
+  - Config takes only an address at the web host's domain (plainbrowser.com), so a typo can never
+    point the code at a stranger's mailbox. It refuses a repeated or sequential code and two equal
+    codes.
+  - Nothing is ever emailed to a review address, and its starts don't spend the email budget.
+  - Guessing is bounded by the email flow's limits (5 tries a code, 5 starts an hour and 10 a day
+    per address, 15 failures an hour per source) plus one budget of 10 wrong codes a day per
+    review address across every source. That is at most 10 guesses a day in 10^6.
+  - Every issue, sign-in, wrong code and lockout is logged as `kind: review_sign_in`, without the
+    address or code.
+  - Removing the four variables turns it off. `scripts/review-account.sh generate --rotate`
+    replaces both codes.
+- **The cost, accepted:** someone who learns the reviewer's address can spend its 10 wrong codes
+  a day and lock App Review out for that day. So the address is random
+  (`review-<8 random>@plainbrowser.com`), lives only in the Keychain, Railway and App Store
+  Connect, and is never committed. The repo is public under the AGPL.
+- **Rejected:**
+  - *A test Apple Account:* Apple's two-factor prompt goes to the owner's phone.
+  - *A real inbox the reviewer reads:* we'd have to share an inbox's password.
+  - *A password field:* the app has none, and adding one is a new sign-in method for one user.
+  - *A code that also creates accounts:* it would let anyone holding the code mint accounts.
+- **Someone to talk to: Plain Team, a real client** (`tools/plain-friends -review`, a LaunchAgent
+  on macdesk). Messages are end-to-end encrypted to devices, so a canned server reply is
+  impossible. The existing test-friend bot already speaks the protocol (keys, prekeys, envelopes,
+  receipts). In review mode it:
+  - signs in with the team's code;
+  - says hello in a DM once @plain.review has keys;
+  - answers only that account, with plain, true lines (no cards, edits, unsends or groups);
+  - never accepts a request, so it can't become a public chatbot;
+  - seeds three comments on plainbrowser.com once.
+
+  The lighter alternative, the owner's phone signed in as the friend, depends on the owner being
+  awake during review. It was kept as the fallback.
+- **"Already friends", honestly.** `review setup` writes `accepted` both ways, so the bot's DM is
+  a conversation, not a request. It does not publish keys for the reviewer. A key made by a script
+  would sit in no reviewer's iCloud Keychain, and their phone would stop at "Your Messages key
+  hasn't arrived" (protocol §6). So the reviewer's phone publishes the first identity, as any new
+  account's does, and the hello follows within about 15 seconds.
+- **Repeatable:** `scripts/review-account.sh reset` deletes the reviewer through the API's Delete
+  Account, so the running service's devices layer cleans up. `railway ssh -- plain-server review
+  setup` then makes a fresh, key-less account with the same handle. Reset before each submission:
+  a second reviewer on another Apple Account would otherwise meet the first reviewer's key.
+- **Handles:** `plain.review` and `plain.team` are reserved words (handles rule 6). Only this
+  command assigns them, so setup takes a held one back after a deletion.

@@ -131,13 +131,16 @@ extension BrowserViewController {
 
     /// The segmented control (or History, Find on Page) picked `section`.
     func showSidePaneSection(_ section: SidePaneSection) {
-        if sidePaneUI.section != section {
+        let changed = sidePaneUI.section != section
+        if changed {
             Signposts.signposter.emitEvent(Signposts.sidePaneSection, "\(section.rawValue)")
             sidePaneUI.controller?.paneWillHide()
         }
         sidePaneUI.section = section
         sidePaneUI.controller?.show(section)
         saveSidePaneState()
+        // The pill's Messages glyph is selected while Messages is the section.
+        if changed, isSidePaneShown, (section == .messages) != rules.state.isMessagesInPane { updateButtons() }
     }
 
     /// The focused page changed: the pane's section follows it.
@@ -353,6 +356,10 @@ extension BrowserViewController {
             if let find, section == .find {
                 try? await Task.sleep(for: .seconds(0.6))
                 sidePaneUI.controller?.debugFind(find)
+            }
+            if let walk = BrowserViewController.debugNumber("-PlainPaneWalk") {
+                try? await Task.sleep(for: .seconds(walk))
+                await sidePaneUI.controller?.debugWalkPicker()
             }
         }
     }

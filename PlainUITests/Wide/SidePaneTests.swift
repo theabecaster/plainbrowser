@@ -52,11 +52,11 @@ final class SidePaneTests: XCTestCase {
         XCTAssertLessThan(heading.frame.maxX, pane.frame.minX + 1, "the page is beside the pane, not under it")
 
         // Every segment has its name for VoiceOver, the selected one in words too.
-        let picker = app.segmentedControls["sidePane.picker"]
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
         XCTAssertEqual((0..<3).map { picker.buttons.element(boundBy: $0).label }, ["Reader", "Find", "History"])
 
         // Find: a list of matches.
-        app.segmentedControls["sidePane.picker"].buttons.element(boundBy: 1).tap()
+        app.descendants(matching: .any)["sidePane.picker"].firstMatch.buttons.element(boundBy: 1).tap()
         let field = app.descendants(matching: .any)["sidePane.findField"]
         XCTAssertTrue(field.waitFor(timeout: 2))
         field.tap()
@@ -109,7 +109,7 @@ final class SidePaneTests: XCTestCase {
         attachEveryScreen("pane-history")
         let historyFrame = historyField.frame
 
-        app.segmentedControls["sidePane.picker"].buttons.element(boundBy: 1).tap()
+        app.descendants(matching: .any)["sidePane.picker"].firstMatch.buttons.element(boundBy: 1).tap()
         let findField = app.descendants(matching: .any)["sidePane.findField"]
         XCTAssertTrue(findField.waitFor(timeout: 3))
         findField.waitForStableFrame()
@@ -123,7 +123,7 @@ final class SidePaneTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         more(app, pick: "menu.sidePane")
-        app.segmentedControls["sidePane.picker"].buttons.element(boundBy: 0).tap()
+        app.descendants(matching: .any)["sidePane.picker"].firstMatch.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.webViews["sidePane.readerView"].waitFor(timeout: 10), "the article shows in the pane")
     }
 

@@ -173,7 +173,7 @@ final class MessagesStore: Sendable {
                 ALTER TABLE contact ADD COLUMN photo_pending_id INTEGER;
                 """)
         }
-        m.registerMigration("m8.media-send") { db in
+        m.registerMigration("m9.media-send") { db in
             // Photos, videos and files (2026-12-07): a file's name, the inline stand-in, whether
             // an outgoing file is still the picked one (not yet downscaled or compressed), when a
             // transfer tries next, and whether an incoming one loads by itself (storage §12).

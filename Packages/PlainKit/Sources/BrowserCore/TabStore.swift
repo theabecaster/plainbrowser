@@ -351,6 +351,23 @@ public final class TabStore {
         fallbackTabIDs.contains(id)
     }
 
+    /// The list's fallback when it is all the list holds: the list has no tab of the user's
+    /// (docs/state-rules.md, principle 1, "no tabs"). Closing a list's last tab, regular or
+    /// private, ends here; the switcher, the sidebar and the bar count no tab for it, and a New
+    /// Tab of that list takes it instead of adding one beside it. Nil when the list holds
+    /// anything else.
+    public func loneFallback(in window: WindowID, private isPrivate: Bool, profile: ProfileID? = nil) -> TabID? {
+        let list = tabs(in: window, private: isPrivate, profile: profile)
+        guard list.count == 1, fallbackTabIDs.contains(list[0].id) else { return nil }
+        return list[0].id
+    }
+
+    /// The tabs the user has in a list: none while it holds only its fallback (`loneFallback`).
+    public func userTabCount(in window: WindowID, private isPrivate: Bool, profile: ProfileID? = nil) -> Int {
+        loneFallback(in: window, private: isPrivate, profile: profile) == nil
+            ? tabs(in: window, private: isPrivate, profile: profile).count : 0
+    }
+
     /// Shows a tab in a pane of its window and focuses that pane. Without `pane`, a tab already on
     /// screen just gets focus; a tab of a split that is not on screen brings its split; any other
     /// tab shows alone when a split is on screen (the split stays a pair, off screen), else in the

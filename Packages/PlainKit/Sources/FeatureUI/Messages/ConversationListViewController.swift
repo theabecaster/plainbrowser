@@ -73,6 +73,26 @@ final class ChatHeaderView: UIView {
         titleLabel.text = title
     }
 
+    /// Fades the header's controls and title with the navigation's push or pop, as the system's
+    /// bar crossfades its items: the leaving screen's go out as the arriving screen's come in, so
+    /// one Back and one Done never show side by side (design round, 2026-12-07). An interactive
+    /// pop drives the fade with the finger; a cancelled one plays it back. Only the controls fade:
+    /// the paper moves with its screen. At rest they are always whole.
+    func crossfade(with coordinator: UIViewControllerTransitionCoordinator?, appearing: Bool) {
+        // Between Messages' own screens only (a push or pop in its stack), never a sheet.
+        let isScreen = { (controller: UIViewController?) in
+            controller is ConversationViewController || controller is ConversationListViewController
+        }
+        guard let coordinator, coordinator.isAnimated, isScreen(coordinator.viewController(forKey: .from)),
+              isScreen(coordinator.viewController(forKey: .to)) else { return }
+        row.alpha = appearing ? 0 : 1
+        coordinator.animate(alongsideTransition: { _ in
+            self.row.alpha = appearing ? 1 : 0
+        }, completion: { _ in
+            self.row.alpha = 1
+        })
+    }
+
     /// A view in the title's place (the conversation's avatar and name).
     func setTitleView(_ view: UIView) {
         titleLabel.isHidden = true
@@ -245,6 +265,16 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        header.crossfade(with: transitionCoordinator, appearing: true)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        header.crossfade(with: transitionCoordinator, appearing: false)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

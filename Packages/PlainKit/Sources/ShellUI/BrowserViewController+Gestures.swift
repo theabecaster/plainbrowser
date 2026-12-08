@@ -162,15 +162,15 @@ extension BrowserViewController {
     }
 
     /// Closes the on-screen tab's list (pinned tabs stay), then shows what is left: a pinned tab,
-    /// else the list's fallback with its search field, in the same mode (`galleryCloseAll`).
+    /// else the list's fallback at rest, with no tabs, in the same mode (`galleryCloseAll`).
     /// Reopen and the system's undo bring a regular batch back; private tabs never come back.
     private func closeAllTabs(private isPrivate: Bool) {
         // Once for the batch, on the destructive choice (haptics plan, §4: Close All).
         Haptic.close.play(in: view)
         let before = session.tabs.lastClosedBatchID
         galleryCloseAll(private: isPrivate, profile: session.tabs.activeProfile)
-        // Nothing left of the list but its fallback: its search field, as after the last tab.
-        if let current = currentTab, session.tabs.isFallback(current.id) { beginAddressEditing() }
+        // Nothing left of the list but its fallback: its start screen with no tabs, at rest, as
+        // after the last tab (owner, 2026-12-07).
         if let batch = session.tabs.lastClosedBatchID, batch != before {
             offerReopen(batch, message: String(localized: "Tabs closed"))
         } else {

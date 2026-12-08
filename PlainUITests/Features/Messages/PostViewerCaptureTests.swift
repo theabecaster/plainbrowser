@@ -120,6 +120,12 @@ final class PostViewerCaptureTests: XCTestCase {
         ]
         for (name, address, tapY) in posts {
             let app = launch(address)
+            // A post whose app is installed opens in that app (a universal link, on a device):
+            // that is the card's first choice, not a failure.
+            if leavesForApp(app) {
+                print("POSTVIEWER_READY \(name) app")
+                continue
+            }
             let viewer = openCard(in: app, strip: nil)
             pause(10)
             logReady(name, in: app)
@@ -142,6 +148,23 @@ final class PostViewerCaptureTests: XCTestCase {
         ]
         app.launch()
         return app
+    }
+
+    /// Taps the card and reports whether iOS handed it to another app.
+    private func leavesForApp(_ app: XCUIApplication) -> Bool {
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30))
+        pause(2)
+        guard card(in: app).waitFor(timeout: 5) else { return false }
+        card(in: app).tap()
+        pause(3)
+        guard app.state != .runningForeground else {
+            // Still in Plain: back to the chat, for `openCard`.
+            app.terminate()
+            app.launch()
+            return false
+        }
+        app.terminate()
+        return true
     }
 
     /// The card's own button: the list under the conversation also names Ivy Tran.

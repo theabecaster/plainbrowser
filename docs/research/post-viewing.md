@@ -95,6 +95,26 @@ Website always on screen is the calm version of the same thing.
 - **Card.** `messagesOpenPost` awaits `AppLinkCenter.check(source: "card")`, then opens the
   viewer.
 
+### Live pass, 2026-12-08
+
+Test iPhone 14 Pro, Plain Dev, real posts, card tap in a chat (`PostViewerCaptureTests
+.testCapture5Platforms`). "Ready" is tap to playable (frame) or tap to the page drawn.
+
+| Card | Shows | Ready (ms) | Notes |
+|---|---|---|---|
+| Instagram post | Post View | 1008 | |
+| Instagram reel | Post View | 1358 | |
+| YouTube video | Post View (nocookie) | 821 | |
+| YouTube Short | Post View (nocookie) | 726 | |
+| TikTok | Post View | 736 | |
+| X | Post View | 778 | |
+| Reddit | page | 1601 | no frame (Codable platform set) |
+| Facebook | page | 890 | no frame |
+| Threads | page | 1139 | no frame |
+| Spotify | page | 713 | no frame |
+| Apple Music | the Music app | n/a | universal link: iOS opened the app, as intended |
+| Article | page | 979 | |
+
 ## Bottom line (the post viewer, 2026-12-07)
 
 - **A card's tap opens the post in a viewer over the chat.** No tab is made. Close, or a swipe

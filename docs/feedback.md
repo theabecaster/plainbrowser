@@ -151,6 +151,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   wake, after a block and when the chats' order changes, one write at a time. An empty sheet now
   says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
   sheet: the extensions' snapshot is always this run's".
+- **Reply swipe only on the bubble (2026-12-07, build 2612072254):** fixed on branch
+  `reply-swipe-bubble`. Owner: "for the reply gesture, it should only happen if I swipe the bubble
+  of that message. Right now it gets in the way of the navigation back gesture from any message
+  thread." In a conversation (one-to-one and groups; Site Comments has no reply swipe) a swipe
+  right starts a reply only when your finger comes down on the message itself: its bubble, card,
+  photos or quote, with a 4 pt margin (`FixedChoices.messagesReplySwipeSlop`). Anywhere else
+  (beside a bubble, between messages, a name, an avatar, a time, a day line) the swipe goes back
+  at once: Back no longer waits for the reply gesture to decide (`ChatSwipeStart`). The screen-edge
+  swipe still goes back even over a bubble; a swipe left still shows the times; scrolling and the
+  reply's own motion are unchanged. To check on the device.
+
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

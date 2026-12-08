@@ -33,6 +33,11 @@ extension FixedChoices {
     public static let messagesComposerCountdownFrom = 200
     /// A swipe on a bubble arms Reply after this travel; it follows the finger at half speed past it.
     public static let messagesReplySwipeArm = 56.0
+    /// A reply swipe begins only when the finger comes down on the message itself (bubble, card,
+    /// photos, quote), grown by this much on every side: a thumb on a one-word bubble's rounded
+    /// corner still catches it, and the empty row beside it stays Back's (owner, 2026-12-07:
+    /// "only if I swipe the bubble of that message").
+    public static let messagesReplySwipeSlop = 4.0
     /// How far the conversation slides to show its times.
     public static let messagesTimestampReveal = 64.0
     /// Jump to Latest shows once the newest message is further below than this.

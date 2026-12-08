@@ -111,6 +111,8 @@ extension MessagesEngine {
         guard await acceptSweepDone() else { return }
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
+            // Read before the item is: a sweep that commits from here on is seen by `deliver`.
+            let swept = acceptLatchStored
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
                 let row = try Row.fetchOne(
                     db,
@@ -157,7 +159,7 @@ extension MessagesEngine {
                 return
             }
             acceptsWhileSending.remove(item.conversation)
-            let outcome = await deliver(item)
+            let outcome = await deliver(item, sweptBefore: swept)
             await settle(item, outcome)
             if case .stop = outcome { return }
         }
@@ -182,14 +184,14 @@ extension MessagesEngine {
     }
 
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
-    private func deliver(_ item: OutboxItem) async -> SendOutcome {
+    /// `sweptBefore`: the cut-over's sweep was stored before the item was read from the queue.
+    private func deliver(_ item: OutboxItem, sweptBefore: Bool) async -> SendOutcome {
         guard let token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
         // Accounts this send leaves out after the server showed a list this device refuses (a
         // server that is behind, a fork) or a key change: api §14 `devices_changed`.
         var leftOut = Set<ID16>()
-        let sweptBefore = acceptLatchStored
         for _ in 0..<4 {
             if bundle == nil {
                 do { bundle = try await seal(item, leaving: leftOut) } catch let refusal as SealRefusal {
@@ -204,8 +206,9 @@ extension MessagesEngine {
                 guard let bundle, let data = try? Wire.encode(bundle), await storeBundle(item, data) else { return .gone }
             }
             guard let request = bundle else { return .failed("seal") }
-            // The cut-over came while this item was sealed (the drain's check was before it):
-            // its sweep runs first, and an item it took out of the queue is not posted.
+            // The cut-over came after this item was read from the queue (while it was read or
+            // sealed): its sweep runs first, and an item it took out of the queue is not posted,
+            // a stored bundle included.
             if !sweptBefore {
                 guard await acceptSweepDone() else { return .retry(after: nil) }
                 if acceptLatchStored, await !stillQueued(item) { return .gone }

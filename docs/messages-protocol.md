@@ -1117,7 +1117,8 @@ server's answer: that it holds the statement, or an error (the person then sees 
 A quit, a lost answer or an older server leaves it owed, and each connect sends it again; where
 the request still shows on this device (the answer never came), that finishes the accept here
 too. The mark is a number the device makes for that one Accept. A retry signs only while it
-still stands, and finishes and clears only that same mark, in one write. Deleting the request,
+still stands, and every Accept, the first try included, finishes and clears only that same
+mark, in one write. Deleting the request,
 a newer request in its place, or a block of its sender removes it, and nothing the server says
 brings it back: nothing is signed or finished for an Accept the person took back. A reply needs none: the
 message is the proof, and it cannot arrive without itself.
@@ -1134,8 +1135,8 @@ statement by itself, when all of these hold on the device:
 - a group shown as a conversation on this device has both accounts as members by its signed
   commits, and this account acted in it, for it: an Accept tapped on this device, a message of
   its own, or its own commit that made the group or added someone. A group this account ever
-  left by its own commit (declining a group request is leaving) never counts, whoever added it
-  again.
+  left by its own commit (declining a group request is leaving; a leave the server has not
+  echoed yet counts) never counts, whoever added it again.
 
 DMs already deleted when a device first runs this rule count as deleted.
 
@@ -1176,7 +1177,7 @@ same `AP`, owed and retried the same way.
   every DM this account created that does not wait and has no proof (no statement kept, no
   message of theirs) waits again: an accept taken on the server's word does not outlive the date.
   Whatever state the DM has here (a request, deleted): a state is the server's word. This
-  account's name and photo still queued for such a DM leave the queue, and go when the accept is
+  account's name and photo still queued for such a DM, or for one that waits already, leave the queue, and go when the accept is
   proved; past the date nothing leaves the queue before this transaction is stored, and an
   item being sealed when the date comes is checked once more before it is posted. A DM whose
   creator cannot be read then waits too. Every caller waits for that one transaction. Until it

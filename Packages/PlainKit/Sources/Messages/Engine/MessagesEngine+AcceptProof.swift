@@ -97,9 +97,11 @@ extension MessagesEngine {
     /// its state here (a request, deleted): a state is the server's word, and may change.
     private func requireProofs() async -> Bool {
         guard let store, let own else { return false }
+        // Those that wait already too: what was queued for them on an accept that no longer
+        // counts leaves the queue with the rest.
         let unproved = """
             SELECT c.server_id FROM conversation c
-            WHERE c.kind = 0 AND c.outgoing_request = 0 AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
+            WHERE c.kind = 0 AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
             """
         guard let candidates = try? await store.read({ db in try String.fetchAll(db, sql: unproved) }) else { return false }
         // DMs the other member made: their create commit is their word, nobody waits there.
@@ -112,9 +114,10 @@ extension MessagesEngine {
         }
         let exempt = theirs
         guard let waits = try? await store.write({ db -> [String] in
-            let asked = try String.fetchAll(db, sql: unproved).filter { !exempt.contains($0) }
-            for id in asked {
-                try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [id])
+            var asked = [String]()
+            for id in try String.fetchAll(db, sql: unproved) where !exempt.contains(id) {
+                try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ? AND outgoing_request = 0", arguments: [id])
+                if db.changesCount == 1 { asked.append(id) }
                 // This account's name and photo, queued on the accept that no longer counts and
                 // not yet gone: they go when the accept is proved.
                 try Self.dropQueuedProfiles(conversation: id, in: db)
@@ -259,8 +262,7 @@ extension MessagesEngine {
             if !error.isUnknownOutcome, let mark { await clearOwedAccept(conversation, mark: mark) }
             throw error
         }
-        // A first Accept clears its mark here; a retry clears it with the finish, in one write.
-        if retrying == nil, let mark { await clearOwedAccept(conversation, mark: mark) }
+        // The caller finishes and clears this same mark in one write (`finishAccept(owed:)`).
         return (mark, true)
     }
 
@@ -310,7 +312,7 @@ extension MessagesEngine {
             guard let answer = try? await authed({ token throws(APIError) in try await self.postAccept(id, token: token, retrying: mark) }),
                   epoch == sessionEpoch
             else { continue }
-            await finishAccept(id, owed: (mark, answer.held))
+            if let mark = answer.mark { await finishAccept(id, owed: (mark, answer.held)) }
         }
     }
 
@@ -349,7 +351,8 @@ extension MessagesEngine {
         var out = Set<ID16>()
         for group in groups {
             guard let id = ID16(uuidString: group.id), let chain = await chain(of: id) else { continue }
-            let mine = chain.receive.map(\.commit.commit).filter { $0.actorAccount == account }
+            // Its own commits, those the server has not echoed yet too (a leave just made).
+            let mine = (chain.receive + chain.ahead).map(\.commit.commit).filter { $0.actorAccount == account }
             let members = chain.receiveState.members.map(\.account)
             guard members.contains(account), !mine.contains(where: { $0.op == .leave }),
                   group.acted || mine.contains(where: { $0.op == .create || $0.op == .add })
@@ -379,7 +382,10 @@ extension MessagesEngine {
         if let accepted { known = accepted } else { known = await acceptedInGroups() }
         guard known.contains(peer) else { return }
         // Marked owed in the write that checks it once more; a failure goes again at a connect.
-        _ = try? await authed { token throws(APIError) in try await self.postAccept(conversation, token: token, auto: true) }
+        guard let answer = try? await authed({ token throws(APIError) in try await self.postAccept(conversation, token: token, auto: true) }),
+              let mark = answer.mark
+        else { return }
+        await finishAccept(conversation, owed: (mark, answer.held))
     }
 
     /// Once per device: DMs made before this build could sign by itself get their statement.

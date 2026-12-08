@@ -87,7 +87,13 @@ extension MessagesEngine {
         do {
             // With this device's signed statement (protocol §10A): the one who asked takes the
             // accept from it, not from the server's word.
-            _ = try await authed { token throws(APIError) in try await self.postAccept(conversation, token: token) }
+            let answer = try await authed { token throws(APIError) in try await self.postAccept(conversation, token: token) }
+            // A DM: only while this Accept's own mark still stands (the request was not deleted
+            // or replaced, nor its sender blocked, while the answer was on its way).
+            if let mark = answer.mark {
+                await finishAccept(conversation, owed: (mark, answer.held))
+                return
+            }
         } catch { throw surfaced(error) }
         await finishAccept(conversation)
     }

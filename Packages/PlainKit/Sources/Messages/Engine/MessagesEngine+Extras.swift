@@ -599,7 +599,8 @@ extension MessagesEngine {
                 try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND kind = 0 AND state = 0 AND outgoing_request = 0", [conversation.uuidString]) != nil
             }) ?? false
             guard asked else { throw error }
-            try await postAccept(conversation, token: token)
+            let answer = try await postAccept(conversation, token: token)
+            if let mark = answer.mark { await finishAccept(conversation, owed: (mark, answer.held)) }
             return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
         }
     }

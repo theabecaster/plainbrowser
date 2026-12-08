@@ -85,8 +85,8 @@ struct AddressPillPrivateFitTests {
 
     /// On the SE's narrow pill a private page that is not secure keeps more of its host by
     /// dropping the warning's symbol (it was "✋ ⚠ …lhost"); a pill that is not private never drops it.
-    /// 116 pt: the host's room the SE's 150 pt pill had beside Reload, which now yields there
-    /// (`FixedChoices.pillReloadMinWidth`).
+    /// 116 pt: the host's room the SE's 150 pt pill had beside Reload, which gives its room there
+    /// since 2026-12-08 (the name does not fit beside it).
     @Test func onlyAPrivatePillDropsTheWarningSymbolToKeepTheHost() throws {
         let url = try #require(URL(string: "http://localhost:8080/a"))
         let narrow = pill(width: 116, url: url, notSecure: true)

@@ -82,11 +82,9 @@ struct AddressPillSiteFitTests {
     @Test func aSiteTooLongIsDrawnSmallerThenFades() throws {
         let font = UIFont.preferredFont(forTextStyle: .body)
         func width(_ host: String) -> CGFloat { ceil((host as NSString).size(withAttributes: [.font: font]).width) }
-        // The pill's width for `room` of host: 16 pt at the leading end; at the trailing one
-        // Reload's room, or 16 pt on a pill too narrow for Reload (`pillReloadMinWidth`).
-        func pillWidth(room: CGFloat) -> CGFloat {
-            room + 32 < CGFloat(FixedChoices.pillReloadMinWidth) ? room + 32 : room + 16 + 50
-        }
+        // The pill's width for `room` of host: 16 pt at each end. A site with no room to be whole
+        // has had Reload and the glyphs give theirs first.
+        func pillWidth(room: CGFloat) -> CGFloat { room + 32 }
         // Between the site's width and 90% of it: smaller and whole.
         var sawSmaller = false
         for narrower in stride(from: CGFloat(0), through: 16, by: 2) {
@@ -129,6 +127,7 @@ struct AddressPillSiteFitTests {
                 // A site is drawn smaller or faded only after the glyphs gave way.
                 if pill.restingHostFades || pill.restingHostScale < 1 {
                     #expect(pill.messagesButton?.alpha == 0 && pill.commentsButton?.alpha == 0, "the glyphs yield first. \(note)")
+                    #expect(pill.reloadYields, "Reload yields first. \(note)")
                     #expect(pill.restingHostScale >= CGFloat(FixedChoices.pillHostMinimumScale), "\(note)")
                 }
                 // The lead (the private mark, a symbol) is whole whenever there is room for it.
@@ -160,39 +159,68 @@ struct AddressPillSiteFitTests {
         let pill = try pill(width: site + 90, host: "stackoverflow.com")
         #expect(try shownHost(pill) == "stackoverflow.com")
         #expect(!pill.restingHostFades && pill.restingHostScale == 1, "the site is whole")
-        #expect(pill.commentsButton?.alpha == 0, "Site Comments gave its room")
+        #expect(pill.reloadYields, "Reload gave its room first")
+        #expect(pill.messagesButton?.alpha == 0, "then Messages")
+        #expect(pill.commentsButton?.alpha == 1, "Site Comments keeps the one place left")
+        let tighter = try self.pill(width: site + 40, host: "stackoverflow.com")
+        #expect(!tighter.restingHostFades && tighter.restingHostScale == 1, "the site is whole")
+        #expect(tighter.commentsButton?.alpha == 0, "Site Comments gave its room")
     }
 
-    /// Reload (and Stop) give their room to the site on a pill narrower than
-    /// `FixedChoices.pillReloadMinWidth`, by the pill's own width: hidden, out of VoiceOver's list
-    /// and the host's room grown by their 50 pt. From that width up they are there as before. The
-    /// collapse keeps the resting choice, whatever the compact pill's width.
-    @Test func reloadYieldsOnANarrowPill() throws {
-        let threshold = CGFloat(FixedChoices.pillReloadMinWidth)
+    /// Reload (and Stop) give their room exactly when the site's name would not fit whole beside
+    /// them, and come back when it fits: hidden, out of VoiceOver's list, the host's room grown by
+    /// their 50 pt. Decided by the name and the pill's own width, so "x.com" keeps Reload on every
+    /// phone's pill and "stackoverflow.com" has the whole room on the SE's and the 402 pt phones'.
+    /// The collapse and the open field keep the resting choice; Stop and Reload share it.
+    @Test func reloadYieldsWhenTheNameDoesNotFit() throws {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        func width(_ host: String) -> CGFloat { ceil((host as NSString).size(withAttributes: [.font: font]).width) }
         func button(_ pill: AddressPill) -> UIButton? {
             pill.allSubviews.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "pill.reload" || $0.accessibilityIdentifier == "pill.stop" }
         }
-        for width in Self.widths {
-            for face in [PillReloadFace.reload, .stop] {
-                let pill = try pill(width: width, host: "stackoverflow.com", glyphs: false)
-                pill.setReload(face)
-                pill.layoutIfNeeded()
-                let yields = width < threshold
-                #expect(pill.reloadYields == yields, "\(width)")
-                let reload = try #require(button(pill))
-                #expect((reload.alpha == 0) == yields, "\(face) at \(width)")
-                #expect(reload.isUserInteractionEnabled != yields, "\(face) at \(width)")
-                let elements = pill.accessibilityElements as? [NSObject] ?? []
-                #expect(elements.contains(reload) != yields, "VoiceOver lists it only where it shows, \(width)")
+        for host in ["stackoverflow.com", "x.com", "nationaltrust.org.uk"] {
+            for pillWidth in Self.widths {
+                for face in [PillReloadFace.reload, .stop] {
+                    let pill = try pill(width: pillWidth, host: host, glyphs: false)
+                    pill.setReload(face)
+                    pill.layoutIfNeeded()
+                    // 16 pt at the leading end, Reload's 50 at the trailing one.
+                    let yields = width(host) > pillWidth - 16 - 50
+                    #expect(pill.reloadYields == yields, "\(host) at \(pillWidth)")
+                    let reload = try #require(button(pill))
+                    #expect((reload.alpha == 0) == yields, "\(face) \(host) at \(pillWidth)")
+                    #expect(reload.isUserInteractionEnabled != yields, "\(face) \(host) at \(pillWidth)")
+                    let elements = pill.accessibilityElements as? [NSObject] ?? []
+                    #expect(elements.contains(reload) != yields, "VoiceOver lists it only where it shows, \(host) at \(pillWidth)")
+                    if !yields { #expect(!pill.restingHostFades && pill.restingHostScale == 1, "beside Reload only whole") }
+                }
             }
         }
-        // The SE's pill (about 163 pt): the site gets Reload's room and shows whole, no fade
-        // ("…overflow.com" before).
-        let se = try pill(width: 163, host: "stackoverflow.com", glyphs: false)
-        #expect(se.reloadYields && se.restingHostFits && !se.restingHostFades)
-        // The standard phone's (about 190 pt) keeps Reload.
-        let standard = try pill(width: 190, host: "stackoverflow.com", glyphs: false)
-        #expect(!standard.reloadYields)
+        // The SE's pill (about 163 pt) and the 402 pt phones' (about 190 pt): the site gets
+        // Reload's room and shows whole ("…overflow.com", "tackoverflow.com" before).
+        for pillWidth in [CGFloat(163), 190] {
+            let pill = try pill(width: pillWidth, host: "stackoverflow.com", glyphs: false)
+            #expect(pill.reloadYields && pill.restingHostFits && !pill.restingHostFades, "\(pillWidth)")
+            #expect(pill.restingHostScale == 1 || pillWidth < 190, "full size on the 402 pt phones, \(pillWidth)")
+        }
+        // A short name keeps Reload on a pill narrower than any phone's; the next page's long one takes its room,
+        // and a short one gives it back.
+        let short = try pill(width: 120, host: "x.com", glyphs: false)
+        #expect(!short.reloadYields)
+        short.display(url: URL(string: "https://stackoverflow.com/questions"))
+        short.layoutIfNeeded()
+        #expect(short.reloadYields)
+        short.display(url: URL(string: "https://x.com/home"))
+        short.layoutIfNeeded()
+        #expect(!short.reloadYields)
+        // Stable: more layout passes and Stop's turn never change it.
+        let steady = try pill(width: 190, host: "stackoverflow.com", glyphs: false)
+        for face in [PillReloadFace.stop, .reload, .stop, .reload] {
+            steady.setReload(face)
+            steady.setNeedsLayout()
+            steady.layoutIfNeeded()
+            #expect(steady.reloadYields)
+        }
         // Collapsing, the compact pill takes the row's width: the resting choice stays.
         let collapsing = try pill(width: 163, host: "stackoverflow.com", glyphs: false)
         collapsing.isCompact = true

@@ -12805,36 +12805,59 @@ Reload never yields. No rule was invented; the options, for the owner:
 - **(b) A smaller minimum size (85% instead of 90%).** About one letter more; still the same text
   to the eye, barely.
 - **(c) Keep the fade.** The site's end, which says whose page it is, always shows.
-- **Owner's choice (2026-12-08): (a), by the pill's width.** Built in titles-hosts: "Reload
-  yields on a narrow pill" below.
+- **Owner's choice (2026-12-08): (a).** Built in titles-hosts, first by the pill's width, then
+  by the name itself: "Reload yields when the name does not fit" below.
 
-## Reload yields on a narrow pill (2026-12-08, titles-hosts)
+## Reload yields when the name does not fit (2026-12-08, titles-hosts)
 
-Owner, 2026-12-08: on the SE a long site name still faded ("overflow.com"); Reload gives way on a
-narrow pill so the name gets its room, and stays in the page sheet.
+Owner, 2026-12-08: on the SE a long site name still faded ("overflow.com"); Reload gives way so
+the name gets its room, and stays in the page sheet. First landed on this branch as a fixed width
+(176 pt); the lead's review the same day made it content-driven, so the 402 pt phones'
+"tackoverflow.com" is covered by the same rule and a short name keeps its button.
 
-- **Narrow is the pill's own width** under `FixedChoices.pillReloadMinWidth` (176 pt), never the
-  device, screen or orientation. The SE's and the mini's phone-bar pill is about 163 pt, the 402 pt
-  phones' about 190 pt, so the standard phone keeps Reload. A pill made that narrow some other way
-  (Forward in the row of a 393 pt phone, a side pane beside the inner screen's top bar) gives way
-  the same way. Through the search sheet's morph the resting width decides, as for the glyphs.
-- **Always on a narrow pill, not only for a long name.** The earlier option (a) said "only when the
-  site would otherwise fade"; a button that comes and goes from site to site reads as a fault
-  (Page Appearance did that on a 6.3" phone in 2026-11 and was made steady). On a narrow pill
-  Reload is simply not there; the host keeps its 50 pt and stays centred.
+- **The rule.** Reload and Stop give their 50 pt exactly when the site's name would not fit whole
+  beside them, and come back when it fits. "The name" is its shortest whole form
+  (`shortestWhole`): the site alone ("apple.com" for developer.apple.com), a lead word as its
+  symbol, a private page's mark without the word. Its room is the pill's resting width
+  (`yieldWidth`) less Reload's slot and the leading glyphs the page wants (Messages, Site
+  Comments, Page Appearance), counted whether or not they have yielded. Never by device.
+  Measured: stackoverflow.com yields on the SE's (about 163 pt) and the 402 pt phones' (about
+  190 pt) pill and keeps Reload on the Pro Max's (about 227 pt); x.com keeps it on every phone's pill (from about 120 pt).
+- **Order.** Reload goes first, then Messages, Site Comments and Page Appearance, each only if the
+  name still does not fit; then the word Private, the 90% size and the head's fade, as before. If
+  the name still does not fit with everything gone, the fade stays. Once Reload has gone, the
+  room may let the whole host show again ("developer.apple.com" on a wide-enough pill): the pill
+  shows the most of the name it can.
+- **Why it cannot flicker, and no width floor.** The answer depends only on the name's text and
+  font, the resting width and which glyphs the page wants. Nothing the answer changes feeds back
+  into it: the glyphs count as wanted, not as placed, and Reload and Stop share one slot, so a
+  load's Stop never changes it, and the pill shows the host, never the page's title. A width
+  animation crosses the line at most once. So `FixedChoices` keeps no floor or margin;
+  `pillReloadMinWidth` is gone.
+- **A button that comes and goes from site to site.** The fixed width was first chosen to avoid
+  that (Page Appearance did it on a 6.3" phone in 2026-11). Accepted here: Reload goes only where
+  the name would otherwise be cut, which reads as the name taking the room, not as a fault.
 - **Stop goes with it.** Reload and Stop are one slot. The page sheet's address row keeps Reload
   and Stop (`stop.circle`), pull to refresh reloads, ⌘R and ⌘. work with a keyboard, and the
   progress bar still runs along the pill's bottom while a page loads. VoiceOver's list drops it
   while it is not there.
-- **Motion.** The change happens only when the pill's width crosses the threshold (a rotation, a
-  resize, Forward or a pane arriving): Reload's alpha and the host's room change inside that width
-  change's own animation, as the leading glyphs' yields do. The bar's collapse keeps the resting
-  choice: its compact pill is the host alone at any width, so a scroll never moves the host.
-- **Cost.** One comparison per layout pass of the pill; only a change touches the views.
-- **Tests:** `AddressPillSiteFitTests/reloadYieldsOnANarrowPill` (every width 110 to 430 pt,
-  Reload and Stop: hidden, not touchable and not in VoiceOver's list exactly below the threshold;
-  the SE's 163 pt shows stackoverflow.com whole; the collapse keeps the choice). Captures: the
-  quick matrix's `se` rows.
+- **Motion.** A new page's name, or a glyph arriving or leaving, fades Reload on `Motion.quick`
+  (alpha only, so Reduce Motion keeps it); touches go at once. A width change (a rotation, a
+  resize, Forward or a pane arriving) changes it inside that change's own animation, as the
+  leading glyphs' yields do. The bar's collapse and the open field keep the resting choice.
+- **Cost.** One measurement per name and font (cached, `wholeMeasured`), then one subtraction
+  per layout pass; only a change touches the views. No per-frame text work.
+- **Leading elements whole or not at all.** The lead's review read a green sliver at the SE
+  pill's leading edge and a half-faded icon on the 17's. Neither is the pill's: the sliver is the
+  page behind the bar (stackoverflow.com's green answer-count box) between Back and the pill, and
+  the "icon" is the host's own first letter in its head fade. The pill's glyphs only fade whole
+  in place (`updateLeadingGlyphs`). Recorded in state-rules.
+- **Tests:** `AddressPillSiteFitTests/reloadYieldsWhenTheNameDoesNotFit` (stackoverflow.com, x.com
+  and nationaltrust.org.uk at every width 110 to 430 pt, Reload and Stop: hidden, untouchable and
+  out of VoiceOver's list exactly when the name does not fit; 163 and 190 pt show stackoverflow.com
+  whole; x.com keeps Reload at 120 pt and a page change flips it both ways; steady across layout
+  passes and Stop; the collapse keeps it), `theGlyphsYieldBeforeTheSiteIsCut` (Reload first).
+  Captures: the quick matrix's `se` and `17` rows.
 
 ## Short titles in the tab strip (2026-12-08, titles-hosts)
 

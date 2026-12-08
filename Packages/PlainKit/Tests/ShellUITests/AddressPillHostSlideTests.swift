@@ -20,9 +20,15 @@ struct AddressPillHostSlideTests {
     }
 
     @Test func aLongHostBesideReloadLandsOnTheRestingFrame() throws {
-        // One long name: a site with a subdomain would rest as the site alone, centred.
-        let url = try #require(URL(string: "https://a-very-long-name-of-an-even-longer-site-than-the-pill.com/path"))
+        // One long name that still fits beside Reload (a longer one takes Reload's room), too long
+        // to sit centred with Reload's room kept at both ends: between 362 - 100 and 362 - 66 pt.
+        // No subdomain: a site with one would rest as the site alone, centred.
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        var name = "long-name-"
+        while ceil(("\(name).com" as NSString).size(withAttributes: [.font: font]).width) < 280 { name += "a" }
+        let url = try #require(URL(string: "https://\(name).com/path"))
         let pill = pill(width: 362, url: url, reload: true)
+        #expect(!pill.reloadYields)
         pill.beginHostSlide(to: url)
         defer { pill.endHostSlide() }
         let incoming = try #require(pill.incomingHost).frame

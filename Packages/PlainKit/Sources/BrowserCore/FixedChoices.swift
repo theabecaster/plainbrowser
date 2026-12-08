@@ -1482,15 +1482,6 @@ public enum FixedChoices {
     /// Back's long press and the page sheet's address row (the lead's call, 2026-12-07, open to
     /// the owner's veto; docs/decisions.md, "The SE's phone bar").
     public static let phoneBarForwardMinWidth: Double = 390
-    /// A resting pill narrower than this (points, its own width) has no Reload or Stop: their
-    /// 50 pt go to the site's name, which otherwise faded at its head on the SE and the mini
-    /// (pill about 163 pt: "stackoverflow.com" read "…overflow.com"; owner, 2026-12-08). The page
-    /// sheet keeps Reload and Stop, and pull to refresh still reloads. 176 sits between those
-    /// phones' pill and the 402 pt phones' (about 190 pt), so the standard phone keeps its button;
-    /// any pill made that narrow (Forward in the row, a side pane beside it) gives way the same
-    /// way. Decided by the pill's width, never the device (docs/decisions.md, "Reload yields on a
-    /// narrow pill").
-    public static let pillReloadMinWidth: Double = 176
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

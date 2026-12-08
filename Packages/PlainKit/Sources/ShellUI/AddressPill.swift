@@ -145,7 +145,7 @@ final class AddressPill: UIView {
         didSet {
             guard isCompact != oldValue else { return }
             // Back at rest, Reload decides again by the resting width.
-            if !isCompact { updateReloadYield() }
+            if !isCompact { updateReloadYield(animated: true) }
             updateLeadingGlyphs(animated: true)
         }
     }
@@ -195,6 +195,10 @@ final class AddressPill: UIView {
     /// page's mark and a lead's symbol. The glyphs yield only when not even that fits
     /// (`appearanceShouldYield`, `leadingYields`).
     private var shortestKept: NSAttributedString?
+    /// `shortestKept` never cut: the shortest text that still shows the site's name whole (the
+    /// site alone, a lead word as its symbol, a private page's mark without the word). Reload and
+    /// Stop give their room when not even this fits beside them (`nameFitsBesideReload`).
+    private var shortestWhole: NSAttributedString?
     /// The pill sits between the phone bar's capsules (`BrowserViewController.usesSingleRow`),
     /// where a long host may not fit: the Page Appearance glyph gives the host its room
     /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). Off
@@ -813,6 +817,7 @@ final class AddressPill: UIView {
 
     /// A new width or text: the glyphs that yield to the host may change (at once, with the width).
     private func updateAppearanceYield() {
+        updateReloadYield()
         let yields = leadingYields
         guard yields.messages != messagesYields || yields.comments != commentsYields || appearanceShouldYield != appearanceYields else { return }
         updateLeadingGlyphs(animated: false)
@@ -869,6 +874,8 @@ final class AddressPill: UIView {
     /// moves slides on `Motion.content`, the host with it where it was pushed (a short host stays
     /// centred and never moves). Reduce Motion: the change is a crossfade.
     private func updateLeadingGlyphs(animated: Bool) {
+        // Reload decides first: it gives its room before any leading glyph does.
+        let reloadMoved = updateReloadYield(animated: animated)
         let yields = leadingYields
         messagesYields = yields.messages
         commentsYields = yields.comments
@@ -894,7 +901,7 @@ final class AddressPill: UIView {
         }
         if placedArrivals { UIView.performWithoutAnimation { glass.contentView.layoutIfNeeded() } }
         // Staying: slide to the new place. Leaving: keep the place and fade.
-        var moves = false
+        var moves = reloadMoved
         if comments, let commentsLeading, commentsLeading.constant != commentsX {
             commentsLeading.constant = commentsX
             moves = true
@@ -1006,23 +1013,27 @@ final class AddressPill: UIView {
         // The glyphs measure their room against the shortest the host may be: the site alone, and
         // whole when it is a registrable domain (a glyph gives way before a site's name is cut).
         let shortest = siteTexts ?? wholeHostTexts
-        let keepsWhole = parts?.isRegistrable == true
-        func cut(_ text: NSAttributedString, keeping keep: Int = 0) -> NSAttributedString {
-            keepsWhole ? text : Self.headCut(text, keeping: keep)
-        }
-        if let compact = shortest.privateCompactUnmarked {
-            // A private page with a lead word: its short form, the host cut behind the symbol.
-            shortestKept = Self.privateMarked(cut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
-        } else if let compact = shortest.compact, shortest.privateUnmarked == nil {
-            // A lead word's short form, the host cut behind its symbol: what the Messages glyph and
-            // Page Appearance measure their room against, as a plain host's head cut is.
-            shortestKept = cut(compact, keeping: Self.warningPrefixLength(compact))
-        } else {
-            shortestKept = shortest.privateUnmarked.map { Self.privateMarked(cut($0), onPage: false, style: hostStyle) }
+        func shortestText(cutting: Bool) -> NSAttributedString? {
+            func cut(_ text: NSAttributedString, keeping keep: Int = 0) -> NSAttributedString {
+                cutting ? Self.headCut(text, keeping: keep) : text
+            }
+            if let compact = shortest.privateCompactUnmarked {
+                // A private page with a lead word: its short form, the host cut behind the symbol.
+                return Self.privateMarked(cut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
+            } else if let compact = shortest.compact, shortest.privateUnmarked == nil {
+                // A lead word's short form, the host cut behind its symbol: what the Messages glyph
+                // and Page Appearance measure their room against, as a plain host's head cut is.
+                return cut(compact, keeping: Self.warningPrefixLength(compact))
+            }
+            return shortest.privateUnmarked.map { Self.privateMarked(cut($0), onPage: false, style: hostStyle) }
                 ?? shortest.resting.map { cut($0) }
         }
+        shortestWhole = shortestText(cutting: false)
+        shortestKept = parts?.isRegistrable == true ? shortestWhole : shortestText(cutting: true)
         let text = wholeHostTexts.resting ?? NSAttributedString()
         hostLabel.attributedText = text
+        // A new name: Reload may give its room or take it back, before the glyphs decide.
+        updateReloadYield(animated: true)
         updateAppearanceYield()
         // The full text's truncation (`fitHostText` changes it for the short form).
         if hostLabel.lineBreakMode != restingTruncation { hostLabel.lineBreakMode = restingTruncation }
@@ -1506,25 +1517,56 @@ final class AddressPill: UIView {
     /// and not collapsing.
     private var reloadShown: Bool { reloadFace != .hidden && !reloadYields && !isEditing && reloadFade > 0 }
 
-    /// A pill narrower than `FixedChoices.pillReloadMinWidth` (the SE's and the mini's phone bar;
-    /// any pill a side pane or Forward makes that narrow): Reload and Stop give their room to the
-    /// site's name. The page sheet keeps Reload and Stop, pull to refresh keeps reloading. Decided
-    /// by the pill's own width (the resting width through the search sheet's morph), never the
-    /// device; kept while the bar collapses, whose compact pill is the host alone at any width.
+    /// The site's name would not fit whole beside Reload: Reload and Stop give their room to it
+    /// ("stackoverflow.com" on the SE's and the 402 pt phones' pill), and come back when it fits;
+    /// "x.com" keeps Reload on every phone's pill. The page sheet keeps Reload and Stop, and pull to refresh
+    /// still reloads. Measured, never by device; kept while the bar collapses and while the field
+    /// is open, whose texts are not the resting pill's (docs/decisions.md, "Reload yields when the
+    /// name does not fit").
     private(set) var reloadYields = false
 
-    /// The pill's width may have crossed `FixedChoices.pillReloadMinWidth`: Reload fades out or
-    /// in with the width's own change (a rotation's or a resize's animation; Reduce Motion: as
-    /// the system animates it), and the host takes or gives back its room. One comparison per
-    /// layout pass; only a change touches the views.
-    private func updateReloadYield() {
-        guard !isCompact, yieldWidth > 0 else { return }
-        let yields = Double(yieldWidth) < FixedChoices.pillReloadMinWidth
-        guard yields != reloadYields else { return }
+    /// Whether the shortest whole form of the name (`shortestWhole`) fits between the leading
+    /// glyphs the page wants and Reload's slot, at the resting width (`yieldWidth`). The glyphs
+    /// count whether or not they have yielded, and Reload and Stop share one slot, so the answer
+    /// depends only on the name, the font, the width and which glyphs the page has: nothing it
+    /// changes feeds back into it, and it cannot flip back and forth (no width margin needed).
+    /// One width per text and font (`wholeMeasured`), one subtraction per layout pass.
+    private var nameFitsBesideReload: Bool {
+        guard let text = shortestWhole else { return true }
+        let width: CGFloat
+        if let last = wholeMeasured, last.text === text, last.font == hostLabel.font {
+            width = last.width
+        } else {
+            width = Self.width(of: text, font: hostLabel.font)
+            wholeMeasured = (text, hostLabel.font, width)
+        }
+        let glyphs = (messagesFace != .hidden ? 1 : 0) + (commentsWanted ? 1 : 0) + (darkPagesIndicator != .hidden ? 1 : 0)
+        let leading = glyphs > 0 ? Spacing.xxs + CGFloat(glyphs) * Metrics.tapTarget : hostLeading.constant
+        return width <= yieldWidth - leading - Self.reloadReserve
+    }
+    private var wholeMeasured: (text: NSAttributedString, font: UIFont?, width: CGFloat)?
+
+    /// A new name, width or set of glyphs may change the answer: Reload fades out or in and the
+    /// host takes or gives back its room. In a layout pass (`animated` false) the change rides the
+    /// width's own animation (a rotation's, a resize's); otherwise Reload fades on `Motion.quick`
+    /// (Reduce Motion: the same fade, alpha only). Only a change touches the views. True when
+    /// the host's room changed.
+    @discardableResult
+    private func updateReloadYield(animated: Bool = false) -> Bool {
+        guard !isCompact, !isEditing, yieldWidth > 0 else { return false }
+        let yields = !nameFitsBesideReload
+        guard yields != reloadYields else { return false }
         reloadYields = yields
-        applyReloadRoom()
-        applyReloadShown()
+        let moved = applyReloadRoom()
+        if animated, reloadFace != .hidden, window != nil, UIView.areAnimationsEnabled, UIView.inheritedAnimationDuration == 0 {
+            // Touches follow the answer at once; the fade follows.
+            if yields { reloadButton?.isUserInteractionEnabled = false }
+            UIView.animate(Motion.quick, changes: { self.applyReloadShown() })
+        } else {
+            applyReloadShown()
+        }
         updateAccessibilityElements()
+        return moved
     }
 
     /// The host's trailing room: Reload's slot while it shows there, else the pill's end. True

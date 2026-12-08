@@ -315,9 +315,9 @@ Every text field's Return says what it does and does it, as iOS users expect:
   ("Fresh from the site"; `tap` when chosen, since on screen it looks like any
   reload); VoiceOver reads Page Appearance (when it shows), the address, then "Reload" or "Stop" and offers Reload Without Cache as
   an action. Not on the start screen, error pages (Try Again), the reader, the open field, the
-  collapsed pill and slim band, which are the host alone, or a pill narrower than
-  `FixedChoices.pillReloadMinWidth` (the SE's), where the site's name takes its room and the page
-  sheet keeps Reload and Stop. The host stays centred in the capsule.
+  collapsed pill and slim band, which are the host alone, or a pill where the site's name would
+  not fit whole beside it (measured: stackoverflow.com on the SE's and the 402 pt phones' pill,
+  never x.com), where the name takes its room and the page sheet keeps Reload and Stop. The host stays centred in the capsule.
 - **More is `ellipsis`** (every layout: the phone bar, the Duo's vertical bar, the inner screen's
   trailing capsule; the gallery's More too): the sign Safari 26, Chrome and Apple's own apps use
   for "more things here". The page sheet it opens holds the page's tools and the app's places,

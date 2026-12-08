@@ -22,10 +22,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **URL pill on the iPhone SE: a long site name still fades at its head ("overflow.com" for
   stackoverflow.com) (2026-12-08, followups):** done (titles-hosts, 2026-12-08). Owner's pick:
-  Reload yields on a narrow pill. On a pill narrower than 176 pt (the SE's and the mini's) Reload
-  and Stop are not there; the site's name gets their room, so stackoverflow.com shows whole on
-  the SE. Reload and Stop stay in the page sheet, and pull to refresh still reloads. Wider phones
-  keep the button. docs/decisions.md, "Reload yields on a narrow pill". What was there: The pill
+  Reload yields on a narrow pill, refined the same day: Reload and Stop give their room exactly
+  when the site's name would not fit whole beside them, so stackoverflow.com shows whole on the SE
+  and on the 402 pt phones, and a short name ("x.com") keeps Reload on every phone's pill. Reload and Stop
+  stay in the page sheet, and pull to refresh still reloads. docs/decisions.md, "Reload yields
+  when the name does not fit". What was there: The pill
   already gives the site every room docs/state-rules.md lets go (the subdomain, Messages, Site
   Comments, Page Appearance, the word "Private", then 90% size). What is left beside the host is
   Reload, which the rules say never yields. Options: (a) Reload yields on a narrow pill only when

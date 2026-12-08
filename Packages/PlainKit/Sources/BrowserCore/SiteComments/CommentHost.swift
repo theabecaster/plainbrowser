@@ -24,9 +24,13 @@ public enum CommentHost {
               // WebKit hands the page's host over in ASCII (`xn--…`); a URL made from typed text
               // may keep it in Unicode: `key(forHost:)` maps both the same way.
               let host = url.host(percentEncoded: false),
-              // An escaped ASCII character in the host (`exa%2Emple.com`) is not a name anyone
-              // typed: the server would read it differently, so it has no key.
-              url.host(percentEncoded: true).map({ !hasEscapedASCII($0) }) == true else { return nil }
+              // A `%` in the host as written is an escape: decoded, it could name another host
+              // (`exa%2Emple.com`) or cut one short (`%00`), so it has no key, never decoded. The
+              // server refuses it too (`bad_host`). `encodedHost` is the host as the address has
+              // it (`xn--…` for one typed in Unicode); `host(percentEncoded: true)` would escape a
+              // Unicode host itself (`b%C3%BCcher.de`) and refuse a real site.
+              URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost.map({ !$0.contains("%") }) == true,
+              !host.contains("%") else { return nil }
         return key(forHost: host)
     }
 
@@ -41,6 +45,8 @@ public enum CommentHost {
     /// and only for a name outside ASCII or with an `xn--` label: a page's address from WebKit is
     /// already ASCII.
     public static func ascii(forHost name: String) -> String? {
+        // A `%` is refused, never decoded (`key(for:)` says why).
+        guard !name.contains("%") else { return nil }
         let mapped: String
         if name.utf8.allSatisfy({ $0 < 0x80 }) {
             mapped = name.lowercased()
@@ -109,16 +115,6 @@ public enum CommentHost {
         guard (1...63).contains(bytes.count), bytes.first != UInt8(ascii: "-"), bytes.last != UInt8(ascii: "-") else { return false }
         if bytes.count >= 4, Array(bytes.dropFirst(2).prefix(2)) == [UInt8(ascii: "-"), UInt8(ascii: "-")] { return label.hasPrefix("xn--") }
         return true
-    }
-
-    private static func hasEscapedASCII(_ host: String) -> Bool {
-        let bytes = Array(host.utf8)
-        for (index, byte) in bytes.enumerated() where byte == UInt8(ascii: "%") {
-            guard index + 1 < bytes.count else { return true }
-            // `%0x` to `%7x` is an ASCII character; `%8x` and up is part of an international name.
-            if bytes[index + 1] < UInt8(ascii: "8") { return true }
-        }
-        return false
     }
 
     private static func isNameByte(_ byte: UInt8) -> Bool {

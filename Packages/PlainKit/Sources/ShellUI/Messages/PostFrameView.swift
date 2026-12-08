@@ -36,7 +36,11 @@ final class PostFrameView: UIView, PostFrameSurface {
 
     private var platform: String { post.link.platform.displayName }
     /// The embed plays on black; a post, the fallback and the wait sit on Plain's ground.
-    private var showsBlackStage: Bool { post.isVideo && postFrame?.phase != .unavailable }
+    /// A player that fills the frame stands on black; an embed that keeps its own size (Facebook's
+    /// landscape video) on Plain's ground, as a post does.
+    private var showsBlackStage: Bool {
+        post.isVideo && (postFrame?.page.fillsFrame ?? EmbedHostPage(post.link).fillsFrame) && postFrame?.phase != .unavailable
+    }
 
     convenience init(_ postFrame: PostFrame) {
         self.init(post: postFrame.post, postFrame: postFrame)
@@ -166,6 +170,11 @@ final class PostFrameView: UIView, PostFrameSurface {
         } completion: {
             Motion.animate(Motion.zoomReturn) { button.transform = .identity }
         }
+    }
+
+    var embedSize: CGSize {
+        layoutIfNeeded()
+        return stage.bounds.size
     }
 
     func setObscured(_ insets: UIEdgeInsets) {

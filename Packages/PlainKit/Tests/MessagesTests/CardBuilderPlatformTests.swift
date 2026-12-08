@@ -132,12 +132,14 @@ final class SavedPages: URLProtocol, @unchecked Sendable {
 
     @Test func aLoginPageIsNeverReadIntoTheCard() async throws {
         SavedPages.serve([
-            "https://www.facebook.com/NASA/videos/10155497958441772/": .init(redirect: "https://m.facebook.com/login/?next=x"),
+            // A video's card reads its canonical address, `/watch/?v=<id>` (Post View's recognizer,
+            // 2026-12-08); routes match without the query.
+            "https://www.facebook.com/watch/": .init(redirect: "https://m.facebook.com/login/?next=x"),
             "https://m.facebook.com/login/": .init(body: try Self.fixture("facebook-login.html")),
         ])
         let build = await CardBuilder(protocols: [SavedPages.self]).build(URL(string: "https://www.facebook.com/NASA/videos/10155497958441772/")!)
         #expect(build.source == "wall" && build.card.isFallback && build.card.site?.key == .facebook)
-        #expect(build.card.url.absoluteString == "https://www.facebook.com/NASA/videos/10155497958441772/")
+        #expect(build.card.url.absoluteString == "https://www.facebook.com/watch/?v=10155497958441772" && build.card.isVideo)
         // What the sharing app handed over still makes a card of it.
         let shared = await MessagesService.shareCard(
             .init(url: build.card.url, title: "NASA | Launch day", text: nil, picture: try Self.picture(width: 640, height: 360)),

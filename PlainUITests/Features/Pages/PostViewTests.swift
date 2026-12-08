@@ -35,11 +35,10 @@ final class PostViewTests: XCTestCase {
         app.descendants(matching: .any)["postFrame"].firstMatch
     }
 
+    /// Every screen that shows something, named by size (`attachEveryScreen`): on the Duo the
+    /// one in use may not be `main`.
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachEveryScreen(name)
     }
 
     /// A tapped post link: Post View in the tab, with the embed, Show Website and the pill's
@@ -80,6 +79,63 @@ final class PostViewTests: XCTestCase {
         app.webViews.links["Shared post"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website is kept for this post in this tab")
         XCTAssertFalse(postView(app).exists)
+    }
+
+    /// History, opened: the list its rows are in.
+    private func openHistory(_ app: XCUIApplication) -> XCUIElement {
+        // The history writer batches: give it a moment, then open History.
+        pause(1.5)
+        app.buttons["more"].tap()
+        let history = app.buttons["History"]
+        XCTAssertTrue(history.waitFor(timeout: 3))
+        history.tap()
+        let pane = app.otherElements["sidePane"]
+        let list: XCUIElement = pane.waitFor(timeout: 2) ? pane : app
+        XCTAssertTrue(list.staticTexts["Post Links"].waitFor(timeout: 5), "History lists the visits")
+        pause(0.5)
+        return list
+    }
+
+    private func rows(_ list: XCUIElement, titled title: String) -> Int {
+        list.staticTexts.matching(NSPredicate(format: "label == %@", title)).count
+    }
+
+    /// Opening a post in Post View is one visit in History, as its page would have been, and
+    /// Show Website on it is the same open, not a second visit.
+    func testPostViewRecordsOneVisit() throws {
+        let app = try launch()
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
+        app.buttons["postFrame.open"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website loads the post's page")
+        let list = openHistory(app)
+        shot("one-visit-history")
+        XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post")
+        XCTAssertEqual(rows(list, titled: "Post Website"), 0, "Show Website added no second visit")
+    }
+
+    /// A post's address typed in the address bar: Post View too, and one visit. Every load Plain
+    /// starts (a typed address, a link from another app or a chat) took the page it replaced
+    /// for the post itself until 2026-12-08, so it loaded the website.
+    func testTypedPostShowsPostView() throws {
+        let app = try launch()
+        go(app, to: "/post/www.instagram.com/p/ABC123/")
+        XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View took the page's place")
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
+        shot("typed")
+        let list = openHistory(app)
+        XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post typed")
+    }
+
+    /// A post that falls back to its page is one visit too: the page's.
+    func testFallbackRecordsOneVisit() throws {
+        let app = try launch()
+        app.webViews.links["Removed post"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15))
+        let list = openHistory(app)
+        shot("fallback-history")
+        XCTAssertEqual(rows(list, titled: "Post Website"), 1, "the post's page is one visit")
+        XCTAssertEqual(rows(list, titled: "Instagram post"), 0, "the stand-in left no visit of its own")
     }
 
     /// Back on Post View shows the page its link was tapped on, as it was.
@@ -136,6 +192,35 @@ final class PostViewTests: XCTestCase {
         XCTAssertTrue(app.webViews.links["Removed post"].waitFor(timeout: 10))
         app.webViews.links["Removed post"].tap()
         strip("5-unavailable", frames: 20)
+    }
+
+    /// The three ways out of Post View at full speed, for a screen recording of the simulator
+    /// (`xcrun simctl io recordVideo`): Back over the links page, Show Website, and a post the
+    /// platform will not show falling back to its page. Each step rests 3 s so the recording's
+    /// frames around it are easy to find. Runs on request (`PLAIN_CAPTURE=1`).
+    func testCaptureCrossfades() throws {
+        executionTimeAllowance = 240
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        pause(3)
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10))
+        pause(3)
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.links["Shared post"].waitFor(timeout: 10))
+        pause(3)
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10))
+        pause(3)
+        app.buttons["postFrame.open"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10))
+        pause(3)
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.links["Removed post"].waitFor(timeout: 10))
+        pause(3)
+        app.webViews.links["Removed post"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15))
+        pause(3)
     }
 
     /// Post View's screens for the device matrix (`scripts/matrix.sh -only-testing:` this test):

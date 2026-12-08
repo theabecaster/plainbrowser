@@ -13233,5 +13233,11 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   finishes and clears only that one); a name queued on a bare accept and not yet sent crossed
   the cut-over (the sweep takes it out of the queue). The sweep task is dropped at sign-out.
   Left: the phone's mark file is written again only at the next start if its write failed.
+- **Code review round 4 (Codex, the last allowed): 3 blocking.** Fixed, and **these three fixes
+  were not reviewed again**: the queue could send a name before the cut-over's sweep ran at
+  start (the queue waits for the sweep past the date); a retry of an owed Accept could clear a
+  newer Accept's debt, and a server that replays an old request generation could have a
+  withdrawn Accept finished (the mark is now a number made on the device for one Accept; a retry
+  signs, finishes and clears only while that same mark stands).
 - **Open for the owner before 2027-03-15.** Whether a phone on which the person accepted Ana in a
   group may sign for a later DM with her by itself, so that case does not show as Requested.

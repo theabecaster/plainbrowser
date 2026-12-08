@@ -1115,9 +1115,10 @@ owed in the device's database before the request goes, and the mark is cleared o
 server's answer: that it holds the statement, or an error (the person then sees the accept fail).
 A quit, a lost answer or an older server leaves it owed, and each connect sends it again; where
 the request still shows on this device (the answer never came), that finishes the accept here
-too. The mark names the request (its generation), and is read again just before each retry
-signs. Deleting the request, a newer request in its place, or a block of its sender ends the
-debt: nothing is signed for an Accept the person took back. A reply needs none: the
+too. The mark is a number the device makes for that one Accept. A retry signs only while it
+still stands, and finishes and clears only that same mark, in one write. Deleting the request,
+a newer request in its place, or a block of its sender removes it, and nothing the server says
+brings it back: nothing is signed or finished for an Accept the person took back. A reply needs none: the
 message is the proof, and it cannot arrive without itself.
 
 **Checking one [requester, server].** All must hold, else the statement counts for nothing:
@@ -1154,7 +1155,7 @@ message is the proof, and it cannot arrive without itself.
   message of theirs) waits again: an accept taken on the server's word does not outlive the date.
   Whatever state the DM has here (a request, deleted): a state is the server's word. This
   account's name and photo still queued for such a DM leave the queue, and go when the accept is
-  proved. A DM whose
+  proved; past the date nothing leaves the queue before this transaction is stored. A DM whose
   creator cannot be read then waits too. Every caller waits for that one transaction. Until it
   commits the answer is already "proof required", every later call tries it again, and no name
   or photo is queued for anyone; every write that would apply a bare accept reads the mark in

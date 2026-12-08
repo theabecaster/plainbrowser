@@ -87,26 +87,28 @@ extension MessagesEngine {
         do {
             // With this device's signed statement (protocol §10A): the one who asked takes the
             // accept from it, not from the server's word.
-            try await authed { token throws(APIError) in try await self.postAccept(conversation, token: token) }
+            _ = try await authed { token throws(APIError) in try await self.postAccept(conversation, token: token) }
         } catch { throw surfaced(error) }
         await finishAccept(conversation)
     }
 
     /// The server took the accept: the request is a conversation here, and its sender a friend.
-    /// `owedMark`: after a retry of an owed Accept. Only the request that Accept was for (its
-    /// generation, `owedMark`), still shown as one, and its sender not blocked since.
-    func finishAccept(_ conversation: ID16, owedMark: Int64? = nil) async {
+    /// `owed`: after a retry of an owed Accept, with its mark. Only while that mark still stands
+    /// (the same Accept: not deleted, replaced or blocked since), in one write with clearing it
+    /// when the server holds the statement (`held`).
+    func finishAccept(_ conversation: ID16, owed: (mark: Int64, held: Bool)? = nil) async {
         guard let store else { return }
         let done = (try? await store.write { db -> Bool in
-            if let owedMark {
-                guard try db.int(
-                    """
-                    SELECT 1 FROM conversation c WHERE c.server_id = ? AND c.kind = 0 AND c.state = 1
-                      AND coalesce(c.request_generation, 0) + 1 = ?
-                      AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
-                    """,
-                    [conversation.uuidString, owedMark]
-                ) != nil else { return false }
+            if let owed {
+                guard let state = try Int64.fetchOne(
+                    db, sql: "SELECT c.state FROM conversation c WHERE c.server_id = ? AND c.accept_owed = ? AND \(Self.owedSQL)",
+                    arguments: [conversation.uuidString, owed.mark]
+                ) else { return false }
+                if owed.held {
+                    try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ? AND accept_owed = ?", arguments: [conversation.uuidString, owed.mark])
+                }
+                // Already a conversation here: only the statement was owed.
+                guard state == StoredConversationState.request.rawValue else { return false }
             }
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])
             try db.execute(

@@ -105,6 +105,10 @@ extension MessagesEngine {
     }
 
     private func drainDue() async {
+        // Past the cut-over nothing leaves before its sweep is stored: it takes this account's
+        // name and photo out of the queue where the accept they were queued on was never proved
+        // (protocol §10A). Not stored (it failed): the next drain asks again.
+        guard await acceptSweepDone() else { return }
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in

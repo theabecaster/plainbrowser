@@ -218,48 +218,51 @@ extension MessagesEngine {
     /// one can be made. The conversation is marked owed first, in the store, and the mark goes
     /// when the server says it holds the statement, or refuses: a server from before proofs (204),
     /// a lost answer or a quit in between leaves it owed, and each connect sends it again
-    /// (`sendOwedAccepts`). The mark names the request it was made for (`owedMark`).
-    /// `again`: a retry of an owed one. It signs only while the mark still stands.
-    func postAccept(_ conversation: ID16, token: String, again: Bool = false) async throws(APIError) {
+    /// (`sendOwedAccepts`). The mark is a number made here for this one Accept (`accept_owed`):
+    /// deleting the request, a newer request or a block removes it, and nothing the server says
+    /// brings it back.
+    /// `retrying`: the mark of an owed Accept. It signs only while that mark still stands.
+    /// Returns the mark, and whether the server holds the statement.
+    @discardableResult
+    func postAccept(_ conversation: ID16, token: String, retrying: Int64? = nil) async throws(APIError) -> (mark: Int64?, held: Bool) {
         guard let signed = await signedAccept(conversation) else {
-            if again {
-                await clearOwedAccept(conversation, mark: nil)
+            if let retrying {
+                await clearOwedAccept(conversation, mark: retrying)
                 throw APIError.transport
             }
             try await api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
-            return
+            return (nil, false)
         }
-        // The mark as it stands for this request: only that one is cleared by the answer.
+        let fresh = Int64.random(in: 1...Int64.max)
         let mark = (try? await store?.write { db -> Int64? in
-            if !again {
-                try db.execute(sql: "UPDATE conversation SET accept_owed = \(Self.owedMark) WHERE server_id = ? AND kind = 0", arguments: [conversation.uuidString])
+            if let retrying {
+                return try db.int("SELECT 1 FROM conversation c WHERE c.server_id = ? AND c.accept_owed = ? AND \(Self.owedSQL)", [conversation.uuidString, retrying]) != nil ? retrying : nil
             }
-            return try Int64.fetchOne(db, sql: "SELECT c.accept_owed FROM conversation c WHERE c.server_id = ? AND \(Self.owedSQL)", arguments: [conversation.uuidString])
+            try db.execute(sql: "UPDATE conversation SET accept_owed = ? WHERE server_id = ? AND kind = 0", arguments: [fresh, conversation.uuidString])
+            return fresh
         }) ?? nil
         // Taken back meanwhile (deleted, blocked, a newer request): nothing is signed.
-        if again, mark == nil { throw APIError.transport }
+        if retrying != nil, mark == nil { throw APIError.transport }
         do {
             let answer: Wire.AcceptResponse? = try await api.callOptional(
                 "POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token, body: Wire.AcceptRequest(signed)
             )
-            guard answer?.proof == true else { return }
+            guard answer?.proof == true else { return (mark, false) }
         } catch {
             // The server answered and took nothing: the person sees the failure and accepts
             // again, or does not. Only an unknown outcome (the request may have arrived) stays owed.
-            if !error.isUnknownOutcome { await clearOwedAccept(conversation, mark: mark) }
+            if !error.isUnknownOutcome, let mark { await clearOwedAccept(conversation, mark: mark) }
             throw error
         }
-        await clearOwedAccept(conversation, mark: mark)
+        // A first Accept clears its mark here; a retry clears it with the finish, in one write.
+        if retrying == nil, let mark { await clearOwedAccept(conversation, mark: mark) }
+        return (mark, true)
     }
 
-    /// The mark of an Accept made on this device: the request's generation plus one, so a newer
-    /// request in the same DM is not the one the person accepted.
-    static let owedMark = "coalesce(request_generation, 0) + 1"
-
-    /// An owed accept that still stands, for conversation `c`: this request, not deleted, and its
-    /// sender not blocked.
+    /// An owed Accept that still stands, for conversation `c`: not deleted, and its sender not
+    /// blocked.
     static let owedSQL = """
-        c.kind = 0 AND c.state IN (0, 1) AND c.accept_owed = coalesce(c.request_generation, 0) + 1
+        c.kind = 0 AND c.state IN (0, 1) AND c.accept_owed != 0
         AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
         """
 
@@ -271,14 +274,10 @@ extension MessagesEngine {
         )
     }
 
-    /// `mark`: only the debt of that request (a newer one's stays).
-    private func clearOwedAccept(_ conversation: ID16, mark: Int64?) async {
+    /// Only the debt of that one Accept.
+    private func clearOwedAccept(_ conversation: ID16, mark: Int64) async {
         _ = try? await store?.write { db in
-            if let mark {
-                try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ? AND accept_owed = ?", arguments: [conversation.uuidString, mark])
-            } else {
-                try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ?", arguments: [conversation.uuidString])
-            }
+            try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ? AND accept_owed = ?", arguments: [conversation.uuidString, mark])
         }
     }
 
@@ -286,8 +285,9 @@ extension MessagesEngine {
     /// Only for accepts the person made on this device (`accept_owed`): a row that says another
     /// device accepted is the server's word, and this device signs nothing on it. An Accept whose
     /// answer never came (the request still shows here) is finished the same way. Each is looked
-    /// at again just before it is signed: one the person has since deleted, one a newer request
-    /// replaced, or one whose sender they blocked is not sent.
+    /// at again just before it is signed, and finished only while its own mark still stands: one
+    /// the person has since deleted, one a newer request replaced, or one whose sender they
+    /// blocked is neither sent nor finished.
     func sendOwedAccepts() async {
         guard let store, !owedAcceptsRunning else { return }
         owedAcceptsRunning = true
@@ -300,11 +300,12 @@ extension MessagesEngine {
         }) ?? []
         for row in owed {
             guard epoch == sessionEpoch else { return }
-            guard let id = ID16(uuidString: row.id),
-                  (try? await authed { token throws(APIError) in try await self.postAccept(id, token: token, again: true) }) != nil, epoch == sessionEpoch
+            guard let id = ID16(uuidString: row.id) else { continue }
+            let mark = row.mark
+            guard let answer = try? await authed({ token throws(APIError) in try await self.postAccept(id, token: token, retrying: mark) }),
+                  epoch == sessionEpoch
             else { continue }
-            // The request the person accepted, still shown as one here: it is a conversation now.
-            await finishAccept(id, owedMark: row.mark)
+            await finishAccept(id, owed: (mark, answer.held))
         }
     }
 }

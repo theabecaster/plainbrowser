@@ -327,9 +327,10 @@ extension MessagesEngine {
             let final = content(withPicture, reply: reply)
             let after = nowMs
             _ = try? await store.write { db in
-                // The picture did not go up (a request not accepted yet takes none, api §9; no
-                // network): the card goes as its title, host and text, and this device's own
-                // bubble shows the same, never the room of a picture that is not coming.
+                // The picture did not go up (a request takes only its one message's picture, api
+                // §9, and a server from before 2026-12-07 none; no network): the card goes as its
+                // title, host and text, never failed, and this device's own bubble shows the
+                // same, never the room of a picture that is not coming.
                 if ref == nil, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
                     kept.imageAspect = nil
                     kept.thumb = nil

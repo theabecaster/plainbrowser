@@ -562,6 +562,57 @@ struct PersonRow: View {
     }
 }
 
+/// A request's link card: the picture at its shape (decoded off the main thread; the blurred
+/// stand-in until then), the title and the site. Not a link: a request's page opens after the
+/// accept, from the conversation.
+private struct RequestCardPreview: View {
+    var card: MessageCard
+    @State private var picture: UIImage?
+    @State private var width: CGFloat = 0
+
+    private var aspect: Double? {
+        card.imageUnavailable ? nil : card.imageAspect.map { min(max($0, ChatCardLayout.aspects.lowerBound), ChatCardLayout.aspects.upperBound) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let aspect {
+                // The card's full width; a tall picture is cropped to the height limit.
+                Color(uiColor: Palette.paperHairline)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: min(width / aspect, FixedChoices.messagesRequestCardPictureMaxHeight).rounded())
+                    .overlay {
+                        if let picture {
+                            Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
+                        }
+                    }
+                    .clipped()
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if let title = card.title ?? card.caption, !title.isEmpty {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Style.ink).lineLimit(2)
+                }
+                Text(ChatCardLayout.addressText(card.url)).font(.footnote).foregroundStyle(Style.inkSecondary).lineLimit(1)
+            }
+            .padding(Spacing.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Style.card)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .clipShape(.rect(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Style.hairline, lineWidth: 1))
+        .task(id: card.imageFile ?? URL(fileURLWithPath: "/")) {
+            let file = card.imageFile, thumb = card.imageThumb
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                if let file { return ChatPictures.decode(.file(file)) }
+                return thumb.flatMap { ChatPictures.decodeSmall($0) }
+            }.value
+            withAnimation(Motion.orCrossfade(Motion.content)) { picture = image }
+        }
+    }
+}
+
 /// One friend request: who, their one message (two lines; a tap shows it whole, nothing is marked
 /// read), Accept or Join, and the visible ••• with Delete, Report and Block.
 private struct RequestRow: View {
@@ -603,7 +654,22 @@ private struct RequestRow: View {
                     }
                 }
             }
-            if let preview = request.preview, !preview.isEmpty, !isAccepted {
+            if let card = request.card, !isAccepted {
+                // A link's card: its words, then the card with its picture (owner, 2026-12-07).
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    if let text = request.text, !text.isEmpty {
+                        Text(text).font(.subheadline).foregroundStyle(Style.inkSecondary)
+                            .lineLimit(isExpanded || typeSize.isAccessibilitySize ? nil : 2)
+                    }
+                    RequestCardPreview(card: card)
+                }
+                .padding(.leading, 40 + Spacing.m)
+                .contentShape(.rect)
+                .onTapGesture { withAnimation(Motion.orCrossfade(Motion.content)) { isExpanded.toggle() } }
+                .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: Motion.stepFadeOut))))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("addFriends.requestCard")
+            } else if let preview = request.preview, !preview.isEmpty, !isAccepted {
                 Text(preview)
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)

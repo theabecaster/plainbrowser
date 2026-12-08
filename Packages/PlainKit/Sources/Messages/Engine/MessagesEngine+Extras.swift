@@ -484,11 +484,10 @@ extension MessagesEngine {
 
     // MARK: Card pictures (api §9, protocol §9 "Attachment encryption")
 
-    func attachmentsDirectory() -> URL? {
-        guard let directory = store?.directory?.appending(path: "Attachments") else { return nil }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
-    }
+    /// The same folder as `attachmentsFolder()`, which every read joins file names to: an
+    /// in-memory store (test isolation) keeps card pictures in its scratch folder too, rather
+    /// than none at all.
+    func attachmentsDirectory() -> URL? { attachmentsFolder() }
 
     nonisolated static func pixelSize(_ jpeg: Data) -> (w: Int, h: Int)? {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
@@ -718,6 +717,14 @@ extension MessagesEngine {
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
             await sweepAttachmentFiles()
+            // A request's card shows its picture in the request's row too, which reads the lists.
+            let inRequest = try? await store.read { db in
+                try db.int(
+                    "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND c.state = ?",
+                    [messageID, StoredConversationState.request.rawValue]
+                )
+            }
+            if inRequest != nil { await publishAll() }
         } catch let error as APIError where error.isUnknownOutcome {
             // The stand-in stays and the row keeps waiting: the next run tries again
             // (`resumeCardImages`).

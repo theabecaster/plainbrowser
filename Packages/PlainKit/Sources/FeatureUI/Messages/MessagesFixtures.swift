@@ -40,7 +40,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// a long run of photos for the scroll test.
         case media
         /// The standard world and a request Gabriela has not accepted: its one message (a link's
-        /// card, without a picture) went, and a text and a photo wait for her accept. A message
+        /// card, with its picture) went, and a text and a photo wait for her accept. A message
         /// that is exactly "accept" makes her accept.
         case pending
         /// The standard world with people typing: Ana (pinned), Mia and two of Run club in the
@@ -803,13 +803,15 @@ extension MessagesFixtureModel {
         let gabriela = ChatPerson(id: Self.id(11), name: "Gabriela Hernández", handle: "gabriela")
         requested.append(gabriela)
         let start = now.addingTimeInterval(-9 * 60)
-        // The request's one message: a link's card as it goes into a request, with no picture.
+        // The request's one message: a link's card, with its picture (owner, 2026-12-07).
+        var trail = PostCard(
+            url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, platform: nil, authorName: nil,
+            title: "Mist Trail to Vernal Fall", imageAspect: 1.5
+        )
+        trail.imageData = FixturePictures.jpeg(index: 2, aspect: 1.5)
         let link = ChatMessage(
             id: Self.id(9201), sender: me, isOwn: true, text: "The trail I told you about",
-            card: PostCard(
-                url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, platform: nil, authorName: nil,
-                title: "Mist Trail to Vernal Fall", imageAspect: nil
-            ),
+            card: trail,
             date: start, delivery: .delivered
         )
         let text = ChatMessage(

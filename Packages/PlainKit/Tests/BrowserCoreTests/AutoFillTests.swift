@@ -315,9 +315,11 @@ struct AutoFillPlanTests {
             AutoFillField(index: 2, autocomplete: "cc-number", value: "4242 4242 4242 4242"),
             AutoFillField(index: 3, autocomplete: "cc-exp", value: "03 / 29"),
             AutoFillField(index: 4, autocomplete: "postal-code", placeholder: "CVC"),
+            AutoFillField(index: 5, autocomplete: "postal-code", label: "Security code (not postal code)"),
         ])
         #expect(form.matches[0]?.kind == .cardCode)
         #expect(form.matches[4]?.kind == .cardCode)
+        #expect(form.matches[5]?.kind == .cardCode)
         #expect(form.group(at: 0) == nil)
         guard case .card(let kept) = try #require(AutoFillCapture.captures(from: form).first) else { Issue.record("no card"); return }
         #expect(kept.holderName == "Lovelace")

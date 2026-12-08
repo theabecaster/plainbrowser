@@ -254,12 +254,15 @@ public enum AutoFillClassifier {
 
     /// The field's name and id are the strongest words (a developer wrote them for this field);
     /// then its label, its accessibility label and its placeholder.
-    /// The field's name, id, label or placeholder names a card's security code.
+    /// The field's name, id, label or placeholder names a card's security code. Any of the
+    /// words is enough, with none of the guess's exceptions ("postal", "promo"): a label reading
+    /// "Security code (not postal code)" must not talk its way out. Being wrong here only costs
+    /// a fill.
     static func saysSecurityCode(_ field: AutoFillField) -> Bool {
         guard let rule = rules.first(where: { $0.kind == .cardCode }) else { return false }
         return [field.name, field.id, field.label, field.ariaLabel, field.placeholder]
             .filter { !$0.isEmpty }.map(normalized)
-            .contains { text in rule.words.contains(where: text.contains) && !rule.unless.contains(where: text.contains) }
+            .contains { text in rule.words.contains(where: text.contains) }
     }
 
     static func guessed(_ field: AutoFillField) -> AutoFillKind? {

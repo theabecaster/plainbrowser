@@ -11741,4 +11741,42 @@ and didn't add it to my wallet at all."
   download, the fallback with the real reader, the blank tab and private tabs are tested for
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
-- **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+- **Signposts:** `wallet.load` (interval, off main, once per process: see "PassKit loads on the
+  first pass"), `wallet.read` (interval, off main), `wallet.show` (event).
+
+## PassKit loads on the first pass (2026-12-07, perf-launch)
+
+TestFlight build 2612071923 launched slower and held more memory: the batch A/B against
+`perf-baseline` failed on first frame (+14%), search field (+10%), last-tab launch (+15%) and
+memory (+4 MB), with every other metric the same.
+
+- **Culprit.** The `wallet-passes` merge (cf6c4a38), alone. Measured against its parent
+  (d924df0a) on m6desk, launch tests only, 3 rounds: first frame 512.8 to 572.2 ms (+60.9),
+  search field 246.6 to 272.2 ms (+26.2), last-tab launch 357.6 to 406.1 ms (+42.6), memory
+  66.5 to 69.9 MB (+3.5). That is the whole regression. The send fix, the bar's Messages
+  button, `pending-ux` and the re-download changes cost nothing that the A/B can see.
+- **Cause.** `import PassKit` in WebEngine and ShellUI. An import links the framework into the
+  app (`otool -L`: `PassKit.framework/PassKit` and `libswiftPassKit.dylib`), so every launch
+  loads PassKit and what it needs, and pays for it after `main` too (the intervals start at
+  `main`), though only a page's "Add to Apple Wallet" ever uses it. No Wallet code ran at
+  launch; the link alone was the cost.
+- **Fix.** No app source imports PassKit. `WalletPassKit` (WebEngine) loads it with `dlopen`
+  the first time a page serves a pass, off the main thread, once per process, and makes its
+  three public calls through the Objective-C runtime: `PKPass(data:)`,
+  `PKAddPassesViewController.canAddPasses()` and `PKAddPassesViewController(passes:)`. A pass
+  is held as `NSObject`. The sheet's delegate answers `addPassesViewControllerDidFinish:` by
+  its selector. `WalletPassReader.canAddPasses` became async (it is the first ask, so it
+  loads), and a download cancelled while it waits stays a cancelled download. The feature is
+  unchanged for the person.
+- **Why not a weak link or a lazy link.** A weak link still loads the framework at launch when
+  it is there. The linker's lazy loading (`-lazy_framework`) is for C functions, not for a framework's
+  Objective-C classes, which is all PassKit is to us. A framework of
+  our own around PassKit, loaded on demand, would need a new embedded target for three calls.
+- **Guards.** `scripts/check.sh --lint` refuses an import of PassKit in app code, in any form
+  (the list is `lazy_frameworks`: add a framework there when it is used rarely and costs a
+  launch). `WalletPassTests.passKitLoadsOnAskAndAnswersThroughTheRuntime` checks the load, that
+  `PKPass(data:)` is reached (PassKit's own error comes back) and that the names used are
+  PassKit's. `aPassCancelledWhileWalletIsAskedStaysACancelledDownload` covers the new wait.
+  The system sheet with a real, Apple-signed pass is checked on the device, as before.
+- **Rule from this.** A system framework that most launches never use is not imported in app
+  code. Before a new `import` of one, measure the launch A/B, or load it on first use.

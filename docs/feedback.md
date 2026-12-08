@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Build 2612071923 launched slower (2026-12-07):** fixed on branch `perf-launch`, for the
+  next TestFlight. The batch perf A/B against `perf-baseline` failed: first frame +14%, search
+  field +10%, last-tab launch +15%, memory +4 MB. The cause was the Add to Wallet fix:
+  importing PassKit linked it into the app, so every launch loaded it. PassKit now loads the
+  first time a page serves a pass, off the main thread; Add to Wallet works as before.
+  docs/decisions.md, "PassKit loads on the first pass".
 - **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
   `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
   going through to Gabriela". The hotfix made held messages go; this is what the person sees

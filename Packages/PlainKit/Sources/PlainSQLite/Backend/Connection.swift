@@ -251,7 +251,16 @@ final class NativeConnection {
 
     /// GRDB's `readOnly` for a read-write connection: `PRAGMA query_only` around `body`.
     private func readOnly<T>(_ body: () throws -> T) throws -> T {
-        if queryOnlyDepth == 0 { try executeUncached("PRAGMA query_only = 1") }
+        if queryOnlyDepth == 0 {
+            // SQLite applies a flag pragma when it compiles it. An interrupt in its step would
+            // throw with `query_only` left on, and every later write would fail with
+            // SQLITE_READONLY. A cancel still stops the read, at its next statement.
+            if let cancellation {
+                try cancellation.suppressingInterrupts { try executeUncached("PRAGMA query_only = 1") }
+            } else {
+                try executeUncached("PRAGMA query_only = 1")
+            }
+        }
         queryOnlyDepth += 1
         var result = Result { try body() }
         queryOnlyDepth -= 1

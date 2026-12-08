@@ -212,6 +212,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ $SLOW == true ]] && export TEST_RUNNER_PLAIN_SLOW_TESTS=1
+          # As scripts/test.sh: one test case per core at a time, at most 8 (unbounded, the
+          # WebEngine tests starved each other's page loads).
+          cores=$(sysctl -n hw.ncpu)
+          export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(( cores < 8 ? cores : 8 ))
           source scripts/lib/sim.zsh
           udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-pkg com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
           mkdir -p build/test

@@ -11551,6 +11551,22 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   pop the outgoing screen's pinned header (Back) and the incoming one's (Done) both show, as each
   screen carries its own header; the conversation's composer returns at the end of Info's
   dismissal rather than being uncovered; the system sheet's dimming clears late.
+- **Follow-ups (lead, 2026-12-07):**
+  - **Messages' headers crossfade with a push or pop**, as the system's bar does: the leaving
+    screen's controls and title fade out as the arriving one's fade in (alongside the transition,
+    so an interactive pop drives them with the finger and a cancel plays them back), so Back and
+    Done never show side by side. Only the controls fade; each screen's paper moves with it.
+  - **Reader answers a slow swipe.** The screen-edge recognizer let a slow, deliberate swipe from
+    the edge go to the reader page (its text loupe), measured on the iPhone 17 and the Duo's inner
+    screen. Reader now has its own pan that starts within `FixedChoices.readerSwipeEdgeZone`
+    (24 pt) of the leading edge; the reader page's gestures, taps aside, wait for it there, and it
+    fails at once unless the finger goes sideways.
+  - **The reply reads where the finger came down** (`shouldReceive`), not the pan's location less
+    its translation, which could still be zero when the pan asked: a swipe beside my own message
+    became a reply, and one on theirs could miss it (seen as flaky tests).
+  - **Left as they are:** the composer at the end of Info's dismissal is uncovered by the sheet,
+    not swapped in (read frame by frame); the dimming is the system sheet's own. SwiftUI's pushed
+    sheet screens keep both headers during a pop (SwiftUI owns that transition): for the design lead.
 ## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
 
 - **Why:** owner, TestFlight 2612071607: messages to a friend who had not accepted his request

@@ -780,6 +780,35 @@ import Testing
         await w.stop()
     }
 
+    /// A ban met at the card picture's upload, the first request: nothing more is asked, the
+    /// mark is written, and no bundle goes.
+    @Test func aBanMetAtThePicturesUploadStopsTheSend() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.ban("ana", rule: 3)
+        let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
+        let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg, card: Self.postCard)
+        let result = await w.share.send(content, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.banned])
+        #expect(await w.pair.server.count("/devices", by: Self.sheet) == 0, "nothing after the reserve")
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == 0)
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark)?.ended == .banned)
+        #expect(w.waiting == 0)
+        await w.stop()
+    }
+
+    /// Another sheet heard the session's end: this one asks the server nothing under it.
+    @Test func aMarkAnotherSheetWroteStopsThisOne() async throws {
+        let w = try await Self.world(activate: false)
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let token = try #require(try w.pair.ana.secrets.read(.session))
+        MessagesSessionEndMark(generation: session.generation, token: token, ended: .signInAgain).publish(in: w.files)
+        #expect(w.share.state() == .ended(.signInAgain))
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.isSignedOut)
+        #expect(await w.pair.server.count("", by: Self.sheet) == 0)
+        await w.stop()
+    }
+
     /// A mark for another token (an earlier sign-in) says nothing: the sheet lists, and Plain
     /// removes it without asking the server.
     @Test func aMarkOfAnotherSessionIsIgnoredAndRemoved() async throws {

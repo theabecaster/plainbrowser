@@ -212,6 +212,34 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         return MessagesSessionEndMark(generation: f.generation, tokenHash: hash, ended: MessagesSessionFile.Ended(rawValue: f.ended) ?? .signInAgain)
     }
 
+    /// Publishes the mark under the mark's lock (`withLock`), so the app never removes a mark it
+    /// did not read.
+    public func publish(in files: MessagesSharedFiles) {
+        Self.withLock(files) { try? write(to: files.sessionEndMark) }
+    }
+
+    /// Removes the mark only if it is still `expected` (any mark when nil), under the lock.
+    @discardableResult
+    public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSessionEndMark?) -> Bool {
+        withLock(files) {
+            if let expected, read(files.sessionEndMark) != expected { return false }
+            return (try? FileManager.default.removeItem(at: files.sessionEndMark)) != nil
+        }
+    }
+
+    /// One writer or remover at a time across the app and the extension: an exclusive `flock` on
+    /// `session-ended.lock`, held for a file write at most. Without the lock (the folder cannot be
+    /// made) the work runs anyway: a lost race costs one more question to the server.
+    static func withLock<T>(_ files: MessagesSharedFiles, _ body: () -> T) -> T {
+        try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
+        let fd = open(files.sessionEndMark.path + ".lock", O_RDWR | O_CREAT, 0o600)
+        guard fd >= 0 else { return body() }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0, errno == EINTR {}
+        defer { flock(fd, LOCK_UN) }
+        return body()
+    }
+
     public func write(to url: URL) throws {
         let f = File(v: Self.version, generation: generation, token_sha256: tokenHash.base64EncodedString(), ended: ended.rawValue)
         let e = JSONEncoder()

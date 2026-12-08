@@ -21,12 +21,14 @@ extension MessagesEngine: HandoffOutbox {
         if same, previous?.ended == ended { return }
         let generation = same ? previous?.generation ?? 0 : (previous?.generation ?? 0) + 1
         let file = MessagesSessionFile(signedIn: signedIn, generation: generation, accountID: account, deviceID: device, ended: ended)
-        do { try file.write(to: files.session) } catch {
+        do {
+            try file.write(to: files.session)
+            // A new sign-in, a sign-out, or this session's end now in the file: the extension's
+            // mark has said what it had to. Kept when the file could not say it.
+            if !same || ended != nil { MessagesSessionEndMark.remove(in: files, ifStill: nil) }
+        } catch {
             Self.log.error("session file write failed: \(String(describing: error), privacy: .public)")
         }
-        // A new sign-in, a sign-out, or this session's end now in the file: the extension's mark
-        // has said what it had to.
-        if !same || ended != nil { try? FileManager.default.removeItem(at: files.sessionEndMark) }
         if !signedIn {
             // Sign Out and Delete Account delete the snapshot with the keys (plan §8).
             try? FileManager.default.removeItem(at: files.trustSnapshot)
@@ -63,23 +65,35 @@ extension MessagesEngine: HandoffOutbox {
     /// extension keeps saying what it heard.
     func checkSessionEndMark() async {
         guard let files = config.shared, let mark = MessagesSessionEndMark.read(files.sessionEndMark) else { return }
-        func remove() {
-            // Only the mark that was read: one the extension wrote since is left for the next pass.
-            if MessagesSessionEndMark.read(files.sessionEndMark) == mark { try? FileManager.default.removeItem(at: files.sessionEndMark) }
-        }
+        // Only the mark that was read, under the mark's lock: one the extension wrote since is
+        // left for the next pass.
+        func remove() { MessagesSessionEndMark.remove(in: files, ifStill: mark) }
         guard let token, let session = MessagesSessionFile.read(files.session), mark.applies(to: session, token: Base64URL.decode(token)) else {
             return remove()
         }
+        let epoch = sessionEpoch
         do {
-            if try await banRule() != nil { stopLoops() }
+            let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
+            // Another sign-in or a sign-out while this asked: the answer is about a session that
+            // is gone, and the mark with it (the next pass removes it).
+            guard sessionEpoch == epoch, self.token == token else { return }
+            let banned = status.state == "banned"
+            if self.session?.banned != banned || self.session?.bannedRule != (banned ? status.rule : nil) {
+                self.session?.banned = banned
+                self.session?.bannedRule = banned ? status.rule : nil
+                saveSession()
+                if banned { stopLoops() }
+                emitAccount()
+                if !banned { await resume() }
+            }
             remove()
         } catch {
-            // `banRule` has handed a session error on already (`surfaced`). No answer, or not
-            // now: asked again at the next activation.
-            switch error as? MessagesError {
-            case .offline?, .rateLimited?: break
-            default: remove()
-            }
+            guard sessionEpoch == epoch, self.token == token else { return }
+            // The session's end, through the same path as any call's (it checks the token too).
+            handleSessionError(error, token: token)
+            // No answer, or not now: asked again at the next activation.
+            if error.isUnknownOutcome || error.status == 429 { return }
+            remove()
         }
     }
 

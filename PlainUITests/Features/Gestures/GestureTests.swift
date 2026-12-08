@@ -163,9 +163,11 @@ final class GestureTests: XCTestCase {
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
         XCTAssertTrue(confirm.waitFor(timeout: 3), "it asks first")
         confirm.tap()
-        // Nothing left: the search field, and Reopen brings both back.
+        // Nothing left: the start screen with no tabs, at rest (owner, 2026-12-07), and Reopen
+        // brings both back.
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the start screen with no tabs")
         let field = app.textFields["searchField"]
-        wait({ field.exists && field.hasKeyboardFocus }, "the search field opens")
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "no field opens by itself")
         let reopen = app.buttons["toastButton"]
         XCTAssertTrue(reopen.waitFor(timeout: 3), "a Reopen toast")
     }

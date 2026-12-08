@@ -52,6 +52,15 @@ final class MotionKindsTests: XCTestCase {
         XCTAssertEqual(Motion.orCrossfade(Motion.content, reduced: false), Motion.content)
     }
 
+    /// A change of mode (into Private or out) is one crossfade of the whole screen: the chrome's
+    /// material eases on the same length the page area and the tab lists crossfade in, at least
+    /// as long as the Appearance change (colors only) and inside the vocabulary's range.
+    func testModeChangeIsOneCrossfade() {
+        XCTAssertEqual(Motion.modeChange, Animation.easeInOut(duration: Motion.modeChangeDuration))
+        XCTAssertGreaterThanOrEqual(Motion.modeChangeDuration, Motion.appearanceCrossfadeDuration)
+        XCTAssertLessThanOrEqual(Motion.modeChangeDuration, Motion.surfaceArriveSpring.duration)
+    }
+
     /// The press and pulse stay small: feedback, not decoration.
     func testPressAndPulseAreSmall() {
         XCTAssertTrue((0.95 ..< 1).contains(Motion.pressScale))

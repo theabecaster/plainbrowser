@@ -881,7 +881,8 @@ extension BrowserViewController {
     /// slides on a change of mode.
     func updatePageTabCount() {
         let isPrivate = showsPrivateMode
-        let count = session.tabs.entries(private: isPrivate).count
+        // A list holding only its fallback has no tab (closing the last one ends there): no list.
+        let count = session.tabs.userTabCount(private: isPrivate)
         let modeChanged = isPrivate != duo.pageTabCountIsPrivate
         let listed = duo.listsTabs
         duo.pageTabCountIsPrivate = isPrivate

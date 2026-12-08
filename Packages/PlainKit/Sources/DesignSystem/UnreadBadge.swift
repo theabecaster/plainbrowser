@@ -28,7 +28,7 @@ public final class UnreadDot: UIView {
     public func setShown(_ shown: Bool, animated: Bool) {
         guard shown != isOn else { return }
         isOn = shown
-        guard animated, window != nil else {
+        guard animated, window != nil, UIView.areAnimationsEnabled else {
             isHidden = !shown
             alpha = shown ? 1 : 0
             transform = .identity

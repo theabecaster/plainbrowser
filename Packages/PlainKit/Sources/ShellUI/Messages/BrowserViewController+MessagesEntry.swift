@@ -86,6 +86,12 @@ extension BrowserViewController {
     /// screen, its red dot while something is unread: the phone or top bar's button, or the Duo's
     /// vertical bar item) and the pane's segment. Cheap: each view acts only on a change.
     func applyMessagesEntry() {
+        // Under the full-screen Messages surface the bar is out of sight: its glyph and dots
+        // change at once. Animated there, the fades never ended (a conversation read on a phone:
+        // UIKit kept their animation states open, and a UI test waited 60 s a step for them).
+        if messagesUI.isSurfaceShown, UIView.areAnimationsEnabled {
+            return UIView.performWithoutAnimation(applyMessagesEntry)
+        }
         let unread = MessagesUnreadWatch.unread
         pill.setMessages(.hidden, unread: unread)
         let selected = rules.messagesButtonSelected

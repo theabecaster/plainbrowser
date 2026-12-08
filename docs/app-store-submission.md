@@ -194,14 +194,14 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | Sign-in required | **Yes** |
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
-| Attachment | Recommended: a 30-second screen recording of the sign-in and Plain Team's hello (guide, Gap 3) |
+| Attachment | A 72-second screen recording, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a link card, Site Comments. Kept outside the repo; the lead attaches it |
 | Notes | Below (about 3,000 bytes of 4,000, with the code pasted) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
 
 SIGN IN (no email is sent)
-1. Tap + to open a new tab. On the start screen, tap Messages (two speech bubbles).
+1. Tap Messages (two speech bubbles) in the address bar. It is there on every screen.
 2. Tap Continue with Email, enter the User Name above, tap Continue.
 3. On the code screen, enter the Password above. It is this address's fixed sign-in code and does not expire. No email arrives.
 Sign-in code: <paste at submission>
@@ -235,7 +235,7 @@ Only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUses
 ```
 
 Every path above was checked against the code on 2026-12-07:
-- the start screen's Messages shortcut (the pill's glyph shows only while something is unread, owner 2026-12-07);
+- the Messages button in the bar (`bar.messages`), on every layout, page and start screen alike; the start screen has no Messages shortcut any more (owner, 2026-12-07);
 - the Passport is the user's picture in the Messages header;
 - Delete Account is the Passport's last row;
 - the chat's title opens its info, with Report and Block (`ConversationViewController`, `ChatInfoView`);

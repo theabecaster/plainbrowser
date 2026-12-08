@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import PerfSignposts
 import PlainSQLite
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators"; protocol §8 class
@@ -46,6 +47,9 @@ struct TypingOut {
     var wantsOn = false
     var sentOn = false
     var sentAt: UInt64?
+    /// A signal was not allowed here (a request, a block, Read Receipts off, offline): until
+    /// this time a keystroke asks nothing and returns at once.
+    var refusedUntil: UInt64 = 0
     /// A decision waits for the gap's end, or a signal is being sealed and posted.
     var busy = false
 }
@@ -67,6 +71,7 @@ extension MessagesEngine {
     func setTyping(_ typing: Bool, conversationID: String) async {
         guard let conversation = ID16(uuidString: conversationID) else { return }
         if !typing, typingOut[conversation] == nil { return }
+        if typing, let refused = typingOut[conversation]?.refusedUntil, nowMs < refused { return }
         typingOut[conversation, default: TypingOut()].wantsOn = typing
         await driveTyping(conversation)
     }
@@ -93,7 +98,10 @@ extension MessagesEngine {
     /// conversation: a keystroke during a send or a wait only moves `wantsOn`, read after it.
     private func driveTyping(_ conversation: ID16, waits: Bool = true) async {
         guard var out = typingOut[conversation], !out.busy else { return }
-        while true {
+        // A drive ends: one wait for the gap and one signal is all any state needs. The limit
+        // is a backstop against a clock that does not move (a test's), never the way out.
+        let deadline = ContinuousClock.now + .seconds(FixedChoices.messagesTypingMinGap + FixedChoices.messagesTypingTimeout)
+        while ContinuousClock.now < deadline {
             let now = nowMs
             let since = out.sentAt.map { Double(now - min(now, $0)) / 1000 }
             switch TypingRules.next(wantsOn: out.wantsOn, sentOn: out.sentOn, sinceSent: since) {
@@ -109,14 +117,25 @@ extension MessagesEngine {
                 typingOut[conversation]?.busy = false
             case .send(let on):
                 // Marked before the post: a second keystroke meanwhile sends nothing more.
+                let before = out.sentAt
                 typingOut[conversation]?.busy = true
                 typingOut[conversation]?.sentOn = on
                 typingOut[conversation]?.sentAt = now
                 let sent = await postTyping(on, to: conversation)
                 typingOut[conversation]?.busy = false
                 // Not allowed here (a request, a block, Read Receipts off, offline): nothing is
-                // owed, and the next keystroke asks again after the gap.
-                if !sent { typingOut[conversation]?.sentOn = false }
+                // owed and nothing is tried again by itself. The drive ends here, at once; the
+                // next keystroke asks again, after the gap.
+                if !sent {
+                    typingOut[conversation]?.sentOn = false
+                    typingOut[conversation]?.sentAt = before
+                    typingOut[conversation]?.wantsOn = false
+                    typingOut[conversation]?.refusedUntil = now + UInt64(FixedChoices.messagesTypingMinGap * 1000)
+                    return
+                }
+                // One signal per drive. What changed meanwhile is decided once more, without a
+                // second signal's wait: a keystroke starts the next drive.
+                guard let after = typingOut[conversation], after.wantsOn != on else { return }
             }
             guard let again = typingOut[conversation] else { return }
             out = again

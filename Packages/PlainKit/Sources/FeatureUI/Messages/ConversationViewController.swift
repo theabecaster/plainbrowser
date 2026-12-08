@@ -536,17 +536,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let follows = wasAtEnd || ownSend
             let before = collectionView.contentOffset.y
             // The bubble ended a moment ago and someone's message is here: it becomes the message.
-            let theirs = added.contains { index in
-                if case .bubble(_, let bubble) = new[index.item].row { !bubble.message.isOwn } else { false }
-            }
-            let handoff = typingShown && typingPeople.isEmpty && theirs
-            var bubbleWas: CGRect?
+            let senders = Set(added.compactMap { index -> UUID? in
+                if case .bubble(_, let bubble) = new[index.item].row, !bubble.message.isOwn { bubble.message.sender.id } else { nil }
+            })
+            // Its typing ended just before (the usual order), or everyone still shown as typing
+            // is who just wrote (the message came first).
+            let handoff = typingShown && !senders.isEmpty && typingPeople.allSatisfy { senders.contains($0.id) }
             if handoff {
                 typingLeave?.cancel()
                 typingLeave = nil
                 typingMoves += 1
                 typingShown = false
-                bubbleWas = typingView.frame
                 layout.footer = 0
             }
             layout.setHeights(heights, width: width)
@@ -569,7 +569,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     if isNew { cell.alpha = 0 }
                     if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? rise : 0)) }
                 }
-                if handoff, bubbleWas != nil, !Motion.prefersCrossfade {
+                if handoff, !Motion.prefersCrossfade {
                     // The bubble keeps its frame, which is now the new row's place, and moves
                     // with the history from where it was on screen.
                     typingView.transform = CGAffineTransform(translationX: 0, y: shift)

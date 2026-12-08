@@ -7,7 +7,8 @@ import Testing
 
 /// Typing indicators (docs/decisions.md, "Messages: typing indicators"): when a signal goes, who
 /// gets one, whose shows, and that nothing about it is ever stored, counted or retried.
-@Suite(.serialized) struct TypingTests {
+/// Every test has a time limit: a wait that never ends fails here in a minute, not in a slot.
+@Suite(.serialized, .timeLimit(.minutes(1))) struct TypingTests {
     private static let path = "/typing"
 
     /// Both sides know the account's Read Receipts choice (typing follows it).
@@ -221,8 +222,13 @@ import Testing
         _ = await pair.ana.send("hi", in: c)
         try await eventually("Ben's request") { await pair.ben.probe.requests.contains { $0.id == c && $0.direction == .incoming } }
         // Neither side sends: Ana's request waits, Ben has not accepted.
-        await pair.ana.engine.setTyping(true, conversationID: c)
-        await pair.ben.engine.setTyping(true, conversationID: c)
+        // Each call returns at once: nothing is waited for or tried again in a request.
+        let asked = ContinuousClock.now
+        for _ in 0..<5 {
+            await pair.ana.engine.setTyping(true, conversationID: c)
+            await pair.ben.engine.setTyping(true, conversationID: c)
+        }
+        #expect(ContinuousClock.now - asked < .seconds(1))
         try await Task.sleep(for: .milliseconds(200))
         #expect(await posts(pair) == 0)
         // A client that sends anyway (not this build): Ben, who has not accepted, shows nothing.

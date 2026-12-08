@@ -1,0 +1,35 @@
+import XCTest
+
+/// Short tab titles (docs/decisions.md, "Short tab titles"): four pages with real sites' long title
+/// shapes, in the switcher's cards and, where the window is wide enough for one, the sidebar's
+/// titled rows. The rows show the rules' short forms (UI tests never run the model). Capture only:
+/// it skips unless `PLAIN_CAPTURE=1`.
+@MainActor
+final class ShortTitleCaptureTests: XCTestCase {
+    func testCaptureShortTitles() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+        executionTimeAllowance = 300
+        let server = try startTestServer()
+        defer { server.stop() }
+        let pages = (1...4).map { "http://" + server.address("/longtitle\($0)") }.joined(separator: ",")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainOpen", pages, "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
+        // Every page loaded and titled.
+        let deadline = Date().addingTimeInterval(20)
+        while !app.staticTexts["Long title 4"].exists, Date() < deadline { pause(0.5) }
+        pause(2)
+        attachEveryScreen("st1-sidebar")
+
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5), "the switcher is open")
+        pause(2)
+        attachEveryScreen("st2-gallery")
+        // VoiceOver still reads the full title.
+        let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Shop: Apple AirPods Pro")).firstMatch
+        XCTAssertTrue(card.exists, "the card's label is the full title")
+    }
+}

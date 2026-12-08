@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **URL pill on the iPhone SE: a long site name still fades at its head ("overflow.com" for
+  stackoverflow.com) (2026-12-08, followups):** not changed; options for the owner. The pill
+  already gives the site every room docs/state-rules.md lets go (the subdomain, Messages, Site
+  Comments, Page Appearance, the word "Private", then 90% size). What is left beside the host is
+  Reload, which the rules say never yields. Options: (a) Reload yields on a narrow pill only when
+  the site would otherwise fade (pull to refresh and the page sheet still reload); (b) the
+  minimum size goes below 90% (85% fits about one more letter); (c) keep the fade. docs/decisions.md,
+  "The pill's site on the SE: what could still give way".
+
 - **A shared post opens over the chat and plays there (2026-12-07):** built on branch
   `post-previews` (with the `post-viewer` lane's work). Owner: "the way we show them should also
   be improved I should be able to watch the media on the browser tab", then "actually the media
@@ -523,6 +532,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 
 ## Done
+
+- **AutoFill's suggestion capsule covered the page's Pay button or next field (2026-12-08,
+  followups):** on the SE and the Duo's outer screen the capsule over the keyboard sat on the
+  field after the focused one, or on a checkout's Pay button. While the capsule shows, the page
+  now scrolls the focused field and the first control after it that the capsule covers (the
+  next field, or the form's button) clear of it, and the page gets the capsule's height of extra room at its end, so a button at
+  the very bottom can scroll clear too. To check on the device.
+- **Your own shared card had no picture on your other phone (2026-12-08, followups):** a link
+  card shared from one phone showed without its picture on the account's second phone. Every
+  phone that did not send it now fetches the picture, as a friend's phone does.
 
 - **Swipe back everywhere Back is (2026-12-07):** fixed in TestFlight 2612072254 (branch `swipe-back`). Owner: "we should
   audit and ensure gestures like swiping right going back work in the whole app and all of its

@@ -505,11 +505,27 @@ extension WebViewPool {
     }
 
     func revealAutoFillField(in tab: Tab, clearance: CGFloat) {
-        guard let slot = slot(for: tab), let active = slot.autoFill.active else { return }
-        slot.webView.callAsyncJavaScript(
-            "globalThis.__plainAutoFill && __plainAutoFill.reveal(clearance)", arguments: ["clearance": Double(clearance)],
+        guard let slot = slot(for: tab), slot.autoFill.active != nil else { return }
+        let webView = slot.webView
+        let serial = slot.autoFill.serial
+        let measuredAt = webView.scrollView.contentOffset.y
+        webView.callAsyncJavaScript(
+            "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(clearance) : 0", arguments: ["clearance": Double(clearance)],
             in: nil, in: AutoFillScripts.world
-        ) { _ in }
+        ) { [weak webView, weak slot] result in
+            // Scrolled natively: a script's scroll stops at the document's end, short of the room
+            // the shell adds under the page for the bar. Only for the field it measured: another
+            // focus or page since then asks again.
+            guard let webView, let slot, slot.autoFill.serial == serial, slot.autoFill.active != nil, case .success(let value) = result,
+                  let css = (value as? NSNumber)?.doubleValue, css > 0 else { return }
+            let scrollView = webView.scrollView
+            // A scroll since the measure (WebKit's own, for the keyboard) counts toward it.
+            let left = CGFloat(css) * scrollView.zoomScale - (scrollView.contentOffset.y - measuredAt)
+            let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
+            let y = min(scrollView.contentOffset.y + left, end)
+            guard y > scrollView.contentOffset.y + 0.5 else { return }
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: true)
+        }
     }
 }
 #endif

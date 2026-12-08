@@ -491,18 +491,39 @@ enum AutoFillScripts {
               if (!again) shownFrame = shown ? new WeakRef(frame) : null;
               return shown;
             },
-            // Keeps the focused field clear of the bar over the keyboard.
-            // Asked of the page's own document: its focused field, or the frame that holds the
-            // keyboard (a provider's card fields), which is scrolled clear as a whole.
+            // How far, in CSS pixels, the page must scroll up so the focused field, and the first
+            // control after it that the bar over the keyboard covers (the next field, or the
+            // form's Pay button), are clear of the bar: 0 when nothing needs to move. The engine scrolls natively, into the
+            // room it adds under the page while the bar shows, so a button at the page's very
+            // end comes clear too. Asked of the page's own document: its focused field, or the
+            // frame that holds the keyboard (a provider's card fields), revealed as a whole.
             reveal(clearance) {
-              if (isSub) return;
+              if (isSub) return 0;
               let el = focused && focused.isConnected ? focused : document.activeElement;
               while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-              if (!el || (el !== focused && el.localName !== 'iframe')) return;
+              if (!el || (el !== focused && el.localName !== 'iframe')) return 0;
               const rect = el.getBoundingClientRect();
               const view = window.visualViewport;
+              const top = view ? view.offsetTop : 0;
               const bottom = (view ? view.offsetTop + view.height : innerHeight) - clearance;
-              if (rect.bottom > bottom) scrollBy({ top: Math.min(rect.bottom - bottom + 8, Math.max(0, rect.top - 8)), behavior: 'smooth' });
+              let want = rect.bottom;
+              if (el.localName !== 'iframe') {
+                // The first control after it in the form that the bar covers, when the two fit
+                // on screen together. A field in a shadow root searches that root.
+                const scope = el.form || el.closest('form') || el.getRootNode();
+                const after = [...scope.querySelectorAll('input,select,textarea,button')].filter((x) =>
+                  x !== el && x.type !== 'hidden' && !x.disabled && (el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING));
+                for (const x of after.slice(0, 20)) {
+                  const r = x.getBoundingClientRect();
+                  if (r.width < 8 || r.height < 8 || r.bottom <= bottom) continue;
+                  // Under the keyboard, not the bar: the keyboard's own Next reaches it.
+                  if (r.top >= bottom + clearance) break;
+                  if (r.bottom - rect.top <= bottom - top - 16) want = Math.max(want, r.bottom);
+                  break;
+                }
+              }
+              if (want <= bottom) return 0;
+              return Math.min(want - bottom + 8, Math.max(0, rect.top - top - 8));
             },
           };
           Object.defineProperty(globalThis, '__plainAutoFill', { value: Object.freeze(api) });

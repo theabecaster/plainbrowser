@@ -202,7 +202,7 @@ struct HostDisplayTests {
         let address = try #require(URL(string: url))
         let shown = try #require(HostDisplay.host(of: address))
         #expect(shown == host, "\(url)")
-        #expect(shown.unicodeScalars.allSatisfy(\.isASCII), "\(url)")
+        #expect(shown.utf8.allSatisfy { $0 < 0x80 }, "\(url)")
         #expect(parts(shown) == (subdomain, site, true), "\(url)")
     }
 

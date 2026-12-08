@@ -11899,7 +11899,7 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
   and the page scrolls the focused field clear of it.
 - **The page's script describes and fills; Swift decides.** One script in every frame, in a
   content world made with iOS 27's `WKContentWorld.Configuration` (`autofillScriptingEnabled`: the
-  system's filled tint and `lastChangeWasUserEdit`; `allowAccessingClosedShadowRoots`: fields
+  system's filled tint; `allowAccessingClosedShadowRoots`: fields
   inside web components). On focus it posts what the site wrote about each field of the form
   (never a value). `AutoFillClassifier` (BrowserCore, off the main thread) reads the
   `autocomplete` token first, then words in the name, id, label and placeholder in English and the

@@ -42,8 +42,10 @@ The design is in docs/decisions.md, "AutoFill".
   - `autofillScriptingEnabled`: scripts in that world get WebKit's autofill attributes on inputs
     (Source, `HTMLInputElement.idl`, `EnabledForWorld=allowAutofill`): `autofilled` (the field
     takes the system's filled tint, and loses it when the user edits), `lastChangeWasUserEdit`,
-    `autofillAvailable` and others. Plain sets `autofilled` on what it fills and reads
-    `lastChangeWasUserEdit` to tell typed text from a page's own.
+    `autofillAvailable` and others. Plain sets `autofilled` on what it fills. It does not
+    use `lastChangeWasUserEdit`: a site that formats a number as it is typed writes the value
+    itself, so the attribute would say no to what the user typed. Plain keeps its own digest of
+    what each field held at the user's last keystroke instead.
   - `allowAccessingClosedShadowRoots`: closed shadow roots read as open in that world, so fields
     inside web components are found.
 - `webView(_:willSubmitForm:submissionHandler:)` with `WKFormInfo` (`formValues`, `sourceFrame`,

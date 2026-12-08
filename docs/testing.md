@@ -95,6 +95,9 @@ seeds) run only with `PLAIN_SLOW_TESTS=1`. Tier 3 sets it; tiers 1 and 2 leave i
   iOS, Smoke in 3 shards each on the iPhone Duo and iPhone 17, and Wide in 2 shards on an iPad.
   GitHub runs schedules only from the default branch (`main`), so the nightly starts once this
   `ci.yml` reaches `main`. Until then, start it by hand: Actions, CI, Run workflow.
+- **The server (Go, `server/`), on every push to `dev` and nightly:** `go vet ./...`, then
+  `server/scripts/test.sh -race ./...` on an Ubuntu runner, against a throwaway Postgres from the
+  runner's own install (the flow tests need it). A `ci/**` request runs it with `"server": true`.
 - **`ci/**` branches:** `scripts/ci.sh`, as before.
 - A hosted failure is a filter, not a verdict (`docs/research/build-test-speed.md`, 2.2). The
   3-core runners time out tests that pass on a test Mac. Each UI job prints `rerun:` lines; rerun

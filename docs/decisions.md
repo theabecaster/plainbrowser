@@ -11805,3 +11805,42 @@ Owner: "make reactions quote the message like iMessage does".
   "New message".
 - **Rejected:** quoting from a copy of the database in the App Group (S3.1 forbids it: a second
   reader of the message store, outside its `secure_delete`).
+
+## Server audit fixes (2026-12-08, server-audit)
+
+An audit for the Android plan (`~/plainbrowserAndroid/docs/inventory/07-server.md` SV-022, SV-023,
+plan 05 §2.10) found five server gaps on `dev`. Each was checked against the code first.
+
+- **A report of a `file` message verifies.** The verifier knew `text`, `card`, `media` and `edit`,
+  so a file item always printed "Could not be verified" and could never support a ban. It now
+  checks the file ref with the app's `FileRef` rules (lowercase RFC 6838 type of 3 to 127 bytes,
+  a name of 1 to 255 scalars after the text rules with no `/`, `\`, `:`, line feed, leading dot
+  or edge space) under class `message`, and `reports show` prints the type, the name and the
+  caption. A flow test reports each kind a client sends.
+- **Invite links are minted as `/join#<code>`.** `POST /v1/invites` answered `/join/<code>`, a
+  path the web host never served. The `/join` page and the app read the code from the fragment,
+  which no server or edge log sees, so the minted link moved to that form, not the page to the
+  path. Dormant while the invite gate is off.
+- **The Site Comments host mapping is pinned** to the URL Standard's domain to ASCII (UTS #46,
+  nontransitional, CheckBidi and CheckJoiners on, CheckHyphens and STD3 off), the mapping a
+  browser applies to the host it loads (`messages-api.md` §16a). The server's own NFKC, lowercase
+  and Punycode differed from ICU on dotted capital I (`İstanbul.com` gave `istanbul.com`), soft
+  hyphen, zero width space, a ZWJ after a virama and a leading combining mark. Only the Unicode
+  step changed: an ASCII host is never remapped, and every `xn--` label accepted before is still
+  accepted, so no stored key, author tag or `/c#` link changes (plan 05 §2.10's rule). The shared
+  vectors `docs/messages-fixtures/comment-host-idna.json` were checked against Foundation's `URL`
+  (ICU) on NFC input and agree on every Unicode case.
+- **New dependency: `golang.org/x/net` (BSD-3-Clause), for `idna` only**, pinned at v0.58.0, the
+  last release that keeps `golang.org/x/text` at the server's v0.41.0. Why: UTS #46 needs the
+  Unicode IDNA mapping table; writing it by hand is what drifted. The same authors as
+  `golang.org/x/text`, already the server's.
+- **Likes follow the account.** The server already kept one row per account and comment;
+  `GET /v1/comments/liked` returns the account's liked ids (1,000 a page, newest like first, only
+  visible comments). It takes no host, so the read routes stay without an account. No migration.
+- **CI runs the server's checks:** a `server` job in `.github/workflows/ci.yml` (Ubuntu) runs
+  `go vet ./...` and `server/scripts/test.sh -race ./...` against a throwaway Postgres from the
+  runner's own install, on every push to `dev` and nightly.
+- **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
+  Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
+  the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
+||||||| 2eaef683

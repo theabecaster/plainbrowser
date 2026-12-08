@@ -25,7 +25,11 @@
 #    "matrix": "none" | "quick" | "full",         scripts/matrix.sh rows, one runner each
 #    "rows": "17,duo-outer",                      only these matrix rows
 #    "matrixTests": ["PlainUITests/CaptureTests/testCaptureX", ...],
-#    "unit": true}                                swift test for PlainKit
+#    "unit": true,                                swift test for PlainKit
+#    "server": true}                              go vet and the server's tests (default: off on ci/**)
+#
+# The server job (Go, server/) runs on every push to dev and nightly: go vet, then
+# server/scripts/test.sh, which starts a throwaway Postgres from the runner's own install.
 name: CI
 on:
   push:
@@ -59,6 +63,7 @@ jobs:
       rows: ${{ steps.plan.outputs.rows }}
       matrix_tests: ${{ steps.plan.outputs.matrix_tests }}
       matrix_mode: ${{ steps.plan.outputs.matrix_mode }}
+      server: ${{ steps.plan.outputs.server }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,15 +79,15 @@ jobs:
         run: |
           set -euo pipefail
           req=.github/ci-request.json
-          slow=false package_ios=false ref=""
+          slow=false package_ios=false server=false ref=""
           if [[ $EVENT == push && $REF == refs/heads/dev ]]; then
             # Tier 2 (docs/testing.md): the Check plan on the iPhone 17, plus the package tests.
             echo '{"plan": "Check", "devices": ["17"], "shards": 1}' > "$req"
-            package_ios=true
+            package_ios=true server=true
           elif [[ $EVENT == schedule || $EVENT == workflow_dispatch ]]; then
             # Tier 3, nightly, on dev: the full UI suite sharded, the Wide plan, slow tests too.
             echo '{"plan": "Smoke", "devices": ["duo", "17"], "shards": 3, "wide": 2}' > "$req"
-            package_ios=true slow=true
+            package_ios=true slow=true server=true
           fi
           # Every job tests the commit this job checked out (dev can move while they start).
           ref=$(git rev-parse HEAD)
@@ -139,6 +144,7 @@ jobs:
             echo "rows=$(printf '%s\n' "${rows[@]}" | jq -R . | jq -sc 'map(select(length > 0))')"
             echo "matrix_tests=$(jq -r '.matrixTests // [] | map("-only-testing:" + .) | join(" ")' "$req")"
             echo "matrix_mode=$matrix"
+            if [[ $server == true ]] || jq -e '.server == true' "$req" >/dev/null; then echo "server=true"; else echo "server=false"; fi
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 
@@ -160,6 +166,32 @@ jobs:
         run: |
           if [[ $SLOW == true ]]; then export PLAIN_SLOW_TESTS=1; fi
           swift test
+
+  server:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: go vet
+        working-directory: server
+        run: go vet ./...
+      - name: Server tests (throwaway Postgres, as on a test Mac)
+        working-directory: server
+        # The runner image ships PostgreSQL; test.sh finds it under /usr/lib/postgresql/<n>/bin
+        # (PG_BIN names it otherwise), runs initdb in a temp dir and removes it on exit.
+        run: |
+          set -euo pipefail
+          export PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          scripts/test.sh -race ./...
 
   package-ios:
     needs: plan

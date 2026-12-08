@@ -345,25 +345,69 @@ func FuzzReport(f *testing.F) {
 func TestReportBodyRules(t *testing.T) {
 	ref := `{"id":"018f2f6e-0000-7000-8000-000000000001","key":"` + strings.Repeat("A", 43) + `","sha256":"` + strings.Repeat("A", 43) +
 		`","size":10,"type":"image/jpeg","w":1,"h":1,"expires_at":5}`
+	// The app's file fixture (docs/messages-fixtures/body-file.json) and
+	// variants with one member replaced.
+	fileWith := func(member string) string {
+		m := map[string]string{"id": `"018f2f6e-0000-7000-8000-000000000001"`, "key": `"` + strings.Repeat("A", 43) + `"`,
+			"sha256": `"` + strings.Repeat("A", 43) + `"`, "size": "10", "type": `"application/pdf"`, "name": `"Q3 report.pdf"`,
+			"expires_at": "5"}
+		k, v, _ := strings.Cut(member, ":")
+		m[strings.Trim(k, `"`)] = v
+		parts := []string{}
+		for _, k := range []string{"id", "key", "sha256", "size", "type", "name", "expires_at"} {
+			parts = append(parts, `"`+k+`":`+m[k])
+		}
+		return "{" + strings.Join(parts, ",") + "}"
+	}
+	file := fileWith(`"name":"Q3 report.pdf"`)
+	fixture, err := os.ReadFile("../../../docs/messages-fixtures/body-file.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for body, want := range map[string]bool{
-		`{"t":"text","text":"hi"}`:                                     true,
-		`{"t":"text","text":"hi","extra":1}`:                           true,
-		`{"t":"text","text":""}`:                                       false,
-		`{"t":"text"}`:                                                 false,
-		`{"t":"text","text":5}`:                                        false,
-		"{\"t\":\"text\",\"text\":\"a\\u202eb\"}":                      true,
-		"{\"t\":\"text\",\"text\":\"\\u202e\"}":                        false,
-		`{"t":"text","text":"hi","mentions":["x"]}`:                    false,
-		`{"t":"text","text":"` + strings.Repeat("x", 4001) + `"}`:      false,
-		`{"t":"card","url":"https://example.com/a"}`:                   true,
-		`{"t":"card","url":"http://example.com/a"}`:                    false,
-		`{"t":"card","url":"https://example.com","title":7}`:           false,
-		`{"t":"card","url":"https://example.com","image":` + ref + `}`: true,
-		`{"t":"card","url":"https://example.com","image":{}}`:          false,
-		`{"t":"media","items":[` + ref + `]}`:                          true,
-		`{"t":"media","items":[]}`:                                     false,
-		`{"t":"media","items":[{"id":"x"}]}`:                           false,
-		`{"t":"edit","text":"new"}`:                                    false,
+		string(fixture):                                                                 true,
+		`{"t":"text","text":"hi"}`:                                                      true,
+		`{"t":"text","text":"hi","extra":1}`:                                            true,
+		`{"t":"text","text":""}`:                                                        false,
+		`{"t":"text"}`:                                                                  false,
+		`{"t":"text","text":5}`:                                                         false,
+		"{\"t\":\"text\",\"text\":\"a\\u202eb\"}":                                       true,
+		"{\"t\":\"text\",\"text\":\"\\u202e\"}":                                         false,
+		`{"t":"text","text":"hi","mentions":["x"]}`:                                     false,
+		`{"t":"text","text":"` + strings.Repeat("x", 4001) + `"}`:                       false,
+		`{"t":"card","url":"https://example.com/a"}`:                                    true,
+		`{"t":"card","url":"http://example.com/a"}`:                                     false,
+		`{"t":"card","url":"https://example.com","title":7}`:                            false,
+		`{"t":"card","url":"https://example.com","image":` + ref + `}`:                  true,
+		`{"t":"card","url":"https://example.com","image":{}}`:                           false,
+		`{"t":"media","items":[` + ref + `]}`:                                           true,
+		`{"t":"media","items":[]}`:                                                      false,
+		`{"t":"media","items":[{"id":"x"}]}`:                                            false,
+		`{"t":"file","file":` + file + `}`:                                              true,
+		`{"t":"file","file":` + file + `,"text":"numbers"}`:                             true,
+		`{"t":"file"}`:                                                                  false,
+		`{"t":"file","file":` + ref + `}`:                                               false,
+		`{"t":"file","file":` + fileWith(`"type":"Application/PDF"`) + `}`:              false,
+		`{"t":"file","file":` + fileWith(`"type":"application"`) + `}`:                  false,
+		`{"t":"file","file":` + fileWith(`"type":"a/b/c"`) + `}`:                        false,
+		`{"t":"file","file":` + fileWith(`"type":"text/x;y"`) + `}`:                     false,
+		`{"t":"file","file":` + fileWith(`"name":".profile"`) + `}`:                     false,
+		`{"t":"file","file":` + fileWith(`"name":"a/b.txt"`) + `}`:                      false,
+		`{"t":"file","file":` + fileWith(`"name":"c:d.txt"`) + `}`:                      false,
+		`{"t":"file","file":` + fileWith(`"name":" x.txt"`) + `}`:                       false,
+		`{"t":"file","file":` + fileWith(`"name":""`) + `}`:                             false,
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 256)+`"`) + `}`: false,
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 255)+`"`) + `}`: true,
+		"{\"t\":\"file\",\"file\":" + fileWith(`"name":"a\u202eb.txt"`) + "}":           true,
+		// 255 scalars once NFC: 255 decomposed e-acute pairs (510 before).
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat(`e\u0301`, 255)+`"`) + `}`: true,
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat(`e\u0301`, 256)+`"`) + `}`: false,
+		// U+007F and U+FEFF count, as in the app.
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 254)+`\u007f"`) + `}`:      true,
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 255)+`\ufeff"`) + `}`:      false,
+		`{"t":"file","file":` + fileWith(`"size":"10"`) + `}`:                                      false,
+		`{"t":"file","file":` + file + `,"text":7}`:                                                false,
+		`{"t":"edit","text":"new"}`:                                                                false,
 		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"text","text":"new"}`:  true,
 		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"other","text":"new"}`: false,
 		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001"}`:                         false,

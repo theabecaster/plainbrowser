@@ -1180,3 +1180,58 @@ func TestBodyLimitOnEveryRoute(t *testing.T) {
 	e.want(e.callFrom("10.7.7.8", nil, "DELETE", "/v1/comments/"+id+"/like", ana.token, chunked(`{"x":1}`)), 200, "")
 	e.want(e.call("DELETE", "/v1/comments/"+id, ana.token, []byte(`{}`)), 204, "")
 }
+
+// Audit 2026-12-08 (owner rule: user data follows the account): the
+// comments an account likes come back to any of its sessions, newest like
+// first, paged; never another account's, never a deleted comment's.
+func TestLikedFollowsTheAccount(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cat := e.old("ana"), e.old("ben"), e.old("cat")
+	host := "liked.example.com"
+	seeded := e.seed(cat, host, 3)
+	// A second session of ana's: another phone.
+	phone := e.user("ana2", 30*day)
+	e.exec(`UPDATE sessions SET account_id = $1 WHERE account_id = $2`, ana.id, phone.id)
+	e.exec(`DELETE FROM accounts WHERE id = $1`, phone.id)
+
+	e.want(e.call("GET", "/v1/comments/liked", "", nil), 401, "session_invalid")
+	if r := e.want(e.call("GET", "/v1/comments/liked", ana.token, nil), 200, ""); len(r.list("liked")) != 0 || r.Body["next"] != nil ||
+		!strings.Contains(r.Raw, `"liked":[]`) {
+		t.Fatalf("before any like: %s", r.Raw)
+	}
+	for _, id := range seeded {
+		e.clock.Advance(time.Second)
+		e.want(e.like(ana, id), 200, "")
+	}
+	e.want(e.like(ben, seeded[0]), 200, "")
+	e.want(e.unlike(ana, seeded[1]), 200, "")
+	r := e.want(e.call("GET", "/v1/comments/liked", phone.token, nil), 200, "")
+	got, _ := r.Body["liked"].([]any)
+	if len(got) != 2 || got[0] != seeded[2].String() || got[1] != seeded[0].String() || r.Body["next"] != nil {
+		t.Fatalf("liked on the other phone: %s", r.Raw)
+	}
+	// The author deletes a comment: its like goes from the list.
+	e.want(e.call("DELETE", "/v1/comments/"+seeded[2].String(), cat.token, nil), 204, "")
+	if r := e.want(e.call("GET", "/v1/comments/liked", ana.token, nil), 200, ""); !strings.Contains(r.Raw, `"liked":["`+seeded[0].String()+`"]`) {
+		t.Fatalf("after the delete: %s", r.Raw)
+	}
+	// Pages of 1,000, by cursor; a bad cursor or another query is malformed.
+	many := e.seed(cat, host, 1001)
+	later := e.clock.Now()
+	for i, id := range many {
+		e.exec(`INSERT INTO comment_likes (comment_id, account_id, at) VALUES ($1, $2, $3)`, id, ben.id, later.Add(time.Duration(i)*time.Second))
+	}
+	first := e.want(e.call("GET", "/v1/comments/liked", ben.token, nil), 200, "")
+	next, _ := first.Body["next"].(string)
+	page, _ := first.Body["liked"].([]any)
+	if len(page) != 1000 || next == "" || page[0] != many[1000].String() {
+		t.Fatalf("first page: %d %q", len(page), next)
+	}
+	second := e.want(e.call("GET", "/v1/comments/liked?cursor="+next, ben.token, nil), 200, "")
+	rest, _ := second.Body["liked"].([]any)
+	if len(rest) != 2 || rest[0] != many[0].String() || rest[1] != seeded[0].String() || second.Body["next"] != nil {
+		t.Fatalf("second page: %s", second.Raw)
+	}
+	e.want(e.call("GET", "/v1/comments/liked?cursor=x", ben.token, nil), 400, "malformed")
+	e.want(e.call("GET", "/v1/comments/liked?host="+host, ben.token, nil), 400, "malformed")
+}

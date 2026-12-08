@@ -149,6 +149,10 @@ public final class Tab: Identifiable {
     /// show. Memory only, kept with the tab (not its web view, which may be discarded): a new
     /// tab, or another post, shows Post View again.
     @ObservationIgnored var postViewWebsiteWanted: Set<String> = []
+    /// The post (`PostViewRules.websiteKey`) whose open Post View put in History, until the
+    /// tab's next reported page: Show Website's load of that very post is the same open, not a
+    /// second visit. On the tab, not its slot, so a slot discarded meanwhile keeps it.
+    @ObservationIgnored var postViewVisited: String?
 
     /// Playing, in picture in picture, fullscreen, capturing or downloading. The pool never
     /// discards such a tab, and the shell must not archive or close it automatically.

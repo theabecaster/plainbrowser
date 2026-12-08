@@ -165,13 +165,18 @@ public final class PostFrame: EmbedObserver {
         leaveToPage(url)
     }
 
-    /// A link out of the embed (the author, another post): that page, in this tab, through
+    /// A link out of the embed (the author, another post): the app that claims it gets it
+    /// first, as a tapped link in a page does; otherwise that page, in this tab, through
     /// Plain's normal navigation. Only web addresses.
     private func leaveToPage(_ url: URL?) {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", let tab,
               tab.showsPostFrame else { return }
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "link")
-        tab.load(url)
+        if let host = pool?.host {
+            host.tab(tab, leavesPostFrameTo: url)
+        } else {
+            tab.load(url)
+        }
     }
 
     private func change(_ note: (inout PostFrameWatch) -> Void) {

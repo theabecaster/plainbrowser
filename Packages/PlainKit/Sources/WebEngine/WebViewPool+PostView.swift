@@ -19,11 +19,7 @@ extension WebViewPool {
         /// The main-frame navigation in flight that went to a post: the first post address it
         /// reached and what Plain knew of the navigation then. Nil for any other navigation.
         var pending: (url: URL, navigation: PostViewRules.Navigation, id: WKNavigation?)?
-        /// The post (`PostViewRules.websiteKey`) whose open Post View put in History, until the
-        /// tab's next reported page: Show Website's load of that very post is the same open, not
-        /// a second visit (`Slot.reportVisit`).
-        var visited: String?
-        /// The page that load showed: its title does not rename the post's visit.
+        /// The page Show Website's load of a post already in History showed (`Tab.postViewVisited`): its title does not rename the post's visit.
         weak var quietItem: WKBackForwardListItem?
         /// Post View's picture over the website while it loads (`revealWebsite`).
         var revealCover: UIView?
@@ -100,7 +96,7 @@ extension WebViewPool {
     func recordPostViewVisit(_ frame: PostFrame) {
         guard let tab = frame.tab, tab.postFrame === frame, tab.showsPostFrame else { return }
         tab.onVisit?(frame.post.url, frame.post.title)
-        slot(for: tab)?.postView.visited = PostViewRules.websiteKey(frame.post.link)
+        tab.postViewVisited = PostViewRules.websiteKey(frame.post.link)
     }
 
     /// Show Website (or the platform would not show the post): the post's own page loads in
@@ -114,6 +110,8 @@ extension WebViewPool {
         tab.postViewWebsiteWanted.insert(PostViewRules.websiteKey(link))
         let cover = frame.surface?.window == nil ? nil : frame.surface?.snapshotView(afterScreenUpdates: false)
         let covered = frame.coversPage
+        // A post not shown yet left no visit: the website's own load is the one.
+        frame.recordsVisit = false
         load(frame.post.url, in: tab)
         // Over a page the link was tapped on, Post View was a stand-in for this one load: the
         // website now has its place in the tab's history, and Back goes to the page before.
@@ -125,6 +123,8 @@ extension WebViewPool {
     func leavePostView(in tab: Tab) {
         guard tab.showsPostFrame, tab.postFrame?.coversPage == true, let slot = slot(for: tab) else { return }
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "\(PostViewExit.back.rawValue, privacy: .public)")
+        // Left before it showed: no visit to a post the user never saw.
+        tab.postFrame?.recordsVisit = false
         // The live surface fades over the page first: a snapshot of it goes blank once the frame
         // rests (its embed web view leaves), so Back would cut instead of crossfading.
         if let surface = tab.postFrame?.surface, surface.window != nil, surface.alpha > 0 {

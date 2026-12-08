@@ -2563,8 +2563,8 @@ extension WebViewPool {
             else { return }
             visitedItem = item
             // Show Website's load of the post Post View already put in History: the same open.
-            if let key = postView.visited {
-                postView.visited = nil
+            if let key = tab.postViewVisited {
+                tab.postViewVisited = nil
                 if let link = SocialLink(url), PostViewRules.websiteKey(link) == key {
                     postView.quietItem = item
                     return

@@ -134,6 +134,9 @@ final class ChatTypingView: UIView {
     }
 
     private func place() {
+        // Before the conversation gives it its room there is nothing to place, and a negative
+        // height would move the bubble's bounds origin, and the dots with it.
+        guard bounds.height > ChatMetrics.turnSpacing else { return }
         let size = CGSize(
             width: 3 * dotSide + 2 * (dotSide * 0.6).rounded() + 2 * (ChatMetrics.bubbleInsets.left + 2),
             height: bounds.height - ChatMetrics.turnSpacing
@@ -143,7 +146,7 @@ final class ChatTypingView: UIView {
         // `center` and `bounds`, never `frame`: the dots' loop moves nothing here, but a frame
         // set during the arrival's transform would be wrong.
         let frame = mirrored(CGRect(x: ChatMetrics.margin + stack, y: ChatMetrics.turnSpacing, width: size.width, height: size.height))
-        bubble.bounds.size = frame.size
+        bubble.bounds = CGRect(origin: .zero, size: frame.size)
         bubble.center = CGPoint(x: frame.midX, y: frame.midY)
         bubble.layer.cornerRadius = min(MessagesDesign.bubbleRadius, size.height / 2)
         let gap = (dotSide * 0.6).rounded()

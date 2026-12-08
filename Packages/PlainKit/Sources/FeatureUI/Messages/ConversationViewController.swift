@@ -733,10 +733,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.typingView.alpha = 1
             self.typingView.bubbleView.transform = .identity
             let before = self.collectionView.contentOffset.y
+            let wasAtEnd = self.isNearEnd
+            // The offset moves inside the shorter content before the content shrinks. Left past
+            // the end, the scroll view brings it back itself, in its own animation and on top
+            // of this one: the history then came to rest a bubble too low.
+            let limit = max(0, self.layout.contentHeight - self.layout.footer - self.collectionView.bounds.height)
+            self.collectionView.setContentOffset(CGPoint(x: 0, y: wasAtEnd ? limit : min(before, limit)), animated: false)
             self.layout.footer = 0
-            self.collectionView.layoutIfNeeded()
-            let limit = max(0, self.layout.contentHeight - self.collectionView.bounds.height)
-            if self.collectionView.contentOffset.y > limit { self.collectionView.contentOffset.y = limit }
             self.collectionView.layoutIfNeeded()
             let shift = self.collectionView.contentOffset.y - before
             let cells = self.collectionView.visibleCells

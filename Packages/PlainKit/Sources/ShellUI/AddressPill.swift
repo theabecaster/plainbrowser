@@ -979,7 +979,7 @@ final class AddressPill: UIView {
         fitHostText()
         // VoiceOver hears a mode as the pill shows it ("Reader, https://…"), without the private
         // mark's attachment character: the label already says Private.
-        let mode = lead == .reader || lead == .translated ? lead?.word : nil
+        let mode = lead == .reader || lead == .translated || lead == .postView ? lead?.word : nil
         let shown = text.string.replacingOccurrences(of: "\u{FFFC} ", with: "")
         accessibilityValue = [mode, url?.absoluteString ?? shown].compactMap { $0 }.joined(separator: ", ")
         onDisplay(url, lead, isPrivateTint)

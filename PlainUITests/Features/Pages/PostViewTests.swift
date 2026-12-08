@@ -56,7 +56,8 @@ final class PostViewTests: XCTestCase {
         XCTAssertEqual(website.label, "Show Website")
         XCTAssertFalse(app.webViews.staticTexts["Post Website ABC123"].exists, "the site's page never loaded")
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue((pill.label + " " + String(describing: pill.value)).contains("Post View"), "the pill names the mode: \(pill.label)")
+        let said = pill.value as? String ?? ""
+        XCTAssertTrue(said.hasPrefix("Post View"), "the pill names the mode: \(said)")
         shot("post-view")
 
         // The embed's own link to the same post: Post View stays (no wall).

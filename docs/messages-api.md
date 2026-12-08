@@ -945,7 +945,8 @@ milliseconds; ids are lowercase UUID strings.
   ZWJ/ZWNJ (refused outside their context, kept after a virama), full-width letters and dots,
   ignored characters (soft hyphen, zero width space, byte order mark), combining marks, mixed case,
   trailing dots and bidi labels. The server accepts every `xn--` label it accepted before as well
-  (the set of accepted keys never shrinks).
+  (the set of accepted keys never shrinks), and since 2026-12-08 the app's key steps do too, so
+  both key the same names; `ascii` stays the browser's mapping (`null` for such a label).
 - **The cursor** is opaque: the app sends back the `next` it was given.
 - **The author tag** is the first 4 bytes of SHA-256(`"plain-comment-author-v1"` ‖ the host ‖
   the account id's 16 bytes). Vectors: `comment-index.json`.

@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 import UIKit
 import WebEngine
 import PlainTestSupport
@@ -513,6 +514,83 @@ extension SideTabsViewTests {
         strip.reloadTabs()
         strip.collectionView.layoutIfNeeded()
         XCTAssertEqual(strip.collectionView.numberOfItems(inSection: 0), 3)
+    }
+
+    /// The strip's tabs show the short title the gallery and the sidebar show, from the same
+    /// `ShortTitles`, at every width a tab takes (the row's share, down to
+    /// `FixedChoices.tabStripItemWidth`), on screen (semibold, with ×) or not, and in a split's
+    /// entry: the full title while it fits, else the longest short form that fits, never cut while
+    /// a short form fits.
+    func testStripTitlesAreShortAtEveryWidth() async throws {
+        let data = FakeSideTabs(count: 0, cached: true)
+        let titles = [
+            ("Amazon.com: Apple AirPods Pro (2nd Generation) Wireless Ear Buds with USB-C Charging", "https://www.amazon.com/dp/B0D1XD1ZV3"),
+            ("Opinion | The Quiet Return of the Neighborhood Hardware Store - The New York Times", "https://www.nytimes.com/2026/12/01/opinion/hardware.html"),
+            ("Swift Concurrency: Updating an App to Use Strict Concurrency Checking | Apple Developer Documentation", "https://developer.apple.com/documentation/swift"),
+            ("Short", "https://short.example/"),
+        ]
+        let items = titles.map { TabGalleryItem(id: UUID(), title: $0.0, url: URL(string: $0.1)) }
+        let shortTitles = ShortTitles(writer: nil, conditions: { false })
+        let keys = items.map { ShortTitleKey(url: $0.url, title: $0.title) }
+        for item in items { shortTitles.prepare(title: item.title, url: item.url, isPrivate: false) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while keys.contains(where: { shortTitles.cached($0) == nil }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(keys.contains { shortTitles.cached($0) == nil }, "the rules' short titles are ready")
+
+        func label(in view: UIView) -> UILabel? {
+            if let label = view as? UILabel, label.text?.isEmpty == false { return label }
+            for child in view.subviews { if let found = label(in: child) { return found } }
+            return nil
+        }
+        func measure(_ text: String, _ font: UIFont) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        }
+        var shortened = 0
+        let widths = Array(stride(from: CGFloat(FixedChoices.tabStripItemWidth), through: 720, by: 3))
+        for (item, key) in zip(items, keys) {
+            for focused in [false, true] {
+                for width in widths {
+                    let cell = TabStripCell(frame: CGRect(x: 0, y: 0, width: width, height: TabStripViewController.touchHeight))
+                    cell.configure(item: item, isFocused: focused, isInOtherPane: false, icons: data, shortTitles: shortTitles)
+                    cell.layoutIfNeeded()
+                    let shown = try XCTUnwrap(label(in: cell.contentView))
+                    let font = TabStripCell.titleFont(focused: focused)
+                    let room = StripTabContent.titleRoom(
+                        in: CGRect(x: 0, y: 0, width: width, height: cell.bounds.height), closeWidth: focused ? Metrics.tapTarget : 0, tile: 22
+                    )
+                    let expected = ShortTitleBinding.text(full: item.compactTitle, short: shortTitles.cached(key), width: room) { measure($0, font) }
+                    XCTAssertEqual(shown.text, expected.shown, "\(item.title) at \(width) pt, focused \(focused)")
+                    if !expected.cut {
+                        XCTAssertGreaterThanOrEqual(shown.frame.width + 0.5, measure(expected.shown, font), "\(expected.shown) shows whole at \(width) pt")
+                    }
+                    if expected.shown != item.compactTitle { shortened += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(shortened, 0, "narrow tabs show the short form")
+
+        // A split's entry: the focused half's title, the same way.
+        let split = TabListSplit(id: UUID(), left: items[0].id, right: items[1].id, focused: 0, isOnScreen: true)
+        for width in widths {
+            let cell = SplitStripCell(frame: CGRect(x: 0, y: 0, width: width, height: TabStripViewController.touchHeight))
+            cell.configure(split: split, left: items[0], right: items[1], icons: data, shortTitles: shortTitles)
+            cell.layoutIfNeeded()
+            let shown = try XCTUnwrap(label(in: cell.contentView))
+            let font = SplitStripCell.titleFont(onScreen: true)
+            let room = SplitStripCell.titleRoom(in: CGRect(x: 0, y: 0, width: width, height: cell.bounds.height), closeWidth: Metrics.tapTarget)
+            let expected = ShortTitleBinding.text(full: items[0].compactTitle, short: shortTitles.cached(keys[0]), width: room) { measure($0, font) }
+            XCTAssertEqual(shown.text, expected.shown, "split at \(width) pt")
+            // The combine's landing measures the same text the entry shows.
+            let landing = SplitStripCell.rightIconFrame(
+                in: cell.contentView.bounds, focused: items[0], shortTitles: shortTitles, onScreen: true, rightToLeft: false
+            )
+            let icons = SplitStripCell.contentFrames(
+                in: cell.contentView.bounds, closeWidth: Metrics.tapTarget, titleWidth: measure(expected.shown, font), rightToLeft: false
+            ).icons
+            XCTAssertEqual(landing.maxX, icons.maxX, accuracy: 0.5, "the drop lands on the right icon at \(width) pt")
+        }
     }
 }
 

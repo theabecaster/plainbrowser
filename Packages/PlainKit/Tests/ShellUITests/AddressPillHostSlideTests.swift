@@ -20,9 +20,15 @@ struct AddressPillHostSlideTests {
     }
 
     @Test func aLongHostBesideReloadLandsOnTheRestingFrame() throws {
-        // One long name: a site with a subdomain would rest as the site alone, centred.
-        let url = try #require(URL(string: "https://a-very-long-name-of-an-even-longer-site-than-the-pill.com/path"))
+        // One long name that still fits beside Reload (a longer one takes Reload's room), too long
+        // to sit centred with Reload's room kept at both ends: between 362 - 100 and 362 - 66 pt.
+        // No subdomain: a site with one would rest as the site alone, centred.
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        var name = "long-name-"
+        while ceil(("\(name).com" as NSString).size(withAttributes: [.font: font]).width) < 280 { name += "a" }
+        let url = try #require(URL(string: "https://\(name).com/path"))
         let pill = pill(width: 362, url: url, reload: true)
+        #expect(!pill.reloadYields)
         pill.beginHostSlide(to: url)
         defer { pill.endHostSlide() }
         let incoming = try #require(pill.incomingHost).frame
@@ -31,6 +37,24 @@ struct AddressPillHostSlideTests {
         #expect(abs(incoming.maxX - resting.maxX) <= 0.5, "incoming \(incoming) resting \(resting)")
         // Off center: Reload's room is kept at the trailing end only.
         #expect(resting.midX < pill.bounds.midX - 1)
+    }
+
+    /// From a short name beside Reload to one that takes Reload's room: the incoming host waits
+    /// where it will rest without Reload, so it does not widen or shift as the swipe lands.
+    @Test func aHostThatTakesReloadsRoomLandsOnTheRestingFrame() throws {
+        let short = try #require(URL(string: "https://x.com/home"))
+        let long = try #require(URL(string: "https://stackoverflow.com/questions"))
+        let pill = pill(width: 190, url: short, reload: true)
+        #expect(!pill.reloadYields)
+        pill.beginHostSlide(to: long)
+        let incoming = try #require(pill.incomingHost).frame
+        pill.endHostSlide()
+        pill.display(url: long)
+        pill.layoutIfNeeded()
+        #expect(pill.reloadYields)
+        let resting = pill.restingHostFrame
+        #expect(abs(incoming.minX - resting.minX) <= 0.5, "incoming \(incoming) resting \(resting)")
+        #expect(abs(incoming.maxX - resting.maxX) <= 0.5, "incoming \(incoming) resting \(resting)")
     }
 
     @Test func aShortHostLandsCentered() throws {

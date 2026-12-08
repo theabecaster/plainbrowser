@@ -103,6 +103,7 @@ extension BrowserViewController {
         source.host = self
         duo.sideTabs = source
         let strip = TabStripViewController(dataSource: source)
+        strip.shortTitles = session.shortTitles
         addChild(strip)
         strip.view.translatesAutoresizingMaskIntoConstraints = false
         // Over the pages and the sidebar, under the chrome and the search sheet, inside the clip

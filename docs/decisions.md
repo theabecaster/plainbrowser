@@ -11880,6 +11880,10 @@ memory (+4 MB), with every other metric the same.
   its selector. `WalletPassReader.canAddPasses` became async (it is the first ask, so it
   loads), and a download cancelled while it waits stays a cancelled download. The feature is
   unchanged for the person.
+- **Result.** `scripts/perf-ab.sh perf-baseline --host m6desk` on e14d36f5 (the fix with dev
+  c61c2a06 merged in), 5 rounds: every metric the same. First frame 498.6 to 500.8 ms, search
+  field 246.8 to 244.5 ms, last-tab launch 348.4 to 351.9 ms, memory 66.5 to 66.5 MB. The
+  built app no longer lists PassKit among its libraries (`otool -L`).
 - **Why not a weak link or a lazy link.** A weak link still loads the framework at launch when
   it is there. The linker's lazy loading (`-lazy_framework`) is for C functions, not for a framework's
   Objective-C classes, which is all PassKit is to us. A framework of

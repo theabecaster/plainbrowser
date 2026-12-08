@@ -32,6 +32,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let open: @MainActor (_ conversationID: String) -> Void
     private let openRequests: @MainActor () -> Void
     private var center: UNUserNotificationCenter { .current() }
+    /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
+    private let badgeCenter: any BadgeCenter
     private var token: Data?
     private var registeredFor: String?
     private var asked = false
@@ -86,8 +88,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}
+        openRequests: @escaping @MainActor () -> Void = {}, badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
+        self.badgeCenter = badgeCenter
         self.service = service
         self.secrets = secrets
         self.environment = environment
@@ -162,11 +165,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    private func apply() {
+    func apply() {
         let account = service.account.account
         let ready: Bool = if case .ready = service.account { true } else { false }
-        let unread = service.unreadCount
-        let synced = service.connection == .connected
         // Read here: a conversation whose unread count this process saw go to zero. A count that
         // was never above zero says nothing (the app may not have fetched yet what a push showed).
         let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
@@ -181,18 +182,39 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             }
             sendToken(for: account.id)
             importHandoff()
-            // The badge follows the engine only once it has caught up with the server; before
-            // that the last push's badge is the better number.
-            if synced { center.setBadgeCount(unread) { _ in } }
             clear(conversations: read)
             reconcileRequests()
-        } else if case .signedOut = service.account {
+        }
+        let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
+        if badge == .clear {
+            // No account here any more (Sign Out, Delete Account, a session ended elsewhere, a
+            // ban): the next sign-in registers its token again.
             asked = false
             registeredFor = nil
             clearedRequests = nil
-            center.setBadgeCount(0) { _ in }
-            center.removeAllDeliveredNotifications()
         }
+        applyBadge(badge)
+    }
+
+    /// Sets the badge and removes rows as `NotificationBadge` says. Internal for the tests.
+    func applyBadge(_ badge: NotificationBadge) {
+        switch badge {
+        case .leave:
+            break
+        case .set(let count):
+            badgeCenter.setBadge(count)
+        case .clear:
+            badgeCenter.setBadge(0)
+            badgeCenter.removeAllRows()
+        }
+    }
+
+    /// With no account here, clears again: a push sent before the server learned of the sign-out
+    /// (offline, or still on its way) re-badged the icon and left a row while Plain was away.
+    /// Runs at each return to Plain. Internal for the tests.
+    func clearIfSignedOut() {
+        let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
+        if badge == .clear { applyBadge(.clear) }
     }
 
     /// Asks iOS for the device token when notifications are allowed, and never prompts: the one
@@ -212,6 +234,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// Settings meanwhile gets its token, and what the Share extension queued goes to the outbox.
     public func appBecameActive() {
         guard !TestIsolation.isActive else { return }
+        clearIfSignedOut()
         registerIfAuthorized()
         importHandoff()
         // A request row delivered while Plain was away, after its request was answered, goes now.
@@ -442,6 +465,28 @@ public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDel
             await MessagesNotifications.current?.respond(to: received)
             done()
         }
+    }
+}
+
+/// The part of the notification center that the badge rule drives (`NotificationBadge`), so the
+/// tests check it with a fake and never touch the real badge or rows.
+@MainActor
+protocol BadgeCenter: AnyObject {
+    func setBadge(_ count: Int)
+    func removeAllRows()
+}
+
+/// The system's center. Both calls return at once; iOS does the work off the main thread.
+@MainActor
+final class SystemBadgeCenter: BadgeCenter {
+    nonisolated init() {}
+
+    func setBadge(_ count: Int) {
+        UNUserNotificationCenter.current().setBadgeCount(count) { _ in }
+    }
+
+    func removeAllRows() {
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 }
 

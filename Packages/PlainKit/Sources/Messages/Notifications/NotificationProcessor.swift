@@ -17,6 +17,9 @@ public enum NotificationDecision: Equatable, Sendable {
     case nothing
     /// A friend request: one quiet row with this text, which opens Add Friends.
     case request(RequestRow)
+    /// This device signed out (the session file says so): a push the server sent before it
+    /// learned of the sign-out. Badge 0, quiet, nothing of the account shown.
+    case signedOut
 }
 
 /// A friend request's row, as plain values (kind `r`).
@@ -64,6 +67,10 @@ public struct NotificationProcessor: Sendable {
 
     public func decide(userInfo: [AnyHashable: Any], presentation: PushPresentation) async -> NotificationDecision {
         guard let info = Self.info(userInfo: userInfo) else { return .untouched }
+        // Signed out here, while the server had not heard yet (offline, or on its way): the push
+        // belongs to an account that is gone from this device. Only an explicit "signed out"
+        // counts; a file that cannot be read (before first unlock) is judged as before.
+        if let session = MessagesSessionFile.read(files.session), !session.signedIn { return .signedOut }
         if info.k == .request { return request(info) }
         let filtered = info.k == .clear || info.k == .unsend
         let failure: NotificationDecision = filtered ? .nothing : .show(.generic)

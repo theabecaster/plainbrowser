@@ -57,6 +57,61 @@ import UserNotifications
         #expect(starts == 1)
     }
 
+    // MARK: The badge at Sign Out (iPhone 14 Pro, 2026-12-08: badge 1 stayed after Sign Out)
+
+    final class FakeBadgeCenter: BadgeCenter {
+        var calls: [String] = []
+        func setBadge(_ count: Int) { calls.append("badge \(count)") }
+        func removeAllRows() { calls.append("rows") }
+    }
+
+    @Test func signingOutClearsTheBadgeAndRowsAndAReturnClearsAgain() async throws {
+        let service = MessagesService.preview(signedIn: false)
+        let center = FakeBadgeCenter()
+        let n = MessagesNotifications(
+            service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in },
+            badgeCenter: center
+        )
+        // The preview's account arrives through its event stream.
+        for _ in 0..<50 where service.account != .signedOut { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(service.account == .signedOut)
+        n.apply()
+        #expect(center.calls == ["badge 0", "rows"])
+        // A push sent before the server heard of the sign-out re-badged the icon while Plain was
+        // away: the return to Plain clears it again.
+        n.clearIfSignedOut()
+        #expect(center.calls == ["badge 0", "rows", "badge 0", "rows"])
+    }
+
+    @Test func aSignedInAccountNeverClearsOnReturn() {
+        let center = FakeBadgeCenter()
+        let n = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in },
+            badgeCenter: center
+        )
+        n.clearIfSignedOut()
+        n.applyBadge(.set(4))
+        n.applyBadge(.leave)
+        #expect(center.calls == ["badge 4"])
+    }
+
+    @Test func aPushToASignedOutDeviceShowsNoBadgeAndNothingOfTheAccount() {
+        let original = UNMutableNotificationContent()
+        original.title = "Ana"
+        original.body = "New friend request"
+        original.badge = 1
+        original.sound = .default
+        original.interruptionLevel = .active
+        original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0]]
+        let request = NotificationPresenter.signedOut(original)
+        #expect(request.badge == 0 && request.title.isEmpty && request.body == "New friend request")
+        #expect(request.sound == nil && request.interruptionLevel == .passive)
+        original.userInfo = ["p": ["k": "m", "r": "x", "s": 3, "rs": 2, "n": 1, "w": 0]]
+        original.body = "hi"
+        let message = NotificationPresenter.signedOut(original)
+        #expect(message.badge == 0 && message.body == "New message" && message.title.isEmpty)
+    }
+
     // MARK: A request's row
 
     @Test func aRequestRowIsQuietInItsThreadAndKnowsItsRequest() {

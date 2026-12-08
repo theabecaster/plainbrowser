@@ -77,6 +77,7 @@ direct messages, anything silently dropped. The rules below follow that line.
 |---|---|
 | Read position | Per (device, conversation): `seq`, `at`. Set by `POST /conversations/{id}/read {seq}` only when the app has shown message `seq` on screen. Monotonic: the server keeps the max. Sending never moves it. The account's position per conversation is the max over its devices |
 | Badge | The server counts the account's unread **messages** (section 5 says which count) above the account's read positions, and puts the number in every alert's `aps.badge`. The "2 new" caption shows the same number from the unread summary |
+| Badge with no account (2026-12-08) | Sign Out, Delete Account, a session ended elsewhere and a ban set the badge to 0 and remove every delivered row; the app clears again at each return to Plain while no account is here. A push the server sent before it heard of the sign-out (offline, or still on its way) reaches the extension after the session file says signed out: it shows only the generic words, passive, silent, with badge 0 (without the filtering entitlement the row cannot be dropped; the app removes it at the next return). The server stops at its confirmation: the token goes and `signed_out_at` is set (`devices.go` `DevicesSignedOut`), and `preparePush` sends nothing to such a device. Rule: `NotificationBadge` |
 | Unread summary | `GET /unread`: `{badge, conversations: [{id, unread, pings, read_seq}]}`. Used by the app only |
 
 ## 5. Rows, sound and precedence

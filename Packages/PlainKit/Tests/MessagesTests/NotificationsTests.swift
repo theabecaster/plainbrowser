@@ -215,9 +215,10 @@ import Testing
         // A blocked sender.
         let blocked = try World(anaBlocked: true)
         #expect(await blocked.decide(blocked.push(try blocked.seal(Self.text("x"), from: blocked.ana, in: blocked.dm), k: "m", conversation: blocked.dm)) == .show(.generic))
-        // Signed out, a missing snapshot, a missing snapshot key.
+        // Signed out (its own row, badge 0: aPushToASignedOutDeviceIsTheSignedOutRow), a missing
+        // snapshot, a missing snapshot key.
         try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: w.files.session)
-        #expect(await w.decide(w.push(good, k: "m", conversation: w.dm)) == .show(.generic))
+        #expect(await w.decide(w.push(good, k: "m", conversation: w.dm)) == .signedOut)
         try MessagesSessionFile(signedIn: true, generation: 5, accountID: w.me.id, deviceID: w.me.device).write(to: w.files.session)
         #expect(try plan(await w.decide(w.push(good, k: "m", conversation: w.dm))).body == "secret")
         try w.secrets.delete(.snapshotKey)
@@ -301,6 +302,23 @@ import Testing
             == .request(RequestRow(body: "@plain.zoe wants to add you", requester: stranger, conversation: conversation)))
         // Sealed to another device: the server's own words, as sent.
         #expect(await w.decide(try Self.requestPush(w, from: w.ana.id, handle: "ana", in: conversation, secret: Data(repeating: 7, count: 32))) == .untouched)
+    }
+
+    @Test func aPushToASignedOutDeviceIsTheSignedOutRow() async throws {
+        let w = try World()
+        let message = w.push(try w.seal(Self.text("hi"), from: w.ana, in: w.dm), k: "m", conversation: w.dm)
+        let request = try Self.requestPush(w, from: w.ana.id, handle: "ana", in: ID16.random())
+        #expect(try plan(await w.decide(message)).body == "hi")
+        // Signed out here before the server heard: whatever the push is, badge 0 and nothing of
+        // the account (the extension's decision; the presenter's content is tested on iOS).
+        try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: w.files.session)
+        #expect(await w.decide(message) == .signedOut)
+        #expect(await w.decide(request) == .signedOut)
+        // A push that is not Messages' is left as sent.
+        #expect(await w.decide(["aps": ["alert": ["body": "Report"]]]) == .untouched)
+        // No session file at all (never signed in, or unreadable before first unlock): as before.
+        try FileManager.default.removeItem(at: w.files.session)
+        #expect(await w.decide(message) == .show(.generic))
     }
 
     @Test func aBlockedAskerShowsNothing() async throws {

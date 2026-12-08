@@ -100,7 +100,24 @@ public enum NotificationPresenter {
             return empty(badge: original.badge)
         case .request(let row):
             return request(row, original: original)
+        case .signedOut:
+            return signedOut(original)
         }
+    }
+
+    /// A push to a device that signed out: badge 0, passive and silent, and only Plain's own
+    /// generic words. Without the filtering entitlement the row cannot be dropped; the app removes
+    /// it at its next return (`MessagesNotifications.clearIfSignedOut`).
+    static func signedOut(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        let request = NotificationProcessor.info(userInfo: original.userInfo)?.k == .request
+        c.title = ""
+        c.subtitle = ""
+        c.body = request ? NotificationChoices.requestGenericBody : NotificationChoices.genericBody
+        c.sound = nil
+        c.interruptionLevel = .passive
+        c.badge = 0
+        return c
     }
 
     /// A friend request's row: quiet (passive, no sound) whatever the push asked, in the

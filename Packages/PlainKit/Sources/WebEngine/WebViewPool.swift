@@ -179,6 +179,9 @@ public final class WebViewPool {
     /// Tests on a loaded simulator raise it: a cap that runs out leaves the menu without image
     /// items, which is what the product wants on a busy page but not what those tests check.
     var pressedElementTimeout = EngineChoices.pressedElementTimeout
+    /// The time popups are counted at (`EngineChoices.popupWindow`). A test holds it still, so a
+    /// burst is one burst however slowly a loaded simulator delivers its asks.
+    var popupClock: () -> ContinuousClock.Instant = { .now }
     private var popupLimiter = RateLimiter(limit: EngineChoices.popupLimit, window: EngineChoices.popupWindow)
     private var dialogLimiter = RateLimiter(limit: EngineChoices.dialogLimit, window: EngineChoices.dialogWindow)
     var externalLimiter = RateLimiter(
@@ -1924,7 +1927,7 @@ public final class WebViewPool {
     /// `createWebViewWith`: a popup, `window.open` or `target=_blank`. The new web view must use
     /// the configuration WebKit passes in, or `window.opener` breaks. It gets its own controller.
     func openChild(configuration: WKWebViewConfiguration, from opener: Tab) -> WKWebView? {
-        guard let host, popupLimiter.allow(opener.id) else { return nil }
+        guard let host, popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
         let controller = makeController(isPrivate: opener.isPrivate)
         configuration.userContentController = controller
         let webView = makeWebView(configuration: configuration, controller: controller, isPrivate: opener.isPrivate)

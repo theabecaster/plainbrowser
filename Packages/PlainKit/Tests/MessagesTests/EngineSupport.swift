@@ -85,8 +85,10 @@ extension MessagesEngine {
     /// Plain closed, for a test that needs it so: sign-up starts the loops by itself
     /// (`setHandle`), so `Pair.make(activate: false)` alone leaves both phones connected, sending,
     /// answering with receipts and writing the extensions' snapshot whenever the stream brings
-    /// something. Stops the loops and waits until the stream and the outbox have ended, so
-    /// nothing they started can land after this returns. `setActive(true)` opens Plain again.
+    /// something. Stops the loops and waits until the stream and the outbox have ended, then
+    /// until the work they leave behind (a history read or upload, a snapshot write) is done.
+    /// With the stream gone nothing new comes in to start more. `setActive(true)` opens Plain
+    /// again.
     func closeForTest() async throws {
         let running = [streamTask, outboxTask].compactMap { $0 }
         active = false
@@ -97,6 +99,9 @@ extension MessagesEngine {
             done.set()
         }
         try await eventually("the loops to end") { done.isSet }
+        try await eventually("the loops' own work to end") {
+            await !self.historyReading && !self.historyFlushScheduled && !self.snapshotWriting
+        }
     }
 }
 

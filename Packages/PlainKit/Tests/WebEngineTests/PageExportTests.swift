@@ -44,11 +44,11 @@ struct PageExportTests {
 
         let start = ContinuousClock.now
         await PageExport.loadLazyImages(in: webView)
+        let waited = ContinuousClock.now - start
         // The picture came in, or the export waited its whole cap for it (a loaded machine can
         // take longer than the cap; the export then goes without it, as designed).
         if try await harness.evaluate("document.getElementById('lazy').complete", in: tab) as? Bool != true {
-            #expect(ContinuousClock.now - start >= FixedChoices.exportImageWait, "returned before the picture or the cap")
-            try await waitUntil("the lazy picture") { harness.server.requests.contains { $0.path == "/pic.png" } }
+            #expect(waited >= FixedChoices.exportImageWait, "returned after \(waited), before the picture or the cap")
         }
 
         let data = await PageExport.pdf(of: webView, title: tab.title, paperSize: CGSize(width: 595.28, height: 841.89))

@@ -33,12 +33,12 @@ public struct PassportView: View {
     }
 
     /// Two screens never show their words over each other (docs/ui-motion.md §4.2): the leaving
-    /// one's ink goes first, the arriving one fades in as it clears. Reduce Motion: the 0.2 s
-    /// crossfade.
+    /// one's ink goes first, the arriving one fades in as it clears. Reduce Motion: the same order
+    /// in plain fades (`PassportMotion.still`).
     private var swap: AnyTransition {
-        .asymmetric(
-            insertion: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange.delay(PassportMotion.partOut)),
-            removal: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : .easeOut(duration: PassportMotion.partOut))
+        reduceMotion ? PassportMotion.still : .asymmetric(
+            insertion: .opacity.animation(Motion.modeChange.delay(PassportMotion.partOut)),
+            removal: .opacity.animation(.easeOut(duration: PassportMotion.partOut))
         )
     }
 

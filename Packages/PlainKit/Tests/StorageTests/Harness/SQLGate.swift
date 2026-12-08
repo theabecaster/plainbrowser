@@ -395,5 +395,6 @@ enum FreshCaptures {
     private static let store = Mutex<[String: Transcript]>([:])
 
     static func record(_ transcript: Transcript) { store.withLock { $0[transcript.scenario] = transcript } }
-    static func all() -> [String: Transcript] { store.withLock { $0 } }
+    // A copy, not the guarded value itself: some compilers reject returning the lock's own value.
+    static func all() -> [String: Transcript] { store.withLock { $0.mapValues { $0 } } }
 }

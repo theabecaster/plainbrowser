@@ -13,6 +13,9 @@ extension FixedChoices {
     /// A card's picture is never taller than this: a tall video narrows its card instead, so one
     /// post does not take the whole conversation and what was said about it stays on screen.
     public static let messagesCardPictureMaxHeight = 340.0
+    /// A friend request's card picture in Add Friends is a preview beside other rows: about a
+    /// third of a phone screen at most, so the request's Accept and the next request stay near.
+    public static let messagesRequestCardPictureMaxHeight = 220.0
     /// The conversation's column on a wide screen: messages and the composer share its edges,
     /// centered, so neither side's messages sit a screen away from the other's.
     public static let messagesColumnMaxWidth = 680.0

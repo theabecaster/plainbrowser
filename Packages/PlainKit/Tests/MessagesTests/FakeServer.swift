@@ -40,6 +40,12 @@ actor FakeServer: MessagesTransport {
     /// The one `message` bundle a DM request's sender may have in it (api §8), as conversation id
     /// and sender.
     private var requestMessages: Set<String> = []
+    /// The one card picture a DM request's sender may reserve for that message, by the same key.
+    private var requestCardImages: Set<String> = []
+    /// A server from before 2026-12-07: a request takes no attachment at all, a card's picture
+    /// included.
+    var refusesRequestCardImages = false
+    func setRefusesRequestCardImages(_ on: Bool) { refusesRequestCardImages = on }
     /// True when `me` may not reserve attachments in `c` (api §8, §9): its own membership is a
     /// request, or the DM is one for the other member, asked by `me`.
     private func inRequest(_ c: Conversation, _ me: ID16) -> Bool {
@@ -713,7 +719,14 @@ actor FakeServer: MessagesTransport {
             guard ["image", "video", "card_image"].contains(kind), (1...(kind == "video" ? 100 << 20 : 25 << 20)).contains(size)
             else { return error(400, "malformed") }
             guard let c = conversations[conversation], c.members.contains(me.id) else { return error(403, "not_member") }
-            if inRequest(c, me.id) { return error(403, "request_pending") }
+            if inRequest(c, me.id) {
+                // The one exception (api §8, §9; owner 2026-12-07): the asker's card picture for
+                // the request's one message, once, before that message. An old deploy refuses it.
+                let asked = c.requests[me.id] == nil, key = conversation.uuidString + me.id.uuidString
+                guard asked, kind == "card_image", !refusesRequestCardImages, !requestMessages.contains(key),
+                      requestCardImages.insert(key).inserted
+                else { return error(403, "request_pending") }
+            }
             let id = ID16.random()
             reservedKinds.append(kind)
             attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)

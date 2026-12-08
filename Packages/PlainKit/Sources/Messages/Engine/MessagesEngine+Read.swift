@@ -39,6 +39,7 @@ extension MessagesEngine {
     func publishAll() async {
         guard let store, let own else { return }
         let me = own.account.uuidString
+        let attachments = attachmentsFolder()
         struct Lists: Sendable {
             var conversations: [ConversationSummary] = []
             var requests: [FriendRequest] = []
@@ -78,7 +79,8 @@ extension MessagesEngine {
                         WHERE u.conversation_id = c.id AND u.mentions_me = 1 AND u.counted = 1 AND u.state = 3 AND u.seq > c.read_seq) ELSE 0 END AS unread_mentions,
                       CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
-                      m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.delivered, m.read,
+                      m.id AS m_id, m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.card_author,
+                      m.card_data, m.delivered, m.read,
                       a.account_id AS m_author
                     FROM conversation c
                     LEFT JOIN contact p ON p.id = c.peer_contact_id
@@ -150,10 +152,27 @@ extension MessagesEngine {
                     }
                     // A request from a blocked account is not shown (the server holds its rows too).
                     guard let from, !from.isBlocked else { continue }
-                    out.requests.append(FriendRequest(
+                    var request = FriendRequest(
                         id: id, direction: .incoming, from: from, preview: preview, receivedAt: Self.date(r["last_activity_at"]), isGroup: isGroup,
                         groupTitle: isGroup ? (r["title"] as String?) : nil
-                    ))
+                    )
+                    // A link's card shows as a card, its picture with it once fetched (owner,
+                    // 2026-12-07: a request's card shows its picture before the accept).
+                    if (r["m_kind"] as Int64?) == StoredMessageKind.card.rawValue, (r["m_state"] as Int64?) != StoredMessageState.unsent.rawValue,
+                       let messageID = r["m_id"] as Int64?, let url = (r["card_url"] as String?).flatMap(URL.init(string:)) {
+                        let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
+                        let file = try Row.fetchOne(db, sql: "SELECT file_name, state FROM attachment WHERE kind = 2 AND message_id = ?", arguments: [messageID])
+                        let fileState = file?["state"] as Int64?
+                        request.card = MessageCard(
+                            url: url, title: r["card_title"], caption: r["card_caption"], authorName: r["card_author"], handle: extras?.handle,
+                            isVideo: extras?.video ?? false, durationSeconds: extras?.durationMs.map { Int($0 / 1000) },
+                            imageAspect: extras?.imageAspect, imageThumb: extras?.thumb,
+                            imageFile: fileState == 2 ? (file?["file_name"] as String?).flatMap { attachments?.appending(path: $0) } : nil,
+                            imageUnavailable: fileState == 3 || fileState == 4
+                        )
+                        request.text = r["m_body"]
+                    }
+                    out.requests.append(request)
                     continue
                 }
                 let title: String

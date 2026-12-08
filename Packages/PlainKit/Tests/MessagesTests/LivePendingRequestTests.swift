@@ -5,7 +5,7 @@ import Testing
 
 /// A request not accepted yet, on a real server with a real bucket (the dev server:
 /// `PLAIN_MESSAGES_TEST_URL`, `PLAIN_DEV_AUTH_SECRET`, `PLAIN_MESSAGES_TEST_BUCKET=1`; skipped
-/// without them): the link's card goes as the request's message without its picture, the text
+/// without them): the link's card goes as the request's message with its picture, the text
 /// and the photo sent after it wait, never failed, and all go in order at the accept.
 @Suite(.serialized)
 struct LivePendingRequestTests {
@@ -34,7 +34,7 @@ struct LivePendingRequestTests {
         let conversation = try await ana.engine.openConversation(withAccount: found.id)
         @Sendable func delivery(_ id: String) async -> MessageItem.Delivery? { await media.item(id, on: ana, in: conversation)?.delivery }
 
-        // The request's message: a link's card. Its picture can't go into a request.
+        // The request's message: a link's card, with its picture (owner, 2026-12-07).
         let jpeg = try Data(contentsOf: picks.photo(600, 400))
         let card = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", imageAspect: 1.5)
         let link = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
@@ -47,9 +47,10 @@ struct LivePendingRequestTests {
         func shown(_ device: TestDevice) async -> MessageCard? {
             if case .card(let card, _)? = await media.item(link, on: device, in: conversation)?.content { card } else { nil }
         }
+        try await eventually("Ben's card has its picture", seconds: 30) { await shown(ben)?.imageFile != nil }
         let theirs = try #require(await shown(ben)), mine = try #require(await shown(ana))
-        #expect(theirs.title == "The trail" && theirs.imageAspect == nil && theirs.imageFile == nil)
-        #expect(mine.imageAspect == nil && mine.imageFile == nil)
+        #expect(theirs.title == "The trail" && theirs.imageAspect == 1.5)
+        #expect(mine.imageAspect == 1.5 && mine.imageFile != nil)
         try await eventually("the link is sent", seconds: 20) { await [.sent, .delivered, .read].contains(delivery(link)) }
 
         // A second message and a photo wait: held, never failed.

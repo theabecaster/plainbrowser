@@ -636,6 +636,14 @@ extension MessagesEngine {
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
             await sweepAttachmentFiles()
+            // A request's card shows its picture in the request's row too, which reads the lists.
+            let inRequest = try? await store.read { db in
+                try db.int(
+                    "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND c.state = ?",
+                    [messageID, StoredConversationState.request.rawValue]
+                )
+            }
+            if inRequest != nil { await publishAll() }
         } catch let error as APIError where error.isUnknownOutcome {
             // The stand-in stays; the next open of the conversation does not retry by itself in
             // phase 1 (docs/decisions.md).

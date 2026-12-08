@@ -182,6 +182,9 @@ run_tests() {
   # A second try of the failures alone is fair only when the first run reached every test.
   local listargs=() expected=0 a
   for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
+  # stopped early ("N of 0 tests ran") and lost its retry.
+  rm -f ${bundle:r}-list.json
   if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
       -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
     expected=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)

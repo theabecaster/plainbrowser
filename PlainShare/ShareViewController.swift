@@ -366,6 +366,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let empty = content.isEmpty
         // At accessibility text sizes the header holds Cancel only.
         titleLabel.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        // The outcome is on screen (the check on the button, or the line): nothing redraws it.
+        if phase == .done { return }
         grid.isHidden = phase != .ready || targets.isEmpty || empty
         let picked = picked
         sendButton.isHidden = grid.isHidden
@@ -391,6 +393,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         grid.allowsSelection = !fixed
         search.isUserInteractionEnabled = !fixed
         search.alpha = fixed ? Self.fixedAlpha : 1
+        note.isEnabled = !fixed
         noteRow.isHidden = notSent != nil || search.searchTextField.isFirstResponder
         if notSent != nil { noteLine.isHidden = true }
         // The full names, which the button's short title may cut.
@@ -711,7 +714,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard indexPath.section == Self.targetsSection, !sending else { return }
+        guard indexPath.section == Self.targetsSection, !sending, notSent == nil else { return }
         collectionView.deselectItem(at: indexPath, animated: false)
         let target = shown[indexPath.item]
         let now = picks.toggle(target.id)

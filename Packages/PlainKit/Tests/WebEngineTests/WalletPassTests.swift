@@ -72,6 +72,26 @@ struct WalletPassTests {
         #expect(await WalletPassReader.decode(Data("not a pass".utf8)) == nil)
     }
 
+    /// PassKit is loaded on the first pass and called through the Objective-C runtime, never
+    /// linked (launch paid 50 to 70 ms for it, perf A/B 2026-12-07). The calls reach PassKit:
+    /// its own error comes back for bytes that are no pass, and the names used are its names.
+    @Test func passKitLoadsOnAskAndAnswersThroughTheRuntime() async throws {
+        #expect(await WalletPassKit.load())
+        let answer = WalletPassKit.pass(Data("not a pass".utf8))
+        #expect(answer.pass == nil)
+        #expect(answer.error != nil, "PKPass(data:) was not reached")
+        // Asked on the main thread, as the app asks; the simulator's answer is its own.
+        _ = WalletPassKit.canAddPasses()
+        let sheet = try #require(NSClassFromString("PKAddPassesViewController") as? NSObject.Type)
+        #expect(sheet.isSubclass(of: UIViewController.self))
+        #expect(sheet.responds(to: NSSelectorFromString("canAddPasses")))
+        #expect(sheet.instancesRespond(to: NSSelectorFromString("initWithPasses:")))
+        #expect(sheet.instancesRespond(to: NSSelectorFromString("setDelegate:")))
+        let delegates = try #require(objc_getProtocol("PKAddPassesViewControllerDelegate"))
+        let finish = protocol_getMethodDescription(delegates, NSSelectorFromString("addPassesViewControllerDidFinish:"), false, true)
+        #expect(finish.name != nil, "the delegate's method has another name")
+    }
+
     @Test func theStandInReadsPassesAndBundlesByTheirStructure() async throws {
         #expect(await WalletPassReader.readStandIn(try Self.fixture("unsigned.pkpass"))?.count == 1)
         #expect(await WalletPassReader.readStandIn(try Self.fixture("bundle.pkpasses"))?.count == 2)

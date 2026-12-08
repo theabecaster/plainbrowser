@@ -72,6 +72,17 @@ if ! python3 scripts/lib/check_select.py --lint; then
   print -u2 "check.sh: fix PlainUITests/features.json, the plans or quarantine.txt first (docs/testing.md)"
   exit 2
 fi
+# Frameworks the app loads on first use, never at launch: an import in any app source links the
+# framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
+# loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`).
+lazy_frameworks=(PassKit)
+for framework in $lazy_frameworks; do
+  if grep -rnE "^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+$framework\b" \
+      $ROOT/Packages/PlainKit/Sources $ROOT/Plain $ROOT/PlainShare $ROOT/PlainWidgets $ROOT/PlainNotifications --include='*.swift' >&2; then
+    print -u2 "check.sh: $framework must not be imported in app code: it would load at every launch (docs/decisions.md, \"PassKit loads on the first pass\")"
+    exit 2
+  fi
+done
 (( lint )) && { print "check lint: ok"; exit 0; }
 
 [[ $host == m6desk || $host == macdesk ]] || { print -u2 "check.sh: --host is m6desk or macdesk (never this Mac)"; exit 2; }

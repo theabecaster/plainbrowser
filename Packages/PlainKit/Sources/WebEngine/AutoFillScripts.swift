@@ -290,7 +290,14 @@ enum AutoFillScripts {
             if ((el.form || document) !== entry.owner) return null;
             return signature(describe(el, el)) === entry.sigs[index] ? el : null;
           };
-          const newest = (key, entry) => keys.get(entry.owner) === key;
+          // The snapshot a sent form is read from: its form's newest that the engine has marked.
+          // (The mark for the very last focus may still be on its way when the form is sent.)
+          const current = (owner) => {
+            let found = null;
+            for (const [key, entry] of forms) if (entry.owner === owner && entry.marked) found = { key, entry };
+            return found;
+          };
+          const newest = (key, entry) => { const found = current(entry.owner); return !!found && found.key === key; };
 
           const target = (event) => {
             const path = event.composedPath ? event.composedPath() : [];
@@ -520,8 +527,6 @@ enum AutoFillScripts {
               if (!el || filled.has(el) || el.type === 'password') continue;
               const value = heldText(el);
               if (!value || typed.get(el) !== digest(value)) continue;
-              // WebKit's own word on it, where this world is given it.
-              if ('lastChangeWasUserEdit' in el && !el.lastChangeWasUserEdit && !SYNTHETIC) continue;
               out[index] = String(value).slice(0, TEXT);
               any = true;
             }
@@ -560,9 +565,9 @@ enum AutoFillScripts {
           // Only events the browser made itself count: a page can't say a form was sent.
           addEventListener('submit', (event) => {
             if (!event.isTrusted && !SYNTHETIC) return;
-            const key = keys.get(event.target);
-            const entry = key && forms.get(key);
-            if (!entry || !entry.touched || !entry.marked) return;
+            const found = current(event.target);
+            if (!found || !found.entry.touched) return;
+            const { key, entry } = found;
             send(key, entry, 'submit');
             watch(key, entry, false);
           }, true);

@@ -20,6 +20,8 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
 
 ## What still needs the owner, in order
 
+Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with 9 data types), 4 (Digital Services Act, declared non-trader, active) and 5 (Free Apps Agreement active until 2027-04-07; the Paid Apps Agreement is not needed) are done. If a later change adds a data type (for example a report on an AI summary), publish App Privacy again. China mainland shows two rows with missing information (Security Assessment, AI Generated or Synthetic Content); they affect only that storefront.
+
 0. **Blocker: the notification filtering entitlement.** The App Store 1.0 release waits for Apple
    to grant `com.apple.developer.usernotifications.filtering`, request **N86APMPNY9**, for the
    notification extension. Nothing can check it through the API. The owner watches his email and

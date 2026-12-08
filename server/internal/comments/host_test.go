@@ -114,6 +114,43 @@ func TestValidKey(t *testing.T) {
 	}
 }
 
+// A '%' anywhere in a host is refused, as a key and from a URL: an escape
+// is never decoded into another host (audit, 2026-12-08).
+func TestPercentHostRefused(t *testing.T) {
+	for _, c := range []struct{ name, host string }{
+		{"escaped dot", "exa%2emple.com"},
+		{"escaped dot upper", "exa%2Emple.com"},
+		{"escaped letter", "%65xample.com"},
+		{"nul", "example.com%00.evil.com"},
+		{"nul at end", "example.com%00"},
+		{"bare", "%"},
+		{"bare in a label", "exa%mple.com"},
+		{"trailing", "example.com%"},
+		{"utf-8 escape", "b%C3%BCcher.de"},
+		{"ipv6 zone id", "[fe80::1%25en0]"},
+		{"ipv6 zone id bare", "fe80::1%en0"},
+		{"fullwidth percent", "exa\uff05mple.com"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if ValidKey(c.host) {
+				t.Errorf("%q accepted as a key", c.host)
+			}
+			if k, ok := keyOfHost(c.host); ok {
+				t.Errorf("%q has key %q", c.host, k)
+			}
+			for _, scheme := range []string{"https://", "http://"} {
+				if k, ok := KeyOfURL(scheme + c.host + "/"); ok {
+					t.Errorf("%s%s/ has key %q", scheme, c.host, k)
+				}
+				// The URL step refuses a raw '%' itself; a mapped one goes at step 3.
+				if h, ok := hostOfURL(scheme + c.host + "/x"); ok && strings.Contains(c.host, "%") {
+					t.Errorf("%s%s/x gave host %q", scheme, c.host, h)
+				}
+			}
+		})
+	}
+}
+
 func TestPunycode(t *testing.T) {
 	for in, want := range map[string]string{"bücher": "bcher-kva", "münchen": "mnchen-3ya", "例え": "r8jz45g", "ü": "tda", "пример": "e1afmkfd"} {
 		got, ok := punyEncode(in)

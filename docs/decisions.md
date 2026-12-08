@@ -12231,33 +12231,6 @@ plan 05 §2.10) found five server gaps on `dev`. Each was checked against the co
 - **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
   Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
   the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
-
-## People Nearby in a conversation: a mark, mirrored from the running session (2026-12-08, nearby-in-chat)
-
-Owner: show in a thread when the other person is nearby, and something clever for a group; no new
-permission or enable prompt, only when People Nearby is on from where it is today. Research and the
-activation model: `docs/research/nearby.md`, "In a conversation".
-
-- **A mirror, not a second source.** `NearbySession` stays the one owner of who is near; it feeds
-  `NearbyPresence.shared` on each change of its list or of whether it runs. Threads read the mirror
-  through `MessagesUIModel.nearby(in:)`. Nothing is stored or sent, and nothing new runs: the radio
-  and the server asks still run only while Add Friends is on top.
-- **Settled, not live to the second:** 2 s on the list before a mark (one same-network ask), 6 s
-  off it before it goes (over the slow ask's 5 s), at once when People Nearby stops. Values in
-  `FixedChoices+Nearby.swift`.
-- **Friends only.** The conversation's accepted friends: never a request either way, someone
-  blocked, this account, a DM waiting for its accept, a read-only chat, or a group member who isn't
-  a friend (a member who has not accepted the group can't be told apart). `NearbyPresence.qualifying`
-  is the one rule; the fixtures use it too.
-- **A plate on the avatar's corner, not text.** People Nearby's own waves on its accent, so it needs
-  no explanation; the number from two in a group; over the corner so the centered title never moves.
-  Info's members carry the same plate: the title's tap is the "who". The list is left alone (a
-  group's members load only when it opens; the list's corner marks ask for something).
-- **Not widened.** Today this shows only in a narrow window (a wide screen, the thread beside Add
-  Friends). The smallest useful change, a friends-only People Nearby while a thread is open, needs
-  a server scope and is the owner's call (proposal in the research doc).
-- **Module:** ShellUI now depends on Nearby for the mirror.
-
 ## The pill shows the site (2026-12-07, url-fit)
 
 Owner: "in regular devices like the 14 pro the url gets truncated weird, see if you have a more
@@ -12828,6 +12801,22 @@ Reload never yields. No rule was invented; the options, for the owner:
 - **(b) A smaller minimum size (85% instead of 90%).** About one letter more; still the same text
   to the eye, barely.
 - **(c) Keep the fade.** The site's end, which says whose page it is, always shows.
+
+## The Nearby mark in chats is dropped (2026-12-08, drop-nearby-mark)
+
+Owner, 2026-12-08: drop it. The mark (People Nearby's plate on a thread's avatar, a group's with a
+count, and on near members in Info; merged as nearby-in-chat, TestFlight 2612080317) almost never
+showed on an iPhone. It only mirrored People Nearby's running session, and People Nearby runs only
+while Add Friends is on top, so a thread could show it only on a wide screen with Add Friends
+beside it. Making it useful would mean running People Nearby while a chat is open, which the owner
+did not want.
+
+- **Removed:** the mark (`ChatNearbyMark`), Info's member mark, `MessagesUIModel.nearby(in:)`, the
+  presence mirror (`NearbyPresence`) and the session's feed into it, the two settle delays in
+  `FixedChoices+Nearby.swift`, ShellUI's dependency on Nearby, the fixture scenarios `nearby` and
+  `nearby-cycle`, their tests and captures, and the docs that described it.
+- **Kept:** People Nearby itself (Add Friends), unchanged from before the mark. Nothing ran on the
+  server for the mark, and nothing runs at launch or in the chat list now.
 
 ## Post View, more sites (2026-12-08, post-view-2 lane)
 

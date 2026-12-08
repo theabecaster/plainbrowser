@@ -38,6 +38,7 @@ var posts = []Post{
 type Persona struct {
 	Greet, Ask, Link, Plain, Group []string
 	Emoji                          []string
+	Display                        string // the profile name; "" is the title-cased friend name
 }
 
 var personas = map[string]Persona{
@@ -56,6 +57,16 @@ var personas = map[string]Persona{
 		Plain: []string{"fair", "ha", "true", "same here", "sounds good", "nice"},
 		Group: []string{"in! 🙌"},
 		Emoji: []string{"😂", "👍", "🙌"},
+	},
+	// Plain Team, review mode's one friend (review.go): short, polite, true.
+	"team": {
+		Display: "Plain Team",
+		Greet:   []string{"Hi! Thanks for trying Plain.", "Hello! Good to meet you here.", "Hi there 👋"},
+		Ask:     []string{"Good question! Only your phone and ours can read this chat, not Plain's server.", "Happy to help. Try sending a link: it arrives as a card.", "Yes! And you can react to any message: touch and hold it."},
+		Link:    []string{"Thanks for the link!", "Got it, thanks for sharing."},
+		Plain:   []string{"Got it, thanks!", "Message received 👍", "Thanks! Touch and hold a message to react or reply.", "Nice. Everything here is end-to-end encrypted."},
+		Group:   []string{"Hi everyone!"},
+		Emoji:   []string{"👍", "❤️"},
 	},
 	"kai": {
 		Greet: []string{"hello hello", "hey 🙂", "oh hey"},

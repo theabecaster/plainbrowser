@@ -448,7 +448,7 @@ func (a *App) buildAuth() error {
 		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
 			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
 			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret,
-			MailDomain: mailDomain(cfg), MailDailyBudget: cfg.MailDailyBudget},
+			MailDomain: mailDomain(cfg), MailDailyBudget: cfg.MailDailyBudget, Review: reviewSignIns(cfg)},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
 		Bucket: deps.Bucket, Hooks: deps.Hooks, Mail: deps.Mail,
 		Sleep: func(ctx context.Context, d time.Duration) {
@@ -545,6 +545,15 @@ func pushOffCheck(env string, configured bool) health.Check {
 
 // mailDomain is the host the sign-in email's code is bound to: the web
 // host when routing by host, else the environment's own.
+// reviewSignIns hands config's review sign-ins to auth.
+func reviewSignIns(cfg config.Config) []auth.ReviewSignIn {
+	var out []auth.ReviewSignIn
+	for _, r := range cfg.Review {
+		out = append(out, auth.ReviewSignIn{Role: r.Role, Email: r.Email, Code: r.Code})
+	}
+	return out
+}
+
 func mailDomain(cfg config.Config) string {
 	if cfg.WebHost != "" {
 		return cfg.WebHost

@@ -1,0 +1,726 @@
+#if os(iOS)
+import AVKit
+import BrowserCore
+import DesignSystem
+import os
+import PerfSignposts
+import UIKit
+
+/// One photo or video the viewer pages through, with who sent it and when.
+struct MediaViewerItem: Hashable {
+    var media: ChatMedia
+    var message: UUID
+    var sender: String
+    var date: Date
+}
+
+/// Where the viewer zooms from and back to: the conversation's bubbles.
+@MainActor
+protocol MediaViewerSource: AnyObject {
+    /// The tile showing `item` now, when it is on screen.
+    func viewerTile(for item: MediaViewerItem) -> ChatMediaTile?
+    /// Hides `item`'s tile while the viewer owns its picture (nil shows every tile again).
+    func viewerHide(_ item: MediaViewerItem?)
+    /// One quiet line (Save's outcome).
+    func viewerSay(_ text: String)
+    /// The conversation's own chrome (header, composer) leaves while the viewer's shows: two
+    /// sets of controls never show at once (ui-motion §4.1, step 4).
+    func viewerSetChrome(visible: Bool)
+}
+
+/// The full-screen viewer (owner, 2026-12-07: "full screen carousel etc."): a photo zooms out of
+/// its bubble (ui-motion §4.1), pages sideways through the conversation's photos and videos,
+/// pinches and double-taps to zoom, and a swipe down shrinks it back into its bubble. Share and
+/// Save (add-only photo access) in its chrome; videos play with the system's controls.
+final class MediaViewerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
+    private let items: [MediaViewerItem]
+    private(set) var index: Int
+    private weak var source: (any MediaViewerSource)?
+    private let pictures: ChatMediaPictures
+
+    private let backdrop = UIView()
+    private let layout = UICollectionViewFlowLayout()
+    private lazy var pages = UICollectionView(frame: .zero, collectionViewLayout: layout)
+    private let topBar = UIView()
+    private let closeButton = ViewerButton(symbol: Glyph.close.rawValue, label: MessagesWording.close, identifier: "viewer.close")
+    private let shareButton = ViewerButton(symbol: Glyph.share.rawValue, label: MessagesWording.share, identifier: "viewer.share")
+    private let saveButton = ViewerButton(symbol: Glyph.save.rawValue, label: MessagesWording.save, identifier: "viewer.save")
+    private let titleLabel = UILabel()
+    private let detailLabel = UILabel()
+    private let pageGap: CGFloat = 20
+    private var chromeHidden = false
+    private var didOpen = false
+    private var closing = false
+    /// The opening flight owns the picture until it rests: a Close or a swipe meanwhile waits for
+    /// it (a tap's flight is 0.3 s), so two moves never fight over one picture.
+    private var opening = false
+    private var closeWhenOpen = false
+    private let dismissPan = UIPanGestureRecognizer()
+    private var dragLatched = false
+    private var openInterval: OSSignpostIntervalState?
+
+    init(items: [MediaViewerItem], index: Int, source: any MediaViewerSource, pictures: ChatMediaPictures) {
+        self.items = items
+        self.index = min(max(0, index), max(0, items.count - 1))
+        self.source = source
+        self.pictures = pictures
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalPresentationCapturesStatusBarAppearance = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var prefersStatusBarHidden: Bool { chromeHidden }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        view.accessibilityIdentifier = "viewer"
+        view.accessibilityViewIsModal = true
+        Paper.apply(to: backdrop)
+        backdrop.alpha = 0
+        view.addSubview(backdrop)
+
+        layout.scrollDirection = .horizontal
+        layout.minimumLineSpacing = pageGap
+        layout.minimumInteritemSpacing = 0
+        pages.isPagingEnabled = true
+        pages.showsHorizontalScrollIndicator = false
+        pages.backgroundColor = .clear
+        pages.contentInsetAdjustmentBehavior = .never
+        pages.dataSource = self
+        pages.delegate = self
+        pages.register(MediaViewerPage.self, forCellWithReuseIdentifier: "page")
+        pages.alpha = 0
+        pages.accessibilityIdentifier = "viewer.pages"
+        view.addSubview(pages)
+
+        titleLabel.font = MessagesDesign.font(.subheadline, weight: .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = Palette.ink
+        titleLabel.textAlignment = .center
+        detailLabel.font = .preferredFont(forTextStyle: .caption1)
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.textColor = Palette.inkSecondary
+        detailLabel.textAlignment = .center
+        let titles = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        titles.axis = .vertical
+        titles.spacing = 1
+        titles.isAccessibilityElement = true
+        titles.accessibilityTraits = .header
+        let trailing = UIStackView(arrangedSubviews: [saveButton, shareButton])
+        trailing.spacing = Spacing.s
+        for view in [closeButton, titles, trailing] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            topBar.addSubview(view)
+        }
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        topBar.alpha = 0
+        view.addSubview(topBar)
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Spacing.m),
+            topBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.m),
+            topBar.heightAnchor.constraint(equalToConstant: 52),
+            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
+            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            trailing.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            trailing.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            titles.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            titles.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            titles.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: Spacing.s),
+            titles.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Spacing.s),
+        ])
+        closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
+        shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .primaryActionTriggered)
+        saveButton.addAction(UIAction { [weak self] _ in self?.save() }, for: .primaryActionTriggered)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+        dismissPan.addTarget(self, action: #selector(panned(_:)))
+        dismissPan.delegate = self
+        view.addGestureRecognizer(dismissPan)
+        updateTitle()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        backdrop.frame = view.bounds
+        // Pages a gap apart: the scroll view is the gap wider than the screen.
+        let frame = CGRect(x: 0, y: 0, width: view.bounds.width + pageGap, height: view.bounds.height)
+        guard pages.frame != frame else { return }
+        placingPages = true
+        defer { placingPages = false }
+        pages.frame = frame
+        layout.itemSize = view.bounds.size
+        layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: pageGap)
+        layout.minimumLineSpacing = pageGap
+        layout.invalidateLayout()
+        pages.layoutIfNeeded()
+        pages.contentOffset.x = CGFloat(index) * frame.width
+        // Back on `index` (a rotation mid-swipe): the title names it again.
+        if titled != nil, titled != index { updateTitle() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !didOpen else { return }
+        didOpen = true
+        zoomIn()
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        close()
+        return true
+    }
+
+    // MARK: Opening and closing (matched geometry, ui-motion §4.1)
+
+    private var current: MediaViewerItem? { items.indices.contains(index) ? items[index] : nil }
+    /// The item the title names: Save and Share act on it, so mid-swipe they act on what the
+    /// title says (Codex review).
+    private var shown: MediaViewerItem? {
+        let at = titled ?? index
+        return items.indices.contains(at) ? items[at] : current
+    }
+
+    private func zoomIn() {
+        opening = true
+        openInterval = Signposts.signposter.beginInterval(Signposts.messagesViewerOpen)
+        let item = current
+        let tile = item.flatMap { source?.viewerTile(for: $0) }
+        let image = tile?.imageView.image
+        let end = { [weak self] in
+            guard let self else { return }
+            if let openInterval { Signposts.signposter.endInterval(Signposts.messagesViewerOpen, openInterval) }
+            self.openInterval = nil
+            self.opening = false
+            if self.closeWhenOpen { return self.close() }
+            UIAccessibility.post(notification: .screenChanged, argument: self.pages)
+        }
+        guard !Motion.prefersCrossfade, let tile, let image, let item else {
+            // Reduce Motion, or nothing on screen to come from: a crossfade in place.
+            source?.viewerSetChrome(visible: false)
+            UIView.animate(withDuration: Motion.crossfadeDuration, animations: {
+                self.backdrop.alpha = 1
+                self.pages.alpha = 1
+                self.topBar.alpha = 1
+            }, completion: { _ in end() })
+            return
+        }
+        let start = tile.convert(tile.bounds, to: view)
+        let flight = UIImageView(image: image)
+        flight.contentMode = .scaleAspectFill
+        flight.clipsToBounds = true
+        flight.layer.cornerCurve = .continuous
+        flight.layer.cornerRadius = tile.layer.cornerRadius
+        flight.frame = start
+        view.insertSubview(flight, belowSubview: topBar)
+        source?.viewerHide(item)
+        let target = Self.fit(aspect: item.media.aspect, in: view.bounds)
+        // The backdrop over the first part of the travel; the chrome once it is nearly home.
+        let spring = Motion.zoomSpring
+        UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 1 }
+        source?.viewerSetChrome(visible: false)
+        UIView.animate(Motion.galleryChromeArrive) { self.topBar.alpha = 1 }
+        UIView.animate(springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            flight.frame = target
+            flight.layer.cornerRadius = 0
+        } completion: { _ in
+            // At rest the live page takes the flight's place in the same frame, and the bubble
+            // under the opaque viewer shows again (the carousel may page away from it).
+            self.pages.alpha = 1
+            flight.removeFromSuperview()
+            self.source?.viewerHide(nil)
+            end()
+        }
+    }
+
+    /// Back into the bubble it came from (or, if that is off screen, shrinking away in place).
+    func close(velocity: CGFloat = 0) {
+        if opening {
+            closeWhenOpen = true
+            return
+        }
+        guard !closing else { return }
+        closing = true
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesViewerClose)
+        let item = current
+        let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
+        page?.stop()
+        let tile = item.flatMap { source?.viewerTile(for: $0) }
+        // The conversation's chrome comes back as the viewer's goes.
+        source?.viewerSetChrome(visible: true)
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.source?.viewerHide(nil)
+            Signposts.signposter.endInterval(Signposts.messagesViewerClose, interval)
+            self.dismiss(animated: false)
+        }
+        let image = page?.image ?? tile?.imageView.image
+        guard !Motion.prefersCrossfade, let page, let image else {
+            UIView.animate(withDuration: Motion.crossfadeDuration, animations: {
+                self.view.alpha = 0
+            }, completion: { _ in finish() })
+            return
+        }
+        let start = page.shownFrame(in: view)
+        let flight = UIImageView(image: image)
+        flight.contentMode = .scaleAspectFill
+        flight.clipsToBounds = true
+        flight.layer.cornerCurve = .continuous
+        flight.frame = start
+        view.insertSubview(flight, belowSubview: topBar)
+        pages.alpha = 0
+        UIView.animate(Motion.galleryChromeLeave) { self.topBar.alpha = 0 }
+        let spring = Motion.zoomSpring
+        UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 0 }
+        if let tile, let item, tile.window != nil {
+            source?.viewerHide(item)
+            let target = tile.convert(tile.bounds, to: view)
+            let land = {
+                flight.frame = target
+                flight.layer.cornerRadius = tile.layer.cornerRadius
+            }
+            let done = {
+                flight.removeFromSuperview()
+                finish()
+            }
+            if velocity != 0 {
+                // A swipe's release: the finger's speed carries into the flight, as a share of
+                // the distance left (UIKit's spring velocity).
+                let distance = max(1, hypot(target.midX - start.midX, target.midY - start.midY))
+                UIView.animate(
+                    springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: abs(velocity) / distance,
+                    options: [.beginFromCurrentState], animations: land
+                ) { _ in done() }
+            } else {
+                // A tap on Close: a Core Animation spring that starts on the next frame.
+                UIView.animate(springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState], animations: land) { _ in done() }
+            }
+        } else {
+            // The bubble scrolled away or is not the stack's top card: away in place.
+            Motion.animate(Motion.surfaceLeave) {
+                flight.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+                flight.alpha = 0
+            } completion: {
+                flight.removeFromSuperview()
+                finish()
+            }
+        }
+    }
+
+    #if DEBUG
+    var collectionViewItemCount: Int { items.count }
+    var pagesView: UICollectionView { pages }
+    func walkBackdrop(alpha: CGFloat) {
+        backdrop.alpha = alpha
+        topBar.alpha = 0
+    }
+    #endif
+
+    nonisolated static func fit(aspect: Double, in bounds: CGRect) -> CGRect {
+        let a = CGFloat(max(0.05, aspect))
+        var size = CGSize(width: bounds.width, height: bounds.width / a)
+        if size.height > bounds.height { size = CGSize(width: bounds.height * a, height: bounds.height) }
+        return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    // MARK: Pages
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "page", for: indexPath)
+        if let page = cell as? MediaViewerPage {
+            let item = items[indexPath.item]
+            page.show(item, pictures: pictures, host: self)
+        }
+        return cell
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        let width = max(1, pages.bounds.width)
+        let new = Int((scrollView.contentOffset.x / width).rounded())
+        guard new != index, items.indices.contains(new) else { return }
+        (pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage)?.stop()
+        index = new
+        Signposts.signposter.emitEvent(Signposts.messagesViewerPage)
+        updateTitle()
+    }
+
+    /// The page the title names: it follows the swipe, once the next page is more than half in
+    /// (it changed only once the paging had stopped, ~0.2 s after the page landed: design review,
+    /// 2026-12-07).
+    private var titled: Int?
+    /// The pages are being sized and put back on `index` (`viewDidLayoutSubviews`).
+    private var placingPages = false
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // Any scroll of the pages once open (a finger, or the walk's animated page): the title
+        // names the page most on screen. Placing the pages (opening, a new size) is not a page turn.
+        guard scrollView === pages, didOpen, !placingPages else { return }
+        let width = max(1, pages.bounds.width)
+        let nearest = Int((scrollView.contentOffset.x / width).rounded())
+        guard nearest != (titled ?? index), items.indices.contains(nearest) else { return }
+        titled = nearest
+        swapTitle(to: nearest)
+    }
+
+    /// Counts title swaps, so a swipe back mid-swap ends on the newest title only.
+    private var titleSwaps = 0
+    /// The page a swap under way is bringing in.
+    private var swappingTo: Int?
+
+    /// The title changes as one label: the outgoing name fades out completely, then the incoming
+    /// one fades in (the selection's label timing). A crossfade of the bar drew both names over
+    /// each other mid-swipe (media-polish strips, 2026-12-07). Reduce Motion: the same two fades.
+    private func swapTitle(to page: Int) {
+        titleSwaps += 1
+        let swap = titleSwaps
+        let item = items[page]
+        swappingTo = page
+        // Save and Share act on the page the title is turning to (`shown`) from now on.
+        saveButton.isEnabled = item.media.file != nil
+        shareButton.isEnabled = item.media.file != nil
+        let labels = [titleLabel, detailLabel]
+        UIView.animate(withDuration: Motion.selectionLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            for label in labels { label.alpha = 0 }
+        } completion: { _ in
+            guard swap == self.titleSwaps else { return }
+            self.swappingTo = nil
+            self.updateTitle(for: item)
+            UIView.animate(withDuration: Motion.selectionLabelIn, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                for label in labels { label.alpha = 1 }
+            }
+        }
+    }
+
+    private func updateTitle() {
+        guard let item = current else { return }
+        titled = index
+        // Settled on the page a swap is bringing in: that swap finishes the title.
+        if swappingTo == index { return }
+        // Settled elsewhere (a rotation, a swipe back): a swap under way ends here.
+        titleSwaps += 1
+        swappingTo = nil
+        for label in [titleLabel, detailLabel] {
+            label.layer.removeAllAnimations()
+            label.alpha = 1
+        }
+        updateTitle(for: item)
+    }
+
+    private func updateTitle(for item: MediaViewerItem) {
+        titleLabel.text = item.sender
+        detailLabel.text = MessagesDates.separator(item.date, now: Date(), calendar: .current)
+        saveButton.isEnabled = item.media.file != nil
+        shareButton.isEnabled = item.media.file != nil
+        topBar.subviews.first { $0 is UIStackView && $0.isAccessibilityElement }?.accessibilityLabel = [titleLabel.text, detailLabel.text]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    // MARK: Chrome, share, save
+
+    @objc private func tapped() {
+        chromeHidden.toggle()
+        Motion.animate(Motion.quick) {
+            self.topBar.alpha = self.chromeHidden ? 0 : 1
+            self.setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+
+    private func share() {
+        guard let file = shown?.media.file else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "share")
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = shareButton
+        present(sheet, animated: true)
+    }
+
+    private func save() {
+        guard let item = shown, let file = item.media.file else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
+        let video = item.media.kind == .video
+        Task { [weak self] in
+            let saved = await MediaSaving.save(file, video: video)
+            guard let self else { return }
+            if saved {
+                Haptic.success.play(in: self.view)
+                self.say(MessagesWording.saved)
+            } else {
+                Haptic.failed.play(in: self.view)
+                self.say(MessagesWording.couldNotSave)
+            }
+        }
+    }
+
+    /// One line over the viewer's foot, gone by itself.
+    private func say(_ text: String) {
+        let label = PaddedLabel()
+        label.text = text
+        label.font = .preferredFont(forTextStyle: .footnote)
+        label.textColor = Palette.ink
+        label.backgroundColor = Palette.paperCard
+        label.insets = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        label.numberOfLines = 2
+        label.textAlignment = .center
+        label.layer.cornerRadius = 16
+        label.clipsToBounds = true
+        let size = label.sizeThatFits(CGSize(width: view.bounds.width - 48, height: 100))
+        label.frame = CGRect(
+            x: view.bounds.midX - size.width / 2, y: view.bounds.maxY - view.safeAreaInsets.bottom - size.height - Spacing.l,
+            width: size.width, height: size.height
+        )
+        label.alpha = 0
+        view.addSubview(label)
+        UIAccessibility.post(notification: .announcement, argument: text)
+        UIView.animate(withDuration: Motion.crossfadeDuration, animations: { label.alpha = 1 }, completion: { _ in
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 2, animations: { label.alpha = 0 }, completion: { _ in label.removeFromSuperview() })
+        })
+    }
+
+    // MARK: Swipe down to close (ui-motion §4.1, rule 7)
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer is UITapGestureRecognizer {
+            // A tap on the chrome's buttons is theirs.
+            let point = gestureRecognizer.location(in: topBar)
+            return chromeHidden || !topBar.bounds.contains(point)
+        }
+        guard gestureRecognizer === dismissPan else { return true }
+        guard !closing, !opening else { return false }
+        let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
+        guard page?.isZoomed != true, page?.isPlaying != true else { return false }
+        let velocity = dismissPan.velocity(in: view)
+        return velocity.y > 0 && abs(velocity.y) > abs(velocity.x) * 1.2
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        // A single tap waits for a page's double tap (zoom).
+        gestureRecognizer is UITapGestureRecognizer && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+    }
+
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        guard let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage else { return }
+        let travel = pan.translation(in: view)
+        let height = max(1, view.bounds.height)
+        let progress = max(0, travel.y) / height
+        switch pan.state {
+        case .began:
+            pages.isScrollEnabled = false
+            UIView.animate(Motion.galleryChromeLeave) { self.topBar.alpha = 0 }
+        case .changed:
+            let scale = max(CGFloat(FixedChoices.messagesViewerMinScale), 1 - progress * 0.6)
+            page.content.transform = CGAffineTransform(translationX: travel.x, y: travel.y).scaledBy(x: scale, y: scale)
+            backdrop.alpha = max(0, 1 - progress * 2.2)
+        case .ended, .cancelled, .failed:
+            pages.isScrollEnabled = true
+            let velocity = pan.velocity(in: view).y
+            let commits = pan.state == .ended
+                && (progress > FixedChoices.messagesViewerDismissShare || velocity > FixedChoices.messagesViewerDismissFlick)
+            if commits {
+                close(velocity: velocity)
+            } else {
+                Motion.animate(Motion.zoomReturn) {
+                    page.content.transform = .identity
+                    self.backdrop.alpha = 1
+                    self.topBar.alpha = self.chromeHidden ? 0 : 1
+                }
+            }
+        default:
+            break
+        }
+    }
+}
+
+/// One page of the viewer: the picture in a zooming scroll view, or a video's first frame with
+/// Play, which hands over to the system's player and its controls.
+final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
+    /// Everything the swipe down moves.
+    let content = UIView()
+    private let zoom = UIScrollView()
+    private let imageView = UIImageView()
+    private let playButton = UIButton(type: .system)
+    /// The viewer's play disc: its glyph a plate's share of it.
+    private static let playSide: CGFloat = 72
+    private var player: AVPlayerViewController?
+    private weak var host: UIViewController?
+    private var item: MediaViewerItem?
+    private var shownKey: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.addSubview(content)
+        zoom.delegate = self
+        zoom.minimumZoomScale = 1
+        zoom.maximumZoomScale = CGFloat(FixedChoices.messagesViewerMaxZoom)
+        zoom.showsVerticalScrollIndicator = false
+        zoom.showsHorizontalScrollIndicator = false
+        zoom.contentInsetAdjustmentBehavior = .never
+        zoom.decelerationRate = .fast
+        content.addSubview(zoom)
+        imageView.contentMode = .scaleAspectFit
+        imageView.isAccessibilityElement = true
+        imageView.accessibilityTraits = .image
+        zoom.addSubview(imageView)
+        var play = UIButton.Configuration.filled()
+        play.image = UIImage(glyph: .play)
+        play.preferredSymbolConfigurationForImage = GlyphSize.plate(diameter: Self.playSide).configuration
+        play.baseBackgroundColor = UIColor.black.withAlphaComponent(0.45)
+        play.baseForegroundColor = .white
+        play.cornerStyle = .capsule
+        playButton.configuration = play
+        playButton.accessibilityLabel = MessagesWording.playVideo
+        playButton.accessibilityIdentifier = "viewer.play"
+        playButton.addAction(UIAction { [weak self] _ in self?.play() }, for: .primaryActionTriggered)
+        content.addSubview(playButton)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        zoom.addGestureRecognizer(doubleTap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        stop()
+        content.transform = .identity
+        zoom.zoomScale = 1
+    }
+
+    var image: UIImage? { imageView.image }
+    var isZoomed: Bool { zoom.zoomScale > zoom.minimumZoomScale + 0.01 }
+    var isPlaying: Bool { player != nil }
+
+    func show(_ item: MediaViewerItem, pictures: ChatMediaPictures, host: UIViewController) {
+        self.item = item
+        self.host = host
+        let video = item.media.kind == .video
+        playButton.isHidden = !video || item.media.file == nil
+        imageView.accessibilityLabel = "\(video ? MessagesWording.video : MessagesWording.photo), \(item.sender)"
+        let key = ChatMediaPictures.key(item.media)
+        guard shownKey != key else { return }
+        shownKey = key
+        // The bubble's picture at once (already decoded), the full one after.
+        imageView.image = pictures.cached(item.media)
+        if imageView.image == nil { pictures.thumb(item.media) { [weak self] image in
+            guard let self, self.shownKey == key, self.imageView.image == nil else { return }
+            self.imageView.image = image
+        } }
+        setNeedsLayout()
+        guard let file = item.media.file else { return }
+        let maxPixels = Int(max(bounds.width, bounds.height) * 3 * CGFloat(FixedChoices.messagesViewerDoubleTapZoom) / 2)
+        Task { [weak self] in
+            let full = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                video ? await ChatMediaPictures.firstFrame(file, maxPixels: max(1200, maxPixels))
+                    : ChatPictures.decode(.file(file), maxPixels: max(1200, maxPixels))
+            }.value
+            guard let self, self.shownKey == key, let full else { return }
+            self.imageView.image = full
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        content.bounds = contentView.bounds
+        content.center = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+        zoom.frame = content.bounds
+        if zoom.zoomScale == 1 {
+            imageView.frame = MediaViewerController.fit(aspect: item?.media.aspect ?? 1, in: zoom.bounds)
+            zoom.contentSize = zoom.bounds.size
+        }
+        playButton.bounds = CGRect(x: 0, y: 0, width: Self.playSide, height: Self.playSide)
+        playButton.center = CGPoint(x: content.bounds.midX, y: content.bounds.midY)
+        player?.view.frame = content.bounds
+    }
+
+    /// Where the picture shows now, in `view`'s coordinates (the swipe's move included).
+    func shownFrame(in view: UIView) -> CGRect { imageView.convert(imageView.bounds, to: view) }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { item?.media.kind == .video ? nil : imageView }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        // Centered while smaller than the page.
+        let x = max(0, (scrollView.bounds.width - scrollView.contentSize.width) / 2)
+        let y = max(0, (scrollView.bounds.height - scrollView.contentSize.height) / 2)
+        scrollView.contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+    }
+
+    @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
+        guard item?.media.kind != .video else { return }
+        if isZoomed {
+            if Motion.prefersCrossfade {
+                Motion.crossfade(zoom) { self.zoom.setZoomScale(1, animated: false) }
+            } else {
+                zoom.setZoomScale(1, animated: true)
+            }
+        } else {
+            let point = tap.location(in: imageView)
+            let scale = CGFloat(FixedChoices.messagesViewerDoubleTapZoom)
+            let size = CGSize(width: zoom.bounds.width / scale, height: zoom.bounds.height / scale)
+            let rect = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+            if Motion.prefersCrossfade {
+                Motion.crossfade(zoom) { self.zoom.zoom(to: rect, animated: false) }
+            } else {
+                zoom.zoom(to: rect, animated: true)
+            }
+        }
+    }
+
+    private func play() {
+        guard let file = item?.media.file, let host, player == nil else { return }
+        let controller = AVPlayerViewController()
+        controller.player = AVPlayer(url: file)
+        controller.view.backgroundColor = .clear
+        host.addChild(controller)
+        controller.view.frame = content.bounds
+        content.addSubview(controller.view)
+        controller.didMove(toParent: host)
+        player = controller
+        playButton.isHidden = true
+        controller.player?.play()
+    }
+
+    func stop() {
+        guard let player else { return }
+        player.player?.pause()
+        player.willMove(toParent: nil)
+        player.view.removeFromSuperview()
+        player.removeFromParent()
+        self.player = nil
+        playButton.isHidden = item?.media.kind != .video
+    }
+}
+
+/// A round control on the viewer's chrome: a glass plate, the symbol in ink, 44 pt.
+private final class ViewerButton: UIButton {
+    init(symbol: String, label: String, identifier: String) {
+        super.init(frame: .zero)
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(systemName: symbol)
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
+        configuration.baseForegroundColor = Palette.ink
+        configuration.background.backgroundColor = Palette.paperCard
+        configuration.background.strokeColor = Palette.paperHairline
+        configuration.background.strokeWidth = 0.5
+        configuration.cornerStyle = .capsule
+        self.configuration = configuration
+        accessibilityLabel = label
+        accessibilityIdentifier = identifier
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+#endif

@@ -60,6 +60,8 @@ import UIKit
 ///   can't show (zip, dmg, pkg), a PDF shown and one as an attachment, an `<a download>` link, a
 ///   `blob:` and a `data:` link made by the page's script, a large slow file, one that fails half
 ///   way the first time, and one slow enough to cancel or leave the app during.
+/// - `/wallet`: "Add to Apple Wallet" links (WalletPassTests): a pass, a bundle of two, a pass
+///   in a new tab (`target=_blank`), and a pass Wallet can't read (`WalletTestPasses`).
 /// - `/keep?set=1`, `/keep`: a site's five kinds of data (a session cookie with no expiry, as
 ///   most sign-ins use; a persistent cookie; localStorage; sessionStorage; an IndexedDB record).
 ///   `?set=1` stores all five and replaces itself with `/keep`, which says which are still there:
@@ -292,6 +294,15 @@ final class TestServer: @unchecked Sendable {
         case "page.txt":
             type = "text/plain"
         case "archive.zip": type = "application/zip"
+        case "ticket.pkpass":
+            type = "application/vnd.apple.pkpass"
+            body = WalletTestPasses.pass
+        case "family.pkpasses":
+            type = "application/vnd.apple.pkpasses"
+            body = WalletTestPasses.bundle
+        case "broken.pkpass":
+            // A pass's type with bytes no reader takes: saved as a download, with its toast.
+            type = "application/vnd.apple.pkpass"
         case "installer.dmg": type = "application/x-apple-diskimage"
         case "package.pkg": type = "application/octet-stream"
         case "report.pdf":
@@ -510,6 +521,12 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"blob\" download=\"blob-notes.txt\" href=\"#\">Blob link</a></p>"
                 + "<p><a download=\"data-notes.txt\" href=\"data:text/plain;charset=utf-8,Made%20from%20a%20data%20URL.\">Data link</a></p>"
                 + script))
+        case "/wallet":
+            return ("200 OK", html("Plain Wallet", "<h1>Wallet</h1>"
+                + "<p><a href=\"/dl/ticket.pkpass\">Add to Apple Wallet</a></p>"
+                + "<p><a href=\"/dl/family.pkpasses\">Add both passes</a></p>"
+                + "<p><a target=\"_blank\" href=\"/dl/ticket.pkpass\">Pass in a new tab</a></p>"
+                + "<p><a href=\"/dl/broken.pkpass\">Broken pass</a></p>"))
         case "/files":
             return ("200 OK", html("Plain Files", "<h1>Files</h1><p><a href=\"/file.txt\">Download notes</a></p>"))
         case "/file.txt":

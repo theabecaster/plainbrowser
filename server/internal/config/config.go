@@ -126,6 +126,22 @@ type Config struct {
 	// history bytes the whole service sends in a UTC day (N17), so egress
 	// stays inside the cost cap. 0: the default.
 	HistoryReadTotalBytes int64
+	// Review holds App Review's sign-ins (docs/decisions.md, "App Review:
+	// the review accounts"): PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE for
+	// the reviewer, PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE for
+	// the Plain Team friend the bot runs. Each address is at the service's
+	// own domain and accepts only its fixed 6-digit code, never an email;
+	// the code works only once `plain-server review setup` marked the
+	// address's account (auth §4A "Review sign-in"). Empty: none.
+	Review []ReviewSignIn
+}
+
+// ReviewSignIn is one review address and its fixed code. Role is
+// "reviewer" or "team".
+type ReviewSignIn struct {
+	Role  string
+	Email string
+	Code  string
 }
 
 // Defaults of the budgets. Reasons in docs/decisions.md ("Messages:
@@ -370,6 +386,9 @@ func Load(get Getenv) (Config, error) {
 			c.StorageBudgetBytes = n
 		}
 	}
+	review, reviewErrs := loadReview(get, c.WebHost)
+	c.Review = review
+	errs = append(errs, reviewErrs...)
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))
@@ -413,6 +432,73 @@ func requireProd(c Config) []string {
 		return nil
 	}
 	return []string{"prod needs " + strings.Join(missing, ", ")}
+}
+
+// loadReview reads the review sign-ins. An address must be at webHost or
+// its parent domain (plainbrowser.com), so a mistyped setting can never
+// name a stranger's mailbox; a code is 6 digits, not a repeated digit or a
+// straight run, and the two codes differ. Errors name the variable, never
+// its value.
+func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
+	var out []ReviewSignIn
+	var errs []string
+	for _, v := range []struct{ role, email, code string }{
+		{"reviewer", "PLAIN_REVIEW_EMAIL", "PLAIN_REVIEW_CODE"},
+		{"team", "PLAIN_REVIEW_TEAM_EMAIL", "PLAIN_REVIEW_TEAM_CODE"},
+	} {
+		email, code := strings.ToLower(strings.TrimSpace(get(v.email))), strings.TrimSpace(get(v.code))
+		if email == "" && code == "" {
+			continue
+		}
+		if email == "" || code == "" {
+			errs = append(errs, v.email+" and "+v.code+" go together")
+			continue
+		}
+		if !reviewAddress(email, webHost) {
+			errs = append(errs, v.email+" must be an address at "+webHost+" or its parent domain")
+			continue
+		}
+		if !ReviewCodeStrong(code) {
+			errs = append(errs, v.code+" must be 6 random digits (not one digit repeated or a straight run)")
+			continue
+		}
+		out = append(out, ReviewSignIn{Role: v.role, Email: email, Code: code})
+	}
+	if len(out) == 2 && (out[0].Email == out[1].Email || out[0].Code == out[1].Code) {
+		errs = append(errs, "PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_TEAM_EMAIL, and their codes, must differ")
+	}
+	return out, errs
+}
+
+// reviewAddress is a plain address (the shape auth's NormalizeEmail
+// accepts) whose domain is webHost or the domain webHost sits under.
+func reviewAddress(email, webHost string) bool {
+	if !supportAddress(email) {
+		return false
+	}
+	at := strings.IndexByte(email, '@')
+	domain := email[at+1:]
+	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.Contains(domain, "..") {
+		return false
+	}
+	webHost = strings.ToLower(webHost)
+	return domain == webHost || strings.HasSuffix(webHost, "."+domain)
+}
+
+// ReviewCodeStrong reports whether code is 6 ASCII digits that are not a
+// guessable pattern: one digit repeated, or a straight run up or down.
+func ReviewCodeStrong(code string) bool {
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+		return false
+	}
+	same, up, down := true, true, true
+	for i := 1; i < len(code); i++ {
+		d := int(code[i]) - int(code[i-1])
+		same = same && d == 0
+		up = up && (d == 1 || d == -9)
+		down = down && (d == -1 || d == 9)
+	}
+	return !same && !up && !down
 }
 
 // supportAddress is web's rule for a published address: one "@", no

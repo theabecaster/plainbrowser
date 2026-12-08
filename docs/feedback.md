@@ -4,6 +4,57 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
+  `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
+  going through to Gabriela". The hotfix made held messages go; this is what the person sees
+  meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
+  itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
+  header says "Hasn't accepted yet" under her name until she does. A link sent as the request
+  goes as its title and text, without the picture, on both phones. A tap on a message that
+  really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
+  `LivePendingRequestTests` (dev server), `MessagesUITests` and
+  `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an
+  accept says so, and goes by itself".
+- **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
+  (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
+  they accept or we both accept and in the profile show the persons name always". The person who
+  asked never sent their name: names travel end-to-end encrypted with a message or an accept,
+  and Add sends no message. Now both sides send their name and photo when the request is
+  accepted (and group members when they join), the name shows in the list, the chat header,
+  Send in Plain, notifications and Info (large, with the username under it), and a stranger still
+  sees only the username until they accept. See decisions.md, "Friends get each other's name when
+  a request is accepted".
+- **Friend requests get a notification (2026-12-07):** built on branch `request-push`, ships
+  with Messages once merged (server and app). Owner: "yes build the request notification". A
+  request now gets one quiet notification, "Ana wants to add you" ("@ana wants to add you" when
+  the phone doesn't know the name yet), never the message itself. A tap opens Add Friends, where
+  the request is answered. One per person, ever; never from someone you blocked or reported; at
+  most 10 a day. Older TestFlight builds show "New friend request". The row goes once the request
+  is answered. (docs/decisions.md, "Friend-request notifications")
+- **No Messages in the side pane on the Duo (2026-12-07):** fixed on branch `fix-pane-messages`,
+  a TestFlight hotfix. Owner, build 2612070846, inner screen, signed in: "I don't see messages tab
+  at all in the side lane in the iPhone Duo". The pane's picker decided its sections once, when it
+  was built, from whether Messages' service existed. The pane left open comes back with the window
+  at a cold launch, before the service (made after the first frame), so it was built without
+  Messages, and nothing added it later in that run. Now the segment is there wherever the app
+  offers Messages, from the first frame, as the pill's glyph and the start screen's shortcut
+  already were; a pane built without it gains it on the picker's spring when the service arrives,
+  and a Messages section shown before the service fills when it comes. Guarded by
+  `SidePaneMessagesArrivalTests` (ShellUITests) and `SidePaneMessagesLaunchTests` (UI, the cold
+  launch with the pane open). docs/decisions.md, "The side pane offers Messages from the first
+  frame".
+- **A typed address that can't be found ends on "can't open" (2026-12-07):** fixed on branch
+  `did-you-mean`, ships in the next TestFlight hotfix batch. Owner: "when a website isn't
+  available like for example I typed in developer.apple.clm have the engine search it or maybe we
+  can use the browse for me to search it and give us something like did you mean with a properly
+  styled screen and navigation to the actual page … fix it we just can't open or something like
+  that. which is wrong". Now an address typed or pasted whose site can't be found goes straight
+  to the site meant when Plain is sure (a mistyped ending such as `.clm`, or a site from your
+  history one key away), with a note saying so; offers the likely sites on a "Did you mean" page
+  when it is not sure (`.co`, a big site one key away), with Search and Try Again; and otherwise
+  searches for what was typed, as Safari does. Offline it says "You're offline." and loads the
+  page again once back online. Links and redirects are never changed. (docs/decisions.md, "An
+  address that can't be found: correct, suggest or search")
 - **Messages to Gabriela stopped going (2026-12-07):** fixed on `fix-pending-outbox`, a TestFlight
   hotfix. Owner, build 2612071607: "sent a link to a comment to Gabriela from my prod account and
   it failed getting does nothing", then "cant send messages they aren't going through to
@@ -31,6 +82,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Tab card, no card and 0 on its side of the switcher, which shows its empty state; Private stays
   Night with Leave Private and Search. Leaving Private still drops an empty private tab. See
   docs/decisions.md, "No tabs in either list; the mode changes in one crossfade".
+- **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed on branch
+  `wallet-passes`, a TestFlight hotfix. Owner: "I pressed the add to wallet button on a page and it
+  just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,
+  `.pkpasses`) like any file WebKit can't show. Now a pass, known by its type or by its name
+  behind a generic type, downloads in the page's session, is read off the main thread and opens
+  the system's Add to Wallet sheet, as in Safari; the page stays, nothing goes to Downloads, and a
+  tab opened only for the pass closes after the sheet. A pass Wallet can't read is saved with a
+  toast that says so. Guarded by `WalletPassTests` (WebEngineTests and UI). The system sheet with
+  a real signed pass is left for the device pass: PassKit reads only passes Apple signed.
+  docs/decisions.md, "Wallet passes from pages".
 - **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
   branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
   and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps

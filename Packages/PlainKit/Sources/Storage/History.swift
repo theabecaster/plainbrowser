@@ -259,6 +259,28 @@ extension AppDatabase {
         }
     }
 
+    /// The hosts of the most used pages (`limit` by frecency, through its index) and of every
+    /// favorite, lowercased, exactly as visited (`www.` kept): what a typed address that can't be
+    /// found is compared with (`HostCorrection`). Read from each page's stored URL, parsed as a
+    /// URL, never from the searchable address (decoded, so `a.com%2F@b.com` would read as
+    /// `a.com`). One bounded read, off the main thread.
+    public func knownHosts(limit: Int = FixedChoices.correctionHistoryPages) async throws -> Set<String> {
+        try await writer.read { db in
+            var hosts = Set<String>()
+            let urls = try String.fetchAll(
+                db, sql: "SELECT url FROM \(Schema.historyPlace) ORDER BY frecency DESC LIMIT ?", arguments: [limit]
+            )
+            let favorites = try Self.favoritesInOrder(db).map(\.url)
+            for url in urls.compactMap(URL.init(string:)) + favorites {
+                guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                      let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty
+                else { continue }
+                hosts.insert(host)
+            }
+            return hosts
+        }
+    }
+
     /// The newest visits first.
     public func recentVisits(limit: Int) async throws -> [HistoryVisit] {
         try await writer.read { db in

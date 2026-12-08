@@ -269,11 +269,15 @@ public protocol SystemAccessPresenter: AnyObject {
     func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String)
     /// What iOS allows for `features` changed (`WebViewPool.systemAccess`). Default: nothing.
     func pool(_ pool: WebViewPool, systemAccessDidChange features: Set<SystemFeature>)
+    /// The device is online again after it was offline (`SystemAccessMonitor.onReconnect`).
+    /// Default: nothing.
+    func poolDidReconnect(_ pool: WebViewPool)
 }
 
 extension SystemAccessPresenter {
     public func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String) {}
     public func pool(_ pool: WebViewPool, systemAccessDidChange features: Set<SystemFeature>) {}
+    public func poolDidReconnect(_ pool: WebViewPool) {}
 }
 
 /// Where the Downloads list is kept across launches (the shell's database). Finished downloads
@@ -289,8 +293,12 @@ nonisolated public protocol DownloadListStore: Sendable {
 /// Download progress for the shell's downloads list.
 public protocol DownloadPresenter: AnyObject {
     func downloadDidStart(_ download: Download)
-    /// `download.state` is `.finished` or `.failed`.
+    /// `download.state` is `.finished`, `.failed`, `.cancelled` or `.inWallet`.
     func downloadDidEnd(_ download: Download)
+    /// A download was a Wallet pass that PassKit read: show the system's Add to Wallet sheet over
+    /// whatever is on screen. False when it can't be shown (the window is going away); the pass is
+    /// then saved as a download. `done` runs once the sheet is gone.
+    func download(_ download: Download, addToWallet passes: WalletPasses, done: @escaping () -> Void) -> Bool
 }
 
 /// Where a link from the link context menu opens.

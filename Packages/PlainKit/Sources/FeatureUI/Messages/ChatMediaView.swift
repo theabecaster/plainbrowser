@@ -1,0 +1,716 @@
+#if os(iOS)
+import AVFoundation
+import BrowserCore
+import DesignSystem
+import ImageIO
+import PerfSignposts
+import UIKit
+import UniformTypeIdentifiers
+
+/// A conversation's decoded media pictures (bubbles and grid tiles), keyed by item, decoded off the
+/// main thread once however many cells ask: a photo's file through ImageIO at bubble size, a
+/// video's first frame through AVFoundation, or the message's tiny stand-in until either lands.
+final class ChatMediaPictures {
+    private let cache = NSCache<NSString, UIImage>()
+    private let thumbs = NSCache<NSString, UIImage>()
+    private var waiting: [String: [(UIImage?) -> Void]] = [:]
+
+    init() {
+        cache.totalCostLimit = FixedChoices.messagesMediaCacheBytes
+    }
+
+    /// The key a picture is cached under: the item and its file, so a file that arrives (an
+    /// upload's picked copy, then the download) decodes again.
+    nonisolated static func key(_ item: ChatMedia) -> String { item.id + "|" + (item.file?.lastPathComponent ?? "") }
+
+    func cached(_ item: ChatMedia) -> UIImage? {
+        item.file == nil ? nil : cache.object(forKey: Self.key(item) as NSString)
+    }
+
+    func thumb(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {
+        let key = item.id as NSString
+        if let image = thumbs.object(forKey: key) { return done(image) }
+        guard let data = item.thumb else { return done(nil) }
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { ChatPictures.decodeSmall(data, maxPixels: 64) }.value
+            if let image { self?.thumbs.setObject(image, forKey: key) }
+            done(image)
+        }
+    }
+
+    /// The item's picture at bubble size; nil when it has no file yet or it is no picture.
+    func load(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {
+        guard let file = item.file else { return done(nil) }
+        let key = Self.key(item)
+        if let image = cache.object(forKey: key as NSString) { return done(image) }
+        if waiting[key] != nil {
+            waiting[key]?.append(done)
+            return
+        }
+        waiting[key] = [done]
+        let video = item.kind == .video
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let interval = Signposts.signposter.beginInterval(Signposts.messagesMediaDecode)
+                defer { Signposts.signposter.endInterval(Signposts.messagesMediaDecode, interval) }
+                return video ? await Self.firstFrame(file, maxPixels: FixedChoices.messagesMediaBubblePixels)
+                    : ChatPictures.decode(.file(file), maxPixels: FixedChoices.messagesMediaBubblePixels)
+            }.value
+            guard let self else { return }
+            if let image {
+                let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+                cache.setObject(image, forKey: key as NSString, cost: cost)
+            }
+            for callback in waiting.removeValue(forKey: key) ?? [] { callback(image) }
+        }
+    }
+
+    /// A video's first frame, upright, decoded.
+    nonisolated static func firstFrame(_ url: URL, maxPixels: Int) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixels, height: maxPixels)
+        guard let frame = try? await generator.image(at: .zero).image else { return nil }
+        return UIImage(cgImage: frame, scale: 3, orientation: .up)
+    }
+}
+
+/// How far an upload or a download has come: a thin ring on a dark veil, with × while the user's
+/// own upload can still be stopped. With no fraction yet (the video is being made smaller) a
+/// short arc turns, only while on screen.
+final class ChatProgressRing: UIView {
+    private let veil = UIView()
+    private let track = CAShapeLayer()
+    private let arc = CAShapeLayer()
+    private let glyph = UIImageView()
+    private var spinning = false
+    var showsCancel = false {
+        didSet { glyph.isHidden = !showsCancel }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        veil.backgroundColor = UIColor.black.withAlphaComponent(0.42)
+        veil.isUserInteractionEnabled = false
+        addSubview(veil)
+        for shape in [track, arc] {
+            shape.fillColor = UIColor.clear.cgColor
+            shape.lineWidth = 2.5
+            shape.lineCap = .round
+            layer.addSublayer(shape)
+        }
+        track.strokeColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        arc.strokeColor = UIColor.white.cgColor
+        arc.strokeEnd = 0
+        glyph.image = UIImage(glyph: .close)
+        glyph.tintColor = .white
+        glyph.contentMode = .center
+        glyph.isHidden = true
+        addSubview(glyph)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        veil.frame = bounds
+        veil.layer.cornerRadius = bounds.width / 2
+        let path = UIBezierPath(
+            arcCenter: CGPoint(x: bounds.midX, y: bounds.midY), radius: bounds.width / 2 - 5, startAngle: -.pi / 2, endAngle: .pi * 1.5,
+            clockwise: true
+        ).cgPath
+        for shape in [track, arc] {
+            shape.frame = bounds
+            shape.path = path
+        }
+        glyph.frame = bounds
+        // A plate's share of the ring's inside (docs/ui-motion.md §2.2).
+        glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(max(0, bounds.width - 10))).configuration
+    }
+
+    /// `nil` or 0: still starting (a short arc turns). Animates the arc forward only.
+    func set(_ fraction: Double?) {
+        let value = CGFloat(fraction ?? 0)
+        if value <= 0.001 {
+            arc.strokeStart = 0
+            arc.strokeEnd = 0.18
+            startSpinning()
+            return
+        }
+        stopSpinning()
+        arc.strokeStart = 0
+        arc.strokeEnd = min(1, max(0.04, value))
+    }
+
+    private func startSpinning() {
+        guard !spinning, window != nil, !UIAccessibility.isReduceMotionEnabled else { return }
+        spinning = true
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0
+        turn.toValue = CGFloat.pi * 2
+        turn.duration = 1
+        turn.repeatCount = .infinity
+        arc.add(turn, forKey: "spin")
+    }
+
+    private func stopSpinning() {
+        guard spinning else { return }
+        spinning = false
+        arc.removeAnimation(forKey: "spin")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Loops only on screen (ui-motion §5, rule 6).
+        if window == nil { stopSpinning() } else if arc.strokeEnd <= 0.18, arc.strokeStart == 0, !isHidden { set(nil) }
+    }
+}
+
+/// One photo or video's picture in a bubble, a stack card or a grid tile: the picture (its
+/// stand-in first), a play plate and the length for a video, and what waits on it (a download to
+/// tap, "No longer available").
+final class ChatMediaTile: UIView {
+    let imageView = UIImageView()
+    private let playPlate = UIView()
+    private let playGlyph = UIImageView(image: UIImage(glyph: .play))
+    private let duration = PaddedLabel()
+    private let badge = PaddedLabel()
+    private(set) var item: ChatMedia?
+    private var shownKey: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        layer.cornerCurve = .continuous
+        backgroundColor = Palette.iconLetterFill
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        addSubview(imageView)
+        playPlate.backgroundColor = UIColor.black.withAlphaComponent(0.38)
+        playPlate.isUserInteractionEnabled = false
+        playGlyph.tintColor = .white
+        playGlyph.contentMode = .center
+        playPlate.addSubview(playGlyph)
+        addSubview(playPlate)
+        for label in [duration, badge] {
+            label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold), maximumPointSize: 16)
+            label.textColor = .white
+            label.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+            label.clipsToBounds = true
+            label.insets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+            addSubview(label)
+        }
+        badge.numberOfLines = 1
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Shows `item`: the decoded picture at once when cached, else its stand-in now and the
+    /// picture fading in when ready.
+    func show(_ item: ChatMedia, pictures: ChatMediaPictures, radius: CGFloat) {
+        self.item = item
+        layer.cornerRadius = radius
+        let video = item.kind == .video
+        // Play only where it can play: a video still on the server says how to get it instead.
+        playPlate.isHidden = !video || item.state == .unavailable || item.state == .remote
+        // Gone for good: the stand-in stays, faded, under its line.
+        imageView.alpha = item.state == .unavailable ? 0.35 : 1
+        duration.isHidden = !video || item.durationSeconds == nil
+        duration.text = item.durationSeconds.map(MessagesWording.duration)
+        switch item.state {
+        case .remote:
+            badge.isHidden = false
+            badge.text = "↓ " + MessagesWording.tapToLoad
+        case .unavailable:
+            badge.isHidden = false
+            badge.text = MessagesWording.noLongerAvailable
+        default:
+            badge.isHidden = true
+        }
+        let key = ChatMediaPictures.key(item)
+        if let image = pictures.cached(item) {
+            shownKey = key
+            imageView.image = image
+            return
+        }
+        if shownKey != key {
+            // Another item: its stand-in replaces the old picture now, never a stale one.
+            if shownKey?.hasPrefix(item.id + "|") != true { imageView.image = nil }
+            shownKey = key
+            pictures.thumb(item) { [weak self] thumb in
+                guard let self, self.shownKey == key, let thumb, self.imageView.image == nil else { return }
+                self.imageView.image = thumb
+            }
+        }
+        pictures.load(item) { [weak self] image in
+            guard let self, self.shownKey == key, let image else { return }
+            UIView.transition(with: self.imageView, duration: Motion.suggestionFade, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                self.imageView.image = image
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        imageView.frame = bounds
+        let plate = min(44, bounds.width * 0.36)
+        playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
+        playPlate.layer.cornerRadius = plate / 2
+        playGlyph.frame = playPlate.bounds
+        playGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(plate)).configuration
+        duration.sizeToFit()
+        duration.frame.origin = CGPoint(x: bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
+        duration.layer.cornerRadius = duration.bounds.height / 2
+        badge.sizeToFit()
+        badge.frame.size.width = min(badge.bounds.width, bounds.width - 16)
+        badge.frame.origin = CGPoint(x: 8, y: bounds.maxY - badge.bounds.height - 8)
+        badge.layer.cornerRadius = badge.bounds.height / 2
+    }
+}
+
+/// A label with room around its text.
+final class PaddedLabel: UILabel {
+    var insets = UIEdgeInsets.zero
+
+    override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: insets)) }
+
+    override var intrinsicContentSize: CGSize {
+        let inner = super.intrinsicContentSize
+        return CGSize(width: ceil(inner.width + insets.left + insets.right), height: ceil(inner.height + insets.top + insets.bottom))
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let inner = super.sizeThatFits(CGSize(width: size.width - insets.left - insets.right, height: size.height))
+        return CGSize(width: ceil(inner.width + insets.left + insets.right), height: ceil(inner.height + insets.top + insets.bottom))
+    }
+}
+
+/// A message's photos, videos or file, as `ChatMediaLayout` placed them: one picture, a stack of
+/// cards (swiped through in place), a grid, or a file's card. Frames only, no Auto Layout.
+final class ChatMediaView: UIView {
+    private var tiles: [ChatMediaTile] = []
+    /// The stack's cards on screen, top first (three at most: the rest are under them).
+    private var cards: [ChatMediaTile] = []
+    private let ring = ChatProgressRing()
+    private let collapseButton = UIView()
+    private let collapseGlyph = UIImageView(image: UIImage(glyph: .stack))
+    private let countBadge = PaddedLabel()
+    // A file's card.
+    private let fileIcon = UIView()
+    private let fileGlyph = UIImageView()
+    private let fileName = UILabel()
+    private let fileDetail = UILabel()
+    private let fileRing = ChatProgressRing()
+
+    private(set) var layout: ChatMediaLayout?
+    private(set) var message: ChatMessage?
+    /// The stack's top card: an index into `message.media`.
+    private(set) var stackTop = 0
+    private var own = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerCurve = .continuous
+        collapseButton.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        collapseButton.layer.cornerRadius = 15
+        collapseGlyph.tintColor = .white
+        collapseGlyph.contentMode = .center
+        collapseGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: 30).configuration
+        collapseButton.addSubview(collapseGlyph)
+        countBadge.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .systemFont(ofSize: 11, weight: .semibold), maximumPointSize: 16)
+        countBadge.textColor = .white
+        countBadge.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        countBadge.insets = UIEdgeInsets(top: 2, left: 7, bottom: 2, right: 7)
+        countBadge.clipsToBounds = true
+        fileIcon.layer.cornerRadius = 10
+        fileIcon.layer.cornerCurve = .continuous
+        fileGlyph.contentMode = .center
+        fileGlyph.tintColor = .white
+        fileIcon.addSubview(fileGlyph)
+        fileName.numberOfLines = 2
+        fileName.lineBreakMode = .byTruncatingMiddle
+        for view in [fileIcon, fileName, fileDetail, fileRing, ring, collapseButton, countBadge] { addSubview(view) }
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(
+        _ message: ChatMessage, layout: ChatMediaLayout, fonts: ChatFonts, pictures: ChatMediaPictures, stackTop: Int, transfer: Double?
+    ) {
+        let sameMessage = self.message?.id == message.id
+        let previous = sameMessage ? self.layout : nil
+        let newTop = message.media.isEmpty ? 0 : stackTop % message.media.count
+        // The same shapes as now: only the pictures and states change, so a move under way
+        // (the stack opening, a card going to the back) is never cut short by a reconfigure.
+        let place = previous != layout || newTop != self.stackTop
+        self.message = message
+        self.layout = layout
+        self.own = message.isOwn
+        self.stackTop = newTop
+        let isFile = layout.style == .file
+        for view in [fileIcon, fileName, fileDetail] { view.isHidden = !isFile }
+        collapseButton.isHidden = layout.style != .grid
+        countBadge.isHidden = layout.style != .stack
+        switch layout.style {
+        case .file:
+            backgroundColor = message.isOwn ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
+            layer.cornerRadius = MessagesDesign.bubbleRadius
+            layer.borderWidth = message.isOwn ? 0 : 0.5
+            layer.borderColor = Palette.paperHairline.resolvedColor(with: traitCollection).cgColor
+            clipsToBounds = true
+            for tile in tiles + cards { tile.isHidden = true }
+            configureFile(message, layout: layout, fonts: fonts)
+        case .single:
+            backgroundColor = .clear
+            layer.borderWidth = 0
+            clipsToBounds = false
+            for card in cards { card.isHidden = true }
+            showTiles(message.media.prefix(1).map { $0 }, frames: layout.tiles, pictures: pictures, radius: MessagesDesign.bubbleRadius, place: place)
+        case .grid:
+            backgroundColor = .clear
+            layer.borderWidth = 0
+            for card in cards { card.isHidden = true }
+            showTiles(message.media, frames: layout.tiles, pictures: pictures, radius: 6, place: place)
+            // The grid's outer corners are the bubble's: its view rounds the whole block.
+            layer.cornerRadius = MessagesDesign.bubbleRadius
+            if place { clipsToBounds = true }
+            collapseButton.frame = layout.collapse ?? .zero
+            collapseGlyph.frame = collapseButton.bounds
+            if let previous, previous.style == .stack { spread(from: previous, count: message.media.count) }
+        case .stack:
+            backgroundColor = .clear
+            layer.borderWidth = 0
+            clipsToBounds = false
+            showStack(message, layout: layout, pictures: pictures, animated: false, place: place)
+            if let previous, previous.style == .grid, place, !Motion.prefersCrossfade, window != nil {
+                gather(count: message.media.count)
+            } else if place {
+                for tile in tiles { tile.isHidden = true }
+            }
+        }
+        setTransfer(transfer)
+    }
+
+    // MARK: Pictures
+
+    private func tile(_ index: Int, in pool: inout [ChatMediaTile]) -> ChatMediaTile {
+        while pool.count <= index {
+            let tile = ChatMediaTile()
+            insertSubview(tile, belowSubview: ring)
+            pool.append(tile)
+        }
+        return pool[index]
+    }
+
+    private func showTiles(_ items: [ChatMedia], frames: [CGRect], pictures: ChatMediaPictures, radius: CGFloat, place: Bool = true) {
+        for (index, item) in items.enumerated() where index < frames.count {
+            let view = tile(index, in: &tiles)
+            view.isHidden = false
+            if place {
+                view.transform = .identity
+                view.frame = frames[index]
+            }
+            view.show(item, pictures: pictures, radius: place ? radius : view.layer.cornerRadius)
+        }
+        for index in items.count..<max(items.count, tiles.count) { tiles[index].isHidden = true }
+    }
+
+    /// The stack: the top card straight, the two under it turned a little either way.
+    private func showStack(_ message: ChatMessage, layout: ChatMediaLayout, pictures: ChatMediaPictures, animated: Bool, place: Bool = true) {
+        let items = message.media
+        let count = min(3, items.count)
+        let frame = layout.tiles.first ?? .zero
+        guard place else {
+            for slot in 0..<min(count, cards.count) {
+                cards[slot].show(items[(stackTop + slot) % items.count], pictures: pictures, radius: MessagesDesign.bubbleRadius)
+            }
+            return
+        }
+        for slot in 0..<count {
+            let view = tile(slot, in: &cards)
+            view.isHidden = false
+            view.transform = .identity
+            view.bounds = CGRect(origin: .zero, size: frame.size)
+            view.center = CGPoint(x: frame.midX, y: frame.midY)
+            view.show(items[(stackTop + slot) % items.count], pictures: pictures, radius: MessagesDesign.bubbleRadius)
+            view.transform = Self.stackTransform(slot: slot)
+        }
+        for slot in count..<max(count, cards.count) { cards[slot].isHidden = true }
+        // Top card on top.
+        for slot in (0..<count).reversed() { insertSubview(cards[slot], belowSubview: ring) }
+        countBadge.text = MessagesWording.itemOf(stackTop + 1, items.count)
+        countBadge.sizeToFit()
+        countBadge.frame.origin = CGPoint(x: frame.maxX - countBadge.bounds.width - 8, y: frame.minY + 8)
+        countBadge.layer.cornerRadius = countBadge.bounds.height / 2
+        bringSubviewToFront(countBadge)
+        bringSubviewToFront(ring)
+    }
+
+    /// The pile opening: each tile leaves the pile's place (its card's turn) for its own in the
+    /// grid, on the content spring (ui-motion §3, `content`), the cards under the top arriving.
+    private func spread(from stack: ChatMediaLayout, count: Int) {
+        guard !Motion.prefersCrossfade, window != nil, let card = stack.tiles.first else { return }
+        let targets = tiles.prefix(count).map(\.frame)
+        // The view clips to the grid's corners: let the pile show while it opens.
+        clipsToBounds = false
+        for (index, tile) in tiles.prefix(count).enumerated() {
+            let slot = (index - stackTop + count) % count
+            tile.frame = card
+            tile.transform = Self.stackTransform(slot: min(slot, 2))
+            tile.layer.cornerRadius = MessagesDesign.bubbleRadius
+            tile.alpha = slot < 3 ? 1 : 0
+            if slot == 0 { bringSubviewToFront(tile) }
+            // A tile made for this grid has had no layout yet: its picture would grow from a
+            // zero frame inside the spring, a blank card for the first frames (media-polish).
+            tile.layoutIfNeeded()
+        }
+        bringSubviewToFront(collapseButton)
+        collapseButton.alpha = 0
+        Motion.animate(Motion.content) {
+            for (index, tile) in self.tiles.prefix(count).enumerated() {
+                tile.transform = .identity
+                tile.frame = targets[index]
+                tile.layer.cornerRadius = 6
+                tile.alpha = 1
+            }
+            self.collapseButton.alpha = 1
+        } completion: {
+            self.clipsToBounds = self.layout?.style == .grid
+        }
+    }
+
+    /// The grid closing back into its pile: every tile, with its own crop, moves to its card's
+    /// place and turn (the ones under the top three to the bottom of the pile); the cards take
+    /// over in the same frame once it rests, so nothing vanishes or changes crop on the way.
+    private func gather(count: Int) {
+        guard let card = layout?.tiles.first else { return }
+        let shown = cards.prefix(3).filter { !$0.isHidden }
+        for view in shown { view.alpha = 0 }
+        clipsToBounds = false
+        // The top card's tile on top, the rest in the pile's order under it.
+        for slot in (0..<count).reversed() {
+            let index = (stackTop + slot) % count
+            guard index < tiles.count else { continue }
+            insertSubview(tiles[index], belowSubview: countBadge)
+        }
+        countBadge.alpha = 0
+        Motion.animate(Motion.content) {
+            for (index, tile) in self.tiles.prefix(count).enumerated() {
+                let slot = (index - self.stackTop + count) % count
+                tile.transform = .identity
+                tile.frame = card
+                tile.transform = Self.stackTransform(slot: min(slot, 2))
+                tile.layer.cornerRadius = MessagesDesign.bubbleRadius
+            }
+            self.countBadge.alpha = 1
+        } completion: {
+            guard self.layout?.style == .stack else { return }
+            for view in shown { view.alpha = 1 }
+            for tile in self.tiles {
+                tile.isHidden = true
+                tile.transform = .identity
+            }
+        }
+    }
+
+    nonisolated static func stackTransform(slot: Int) -> CGAffineTransform {
+        let turn = CGFloat(FixedChoices.messagesStackTurn) * .pi / 180
+        switch slot {
+        case 0: return .identity
+        case 1: return CGAffineTransform(translationX: 7, y: -2).rotated(by: turn)
+        default: return CGAffineTransform(translationX: -7, y: -1).rotated(by: -turn * 0.8)
+        }
+    }
+
+    /// The top card follows a finger sideways (`dx` points), the next card rising toward the top.
+    func setStackDrag(_ dx: CGFloat) {
+        guard layout?.style == .stack, let top = cards.first else { return }
+        let width = max(1, bounds.width)
+        let progress = min(1, abs(dx) / width)
+        top.transform = CGAffineTransform(translationX: dx, y: abs(dx) * 0.05).rotated(by: dx / width * 0.16)
+        if cards.count > 1 {
+            let back = Self.stackTransform(slot: 1)
+            cards[1].transform = CGAffineTransform(
+                a: back.a + (1 - back.a) * progress, b: back.b * (1 - progress), c: back.c * (1 - progress), d: back.d + (1 - back.d) * progress,
+                tx: back.tx * (1 - progress), ty: back.ty * (1 - progress)
+            )
+        }
+        countBadge.alpha = 1 - progress
+    }
+
+    /// The swipe ended: past the line the top card goes behind the others and the next one is
+    /// on top; short of it the stack settles back.
+    func endStackDrag(commit direction: Int?, pictures: ChatMediaPictures, onChange: @escaping (Int) -> Void) {
+        guard layout?.style == .stack, let message, let layout else { return }
+        guard let direction, cards.count > 1 else {
+            Motion.animate(Motion.zoomReturn, crossfading: self) {
+                for (slot, card) in self.cards.enumerated() where !card.isHidden { card.transform = Self.stackTransform(slot: slot) }
+                self.countBadge.alpha = 1
+            }
+            return
+        }
+        let count = message.media.count
+        let next = (stackTop + (direction > 0 ? count - 1 : 1)) % count
+        let top = cards[0]
+        let away = CGFloat(direction) * bounds.width * 0.75
+        let reduce = Motion.prefersCrossfade
+        // Out to the side, then behind the others into the back slot.
+        if reduce {
+            // Reduce Motion: the next card takes the top in a crossfade, nothing slides.
+            Motion.crossfade(self) {
+                self.stackTop = next
+                onChange(next)
+                self.showStack(message, layout: layout, pictures: pictures, animated: false)
+            }
+            return
+        }
+        // Thrown aside on `quick`, a spring that keeps going from where it is if another swipe
+        // comes (it was a 0.16 s ease: docs/ui-motion.md §3).
+        Motion.animate(Motion.quick) {
+            top.transform = CGAffineTransform(translationX: away, y: 6).rotated(by: CGFloat(direction) * 0.2)
+        } completion: {
+            self.stackTop = next
+            onChange(next)
+            self.showStack(message, layout: layout, pictures: pictures, animated: true)
+            guard !reduce else { return }
+            // The new layout is in place; the cards glide from where they were drawn.
+            let landing = self.cards.prefix(3).map(\.transform)
+            if self.cards.count > 1 { self.cards[0].transform = Self.stackTransform(slot: 1) }
+            if let last = self.cards.prefix(3).last { last.transform = CGAffineTransform(translationX: away * 0.5, y: 6) }
+            self.countBadge.alpha = 0
+            Motion.animate(Motion.zoomReturn) {
+                for (slot, card) in self.cards.prefix(3).enumerated() { card.transform = landing[slot] }
+                self.countBadge.alpha = 1
+            }
+        }
+    }
+
+    // MARK: File
+
+    private func configureFile(_ message: ChatMessage, layout: ChatMediaLayout, fonts: ChatFonts) {
+        guard let file = message.file else { return }
+        let own = message.isOwn
+        fileIcon.frame = layout.fileIcon
+        // On the user's own bubble the plate is the bubble's text color, faint, under that color's
+        // glyph: it reads in both appearances (the own bubble is ink in light, paper in dark).
+        fileIcon.backgroundColor = own ? MessagesDesign.ownText.withAlphaComponent(0.16) : Palette.accentOnPaper
+        fileGlyph.tintColor = own ? MessagesDesign.ownText : .white
+        fileGlyph.frame = fileIcon.bounds
+        fileGlyph.image = UIImage(systemName: Self.symbol(for: file))
+        fileGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(layout.fileIcon.width)).configuration
+        fileName.frame = layout.fileName
+        fileName.font = fonts.cardAuthor
+        fileName.textColor = own ? fonts.ownText : fonts.theirText
+        fileName.text = layout.nameText
+        fileDetail.frame = layout.fileDetail
+        fileDetail.font = fonts.cardMeta
+        fileDetail.textColor = own ? MessagesDesign.ownTextSecondary : Palette.inkSecondary
+        switch file.state {
+        case .unavailable: fileDetail.text = MessagesWording.noLongerAvailable
+        case .remote: fileDetail.text = "↓ " + layout.detailText
+        default: fileDetail.text = layout.detailText
+        }
+    }
+
+    /// The file's symbol, from its MIME type and its name's extension.
+    nonisolated static func symbol(for file: ChatFile) -> String {
+        let type = UTType(mimeType: file.mimeType) ?? UTType(filenameExtension: (file.name as NSString).pathExtension)
+        guard let type else { return "doc" }
+        if type.conforms(to: .pdf) { return "doc.richtext" }
+        if type.conforms(to: .image) { return "photo" }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return "film" }
+        if type.conforms(to: .audio) { return "waveform" }
+        if type.conforms(to: .archive) { return "doc.zipper" }
+        if type.conforms(to: .spreadsheet) { return "tablecells" }
+        if type.conforms(to: .presentation) { return "rectangle.on.rectangle" }
+        if type.conforms(to: .text) || type.conforms(to: .plainText) { return "doc.text" }
+        return "doc"
+    }
+
+    // MARK: Transfers
+
+    /// An upload (the user's own message on its way) or a download: the ring with its fraction,
+    /// and × on an upload. Nil hides it.
+    func setTransfer(_ fraction: Double?) {
+        guard let message, let layout else { return }
+        let uploading = message.isOwn && message.delivery == .sending
+        let loading = message.media.contains { $0.state == .loading } || message.file?.state == .loading
+        let shows = (uploading || loading) && (fraction != nil || uploading)
+        if layout.style == .file {
+            ring.isHidden = true
+            fileRing.isHidden = !shows
+            fileGlyph.isHidden = shows
+            fileRing.showsCancel = uploading
+            fileRing.frame = layout.fileIcon
+            if shows { fileRing.set(fraction) }
+            return
+        }
+        fileRing.isHidden = true
+        ring.isHidden = !shows
+        guard shows else { return }
+        ring.showsCancel = uploading
+        let side: CGFloat = 44
+        let anchor = layout.style == .stack ? (layout.tiles.first ?? bounds) : CGRect(origin: .zero, size: layout.size)
+        ring.frame = CGRect(x: anchor.midX - side / 2, y: anchor.midY - side / 2, width: side, height: side)
+        ring.set(fraction)
+        bringSubviewToFront(ring)
+    }
+
+    // MARK: Hit testing
+
+    enum Part: Equatable { case item(Int), cancel, collapse, file, none }
+
+    func part(at point: CGPoint) -> Part {
+        guard let layout, let message else { return .none }
+        if !ring.isHidden, ring.showsCancel, ring.frame.insetBy(dx: -10, dy: -10).contains(point) { return .cancel }
+        if !fileRing.isHidden, fileRing.showsCancel, fileRing.frame.insetBy(dx: -10, dy: -10).contains(point) { return .cancel }
+        switch layout.style {
+        case .file:
+            return bounds.contains(point) ? .file : .none
+        case .single:
+            return bounds.contains(point) ? .item(0) : .none
+        case .stack:
+            return bounds.contains(point) ? .item(stackTop) : .none
+        case .grid:
+            if let collapse = layout.collapse, collapse.insetBy(dx: -8, dy: -8).contains(point) { return .collapse }
+            if let index = layout.tiles.firstIndex(where: { $0.contains(point) }), index < message.media.count { return .item(index) }
+            return .none
+        }
+    }
+
+    /// The view showing item `index` now (the viewer zooms from and back to it), nil when it is
+    /// not the one on top of a stack.
+    func view(forItem index: Int) -> UIView? {
+        guard let layout else { return nil }
+        switch layout.style {
+        case .single: return tiles.first
+        case .grid: return index < tiles.count ? tiles[index] : nil
+        case .stack: return index == stackTop ? cards.first : nil
+        case .file: return nil
+        }
+    }
+
+    func setItemHidden(_ index: Int?) {
+        for tile in tiles + cards { tile.imageView.alpha = 1 }
+        guard let index, let view = view(forItem: index) as? ChatMediaTile else { return }
+        view.imageView.alpha = 0
+    }
+
+    /// What VoiceOver reads for the block.
+    var spokenDescription: String {
+        guard let message else { return "" }
+        if let file = message.file { return "\(MessagesWording.file), \(file.name), \(fileDetail.text ?? "")" }
+        let videos = message.media.filter { $0.kind == .video }.count
+        var line = MessagesWording.mediaLine(photos: message.media.count - videos, videos: videos)
+        if layout?.style == .stack { line += ", " + MessagesWording.itemOf(stackTop + 1, message.media.count) }
+        return line
+    }
+}
+#endif

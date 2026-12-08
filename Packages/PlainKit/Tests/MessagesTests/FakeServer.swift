@@ -188,6 +188,15 @@ actor FakeServer: MessagesTransport {
 
     private var allRows: [ID16: [[String: Any]]] = [:]
 
+    /// Every reservation's kind, in order (a file goes in the `video` size class).
+    private(set) var reservedKinds: [String] = []
+    /// Objects the server says are gone (410), as after its 30 days.
+    func expire(_ id: ID16) { attachments[id]?.expiresAt = 0 }
+    /// Replaces an uploaded object's bytes (a server that serves something else).
+    func tamper(_ id: ID16, with bytes: Data) { attachments[id]?.bytes = bytes }
+    /// The final objects, for tests that read what went up (never plaintext).
+    var finalObjects: [Data] { attachments.values.filter { $0.expiresAt != nil }.compactMap(\.bytes) }
+
     /// Queues a row the test wrote (a `commit`, `device_list` or `conversation_state` row) to
     /// every device of an account, as the server would.
     func inject(_ row: [String: Any], to account: String) {
@@ -340,6 +349,9 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+            await withCheckedContinuation { waiting[key, default: []].append($0) }
+        }
         // The bucket's own URLs: no session, the signed URL is the permission.
         if path.hasPrefix("/bucket/"), let id = ID16(uuidString: String(path.dropFirst("/bucket/".count))) {
             // A failure's key may name the method too ("GET /bucket/").
@@ -358,9 +370,6 @@ actor FakeServer: MessagesTransport {
             guard let a = attachments[id], let bytes = a.bytes else { return respond(request, 404, nil) }
             downloads[id, default: 0] += 1
             return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
-        }
-        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
-            await withCheckedContinuation { waiting[key, default: []].append($0) }
         }
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
@@ -387,7 +396,7 @@ actor FakeServer: MessagesTransport {
     }
 
     private func respond(_ request: URLRequest, _ status: Int, _ body: Any?) -> (Data, HTTPURLResponse) {
-        let data = body.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
+        let data = (body as? Data) ?? body.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
         return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
     }
 
@@ -699,9 +708,14 @@ actor FakeServer: MessagesTransport {
             guard let conversation = (body["conversation_id"] as? String).flatMap(ID16.init(uuidString:)),
                   let size = (body["size"] as? NSNumber)?.intValue, let sha = body["sha256"] as? String
             else { return error(400, "malformed") }
+            // A size within its class (api §9): image and card_image 25 MiB, video 100 MiB.
+            let kind = body["kind"] as? String ?? ""
+            guard ["image", "video", "card_image"].contains(kind), (1...(kind == "video" ? 100 << 20 : 25 << 20)).contains(size)
+            else { return error(400, "malformed") }
             guard let c = conversations[conversation], c.members.contains(me.id) else { return error(403, "not_member") }
             if inRequest(c, me.id) { return error(403, "request_pending") }
             let id = ID16.random()
+            reservedKinds.append(kind)
             attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)
             return (200, [
                 "attachment_id": id.uuidString,

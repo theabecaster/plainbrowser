@@ -371,6 +371,7 @@ extension MessagesEngine {
         case .requestAccepted(let r):
             acceptsWhileCreating.insert(r.conversationID)
             acceptsWhileSending.insert(r.conversationID)
+            acceptCounts[r.conversationID, default: 0] += 1
             // The other side accepted: held items go (api §14 `request_pending`).
             try await store.write { db in
                 if let id = try db.conversationRowID(r.conversationID) {
@@ -378,10 +379,20 @@ extension MessagesEngine {
                     try db.execute(
                         sql: "UPDATE outbox SET state = 1, next_attempt_at = ? WHERE conversation_id = ? AND state = 0", arguments: [Int64(now), id]
                     )
+                    // Photos and files that waited go up now.
+                    try Self.releaseHeldUploads(conversationRow: id, in: db)
                 }
                 try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [r.accountID.uuidString])
                 try self.commitQueue(r.q, in: db)
             }
+            // Friends now: the friend who accepted sent their name with the accept, and this
+            // account's name and photo go back (owner 2026-12-07: "I should get their name once
+            // they accept"), again even where a message request carried them: a request deleted
+            // before it was read lost them (api §8, `void`). The photo goes under the ref already
+            // sent while the server keeps it. Off this row's processing: the queue does not wait
+            // for an upload.
+            let conversation = r.conversationID
+            Task { await self.resendProfile(to: conversation) }
             // People Nearby shows the match live.
             let accepted = r.accountID.uuidString.lowercased()
             for c in acceptContinuations.values { c.yield(accepted) }
@@ -652,6 +663,12 @@ extension MessagesEngine {
             }
             try self.commitQueue(row.q, in: db)
         }
+        // A group someone else put this account in, as a member (not a request): the others
+        // hear its name and photo now, not only at its first message, as it hears theirs. A group
+        // request waits for Accept (`accept(requestID:)` sends it); a DM waits for a message or
+        // Accept, so a DM the server still lists as accepted before its first message (api §8)
+        // never tells the one who asked.
+        if commit.commit.kind == .group, adder != nil { await sendProfileIfNeeded(conversation) }
         // The account's pins, marks and deletions for it, and history records that waited for it.
         Task {
             await self.reapplySettings()

@@ -127,9 +127,14 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
     ) {
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let isWalletPass = WalletPassRules.isPass(
+            mimeType: response.response.mimeType,
+            filename: WalletPassRules.filename(fromContentDisposition: disposition),
+            url: response.response.url
+        )
         let decision = NavigationRules.responseDecision(
             isMainFrame: response.isForMainFrame, canShowMIMEType: response.canShowMIMEType,
-            contentDisposition: disposition
+            contentDisposition: disposition, isWalletPass: isWalletPass
         )
         if response.isForMainFrame, decision == .allow, let tab, let slot = pool?.slot(for: tab) {
             slot.pendingNavigationIsPDF = NavigationRules.isPDF(mimeType: response.response.mimeType)

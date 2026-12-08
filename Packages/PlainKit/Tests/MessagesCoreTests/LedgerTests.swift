@@ -115,9 +115,11 @@ import Testing
         let m = cid(1), u = cid(2), e = cid(3)
         _ = l.ingest(bens(m, seq: 1, text("oops")))
         _ = l.ingest(bens(cid(9), seq: 2, .reaction(target: m, targetAuthor: ben, emoji: "👍", remove: false)))
-        // Only the author unsends; only within 24 h.
+        // Only the author unsends; only within 24 h as a recipient: a sender offers 2 minutes
+        // (2026-12-07), and an unsend from a build that still offered 24 hours keeps landing.
         #expect({ l.ingest(mine(cid(8), seq: 3, .unsend(target: m, targetSeq: 1, previous: nil))) == .parked }())
         #expect({ l.ingest(bens(cid(7), seq: 4, .unsend(target: m, targetSeq: 1, previous: nil), at: now + 86_400_001)) == .dropped }())
+        #expect(MessagesRules.unsendWindowMs == 120_000 && MessagesRules.unsendAcceptWindowMs == 86_400_000)
         #expect({ l.ingest(bens(u, seq: 5, .unsend(target: m, targetSeq: 1, previous: nil))) == .applied }())
         let row = l.messages[key(ben, m)]
         #expect(row?.state == .unsent && row?.content == nil && row?.reactions.isEmpty == true && row?.editCount == 0)

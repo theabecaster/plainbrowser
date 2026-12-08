@@ -202,7 +202,7 @@ extension BrowserViewController: EngineHost {
     }
 
     /// The controller at the top of the presentation chain, so a question shows over a sheet.
-    private var topPresenter: UIViewController {
+    var topPresenter: UIViewController {
         var top: UIViewController = navigationController ?? self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top

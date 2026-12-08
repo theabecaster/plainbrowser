@@ -13,12 +13,13 @@ import UIKit
 /// with the pill as the page scrolls. A system toolbar would change the page's safe
 /// area as it hides, which relayouts the page; this bar moves by transform only.
 enum PageButton: CaseIterable {
-    case back, forward, tabs, newTab, more
+    case back, forward, messages, tabs, newTab, more
 
     var symbol: String {
         switch self {
         case .back: "chevron.backward"
         case .forward: "chevron.forward"
+        case .messages: Glyph.messages.rawValue
         case .tabs: "square.on.square"
         case .newTab: "plus"
         case .more: "ellipsis"
@@ -29,6 +30,7 @@ enum PageButton: CaseIterable {
         switch self {
         case .back: "Back"
         case .forward: "Forward"
+        case .messages: "Messages"
         case .tabs: "Tabs"
         case .newTab: "New Tab"
         case .more: "More"
@@ -39,6 +41,7 @@ enum PageButton: CaseIterable {
         switch self {
         case .back: "back"
         case .forward: "forward"
+        case .messages: "bar.messages"
         case .tabs: "tabs"
         case .newTab: "newTab"
         case .more: "more"
@@ -94,7 +97,9 @@ final class ButtonBar: UIView {
     private var leadingWidth: NSLayoutConstraint?
     private var trailingWidth: NSLayoutConstraint?
     /// The buttons in the trailing capsule of the split shape.
-    static let trailingKinds: [PageButton] = [.tabs, .newTab, .more]
+    /// Messages leads them, by the pill (owner, 2026-12-07: a Messages button in Plain's own bar on
+    /// every screen).
+    static let trailingKinds: [PageButton] = [.messages, .tabs, .newTab, .more]
     /// The width of each capsule of the split shape: one 44 pt slot per button.
     static var splitLeadingWidth: CGFloat { slot * CGFloat(PageButton.allCases.count - trailingKinds.count) }
     static var splitTrailingWidth: CGFloat { slot * CGFloat(trailingKinds.count) }
@@ -114,7 +119,9 @@ final class ButtonBar: UIView {
         for kind in PageButton.allCases {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: kind.symbol)
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+            // Two bubbles are wider than the other glyphs: a size smaller, so the row reads even.
+            let size: CGFloat = kind == .messages ? 17 : 19
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: size, weight: .medium)
             let button = BarButton(configuration: configuration)
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier
@@ -296,12 +303,15 @@ final class ButtonBar: UIView {
         } else if isSplit {
             guard tabs.superview !== trailingStack else { return }
             stack.removeArrangedSubview(tabs)
-            trailingStack.insertArrangedSubview(tabs, at: 0)
+            // After Messages, before New Tab and More (`trailingKinds`).
+            let after = trailingStack.arrangedSubviews.firstIndex(of: button(.messages)).map { $0 + 1 } ?? 0
+            trailingStack.insertArrangedSubview(tabs, at: after)
         } else {
-            // One stack: Back, Forward, then the trailing kinds in order.
-            guard let index = stack.arrangedSubviews.firstIndex(of: tabs), index != 2 else { return }
+            // One stack: the kinds in their order (Back, Forward, Messages, Tabs, ...).
+            let place = PageButton.allCases.firstIndex(of: .tabs) ?? 2
+            guard let index = stack.arrangedSubviews.firstIndex(of: tabs), index != place else { return }
             stack.removeArrangedSubview(tabs)
-            stack.insertArrangedSubview(tabs, at: min(2, stack.arrangedSubviews.count))
+            stack.insertArrangedSubview(tabs, at: min(place, stack.arrangedSubviews.count))
         }
         updateCapsules()
     }
@@ -317,7 +327,9 @@ final class ButtonBar: UIView {
     func splitReserves(skinny: Bool) -> (leading: CGFloat, trailing: CGFloat) {
         guard skinny else { return (Self.splitLeadingWidth, Self.splitTrailingWidth) }
         let toggleLeading = sidebarToggle == .leading
-        return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * (toggleLeading ? 0 : 1))
+        // Messages by the pill on the trailing side, wherever the app has it.
+        let messages: CGFloat = button(.messages).isUserInteractionEnabled ? 1 : 0
+        return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * ((toggleLeading ? 0 : 1) + messages))
     }
 
     /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves
@@ -436,12 +448,21 @@ final class ButtonBar: UIView {
         button(kind).accessibilityValue = value
     }
 
-    /// More's red dot while Messages has something unread (`ControlRules.moreShowsUnread`), and
-    /// VoiceOver's value for it ("3 unread messages").
-    func setUnread(_ shown: Bool, spoken: String?) {
-        guard let more = buttons[.more] as? BarButton else { return }
-        more.setDot(shown)
-        if more.accessibilityValue != spoken { more.accessibilityValue = spoken }
+    /// The Messages button's face: bubbles, filled in the accent while Messages is on screen
+    /// (`ControlRules.messagesButtonSelected`); its red dot while something is unread, and
+    /// VoiceOver's value ("3 unread").
+    func setMessages(selected: Bool, unread: MessagesUnread) {
+        guard let button = buttons[.messages] as? BarButton else { return }
+        let image = UIImage(glyph: selected ? .messagesShown : .messages)
+        if button.configuration?.image != image { button.configuration?.image = image }
+        if button.isActive != selected {
+            button.isActive = selected
+            button.setNeedsUpdateConfiguration()
+        }
+        let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
+        if button.accessibilityTraits != traits { button.accessibilityTraits = traits }
+        button.setDot(unread.showsDot && !selected)
+        if button.accessibilityValue != unread.spoken { button.accessibilityValue = unread.spoken }
     }
 
     /// The glass tint: Paper, or Night while a private tab is on screen, drawn dark
@@ -471,6 +492,12 @@ final class ButtonBar: UIView {
             if isPrivate {
                 // Over a white page the glass still drew the glyphs dark on Night.
                 button.configurationUpdateHandler = { [weak self] button in
+                    if (button as? BarButton)?.isActive == true {
+                        // Messages on screen: the private accent (Horizon), as the pill's selected glyph.
+                        button.configuration?.baseForegroundColor = Palette.privateAccent
+                        button.configuration?.imageColorTransformer = nil
+                        return
+                    }
                     guard self?.keepsDimmedGlyphReadable == true else {
                         button.configuration?.baseForegroundColor = button.isEnabled ? Palette.privateGlyph : UIColor(white: 1, alpha: 0.45)
                         button.configuration?.imageColorTransformer = nil
@@ -485,13 +512,17 @@ final class ButtonBar: UIView {
             } else if isBare {
                 // Bare, on the band: ink, and the system's disabled weight of it when dimmed.
                 button.configurationUpdateHandler = { button in
-                    button.configuration?.baseForegroundColor = button.isEnabled ? Palette.ink : Palette.inkDisabled
+                    let active = (button as? BarButton)?.isActive == true
+                    button.configuration?.baseForegroundColor = active ? Palette.accentOnGlass : button.isEnabled ? Palette.ink : Palette.inkDisabled
                     button.configuration?.imageColorTransformer = nil
                 }
             } else {
-                button.configurationUpdateHandler = nil
-                button.configuration?.baseForegroundColor = nil
-                button.configuration?.imageColorTransformer = nil
+                button.configurationUpdateHandler = { button in
+                    // The glass's own tint, or the accent while Messages is on screen.
+                    let active = (button as? BarButton)?.isActive == true
+                    button.configuration?.baseForegroundColor = active ? Palette.accentOnGlass : nil
+                    button.configuration?.imageColorTransformer = nil
+                }
             }
             button.setNeedsUpdateConfiguration()
         }
@@ -525,8 +556,10 @@ final class ButtonBar: UIView {
 final class BarButton: MenuReportingButton {
     /// The private tint's ground in place of Paper (`ButtonBar.setPrivate`).
     var isPrivate = false
-    /// More's unread dot (`ButtonBar.setUnread`), made the first time it shows.
+    /// Messages' unread dot (`ButtonBar.setMessages`), made the first time it shows.
     private var dot: UnreadDot?
+    /// Messages is on screen: the glyph in the accent (`ButtonBar.setMessages`).
+    var isActive = false
 
     /// The red dot at the symbol's top trailing corner while Messages has something unread.
     func setDot(_ shown: Bool) {

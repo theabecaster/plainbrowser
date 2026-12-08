@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import MessagesCore
 
 // What the Messages interface needs from its data, and nothing else. Every screen in
 // `FeatureUI/Messages` reads and writes through `MessagesUIModel`; the real service
@@ -23,6 +24,13 @@ nonisolated public struct ChatPerson: Identifiable, Hashable, Sendable {
         self.name = name
         self.handle = handle
         self.avatar = avatar
+    }
+
+    /// "@username" under the name. Nil while no name came: the handle is then the name already
+    /// (`ShownName`), and saying it twice reads as a mistake.
+    public var handleLine: String? {
+        guard !handle.isEmpty, name != ShownName.bare(handle) else { return nil }
+        return "@" + handle
     }
 }
 
@@ -59,6 +67,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// People here whose key change waits for the user's Accept: the list shows a mark, and in a
     /// DM the composer says what sending waits for.
     public var keyChanged: [ChatPerson] = []
+    /// A DM the user asked for that the other person has not accepted: the header says so once,
+    /// and what can't go until then waits on its bubble ("Sends when Ana accepts").
+    public var isWaitingForAccept = false
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -158,6 +169,105 @@ nonisolated public struct ChatReaction: Hashable, Sendable {
     }
 }
 
+/// One photo or video of a message (`ChatMessage.media`), up to 10 per message.
+nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case photo, video }
+
+    /// Where the item's file stands on this phone.
+    public enum State: Hashable, Sendable {
+        /// The file is here (`file`).
+        case ready
+        /// On the server only: it loads by itself (a photo) or on a tap (a large video, a file).
+        case remote
+        /// Loading now (`MessagesUIModel.transfer(of:)` has the fraction).
+        case loading
+        /// Expired on the server or failed for good: "No longer available".
+        case unavailable
+    }
+
+    /// The message's id and the item's place in it: stable for the bubble's life.
+    public var id: String
+    public var index: Int
+    public var kind: Kind
+    /// Width over height, known before the picture (from the message), so the bubble never moves.
+    public var aspect: Double
+    /// A tiny blurred stand-in that came inside the message (a few KB).
+    public var thumb: Data?
+    /// The photo (JPEG or PNG) or the video (MP4) on disk, once here. Decode off the main thread.
+    public var file: URL?
+    public var durationSeconds: Double?
+    public var state: State
+
+    public init(
+        id: String, index: Int, kind: Kind, aspect: Double, thumb: Data? = nil, file: URL? = nil, durationSeconds: Double? = nil,
+        state: State = .ready
+    ) {
+        self.id = id
+        self.index = index
+        self.kind = kind
+        self.aspect = aspect
+        self.thumb = thumb
+        self.file = file
+        self.durationSeconds = durationSeconds
+        self.state = state
+    }
+}
+
+/// A document a message carries (`ChatMessage.file`): opened in Quick Look.
+nonisolated public struct ChatFile: Hashable, Sendable {
+    public var name: String
+    /// The MIME type the sender gave ("application/pdf"); the icon comes from it and the name's extension.
+    public var mimeType: String
+    /// The file's own size, in bytes.
+    public var byteSize: Int64
+    public var file: URL?
+    public var state: ChatMedia.State
+
+    public init(name: String, mimeType: String, byteSize: Int64, file: URL? = nil, state: ChatMedia.State = .ready) {
+        self.name = name
+        self.mimeType = mimeType
+        self.byteSize = byteSize
+        self.file = file
+        self.state = state
+    }
+}
+
+/// A photo, video or document picked in the composer, before it is sent. The picker's copy is
+/// moved into a folder the app owns first (the picker deletes its own), so `file` lives until the
+/// send has copied it.
+nonisolated public struct ChatAttachmentDraft: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case photo, video, file }
+
+    public var id: UUID
+    public var kind: Kind
+    public var file: URL
+    /// A document's name, as the other side sees it.
+    public var name: String
+    /// The picked item's type (`UTType` identifier), when the picker said.
+    public var typeIdentifier: String?
+    /// A small picture for the composer's tray and the bubble before the upload (JPEG).
+    public var thumb: Data?
+    /// Width over height, for photos and videos.
+    public var aspect: Double?
+    public var durationSeconds: Double?
+    public var byteSize: Int64
+
+    public init(
+        id: UUID = UUID(), kind: Kind, file: URL, name: String, typeIdentifier: String? = nil, thumb: Data? = nil, aspect: Double? = nil,
+        durationSeconds: Double? = nil, byteSize: Int64 = 0
+    ) {
+        self.id = id
+        self.kind = kind
+        self.file = file
+        self.name = name
+        self.typeIdentifier = typeIdentifier
+        self.thumb = thumb
+        self.aspect = aspect
+        self.durationSeconds = durationSeconds
+        self.byteSize = byteSize
+    }
+}
+
 /// One row of a conversation's history.
 nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public enum Kind: Hashable, Sendable {
@@ -194,6 +304,12 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var quote: ChatQuote?
     public var reactions: [ChatReaction]
     public var isEdited: Bool
+    /// Earlier texts, oldest first: "Edited" opens them, as in Messages.
+    public var editHistory: [String] = []
+    /// Photos and videos, in the order they were picked (a `media` message; its text is the caption).
+    public var media: [ChatMedia] = []
+    /// A document (a `file` message; its text is the caption).
+    public var file: ChatFile?
     /// Whether the edit and unsend windows are still open (the service's rules, already applied).
     public var canEdit: Bool
     public var canUnsend: Bool
@@ -327,6 +443,15 @@ public protocol MessagesUIModel: AnyObject {
     /// Sends text, a card, or both. Returns the new message's id; it shows at once as `sending`.
     @discardableResult
     func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID
+    /// Sends photos and videos (one message, the text as its caption) and documents (one message
+    /// each; the text goes with the first message). Returns the new messages' ids, in order; each
+    /// shows at once as `sending`, with its upload in `transfer(of:)`.
+    @discardableResult
+    func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID]
+    /// How far a message's upload or download has come, 0 to 1; nil when nothing moves.
+    func transfer(of message: UUID) -> Double?
+    /// Loads an item that waits for a tap (a large video, a document), or tries a failed one again.
+    func load(_ message: UUID, item index: Int, in conversation: UUID)
     func retry(_ message: UUID, in conversation: UUID)
     /// Removes a message that never left (Cancel on a failed or waiting one).
     func discard(_ message: UUID, in conversation: UUID)
@@ -360,11 +485,20 @@ public protocol MessagesUIModel: AnyObject {
 }
 
 extension ChatQuote {
+    /// What a quote says for a message with no text: "Instagram post", "Photo", "2 Photos", a file's name.
+    nonisolated static func stand(for message: ChatMessage) -> String? {
+        if let card = message.card { return card.platform == nil ? MessagesWording.webPost : card.fallbackTitle }
+        if let file = message.file { return file.name }
+        guard !message.media.isEmpty else { return nil }
+        let videos = message.media.filter { $0.kind == .video }.count
+        return MessagesWording.mediaLine(photos: message.media.count - videos, videos: videos)
+    }
+
     /// The quote of `message`, as a reply to it shows it.
     public init(of message: ChatMessage) {
         self.init(
             messageID: message.id, author: message.isOwn ? MessagesWording.youName : message.sender.name,
-            text: message.text.isEmpty ? message.card.map { $0.platform == nil ? MessagesWording.webPost : $0.fallbackTitle } : message.text
+            text: message.text.isEmpty ? Self.stand(for: message) : message.text
         )
     }
 }

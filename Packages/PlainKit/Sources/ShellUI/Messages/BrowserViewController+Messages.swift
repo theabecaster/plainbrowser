@@ -87,7 +87,12 @@ public enum MessagesEntry {
 final class MessagesShellState {
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
-    var isSurfaceShown = false
+    var isSurfaceShown = false {
+        didSet { if isSurfaceShown != oldValue { onSurfaceChange() } }
+    }
+    /// The bar follows (its Messages button selected; beside the Duo's vertical bar, the page's
+    /// buttons resting): set by the window.
+    var onSurfaceChange: () -> Void = {}
     /// The card-to-tab zoom running now.
     var zoom: TabGalleryTransition?
     var zoomSource: MessagesZoomSource?
@@ -142,10 +147,24 @@ extension BrowserViewController {
     /// A notification's tap: whatever sheet is up closes first, then the conversation opens
     /// (a tap never does nothing because something else was on screen).
     public func openMessagesFromNotification(conversationID: String?) {
-        let open = { [weak self] in
+        afterSheetsClose { [weak self] in
             guard let self else { return }
             if let conversationID { self.openMessages(conversationID: conversationID) } else { self.showMessages() }
         }
+    }
+
+    /// A friend request's tap: Messages on its list, then Add Friends over it, where the requests
+    /// are answered (docs/decisions.md, "Friend-request notifications").
+    public func showMessagesRequests() {
+        afterSheetsClose { [weak self] in
+            guard let self else { return }
+            self.showMessages()
+            MessagesEntry.showRequests?(self)
+        }
+    }
+
+    /// Runs `open` once whatever sheet is up has closed, and the address field has ended.
+    private func afterSheetsClose(_ open: @escaping () -> Void) {
         let root = navigationController ?? self
         if isEditingAddress { endAddressEditing() }
         guard root.presentedViewController != nil else { return open() }
@@ -356,6 +375,8 @@ extension BrowserViewController {
     /// Also when the app's service arrives (`MessagesEntry.service`, set after the first frame):
     /// whichever comes last connects the window, once.
     public func startMessagesIfNeeded() {
+        // A pane built before the service (open at a cold launch) offers Messages now.
+        if hasMessages { sidePaneUI.controller?.messagesDidArrive() }
         guard hasMessages, tabsUI.isLaunchDone, !messagesUI.didStart else { return }
         messagesUI.didStart = true
         loadMessagesOpeners()
@@ -913,6 +934,8 @@ final class MessagesZoomSource: CardZoomSource {
 final class SidePaneMessages: UIViewController, SidePaneContent {
     private weak var browser: BrowserViewController?
     private(set) var messages: MessagesViewController?
+    /// The section is on screen (between `sectionDidShow` and `paneWillHide`).
+    private var isShown = false
 
     init(browser: BrowserViewController?) {
         self.browser = browser
@@ -925,17 +948,35 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        guard let messages = browser?.makeMessagesController(style: .pane) else { return }
+        attachIfNeeded()
+    }
+
+    /// Messages' interface, once its model is here. A section shown before the service (the pane
+    /// open at a cold launch, on Messages) is empty for the moment until it arrives, then fills
+    /// with a crossfade (`SidePaneController.messagesDidArrive`).
+    func attachIfNeeded() {
+        guard isViewLoaded, messages == nil, let messages = browser?.makeMessagesController(style: .pane) else { return }
         self.messages = messages
-        addChild(messages)
-        messages.view.frame = view.bounds
-        messages.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(messages.view)
-        messages.didMove(toParent: self)
+        let fills = {
+            self.addChild(messages)
+            messages.view.frame = self.view.bounds
+            messages.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            self.view.addSubview(messages.view)
+            messages.didMove(toParent: self)
+        }
+        if isShown, view.window != nil {
+            UIView.transition(
+                with: view, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction], animations: fills
+            )
+        } else {
+            fills()
+        }
+        if isShown { messages.isShown = true }
     }
 
     func sectionDidShow() {
         Signposts.signposter.emitEvent(Signposts.messagesOpen, "pane")
+        isShown = true
         messages?.isShown = true
     }
 
@@ -943,6 +984,7 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
 
     func paneWillHide() {
         view.endEditing(true)
+        isShown = false
         messages?.isShown = false
     }
 

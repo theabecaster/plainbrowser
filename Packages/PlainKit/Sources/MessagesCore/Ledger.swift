@@ -156,7 +156,7 @@ public struct ConversationLedger: Equatable, Sendable {
             return apply(e, at: placeholder.seq ?? seq)
         }
         switch e.body {
-        case .text, .card, .media, .unknown:
+        case .text, .card, .media, .file, .unknown:
             // R4's gate: a message row is inserted, and a `seq` is set, only above `cleared_seq`.
             guard seq > clearedSeq else { return .gated }
             if var row = messages[key] {
@@ -215,6 +215,7 @@ public struct ConversationLedger: Equatable, Sendable {
             case .text(_, let mentions): edited = .text(text: text, mentions: mentions)
             case .card(let card, _): edited = .card(card, text: text)
             case .media(let items, _): edited = .media(items: items, text: text)
+            case .file(let file, _): edited = .file(file, text: text)
             default: return .dropped
             }
             guard e.sentAt <= row.sentAt + MessagesRules.editWindowMs, row.editCount < MessagesRules.maxEdits else { return .dropped }
@@ -235,7 +236,7 @@ public struct ConversationLedger: Equatable, Sendable {
             row.content = .card(data, text: text)
             row.cardFilled = true
         case .unsend:
-            guard e.sentAt <= row.sentAt + MessagesRules.unsendWindowMs else { return .dropped }
+            guard e.sentAt <= row.sentAt + MessagesRules.unsendAcceptWindowMs else { return .dropped }
             messages[target] = row
             erase(target)
             return .applied

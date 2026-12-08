@@ -1681,6 +1681,7 @@ public final class WebViewPool {
     private func privateStore() -> WKWebsiteDataStore {
         if let privateDataStore { return privateDataStore }
         let store = WKWebsiteDataStore.nonPersistent()
+        DemoProxy.apply(to: store)
         privateDataStore = store
         return store
     }
@@ -1799,6 +1800,10 @@ public final class WebViewPool {
         guard !systemAccessStarted else { return }
         systemAccessStarted = true
         systemAccess.onChange = { [weak self] changed in self?.systemAccessDidChange(changed) }
+        systemAccess.onReconnect = { [weak self] in
+            guard let self else { return }
+            host?.poolDidReconnect(self)
+        }
         systemAccess.start()
     }
 
@@ -1890,6 +1895,15 @@ public final class WebViewPool {
     /// the address bar may not, even with one history entry).
     func childRequestsClose(_ tab: Tab) {
         guard tab.openerID != nil else { return }
+        host?.pool(self, tabRequestsClose: tab)
+    }
+
+    /// A tab a page opened only for a file it sent (a Wallet pass): it never showed a page and
+    /// loads nothing now, so it closes and the shell shows its opener again, as `window.close()`.
+    func closeIfBlankPopup(_ tab: Tab) {
+        guard tab.openerID != nil, let webView = slot(for: tab)?.webView,
+              webView.backForwardList.currentItem == nil, !webView.isLoading
+        else { return }
         host?.pool(self, tabRequestsClose: tab)
     }
 

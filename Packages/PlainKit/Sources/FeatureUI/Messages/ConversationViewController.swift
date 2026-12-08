@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import PerfSignposts
+import QuickLook
 import UIKit
 import os
 
@@ -43,6 +44,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     let composer = ChatComposerView()
     private let jumpButton = JumpToLatestButton()
     private let pictures = ChatPictures()
+    /// Photos' decoded pictures, the stacks' top cards, the stacks opened as grids and the
+    /// messages whose earlier versions show.
+    private let mediaPictures = ChatMediaPictures()
+    private var stackTops: [UUID: Int] = [:]
+    private var expandedStacks: Set<UUID> = []
+    private var editsShown: Set<UUID> = []
+    /// The next measure's change in place glides (a stack opening, edits showing) rather than jumps.
+    private var animateNextLayout = false
+    private let picking = ChatAttachmentPicking()
+    private let doubleTap = UITapGestureRecognizer()
+    private var tapback: ChatTapbackView?
+    private var quickLookFile: URL?
+    /// A scroll by the finger, from the drag to rest (`messages.mediaScroll`; the scroll test reads it).
+    private var scrollInterval: OSSignpostIntervalState?
 
     private var rows: [ChatRowLayout] = []
     private var indexByMessage: [UUID: Int] = [:]
@@ -66,6 +81,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var focusedAtPress = false
     /// The menu's action took the user away from the composer (a card opened in the page).
     private var menuLeftConversation = false
+    /// Behind a lifted message the conversation blurs, as in Messages: the system moves the lifted
+    /// message to make room for its menu, often over its neighbours (a photo's caption over the
+    /// file below it, design round 2026-12-07), and the blur keeps them from reading as one.
+    private var menuBackdrop: UIVisualEffectView?
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
@@ -77,13 +96,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// responsive"): messages whose Retry was tapped show "Sending…" until the send settles
     /// (`sawSending`: the engine took it up), and those that failed again say so.
     private var retrying: [UUID: Date] = [:]
+    /// A tap on a message that did not go offers what can be done about it, on the message.
+    private lazy var failedMenu = UIEditMenuInteraction(delegate: self)
     private var retrySawSending: Set<UUID> = []
     private var failedAgain: Set<UUID> = []
     /// A quoted message being loaded from further back: the view goes to it once its row is in.
     private var pendingJump: UUID?
 
     // The swipe in progress.
-    private enum Swipe { case reply(IndexPath), times }
+    private enum Swipe { case reply(IndexPath), times, stack(IndexPath) }
     private var swipe: Swipe?
     /// Key changes accepted here, waiting for the engine to settle them: their `success` plays
     /// then, not on the tap.
@@ -139,6 +160,29 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         header.setTitleView(titleButton)
 
         composer.onSend = { [weak self] text, card in self?.send(text, card: card) }
+        composer.onSendAttachments = { [weak self] text, attachments in self?.send(text, attachments: attachments) }
+        composer.onAttach = { [weak self] source in
+            guard let self else { return }
+            self.view.endEditing(true)
+            self.picking.present(source, limit: self.composer.mediaSlotsLeft, from: self)
+        }
+        composer.onRemoveAttachment = { draft in
+            Task.detached(priority: .background) { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
+        }
+        picking.onPicked = { [weak self] drafts in
+            guard let self else { return }
+            let before = self.composer.attachments.count
+            self.composer.addAttachments(drafts)
+            if self.composer.attachments.count - before < drafts.filter({ $0.kind != .file }).count + drafts.filter({ $0.kind == .file }).count {
+                self.host?.conversation(self, say: MessagesWording.tooMany)
+            }
+            self.composer.textView.becomeFirstResponder()
+        }
+        picking.onRefused = { [weak self] line in
+            guard let self else { return }
+            Haptic.nothingThere.play(in: self.view)
+            self.host?.conversation(self, say: line)
+        }
         composer.onTextChange = { [weak self] text in self?.draftChanged(text) }
         composer.onCancelContext = { [weak self] in self?.cancelContext() }
         composer.cardProvider = { [weak self] url, textReady in
@@ -175,9 +219,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             jumpButton.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -Spacing.m),
         ])
 
+        // A double tap on a message's text opens its quick reactions (Messages' tapback). The
+        // single tap waits for it only there (`shouldRequireFailureOf`), so a photo, a card or a
+        // link opens at once.
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.addTarget(self, action: #selector(doubleTapped(_:)))
+        doubleTap.delegate = self
+        collectionView.addGestureRecognizer(doubleTap)
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.delegate = self
         collectionView.addGestureRecognizer(tap)
+        collectionView.addInteraction(failedMenu)
         pan.addTarget(self, action: #selector(panned(_:)))
         pan.delegate = self
         collectionView.addGestureRecognizer(pan)
@@ -188,6 +240,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             controller.view.setNeedsLayout()
         }
         MessagesObservation.track(self) { [weak self] in self?.modelChanged() }
+        // Uploads and downloads move their rings only: nothing is measured again.
+        MessagesObservation.track(self) { [weak self] in self?.updateTransfers() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -195,6 +249,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         isInNavigation = true
         updateVisibility()
         reloadDraft()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        #if DEBUG
+        startMediaWalkIfAsked()
+        #endif
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -265,7 +326,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if viewIfLoaded?.window != nil { host?.conversationGoBack(self) }
             return
         }
-        titleButton.show(summary)
+        titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
         // A DM whose other side's key change waits: what is sent waits too, and the field says
@@ -349,19 +410,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let fonts = fonts
         let now = Date()
         let retrying = Set(retrying.keys), failedAgain = failedAgain
+        // Who a held message waits for: a DM's other person, by first name (the header has the
+        // whole one), as the notifications line names them.
+        let acceptName = group ? nil : summary.map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
         let window = FixedChoices.messagesMeasureWindow
+        let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows || messages.count <= window {
             let recent = Array(messages.suffix(window))
-            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain)
-            apply(ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts))
+            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+            apply(ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown))
             if messages.count <= window { return }
         }
         Task { [weak self] in
             let measured = await Task.detached(priority: .userInitiated) {
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
-                let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain)
-                return ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts)
+                let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+                return ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown)
             }.value
             guard let self, generation == self.measureGeneration else { return }
             self.apply(measured)
@@ -414,10 +479,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         } else if newIDs == oldIDs {
             layout.setHeights(heights, width: width)
             // A key change accepted: its card folds into one line and what is below follows it.
-            let settles = zip(old, new).contains { $0.keyChange?.isPending == true && $1.keyChange?.isPending == false }
-            if settles, !Motion.prefersCrossfade {
+            // The same for an accepted request: what waited goes, its clocks leave and the rows
+            // close up.
+            let settles = zip(old, new).contains {
+                ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
+            } || animateNextLayout
+            animateNextLayout = false
+            if settles, Motion.prefersCrossfade {
+                // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
+                Motion.crossfade(collectionView) {
+                    self.reconfigureVisible()
+                    self.collectionView.layoutIfNeeded()
+                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                }
+            } else if settles {
                 reconfigureVisible()
-                Motion.animate(Motion.content) {
+                Motion.animate(Motion.content, crossfading: collectionView) {
                     self.collectionView.layoutIfNeeded()
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                 }
@@ -493,8 +570,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 continue
             }
             guard let cell = cell as? ChatMessageCell else { continue }
-            cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures)
+            cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
         }
+    }
+
+    private var mediaContext: ChatMediaContext {
+        ChatMediaContext(
+            pictures: mediaPictures, stackTop: { [weak self] id in self?.stackTops[id] ?? 0 },
+            transfer: { [weak self] id in self?.model.transfer(of: id) }
+        )
+    }
+
+    /// The rings of messages on their way up or down follow `transfer(of:)`. Reads every such
+    /// message (so a change to any of them runs this again), and touches only visible cells.
+    private func updateTransfers() {
+        var fractions: [UUID: Double?] = [:]
+        for message in model.messages(in: conversationID) where Self.moves(message) {
+            fractions[message.id] = model.transfer(of: message.id)
+        }
+        guard isViewLoaded, !fractions.isEmpty else { return }
+        for case let cell as ChatMessageCell in collectionView.visibleCells {
+            guard let id = cell.message?.id, let fraction = fractions[id] else { continue }
+            cell.setTransfer(fraction)
+        }
+    }
+
+    /// A message whose photos or file are going up (the user's own, sending) or coming down.
+    nonisolated static func moves(_ message: ChatMessage) -> Bool {
+        guard !message.media.isEmpty || message.file != nil else { return false }
+        if message.isOwn, message.delivery == .sending { return true }
+        return message.media.contains { $0.state == .loading } || message.file?.state == .loading
     }
 
     /// A key change row: its Accept and Check Code act on its person.
@@ -531,7 +636,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let cell = cell as? ChatMessageCell, rows.indices.contains(indexPath.item) {
             // The frame comes from the layout before the row is filled in.
             if let frame = layout.frame(at: indexPath.item) { cell.bounds.size = frame.size }
-            cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures)
+            cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.accessibilityActionsProvider = { [weak self, weak cell] in
                 guard let self, let cell, let message = cell.message else { return [] }
                 return self.accessibilityActions(for: message, links: cell.links)
@@ -543,6 +648,23 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool { false }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        tapback?.dismiss(animated: true)
+        if scrollInterval == nil { scrollInterval = Signposts.signposter.beginInterval(Signposts.messagesMediaScroll) }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { endScrollInterval() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { endScrollInterval() }
+
+    private func endScrollInterval() {
+        guard let scrollInterval else { return }
+        Signposts.signposter.endInterval(Signposts.messagesMediaScroll, scrollInterval)
+        self.scrollInterval = nil
+    }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateEdges()
@@ -718,6 +840,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         model.setDraft("", in: conversationID)
     }
 
+    /// Photos and videos go as one message with the text as its caption; each file as its own.
+    private func send(_ text: String, attachments: [ChatAttachmentDraft]) {
+        guard summary?.isReadOnly != true else { return dropDraft() }
+        draftTask?.cancel()
+        draftTask = nil
+        Signposts.signposter.emitEvent(Signposts.messagesSendMedia, "\(attachments.count)")
+        sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
+        let ids = model.send(text: text, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
+        sendsInFlight.formUnion(ids)
+        replyingTo = nil
+        composer.clearContext()
+        composer.reset()
+        model.setDraft("", in: conversationID)
+    }
+
     private func draftChanged(_ text: String) {
         guard editingMessage == nil, summary?.isReadOnly != true else { return }
         draftTask?.cancel()
@@ -819,6 +956,40 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return true
             }
         }
+        // Photos and files: what a tap on them does, for VoiceOver.
+        if message.isOwn, message.delivery == .sending, !message.media.isEmpty || message.file != nil {
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.cancelUpload, image: UIImage(systemName: "xmark")) { [weak self] _ in
+                guard let self else { return false }
+                self.model.discard(message.id, in: self.conversationID)
+                return true
+            })
+        }
+        if message.file?.state == .remote || message.media.contains(where: { $0.state == .remote }) {
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.tapToLoad, image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                guard let self else { return false }
+                let index = message.media.firstIndex { $0.state == .remote } ?? 0
+                self.model.load(message.id, item: index, in: self.conversationID)
+                return true
+            })
+        }
+        if message.media.contains(where: { $0.state == .ready }) || message.file?.state == .ready {
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.open, image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
+                guard let self, let cell = self.indexByMessage[message.id].flatMap({ self.collectionView.cellForItem(at: IndexPath(item: $0, section: 0)) as? ChatMessageCell })
+                else { return false }
+                if message.file != nil {
+                    self.tappedMedia(.file, of: message, cell: cell)
+                } else if let index = message.media.firstIndex(where: { $0.state == .ready }) {
+                    self.openViewer(message: message, index: index)
+                }
+                return true
+            })
+        }
+        if message.isEdited, !message.editHistory.isEmpty {
+            out.append(UIAccessibilityCustomAction(name: editsShown.contains(message.id) ? MessagesWording.hideEdits : MessagesWording.earlierVersions(message.editHistory.count)) { [weak self] _ in
+                self?.toggleEdits(of: message)
+                return true
+            })
+        }
         if !message.notDeliveredTo.isEmpty {
             out.append(UIAccessibilityCustomAction(name: MessagesWording.review, image: UIImage(systemName: "person.badge.key")) { [weak self] _ in
                 self?.showPendingKeyChange(of: message.notDeliveredTo)
@@ -838,6 +1009,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return out
     }
 
+    /// What the footer of a failed message calls its action: Retry, and Try Again after a Retry
+    /// that failed too. A menu says the same word.
+    private func retryTitle(for message: ChatMessage) -> String {
+        failedAgain.contains(message.id) ? MessagesWording.tryAgain : MessagesWording.retry
+    }
+
+    private func showFailedMenu(for message: ChatMessage, at point: CGPoint) {
+        // Going again already (Retry was just tapped): nothing to offer until it settles.
+        guard retrying[message.id] == nil else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesFailedMenu)
+        failedMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: message.id, sourcePoint: point))
+    }
+
     private func menu(for message: ChatMessage) -> UIMenu {
         var sections: [UIMenuElement] = []
         let failed = message.delivery == .failed
@@ -855,7 +1039,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         var actions: [UIMenuElement] = []
         if failed {
-            actions.append(UIAction(title: MessagesWording.retry, image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            actions.append(UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in
                 self?.retry(message)
             })
         }
@@ -872,42 +1056,47 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.host?.conversation(self, openLink: card.url)
                 })
             }
-            actions.append(UIAction(title: MessagesWording.copyLink, image: UIImage(systemName: "link")) { [weak self] _ in
+            actions.append(UIAction(title: MessagesWording.copyLink, image: UIImage(glyph: .copyLink)) { [weak self] _ in
                 UIPasteboard.plain.url = card.url
                 Signposts.signposter.emitEvent(Signposts.messagesCopy)
                 Haptic.success.play(in: self?.view)
             })
         }
         if message.kind == .message, !failed {
-            let reply = UIAction(title: MessagesWording.reply, image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
+            let reply = UIAction(title: MessagesWording.reply, image: UIImage(glyph: .reply)) { [weak self] _ in
                 self?.startReply(to: message, by: "menu")
             }
             reply.accessibilityIdentifier = "chat.menu.reply"
             actions.append(reply)
         }
         if !message.text.isEmpty {
-            actions.append(UIAction(title: MessagesWording.copy, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            actions.append(UIAction(title: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in
                 self?.copy(message)
             })
         }
-        if message.canEdit {
-            let edit = UIAction(title: MessagesWording.edit, image: UIImage(systemName: "pencil")) { [weak self] _ in
+        if let save = saveAction(for: message) { actions.append(save) }
+        if message.canEdit, Date().timeIntervalSince(message.date) < FixedChoices.messagesEditWindow {
+            let edit = UIAction(title: MessagesWording.edit, image: UIImage(glyph: .edit)) { [weak self] _ in
                 self?.startEdit(message)
             }
             edit.accessibilityIdentifier = "chat.menu.edit"
             actions.append(edit)
         }
         sections.append(UIMenu(options: .displayInline, children: actions))
-        if failed {
+        // Held until the other person accepts the request: it has not left, so it can be taken
+        // back for as long as it waits (Undo Send's two minutes are for a message that went).
+        let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
+        if failed || held {
             sections.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: MessagesWording.delete, image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesDiscard)
                     self.model.discard(message.id, in: self.conversationID)
                 },
             ]))
-        } else if message.canUnsend {
+        } else if message.canUnsend, message.isOwn, Date().timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
             let unsend = UIAction(
-                title: MessagesWording.unsend, subtitle: nil, image: UIImage(systemName: "arrow.uturn.backward.circle"), attributes: .destructive
+                title: MessagesWording.unsend, subtitle: nil, image: UIImage(glyph: .unsend), attributes: .destructive
             ) { [weak self] _ in
                 guard let self else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesUnsend)
@@ -920,6 +1109,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             sections.append(UIMenu(options: .displayInline, children: more))
         }
         return UIMenu(children: sections)
+    }
+
+    /// Save on one photo or video that is here (a stack saves from the viewer, one at a time).
+    private func saveAction(for message: ChatMessage) -> UIAction? {
+        guard message.media.count == 1, let item = message.media.first, item.state == .ready, let file = item.file else { return nil }
+        let action = UIAction(title: MessagesWording.save, image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+            Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
+            Task { [weak self] in
+                let saved = await MediaSaving.save(file, video: item.kind == .video)
+                guard let self else { return }
+                (saved ? Haptic.success : Haptic.failed).play(in: self.view)
+                self.host?.conversation(self, say: saved ? MessagesWording.saved : MessagesWording.couldNotSave)
+            }
+        }
+        action.accessibilityIdentifier = "chat.menu.save"
+        return action
     }
 
     func collectionView(
@@ -945,6 +1150,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuLeftConversation = false
+        showMenuBackdrop(animator)
         guard focusedAtPress || composer.textView.isFirstResponder else { return }
         focusedAtPress = false
         keyboardBeforeMenu = true
@@ -958,6 +1164,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
+        hideMenuBackdrop(animator)
         guard keyboardBeforeMenu else { return }
         keyboardBeforeMenu = false
         let restore = { [weak self] in
@@ -965,6 +1172,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             DispatchQueue.main.async { [weak self] in self?.restoreKeyboardAfterMenu(tries: 3) }
         }
         if let animator { animator.addCompletion(restore) } else { restore() }
+    }
+
+    /// The blur rides the system's own lift and drop (ui-motion: system menus keep their motion).
+    private func showMenuBackdrop(_ animator: (any UIContextMenuInteractionAnimating)?) {
+        let backdrop = menuBackdrop ?? UIVisualEffectView(effect: nil)
+        menuBackdrop = backdrop
+        backdrop.frame = view.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.isUserInteractionEnabled = false
+        backdrop.accessibilityElementsHidden = true
+        view.addSubview(backdrop)
+        let blur = { backdrop.effect = UIBlurEffect(style: .systemUltraThinMaterial) }
+        if let animator { animator.addAnimations(blur) } else { blur() }
+    }
+
+    private func hideMenuBackdrop(_ animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let backdrop = menuBackdrop else { return }
+        let clear = { backdrop.effect = nil }
+        // A menu opened again before this one's drop ended keeps the backdrop it put back.
+        let remove = { [weak self, weak backdrop] in
+            guard let backdrop, backdrop.effect == nil, self?.menuBackdrop === backdrop else { return }
+            backdrop.removeFromSuperview()
+        }
+        if let animator {
+            animator.addAnimations(clear)
+            animator.addCompletion(remove)
+        } else {
+            clear()
+            remove()
+        }
     }
 
     /// The field takes the keyboard back. Should the menu's window still hold the focus at that
@@ -1001,7 +1238,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The row lifts, cut to the bubble's shape: the text and the quote are the row's own
         // views over the bubble, so the bubble's view alone would lift empty.
         let frame = view.convert(view.bounds, to: cell.contentView)
-        let path = UIBezierPath(roundedRect: frame, cornerRadius: view.layer.cornerRadius)
+        let path = UIBezierPath(roundedRect: frame, cornerRadius: max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0))
+        // A photo's caption lifts with it: they are one message.
+        if let caption = cell.captionView {
+            let captionFrame = caption.convert(caption.bounds, to: cell.contentView)
+            path.append(UIBezierPath(roundedRect: captionFrame, cornerRadius: caption.layer.cornerRadius))
+        }
         if let pill = cell.reactionsView {
             let pillFrame = pill.convert(pill.bounds, to: cell.contentView)
             path.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
@@ -1016,7 +1258,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let point = tap.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message else { return }
-        switch cell.part(at: collectionView.convert(point, to: cell)) {
+        let part = cell.part(at: collectionView.convert(point, to: cell))
+        // A message that did not go: a tap anywhere on it offers Retry and Delete, whatever it
+        // holds (a card, a photo, a link). Its footer's Retry stays one tap.
+        if message.isOwn, message.delivery == .failed {
+            switch part {
+            case .footer, .none: break
+            default: return showFailedMenu(for: message, at: point)
+            }
+        }
+        switch part {
         case .card:
             host?.conversation(self, openPost: message)
         case .quote:
@@ -1034,7 +1285,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 retry(message)
             } else if !message.notDeliveredTo.isEmpty {
                 showPendingKeyChange(of: message.notDeliveredTo)
+            } else if cell.layout?.footerEdits == true {
+                toggleEdits(of: message)
             }
+        case .media(let part):
+            tappedMedia(part, of: message, cell: cell)
         case .link(let url):
             host?.conversation(self, openLink: url)
         case .bubble, .none:
@@ -1042,7 +1297,134 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    /// "Edited" opens a message's earlier versions above it; "Hide Edits" closes them.
+    private func toggleEdits(of message: ChatMessage) {
+        Signposts.signposter.emitEvent(Signposts.messagesEditHistory)
+        if editsShown.contains(message.id) { editsShown.remove(message.id) } else { editsShown.insert(message.id) }
+        animateNextLayout = true
+        measure(model.messages(in: conversationID), width: columnWidth)
+    }
+
+    private func tappedMedia(_ part: ChatMediaView.Part, of message: ChatMessage, cell: ChatMessageCell) {
+        switch part {
+        case .cancel:
+            // The upload stops and the message goes: it never left.
+            Signposts.signposter.emitEvent(Signposts.messagesCancelUpload)
+            model.discard(message.id, in: conversationID)
+        case .collapse:
+            Signposts.signposter.emitEvent(Signposts.messagesStack, "collapse")
+            expandedStacks.remove(message.id)
+            animateNextLayout = true
+            measure(model.messages(in: conversationID), width: columnWidth)
+        case .file:
+            guard let file = message.file else { return }
+            switch file.state {
+            case .ready:
+                guard let url = file.file else { return }
+                Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "quicklook")
+                quickLookFile = url
+                let preview = QLPreviewController()
+                preview.dataSource = self
+                present(preview, animated: true)
+            case .remote:
+                Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "file")
+                model.load(message.id, item: 0, in: conversationID)
+            case .loading, .unavailable:
+                Haptic.nothingThere.play(in: view)
+            }
+        case .item(let index):
+            guard message.media.indices.contains(index) else { return }
+            let item = message.media[index]
+            // A pile of photos opens as a grid first, as in Messages.
+            if message.media.count > 1, !expandedStacks.contains(message.id) {
+                Signposts.signposter.emitEvent(Signposts.messagesStack, "expand")
+                expandedStacks.insert(message.id)
+                animateNextLayout = true
+                measure(model.messages(in: conversationID), width: columnWidth)
+                reveal(message.id)
+                return
+            }
+            switch item.state {
+            case .remote:
+                Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "media")
+                model.load(message.id, item: index, in: conversationID)
+            case .unavailable:
+                Haptic.nothingThere.play(in: view)
+                host?.conversation(self, say: MessagesWording.noLongerAvailable)
+            case .ready:
+                openViewer(message: message, index: index)
+            case .loading:
+                // Its ring shows the way; it opens once here.
+                break
+            }
+        case .none:
+            break
+        }
+    }
+
+    /// The grid that just opened in full view, when its top went under the header.
+    private func reveal(_ message: UUID) {
+        guard let index = indexByMessage[message], let frame = layout.frame(at: index) else { return }
+        let top = collectionView.contentOffset.y
+        guard frame.minY < top + Spacing.s else { return }
+        let target = max(0, frame.minY - Spacing.s)
+        Motion.animate(Motion.content, crossfading: collectionView) { self.collectionView.contentOffset.y = target }
+    }
+
+    // MARK: The viewer
+
+    /// Every photo and video of the conversation loaded here, oldest first.
+    private func viewerItems() -> [MediaViewerItem] {
+        // Only what is here: an item still on the server loads from its bubble (a tap) first.
+        model.messages(in: conversationID).flatMap { message in
+            message.media.filter { $0.state == .ready && $0.file != nil }.map {
+                MediaViewerItem(media: $0, message: message.id, sender: message.isOwn ? MessagesWording.youName : message.sender.name, date: message.date)
+            }
+        }
+    }
+
+    private func openViewer(message: ChatMessage, index: Int) {
+        let items = viewerItems()
+        guard let start = items.firstIndex(where: { $0.message == message.id && $0.media.index == index }) else { return }
+        view.endEditing(true)
+        let viewer = MediaViewerController(items: items, index: start, source: self, pictures: mediaPictures)
+        present(viewer, animated: false)
+    }
+
+    // MARK: Double tap: the quick reactions
+
+    @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
+        let point = tap.location(in: collectionView)
+        guard let indexPath = collectionView.indexPathForItem(at: point),
+              let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,
+              message.kind == .message, message.delivery != .failed, let focus = cell.focusView else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesTapback)
+        showTapback(for: message, over: focus)
+    }
+
+    private func showTapback(for message: ChatMessage, over focus: UIView) {
+        tapback?.dismiss(animated: false)
+        let mine = message.reactions.first { $0.isMine }?.emoji
+        let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: mine)
+        picker.onPick = { [weak self] emoji in
+            guard let self else { return }
+            self.react(emoji, to: message)
+        }
+        picker.onDismiss = { [weak self] in self?.tapback = nil }
+        tapback = picker
+        picker.show(over: focus, in: view, own: message.isOwn)
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === doubleTap {
+            // Only on a message's text: a photo, a card or a link takes its tap at once.
+            let point = doubleTap.location(in: collectionView)
+            guard let indexPath = collectionView.indexPathForItem(at: point),
+                  let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, cell.message?.kind == .message
+            else { return false }
+            if case .bubble = cell.part(at: collectionView.convert(point, to: cell)) { return true }
+            return false
+        }
         guard gestureRecognizer === pan else { return true }
         let velocity = pan.velocity(in: collectionView)
         return abs(velocity.x) > abs(velocity.y) * 1.4
@@ -1054,7 +1436,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// The leading edge belongs to Back.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-        gestureRecognizer === pan && other is UIScreenEdgePanGestureRecognizer
+        if gestureRecognizer === pan { return other is UIScreenEdgePanGestureRecognizer }
+        // The single tap waits for the double tap only on a message's text (asked per touch).
+        if other === doubleTap, gestureRecognizer is UITapGestureRecognizer {
+            let point = gestureRecognizer.location(in: collectionView)
+            guard let indexPath = collectionView.indexPathForItem(at: point),
+                  let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell else { return false }
+            if case .bubble = cell.part(at: collectionView.convert(point, to: cell)) { return true }
+        }
+        return false
     }
 
     private var timesReveal: CGFloat = 0
@@ -1066,6 +1456,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         case .began:
             // Toward the trailing edge on a message: a reply. The other way: the times.
             let point = pan.location(in: collectionView)
+            // On a pile of photos: through the pile, either way (Messages' stack).
+            if let indexPath = collectionView.indexPathForItem(at: point),
+               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,
+               message.media.count > 1, !expandedStacks.contains(message.id),
+               case .media(.item) = cell.part(at: collectionView.convert(point, to: cell)) {
+                swipe = .stack(indexPath)
+                return
+            }
             if pan.velocity(in: collectionView).x * (rtl ? -1 : 1) > 0 {
                 guard let indexPath = collectionView.indexPathForItem(at: point),
                       let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,
@@ -1097,10 +1495,31 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 for case let cell as ChatMessageCell in collectionView.visibleCells {
                     cell.setSwipe(reply: 0, armed: false, times: timesReveal)
                 }
+            case .stack(let indexPath):
+                guard let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell else { return }
+                cell.mediaViewIfLoaded?.setStackDrag(pan.translation(in: collectionView).x)
             case nil:
                 break
             }
         case .ended, .cancelled, .failed:
+            if case .stack(let indexPath) = swipe {
+                swipe = nil
+                guard let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message else { return }
+                let dx = pan.translation(in: collectionView).x
+                let vx = pan.velocity(in: collectionView).x
+                let commits = pan.state == .ended
+                    && (abs(dx) > CGFloat(FixedChoices.messagesStackSwipe) || abs(vx) > CGFloat(FixedChoices.messagesStackFlick))
+                let direction = commits ? ((dx + vx * 0.05) >= 0 ? 1 : -1) : nil
+                if commits {
+                    Signposts.signposter.emitEvent(Signposts.messagesStack, "swipe")
+                    Haptic.selection.play(in: view)
+                }
+                cell.mediaViewIfLoaded?.endStackDrag(commit: direction, pictures: mediaPictures) { [weak self] top in
+                    self?.stackTops[message.id] = top
+                    cell.accessibilityLabel = nil
+                }
+                return
+            }
             let ended = swipe
             swipe = nil
             timesReveal = 0
@@ -1122,6 +1541,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     // MARK: The post zoom (the shell's `CardZoomSource` reads these)
+
+    fileprivate func indexByMessageForViewer(_ id: UUID) -> Int? { indexByMessage[id] }
 
     func message(_ id: UUID) -> ChatMessage? {
         indexByMessage[id].flatMap { index in
@@ -1182,6 +1603,191 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var rowCount: Int { rows.count }
 }
 
+#if DEBUG
+extension ConversationViewController {
+    /// `-PlainMediaWalk`: Debug builds only. The media motions run by themselves on a schedule
+    /// (XCUITest can't sample frames mid-animation), with the window's animations at
+    /// `-PlainAnimationSpeed` of their speed, for the frame strips of `MessagesMediaCaptureTests`:
+    /// at 2 s a stack opens as a grid, at 8 s the first single photo zooms into the viewer, at
+    /// 14 s the viewer pages to the next item, at 20 s a finger's swipe down is played and the
+    /// viewer closes back into the bubble, at 28 s the grid closes into its stack.
+    private static let walkAsked = ProcessInfo.processInfo.arguments.contains("-PlainMediaWalk")
+    private static let walkSpeed: Float? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainAnimationSpeed"), index + 1 < arguments.count else { return nil }
+        return Float(arguments[index + 1])
+    }()
+    private static var walked = false
+    /// `-PlainMediaWalkLead <s>`: the walk starts this long after the conversation shows, for a
+    /// runner slow to its first query (a folded Duo under Device Hub missed the whole walk).
+    private static let walkLead: Double = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainMediaWalkLead"), index + 1 < arguments.count else { return 0 }
+        return max(0, Double(arguments[index + 1]) ?? 0)
+    }()
+
+    /// `-PlainMediaTray`: Debug builds only. Two photos, a video and a file wait in the composer's
+    /// tray (the system pickers run out of process, where a capture can't pick for the user).
+    private static let trayAsked = ProcessInfo.processInfo.arguments.contains("-PlainMediaTray")
+    private static var trayFilled = false
+
+    fileprivate func fillTrayIfAsked() {
+        guard Self.trayAsked, !Self.trayFilled else { return }
+        Self.trayFilled = true
+        Task { [weak self] in
+            let drafts = await Task.detached { () -> [ChatAttachmentDraft] in
+                var out: [ChatAttachmentDraft] = []
+                for (seed, aspect) in [(1, 1.5), (3, 0.75)] {
+                    if let url = FixtureMedia.photo(seed: seed, aspect: aspect, name: "tray-\(seed)"),
+                       let kept = ChatAttachmentPicking.keep(url), let draft = ChatAttachmentPicking.photoDraft(kept) { out.append(draft) }
+                }
+                if let video = await FixtureMedia.video(), let kept = ChatAttachmentPicking.keep(video),
+                   let draft = await ChatAttachmentPicking.videoDraft(kept) { out.append(draft) }
+                if let doc = FixtureMedia.document(named: "Packing list.pdf"), let kept = ChatAttachmentPicking.keep(doc) {
+                    out.append(ChatAttachmentPicking.fileDraft(kept))
+                }
+                return out
+            }.value
+            self?.composer.addAttachments(drafts)
+        }
+    }
+
+    fileprivate func startMediaWalkIfAsked() {
+        fillTrayIfAsked()
+        guard Self.walkAsked, !Self.walked else { return }
+        Self.walked = true
+        // When the walk began, on the wall clock the test runner shares: its strips line up.
+        let lead = Self.walkLead
+        view.accessibilityValue = String(Date().timeIntervalSince1970 + lead)
+        func at(_ seconds: Double, _ step: @escaping () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + lead + seconds, execute: step)
+        }
+        let messages = { [weak self] in self.map { $0.model.messages(in: $0.conversationID) } ?? [] }
+        // Slowed only from the walk's start: before it, the runner's queries wait for the app's
+        // animations to finish, which at a tenth of their speed takes minutes.
+        at(0) { [weak self] in
+            if let speed = Self.walkSpeed, speed > 0 { self?.view.window?.layer.speed = speed }
+        }
+        at(2) { [weak self] in
+            guard let self, let stack = messages().first(where: { $0.media.count > 1 }) else { return }
+            self.scroll(to: stack.id, flash: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                self.expandedStacks.insert(stack.id)
+                self.animateNextLayout = true
+                self.measure(self.model.messages(in: self.conversationID), width: self.columnWidth)
+            }
+        }
+        at(8) { [weak self] in
+            guard let self, let single = messages().first(where: { $0.media.count == 1 && $0.media[0].kind == .photo && $0.media[0].state == .ready }) else { return }
+            self.scroll(to: single.id, flash: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.openViewer(message: single, index: 0) }
+        }
+        at(14) { [weak self] in (self?.presentedViewController as? MediaViewerController)?.walkPage() }
+        at(20) { [weak self] in (self?.presentedViewController as? MediaViewerController)?.walkSwipeDown() }
+        at(28) { [weak self] in
+            guard let self, let stack = messages().first(where: { $0.media.count > 1 }) else { return }
+            self.expandedStacks.remove(stack.id)
+            self.animateNextLayout = true
+            self.measure(self.model.messages(in: self.conversationID), width: self.columnWidth)
+        }
+    }
+}
+
+extension MediaViewerController {
+    /// The carousel's next item, as a flick would bring it.
+    func walkPage() {
+        let next = min(index + 1, collectionViewItemCount - 1)
+        pagesView.scrollToItem(at: IndexPath(item: next, section: 0), at: .centeredHorizontally, animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self else { return }
+            self.scrollViewDidEndDecelerating(self.pagesView)
+        }
+    }
+
+    /// A finger pulling the picture down for 1.5 s, then letting go past the line.
+    func walkSwipeDown() {
+        guard let page = pagesView.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage else { return }
+        let steps = 30
+        for step in 1...steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 * Double(step) / Double(steps)) { [weak self] in
+                guard let self else { return }
+                let y = CGFloat(step) / CGFloat(steps) * self.view.bounds.height * 0.32
+                let progress = y / self.view.bounds.height
+                let scale = max(CGFloat(FixedChoices.messagesViewerMinScale), 1 - progress * 0.6)
+                page.content.transform = CGAffineTransform(translationX: y * 0.12, y: y).scaledBy(x: scale, y: scale)
+                self.walkBackdrop(alpha: max(0, 1 - progress * 2.2))
+                if step == steps { self.close(velocity: 600) }
+            }
+        }
+    }
+}
+#endif
+
+extension ConversationViewController: MediaViewerSource, QLPreviewControllerDataSource {
+    func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? {
+        guard let index = indexByMessageForViewer(item.message),
+              let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
+              let tile = cell.mediaViewIfLoaded?.view(forItem: item.media.index) as? ChatMediaTile, tile.window != nil
+        else { return nil }
+        // Only one on screen: a tile under the composer or the header is no place to land.
+        let frame = tile.convert(tile.bounds, to: collectionView)
+        return collectionView.bounds.intersects(frame) ? tile : nil
+    }
+
+    func viewerHide(_ item: MediaViewerItem?) {
+        for case let cell as ChatMessageCell in collectionView.visibleCells {
+            cell.mediaViewIfLoaded?.setItemHidden(item != nil && cell.message?.id == item?.message ? item?.media.index : nil)
+        }
+    }
+
+    func viewerSay(_ text: String) { host?.conversation(self, say: text) }
+
+    func viewerSetChrome(visible: Bool) {
+        let alpha: CGFloat = visible ? 1 : 0
+        UIView.animate(visible ? Motion.galleryChromeArrive : Motion.galleryChromeLeave) {
+            for view in [self.header, self.composer] { view.alpha = alpha }
+            if !visible { self.jumpButton.alpha = 0 }
+        } completion: {
+            if visible { self.updateJump() }
+        }
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { quickLookFile == nil ? 0 : 1 }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+        (quickLookFile ?? URL(fileURLWithPath: "/")) as NSURL
+    }
+}
+
+extension ConversationViewController: UIEditMenuInteractionDelegate {
+    /// The failed message's two actions, and nothing of the system's (there is no selection).
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
+              let message = model.messages(in: conversationID).first(where: { $0.id == id }), message.delivery == .failed
+        else { return nil }
+        let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }
+        retry.accessibilityIdentifier = "chat.failed.retry"
+        let delete = UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesDiscard)
+            self.model.discard(message.id, in: self.conversationID)
+        }
+        delete.accessibilityIdentifier = "chat.failed.delete"
+        return UIMenu(children: [retry, delete])
+    }
+
+    /// The menu points at the message itself (its bubble, card or photos), not at the finger.
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
+              let index = indexByMessage[id],
+              let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, let focus = cell.focusFrame
+        else { return CGRect(origin: configuration.sourcePoint, size: .zero) }
+        return cell.convert(focus, to: collectionView)
+    }
+}
+
 /// The conversation's title: the avatar, the name, and for a group how many are in it. A button:
 /// it opens the info sheet.
 final class ConversationTitleButton: UIControl {
@@ -1235,13 +1841,30 @@ final class ConversationTitleButton: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ summary: ChatSummary) {
+    /// - Parameter animated: the line under the name arrives or leaves in place (`Motion.content`;
+    ///   Reduce Motion: a crossfade), as when the other person accepts while the user looks.
+    func show(_ summary: ChatSummary, animated: Bool = false) {
         avatar.show(summary)
         name.text = summary.title
-        detail.text = summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : nil
-        detail.isHidden = detail.text == nil
+        // A DM the other person has not accepted says so here, once: no banner, nothing to do.
+        let line = summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.isWaitingForAccept ? MessagesWording.hasNotAccepted : nil
+        if animated, (line == nil) != detail.isHidden, window != nil {
+            if line != nil { detail.text = line }
+            Motion.animate(Motion.content, crossfading: self) {
+                self.detail.isHidden = line == nil
+                self.detail.alpha = line == nil ? 0 : 1
+                self.layoutIfNeeded()
+            } completion: {
+                // A newer state may have come meanwhile: only a line still gone loses its words.
+                if self.detail.isHidden { self.detail.text = nil }
+            }
+        } else {
+            detail.text = line
+            detail.isHidden = line == nil
+            detail.alpha = line == nil ? 0 : 1
+        }
         mutedGlyph.isHidden = !summary.isMuted()
-        accessibilityLabel = [summary.title, detail.text, summary.isMuted() ? MessagesWording.muted : nil].compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [summary.title, line, summary.isMuted() ? MessagesWording.muted : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     override var isHighlighted: Bool {

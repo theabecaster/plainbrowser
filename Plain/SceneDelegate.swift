@@ -248,7 +248,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             && IntroGate.shouldShow(arguments: arguments)
         // The launch splash, if this launch has one: its pictures and shaders start off the main
         // thread now, while the browser is built. A link from another app (or a widget, a
-        // shortcut) and a new window get none. Over the intro, the P's corner folds first.
+        // shortcut) and a new window get none. Every splash folds the P's corner first; over the
+        // intro its first frame may wait a little for the pictures.
         launchSplash = LaunchSplash(
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
             isNewWindow: newWindowRequest != nil, firstRun: showsIntro

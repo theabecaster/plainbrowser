@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 @testable import Messages
+import MessagesCore
 import Testing
 import UserNotifications
 
@@ -31,6 +32,22 @@ import UserNotifications
         #expect(opened == ["c1"])
     }
 
+    @Test func aTapOnARequestOpensTheRequestsAndCompletesOnceOnTheMainThread() async throws {
+        var opened: [String] = []
+        var requests = 0
+        let delegate = MessagesNotifications(
+            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
+            open: { opened.append($0) }, openRequests: { requests += 1 }
+        )
+        let response = try Self.response(category: NotificationChoices.requestCategory, action: UNNotificationDefaultActionIdentifier, conversation: "c1")
+        #expect(await Self.didReceive(delegate, response) == [true])
+        #expect(requests == 1 && opened.isEmpty)
+        // A dismissal opens nothing.
+        let dismissed = try Self.response(category: NotificationChoices.requestCategory, action: UNNotificationDismissActionIdentifier, conversation: "c1")
+        #expect(await Self.didReceive(delegate, dismissed) == [true])
+        #expect(requests == 1)
+    }
+
     @Test func aColdLaunchTapStartsMessagesAndCompletesOnceOnTheMainThread() async throws {
         var starts = 0
         let delegate = MessagesLaunchReceiver { starts += 1 }
@@ -38,6 +55,23 @@ import UserNotifications
         let calls = await Self.didReceive(delegate, response)
         #expect(calls == [true])
         #expect(starts == 1)
+    }
+
+    // MARK: A request's row
+
+    @Test func aRequestRowIsQuietInItsThreadAndKnowsItsRequest() {
+        let original = UNMutableNotificationContent()
+        original.body = "New friend request"
+        original.sound = .default
+        original.interruptionLevel = .active
+        original.categoryIdentifier = "msg"
+        original.userInfo = ["p": ["k": "r"]]
+        let asker = ID16.random(), conversation = ID16.random()
+        let c = NotificationPresenter.request(RequestRow(body: "Ana wants to add you", requester: asker, conversation: conversation), original: original)
+        #expect(c.body == "Ana wants to add you" && c.title.isEmpty && c.sound == nil && c.interruptionLevel == .passive)
+        #expect(c.categoryIdentifier == "req" && c.threadIdentifier == "requests")
+        #expect(c.userInfo["plain.c"] as? String == conversation.uuidString && c.userInfo["plain.a"] as? String == asker.uuidString)
+        #expect(c.userInfo["p"] != nil)
     }
 
     // MARK: A notification while Plain is active

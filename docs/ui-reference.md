@@ -114,6 +114,19 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
   while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
   closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
+- **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
+  + leads the composer's field (Photos, Camera, Files); what is picked waits in a tray above the
+  field and goes with the text as its caption. One photo is a rounded bubble at its own shape; two
+  or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
+  opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),
+  which pages through the conversation's photos and videos, pinches, double-taps, and swipes down
+  back into the bubble. Files are bubbles with their icon, name and size, opened in Quick Look.
+  Plain never asks to read the photo library: the system picker hands copies over, and Save adds
+  with add-only access.
+- **A message's actions are where Messages has them**: the long press (reactions on top, then
+  Reply, Copy, Save, Edit, Undo Send), a swipe toward the trailing edge to reply, a double tap on
+  its text for the reactions alone. Undo Send for 2 minutes and Edit for 15 (5 times), as in
+  iMessage; "Edited" under the bubble shows the earlier versions.
 - **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
   the field, over the page and not under it: nothing moves for it, and the field and its line stay
   clear of it.
@@ -132,8 +145,9 @@ Every text field's Return says what it does and does it, as iOS users expect:
 ## Chrome
 
 - The page gets the screen. Controls show only while they apply, for example the progress bar while loading or a "Reopen tab" toast after a close.
-- No badges, banners or standing overlays. One exception, the owner's (2026-12-07): Messages' unread shows as the system's red dot on the pill's Messages glyph, on More and on the side pane's Messages segment, and as a red count on the start screen's Messages shortcut. Nothing else wears a badge.
-- **Messages and Site Comments sit in the pill** (every layout), at the resting pill's leading end opposite Reload, sized and weighted as Reload, in the ink: Messages (`bubble.left.and.bubble.right`) at the end, only while something is unread (owner, 2026-12-07, build 2612070846), then Site Comments (`text.bubble`) on every page with a thread, then Page Appearance toward the host. They go with the open field and fade with the collapse as Reload does. A glyph arriving fades in place and the ones after it slide one place (`Motion.content`). Messages is selected (filled, in the accent) while it is the side pane's section, where a tap hides the pane.
+- No badges, banners or standing overlays. One exception, the owner's (2026-12-07): Messages' unread shows as the system's red dot on the bar's Messages button and on the side pane's Messages segment. Nothing else wears a badge.
+- **Messages is a button of Plain's own bar** (every layout, owner 2026-12-07: "add the messages button to the side bar and equivalent in other screens"): by the pill in the phone bar's trailing capsule (Messages, Tabs, More), the top bar's (Messages, Tabs, New Tab, More), the skinny bar and the Duo's vertical bar, on pages and the start screen, private tabs too. It is the one way in: no Messages in More, the pill or under the start screen's mark. Selected (filled, in the accent) while Messages is on screen; a tap then goes back to the page. Beside the Duo's vertical bar, Messages filling the window rests the page's buttons.
+- **Site Comments sits in the pill** (every layout), at the resting pill's leading end opposite Reload, sized and weighted as Reload, in the ink, on every page with a thread, then Page Appearance toward the host. They go with the open field and fade with the collapse as Reload does. A glyph arriving fades in place and the ones after it slide one place (`Motion.content`).
 - **The floating controls read over any page.** Liquid Glass shows the page almost unblurred, so
   each glass control on the page (the pill, the button capsules) has a paper ground under it
   (`ChromeScrim`): the glass's own shape, its edge softened over 2 pt, nothing past it, inside
@@ -353,7 +367,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   6. No error pattern, and nothing when a confirmation dialog appears: the haptic comes with the destructive choice.
   7. System controls keep their own haptic (context menus, button menus, pickers, `Toggle`, swipe actions, drag lift), and Plain never adds a second.
   8. Nothing from key commands, the pointer or hover (`Haptic.withoutFeedback`).
-  9. Reduce Motion keeps haptics: they play with the crossfade.
+  9. Reduce Motion keeps the haptics that report something: they play with the crossfade. Haptics scored to a motion (the splash's fold and dive taps) go with the motion (decisions.md, "Haptics under Reduce Motion").
   10. Nothing from the background: an outcome plays with its toast when the toast appears. Two haptics inside 60 ms are one event, and the first wins (`FixedChoices.hapticMinimumGap`).
   11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way.
   12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md.
@@ -373,6 +387,10 @@ Every text field's Return says what it does and does it, as iOS users expect:
   (to the page the load left, or as Back) and Open Anyway under it, never Try Again, which would only fail
   again. Open Anyway remembers the site; its ads and trackers stay blocked.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."
+  An address the person typed whose site can't be found is never left on "Plain can't find this
+  site.": Plain goes to the site meant ("Went to developer.apple.com instead."),
+  offers it ("Plain can't find “developer.apple.co”." / "Did you mean", the sites, Search for
+  "developer.apple.co", Try Again), or searches ("Can't find plaintest.com. Searched instead.").
 - A summary that can't be written says so in one line of Plain's (`SummaryFailure`), never the
   model's text and never "Apple Intelligence": "This page can't be summarized." (or "This search
   can't be summarized."), "Summaries don't support this page's language yet.", "This page is too

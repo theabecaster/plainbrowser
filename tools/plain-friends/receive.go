@@ -59,7 +59,7 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 			}
 		}
 	case "conversation_state":
-		if r.State == "request" {
+		if r.State == "request" && f.cfg.Review == nil { // review mode never accepts a request
 			f.accept(ctx, r.ConversationID)
 		}
 	}

@@ -54,7 +54,11 @@ extension MessagesEngine {
     /// off this call, and the profile goes after.
     /// `removed`: the person just removed the photo here, so `no_avatar` goes even where this
     /// device never sent one (another phone of the account did).
-    func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false) async {
+    /// `withMessage`: a message of this account's goes with it. A DM this account asked for and
+    /// the other side has not answered (`outgoing_request`) hears the name only with a message
+    /// (a request shows who wrote, protocol §9 `profile`); a bare Add, a rename or a new phone of
+    /// theirs tells a stranger nothing, and the name goes when they accept (`request_accepted`).
+    func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false, withMessage: Bool = false) async {
         guard let store, let session else { return }
         let name = session.profileName
         let photo = photoForFriends()
@@ -62,9 +66,13 @@ extension MessagesEngine {
         let margin = UInt64(FixedChoices.messagesProfilePhotoMargin * 1000)
         let needsUpload = (try? await store.write { db -> Bool in
             guard let row = try Row.fetchOne(
-                db, sql: "SELECT id, profile_sent, state, profile_photo_ref, profile_photo_hash, profile_photo_expires FROM conversation WHERE server_id = ?",
+                db, sql: """
+                    SELECT id, profile_sent, state, outgoing_request, profile_photo_ref, profile_photo_hash, profile_photo_expires
+                    FROM conversation WHERE server_id = ?
+                    """,
                 arguments: [conversation.uuidString]
-            ), (row["state"] as Int64) == StoredConversationState.active.rawValue
+            ), (row["state"] as Int64) == StoredConversationState.active.rawValue,
+            withMessage || (row["outgoing_request"] as Int64) == 0
             else { return false }
             let sent: Int64 = row["profile_sent"]
             guard sent != 1 else { return false }
@@ -123,6 +131,11 @@ extension MessagesEngine {
             await sendProfileIfNeeded(conversation)
             return
         }
+        // Asked for twice (a message, then the accept) while an upload ran: the first one sent it.
+        let sent = try? await store.read { db in
+            try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [conversation.uuidString])
+        }
+        if sent == 1 { return }
         var uploaded: Uploaded?
         do {
             uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image)

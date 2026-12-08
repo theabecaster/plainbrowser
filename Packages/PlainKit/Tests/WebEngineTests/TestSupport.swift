@@ -66,6 +66,10 @@ final class FakeHost: EngineHost {
     var whilePermissionAsks: (() async -> Void)?
     var startedDownloads: [Download] = []
     var endedDownloads: [Download] = []
+    /// Wallet sheets asked for: the download and how many passes. `walletShows` false answers
+    /// that the sheet can't be shown; the sheet "closes" at once (`done` runs) otherwise.
+    var walletOffers: [(download: Download, count: Int)] = []
+    var walletShows = true
 
     func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab) {
         opened.append((child, opener))
@@ -181,6 +185,13 @@ final class FakeHost: EngineHost {
 
     func downloadDidEnd(_ download: Download) {
         endedDownloads.append(download)
+    }
+
+    func download(_ download: Download, addToWallet passes: WalletPasses, done: @escaping () -> Void) -> Bool {
+        guard walletShows else { return false }
+        walletOffers.append((download, passes.count))
+        Task { @MainActor in done() }
+        return true
     }
 
     var hasOtherPane = false

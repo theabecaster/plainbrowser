@@ -180,6 +180,10 @@ public struct ChromeState: Sendable, Equatable {
     public var offersMessages = false
     /// Messages is the side pane's section, on screen.
     public var isMessagesInPane = false
+    /// The window is narrower than `FixedChoices.phoneBarForwardMinWidth` (the SE, the mini).
+    public var isNarrowWindow = false
+    /// Messages fills the window (its full-screen surface), the page under it.
+    public var isMessagesSurfaceOpen = false
     /// The page's address has a Site Comments thread (`CommentHost.key`: the web's schemes, a
     /// public host). False in a private tab, where there is none.
     public var hasCommentThread = false
@@ -258,8 +262,14 @@ public struct ControlRules: Sendable, Equatable {
     /// changes shape.
     public var back: ControlVisibility {
         guard !isStart else { return state.usesTopBar ? .dimmed : .hidden }
+        // A narrow phone's bar has one place for history: with nowhere back, Forward has it.
+        if narrowPhoneBar, !state.canGoBack, forward.isVisible, state.canGoForward { return .hidden }
         return state.canGoBack ? .shown : .dimmed
     }
+
+    /// The phone bar of a window narrower than `FixedChoices.phoneBarForwardMinWidth` (the SE, the
+    /// mini): one place for Back or Forward, the pill keeping the rest of the row.
+    public var narrowPhoneBar: Bool { usesPhoneBar && state.isNarrowWindow }
 
     /// Hidden until there is somewhere forward; dim in the vertical bar and in the wide top bar,
     /// which always shows it (as `back`). In the reader it does nothing, so a Forward already
@@ -276,6 +286,12 @@ public struct ControlRules: Sendable, Equatable {
         }
         return base.dimmingInsteadOfHiding(state.usesVerticalBar || state.usesTopBar)
     }
+
+    /// Forward in the phone bar's row: always, except on a narrow phone (`narrowPhoneBar`) while
+    /// Back can act. There it is in Back's long press and the page sheet's address row; with
+    /// nowhere back it takes Back's place, so the history place is never empty and never two
+    /// wide (`forward` still says whether there is somewhere forward).
+    public var forwardInPhoneBar: Bool { !narrowPhoneBar || !state.canGoBack }
 
     /// What the phone bar's Forward shows while a finger rests on the bar: its place (in the bar or
     /// out of it) is kept until the finger lifts, so nothing changes width under a touch. A Forward
@@ -608,8 +624,9 @@ public struct ControlRules: Sendable, Equatable {
     public var startShortcuts: [StartShortcut] {
         guard isStart else { return [] }
         var shortcuts: [StartShortcut] = [moreNewTabOpensPrivate ? .privateTab : .regularTab]
-        // Messages second, always in that place: a place, not a page (owner, 2026-12-07).
-        if state.offersMessages { shortcuts.append(.messages) }
+        // No Messages shortcut: the bar's Messages button is on the start screen too, one tap
+        // away in the same place as on a page (owner, 2026-12-07: "that other navigation will
+        // be pointless at that point").
         if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
         if state.offersImport, !state.isPrivate { shortcuts.append(.importData) }

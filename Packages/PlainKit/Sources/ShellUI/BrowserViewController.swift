@@ -309,6 +309,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         )
 
         buildButtons()
+        // The bar's Messages button follows Messages' full-screen surface coming and going.
+        messagesUI.onSurfaceChange = { [weak self] in self?.updateButtons() }
         installGestures()
         updateButtons()
         layOut()
@@ -551,6 +553,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 button.menu = newTabButtonMenu()
                 button.showsMenuAsPrimaryAction = false
                 item = UIBarButtonItem(primaryAction: action, menu: newTabButtonMenu())
+            case .messages:
+                // Messages, beside the page where the side pane can show, full screen elsewhere
+                // (the Passport signed out); while it is on screen, back to the page.
+                let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
+                    self?.messagesEntryTapped(source: "bar")
+                }
+                button.addAction(action, for: .primaryActionTriggered)
+                item = UIBarButtonItem(primaryAction: action)
             case .back, .forward:
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
                     kind == .back ? self?.goBack() : self?.goForward()
@@ -973,14 +983,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             browseForMe(query)
             return false
         }
-        guard let input = AddressBarInput(textField.text ?? ""),
+        let text = textField.text ?? ""
+        guard let input = AddressBarInput(text),
               let url = input.destination(searchingWith: data.searchEngine)
         else {
             signposter.endInterval(Signposts.addressSubmit, state, "ignored")
             Haptic.nothingThere.play()
             return false
         }
-        load(url, kind: .typed)
+        // An address the person typed: corrected if its site can't be found. A search is not.
+        let typed: String? = if case .url = input { text.trimmingCharacters(in: .whitespacesAndNewlines) } else { nil }
+        load(url, kind: .typed, typed: typed)
         signposter.endInterval(Signposts.addressSubmit, state, "loaded")
         return false
     }
@@ -1226,11 +1239,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     // MARK: Page
 
     /// Loads `url` in the tab on screen. `.typed` when the address bar asked for it: that visit
-    /// then weighs more in ranking.
-    func load(_ url: URL, kind: VisitKind = .link) {
+    /// then weighs more in ranking. `typed` is the text the person typed or pasted when it was an
+    /// address: if its site can't be found, Plain corrects it, offers sites or searches
+    /// (`+DidYouMean`).
+    func load(_ url: URL, kind: VisitKind = .link, typed: String? = nil) {
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()
+        noteAddressLoad(url, typed: typed, in: tab)
         if kind == .typed {
             engineUI.typedVisitTabs.insert(tab.id)
         } else {
@@ -2082,10 +2098,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         let tabPlaces = newTabItemForMore(rules) + tabItems
         if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
-        // Messages leads the app's places, for everyone (`messages-placement.md`, Option A).
-        let messages = messagesMenuItem()
-        if !sheets.isReady { messages?.attributes = .disabled }
-        tail.append(.chips((messages.map { [$0] } ?? []) + [history, readingList, favorites, settings]))
+        // Messages is the bar's own button now (owner, 2026-12-07: "take messages out from in the
+        // three dots menu").
+        tail.append(.chips([history, readingList, favorites, settings]))
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {
             // An empty pane of a split can still be swapped or closed, and the side pane opened.

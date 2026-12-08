@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -321,7 +321,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Unsend: own messages, 24 hours; the text leaves both stores; effects on it are gone.
+    /// Unsend: own messages, 2 minutes (as in iMessage, owner 2026-12-07); the text leaves both
+    /// stores; effects on it are gone.
     @Test func unsendRules() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("regret", in: pair.conversation)
@@ -354,10 +355,13 @@ import Testing
         await #expect(throws: MessagesError.notAllowed) { try await pair.ben.engine.react(emoji: "👍", messageID: mine, conversationID: pair.conversation) }
         await #expect(throws: MessagesError.notAllowed) { try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "x") }
 
-        // After 24 hours the window is closed.
+        // After 2 minutes the window is closed; Undo Send is gone from the message too.
         let old = await pair.ana.send("old", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("old", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        pair.clock.advance(24 * 3600 + 1)
+        pair.clock.advance(100)
+        #expect(await pair.ana.item("old", in: pair.conversation)?.canUnsend == true)
+        pair.clock.advance(21)
+        #expect(await pair.ana.item("old", in: pair.conversation)?.canUnsend == false)
         await #expect(throws: MessagesError.tooLate) { try await pair.ana.engine.unsend(messageID: old, conversationID: pair.conversation) }
         await pair.stop()
     }

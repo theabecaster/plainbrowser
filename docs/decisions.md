@@ -2860,6 +2860,8 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   app: the page comes first. Reduce Motion: the splash, then a 0.2 s crossfade.
 - **No haptic, no sound:** it plays on every cold launch; a tick each time would wear. (The
   first-run launch alone has taps with its fold and dive: "Launch splash: the fold first".)
+  **Reversed 2026-12-07:** every splash has the fold and its taps ("Launch splash: the fold on
+  every splash"). Still no sound.
 - **Not done:** the icon's Liquid Glass lighting (the system adds it to the Home Screen icon;
   the splash is the flat art with its own soft shadows) and the tinted and clear icon
   appearances (the app cannot read which one the Home Screen uses; the splash shows the
@@ -2875,7 +2877,8 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
 `FixedChoices` ("Launch splash: the fold first"); code in `FeatureUI/Splash` (`SplashFold`,
 `SplashFoldArt`, `SplashHaptics`) and `Soundtrack/HapticCue.swift`.
 
-- **Only the first-run launch.** The intro is under the splash only on the first run, so that is
+- **Only the first-run launch.** (Reversed 2026-12-07: every splash folds; "Launch splash: the
+  fold on every splash".) The intro is under the splash only on the first run, so that is
   where it folds (`LaunchSplash(firstRun:)`, from the same `IntroGate` read the scene already
   made, now read before the splash). Update intros never play a splash of their own (they come in
   as an ordinary launch's splash ends), so they have no fold. Every other launch is the same code
@@ -2938,6 +2941,66 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   317.5 ms (same). The fold on the GPU: CPU encode p50 0.07 ms (max 0.8), GPU p50 0.12 ms, no
   frame late. Time Profiler over the 0.36 s fold: 0 and 6 main-thread samples in two traces
   (1 kHz), none in the splash's code; the fold runs on the renderer's own thread.
+
+## Launch splash: the fold on every splash (2026-12-07)
+
+Owner: "the splash screen for the onboarding does the mesh fold and haptic but the regular one
+doesn't. All should do this." Then: "cold launched only like it is now, but when it does show,
+the fold and haptic should be added." This reverses "the fold first"'s "only the first-run
+launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Splash/LaunchSplash.swift`;
+`FixedChoices.splashFolds` and `splashHaptics`.
+
+- **When a splash shows is unchanged** (`SplashGate`): cold launches from the Home Screen or the
+  switcher only; none on a return from the background, a second window, or a launch by a link,
+  a widget, a shortcut, Spotlight or Handoff.
+- **What it plays, every time:** the corner turns over (0.36 s, a tap as it lands), a 0.1 s
+  beat, then the dive with its build-up of taps, as on the first run. The corner starts turning
+  0.2 s after the first frame (`splashFoldHandoff`: iOS's fade from the launch screen is over by
+  then), not at the dive's 0.3 s, and `splashMinimumTime` counts the turn, since the mark is on
+  screen through it (`SplashPlan.stillHold`; the design review found 0.3 s of still mark before
+  the turn read as waiting). So the dive, and a search-first launch's keyboard with it (it rises
+  as the dive lands: iOS draws the keyboard above the splash's window), come about 0.3 s later
+  than without the fold, not 0.46 s. The first run gets the same, shorter hold.
+  Nothing waits for that: the app is whole and interactive underneath from its first frame,
+  and a touch or typing ends the splash, fold included, at once (a 0.12 s fade), the keyboard
+  rising with it.
+- **The first frame never waits on a normal launch.** The fold's pictures are drawn off the
+  main thread beside the splash's own as the scene connects; the browser's build takes longer.
+  If they are not drawn by the first frame, that launch dives without the fold (event
+  `launch.splashFold` "missed"; the dive's taps still play). The 0.35 s wait
+  (`splashFirstRunWait`) stays on the first run only, where the intro is up too soon for them.
+- **Haptics follow the existing rules** (`HapticCuePlayer`): the music glyph (on at every launch;
+  off in a run means none), a Taptic Engine, not Low Power Mode, not a hot phone, not while
+  another app's audio plays, none in isolated test runs; iOS's own System Haptics setting does
+  what it does to Core Haptics. The engine starts off the main thread when the fold is scheduled
+  (0.3 s or more before the first tap) and is released 0.3 s after the last tap or at once when
+  the splash is cut short. Making the player reads `Soundtrack.shared.music` on the main thread
+  after the first frame (`launch.splashBuild` "haptics").
+- **Reduce Motion:** no fold, no taps, nothing waits: the folded mark and the 0.2 s crossfade.
+- **The update intro** still comes in as the splash ends (update-intro §3.4); a touch during the
+  fold is a touch during the splash.
+- **Report:** in an isolated run the `plainLaunchSplash` value now says who drew the fold
+  ("fold gpu", "fold ca") or "fold missed", "cut short" when a touch ended it before the dive,
+  and the main thread's time in the splash's own steps.
+- **docs/ui-motion.md.** The fold's tap plays once, on the frame the corner lands (§4.5, "on the
+  frame it lands"); the splash keeps its own choreography, as the intro's does (§3), and its
+  Reduce Motion fade is `Motion.crossfadeDuration`. One difference, kept on purpose: §1.5 says
+  haptics stay under Reduce Motion, but these taps are the motion's own felt figure (the haptic
+  music's territory, not UI feedback), so with no fold and no dive there are none (lead's brief,
+  2026-12-07, and the first run's rule since 2026-12-05).
+- **The dive never waits for the fold's shaders.** The kit builds the dive's part first; when the
+  fold's pictures missed the first frame it skips the fold's part (`SplashKit(wantsFold:)`), so a
+  launch without the fold has the dive's renderer as soon as before (Codex review).
+- **Measured (simulator, 2026-12-07).** Launch signposts, this branch against `messages`
+  855ef85d (Release, iPhone Duo closed, two interleaved rounds of five): first frame 677 vs 713
+  ms median, search field focused 307.5 vs 314.5 ms, first frame with the last tab 453.5 vs 458
+  ms: the same within noise. The splash's own main-thread time (iPhone 17, from the report):
+  its first frame 1.7 to 4.0 ms with the fold's layers, the haptic player 0.1 to 1.6 ms after
+  the first frame, choosing the GPU fold (with the swap) 1.2 ms, Core Animation's fold set up
+  once in 5 to 8 ms while the mark is still, 80 ms before it turns. On the GPU the fold and dive
+  encode in 0.07 ms (p50) and draw in 0.13 ms, no frame done after its due time; every normal
+  launch in the UI tests folded on the GPU. Frame strips: iPhone 17 and the Duo's inner screen,
+  light and dark.
 
 ## Duo inner screen: the sidebar, in both orientations (2026-11-27)
 
@@ -7967,8 +8030,9 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   Settings" and the Passport holds the account. Blocked, Read Receipts and Notifications are
   `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
 - **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
-  and a group add by someone you have not accepted becomes a request. Requests never push and
-  Block is final, so a choice would add a setting without adding safety
+  and a group add by someone you have not accepted becomes a request. A request gets at most one
+  quiet notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
+  notifications") and Block is final, so a choice would add a setting without adding safety
   (`FixedChoices.messagesRequestsFromAnyone`).
 - **What a report sends is computed and shown, not configured.** The first reported message is
   the one long-pressed (a conversation: its latest message from someone else; a person: their
@@ -10620,6 +10684,137 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
 
+## Messages: photos, videos and files; Undo Send for 2 minutes (media-send, owner 2026-12-07)
+
+Owner: "there's no way to send images or files or videos right? we should have this as well as
+reactions, reply, unsend within a certain amount of time, and edit sent messages within the same
+unsent available time frame or however iMessage does this."
+
+- **Windows, as in iMessage.** Undo Send for 2 minutes (was 24 hours); Edit for 15 minutes, up to 5
+  times, with "Edited" opening the earlier versions (unchanged rules, made visible). The sender's
+  window and the recipient's are separate rules (protocol §9 `unsend`): a sender offers and sends
+  an unsend only within 2 minutes (`MessagesRules.unsendWindowMs`); a recipient still applies one
+  within 24 hours (`unsendAcceptWindowMs`). Why not 2 minutes on both sides: builds before this one
+  offer Unsend for 24 hours, and a recipient that dropped their unsends would leave the words on
+  the friend's phone while the sender's phone says they are gone. A modified client could unsend
+  its own message for up to a day, as every build could before. The interface reads the same values
+  from `FixedChoices.messagesUnsendWindow`/`messagesEditWindow`, which a test keeps equal.
+  One exception: a message the server never confirmed (still going up, or "Not Delivered"
+  though it may have arrived, review N5) can be taken back for the recipient's 24 hours, so a
+  send that may have reached someone is never stuck there.
+- **Captions are editable** (a `media` or `file` message's `text`, protocol §9 `edit`), only where
+  one was sent: the edit body cannot clear text, and adding text later is a new message.
+- **Files are a new kind, `file`, not a new `media` type.** An older build refuses a `media` body
+  whose item has a type it doesn't know (the whole message `malformed`, "Couldn't be verified");
+  an unknown kind is stored and shown as "This message needs a newer version of Plain." So a file
+  degrades to the update line, never to an error. One file a message, as iMessage does.
+- **The server learns no types.** Photos reserve in the `image` size class, videos and files in
+  `video` (100 MiB). No server change and no migration: the Go service is untouched.
+- **What is sent.** Photos: downscaled to 2,048 px on the long side, re-encoded as JPEG at 0.82
+  (PNG only for a PNG with transparency), which drops the location and every other tag. Videos:
+  H.264 MP4 at 720p, then 540p and 480p until under 100 MiB, metadata filtered for sharing; one that
+  can't fit fails with "Not Delivered". Files: as they are, up to 100 MiB, refused at the pick past it.
+- **Received files are stored under an extension from their type, never their name**, and types a
+  viewer would run as a page (HTML, XML, SVG, scripts) are stored as text, so a name or type can't
+  make Quick Look render active content.
+- **Loading.** Photos and videos up to 25 MiB load on arrival after their batch commits; larger
+  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement (S6.4's hold
+  is not built, as for card pictures): a message is never held back by its picture.
+- **Permissions.** Photos come from the system picker, which needs no photo library access;
+  `NSPhotoLibraryUsageDescription` stays out for good (WebKit's prohibited list). Save to Photos is
+  add-only (`NSPhotoLibraryAddUsageDescription`, not on the list, checked against WebKit main
+  2026-12-07). The camera and microphone strings, which websites already use, now also name
+  Messages' photos and videos.
+- **Codex security round (2026-12-07), 4 blocking and 4 should-fix, all fixed:** downloads stream
+  through a bounded writer (a byte past the ref's sealed size is never written; a longer length
+  header is refused before the body); upload and download writes name their row by its file name
+  or server id too, since SQLite reuses a deleted row's number; a send's rows are written before
+  the picked files are copied, so Undo Send or a delete during the copy finds it and the order
+  holds; files of rows that go are queued by a trigger (`file_removal`) and removed right after
+  the commit, whatever their age, and again after a crash (S12.5); a message whose items are all
+  up but whose body was never written is picked up again; rows left mid-transfer by a dead process
+  reset at the next start; a message's items share one retry time; an edit that reaches a copy
+  still on its way keeps the copy's photos and changes only its caption. Round 2 checked those fixes and
+  found 2 blocking and 1 should-fix, fixed the same day: copies of a send deleted during its copy
+  are removed at once; every failure write names its message by client id too; a load that used
+  up its retries waits for a tap instead of retrying on every reconnect. Reviewed again on
+  2026-12-07 (media-polish, round 3, below).
+
+## Messages media: the real path, notification pictures, the lifted menu (media-polish, 2026-12-07)
+
+- **Live round trip on the real bucket.** `LiveMediaTests` sends between two fresh accounts on the
+  dev server (its R2 bucket): 1 photo and 10 photos, a real 1080p video made with AVAssetWriter
+  and prepared as the app does (720p H.264), a file, a caption edit, a reaction and a reply on a
+  photo, and an Undo Send of a photo; every attachment opens on the receiver to the sender's
+  prepared bytes, byte for byte, and the unsent photo's files go on both phones. It also fetches
+  the photo as the notification extension does. The local server can't run it: its in-memory
+  bucket hands out `memory://` URLs, so the test needs `PLAIN_MESSAGES_TEST_BUCKET=1` beside the
+  URL and secret. Run it on a test Mac with the dev secret from the Keychain, never printed.
+  Nothing broke on the real path.
+- **The lifted message's neighbours blur.** The system moves a lifted message to make room for its
+  menu, often over the message below (a photo's caption over a file bubble). Behind the lift the
+  conversation now blurs (`systemUltraThinMaterial`, inside the system's own lift and drop
+  animations), as in Messages. No new motion value: the system's menu keeps its own motion
+  (ui-motion: system controls).
+- **The single photo's menu: the test, not the app.** After the grid and the viewer the
+  capture's list stops at a different place each run; in the missed run the photo's row was half
+  under the header, and the press at the row's middle landed on the header (a diagnosis run: the
+  same press failed with the row at y = -90 and opened the menu once the row was in view; every
+  press on the picture opened it). The capture now presses the visible part of the picture once
+  the list is still, and fails if Save is missing from the menu.
+- **Notifications for photos and files.** Bodies: "Photo", "3 Photos", "Video", "2 Photos, 1
+  Video", a file's name (it was "📎 name", against §8's no-emoji rule), or the caption's first
+  line. The first photo of a `media` message becomes the row's picture: the extension fetches it
+  as the app does, checks length and SHA-256, opens it chunk by chunk to a file and gives iOS a
+  JPEG of at most 1,024 px from ImageIO's thumbnail path. Only up to 4 MiB sealed, a picture
+  header of at most 4,096 px, 8 s, not on Low Data Mode and not with Show Previews: Never; else
+  text only. Videos and files are text only: a video's frame needs the whole file. Values in
+  `NotificationChoices`.
+- **Codex security round 3 (the round-2 fixes and this lane), 1 blocking and 3 should-fix, all
+  fixed:** the extension judges the plan again after the picture's wait (a sign-out, a block or a
+  chat that went meanwhile shows the generic row and drops the picture); only pictures whose header
+  is a JPEG, PNG or HEIC of at most 4,096 px reach the decoder; picture files that fail to attach
+  are removed, and a killed extension's files go at the next push (`plain-pictures`, older than
+  2 minutes); a `file_removal` record stays until its file is really gone and no send's copy can
+  still write it, so a delete during a copy followed by a crash leaves nothing behind. A second
+  look (round 3b) tightened three: the picture's wait is judged against the session the push was
+  opened under (account, device, generation), the extension sweeps its leftovers on every push,
+  and a send counts as copying from before its rows exist; a record goes only on a removal or
+  ENOENT.
+- **Capture fixes.** The strip walk can wait (`-PlainMediaWalkLead`) and slows the window only once
+  it starts, so a slow runner (an open Duo under Device Hub took 90 s to its first query) never
+  misses it; the grid strip now records the stack opening. On an open Duo the strips are the app's
+  window (the main screen is the dark outer one). The grid strip showed the pile's tiles blank for
+  the first frames of the opening: a tile made for the grid had no layout yet, so its picture grew
+  from a zero frame inside the spring; the tile is laid out at the pile first. The bottom-right
+  tile's colour change in that strip is the fixtures' stand-in (drawn from another seed than its
+  photo), not the app.
+- **Media scroll test, no budget.** `perf/budgets.json` holds device budgets; with no device this
+  lane, the number is noted in `MessagesMediaPerfTests` (simulator: 2.573 s for the two flicks,
+  RSD 0.5%; the hitch metric reports nothing on a simulator). It gets a budget at the device pass.
+
+## The App Store listing (2026-12-07, store-listing lane)
+
+The listing for 1.0 is set through the App Store Connect API; `docs/app-store-submission.md` has
+every value and the owner's checklist.
+
+- **Name "Plain: Web Browser".** "Plain" and "Plain Browser" belong to other accounts. The Home
+  Screen name stays "Plain". Owner may pick "Plain Web Browser" or "Plain – Web Browser" instead.
+- **Utilities, then Productivity:** where the other browsers sit; Messages is a part of Plain, not
+  its category.
+- **Manual release:** an approval never publishes by itself; the owner presses Release.
+- **Every storefront but China mainland**, which needs an ICP filing number Plain doesn't have.
+- **Screenshots are real captures, framed:** `scripts/store-shots.sh` (StoreShotsTests on
+  `plain-store-*` simulators, then `scripts/store-frame.swift`: Paper, a New York headline with one
+  word on the Coral underline, the capture with the display's corners). The pages are made-up
+  sites of our own (`scripts/store-site`, `*.example`, own text and drawn pictures) served through
+  a Debug-only HTTP CONNECT proxy (`-PlainDemoProxy`, isolated runs only) with a root certificate
+  trusted by the capture simulator alone, so the field shows a host on a secure page; never
+  third-party sites. Not plainbrowser.com: its home page names another platform (App Review
+  2.3.10). Messages shows the `store` world (made-up friends, no link cards, which show other
+  companies' names).
+- **Copy says only what the code does:** "known" ads and trackers, private site data cleared with
+  the last private tab, the lock only with a passcode, a report shares messages with Plain.
 ## Send in Plain: a grid of people (owner, 2026-12-07)
 
 Owner: "for share in plain the list of friends under should be more like instagram a bubble and
@@ -10783,6 +10978,324 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
   delivered within one 20 ms poll, so the check now takes sent, delivered or read.
 - `server/scripts/with-local-server.sh` makes a fresh random dev sign-in secret each run.
 
+## The pill's lead word gives way to its symbol, never to a cut (2026-12-07, pill-fit)
+
+- **Chosen:** where "Reader — host", "Translated — host" or "Not Secure — host" does not fit the
+  resting pill, the word becomes the lead's symbol (`Glyph.reader`, `.translate`, `.insecure`, the
+  ones its menu items show) and the host stays whole. Measured everywhere, not only on the top
+  bar's narrow pill. Not Secure already did this on the top bar.
+- **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
+  longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
+  nothing. The symbol keeps the mode said in the room there is.
+
+## App Review: the review accounts (2026-12-07, review-ready)
+
+App Review must reach Messages, Site Comments and Delete Account without our help (Guideline
+2.1(a): "include demo account info (and turn on your back-end service!)"; the demo account "must
+not expire"). Plain signs in with Apple or an emailed 6-digit code, and a reviewer reads no inbox
+of ours. Guide: `docs/app-review-guide.md`.
+
+- **Chosen: a fixed code for two allowlisted addresses** (`auth/review.go`, migration 0024).
+  `PLAIN_REVIEW_EMAIL`/`PLAIN_REVIEW_CODE` (the reviewer) and `PLAIN_REVIEW_TEAM_EMAIL`/
+  `PLAIN_REVIEW_TEAM_CODE` (the bot) are production variables. The address goes in App Store
+  Connect's user name, the code in its password, and the notes say no email arrives.
+- **Why this is safe on production:**
+  - The code works only on an account `plain-server review setup` made and marked
+    (`email_identities.review`). A review code never creates an account. An address that belongs
+    to a person is never marked: setup refuses it, and the code refuses it, even when the setting
+    names that address by mistake.
+  - Config takes only an address at the web host's domain (plainbrowser.com), so a typo can never
+    point the code at a stranger's mailbox. It refuses a repeated or sequential code and two equal
+    codes.
+  - Nothing is ever emailed to a review address, and its starts don't spend the email budget.
+  - Guessing is bounded by the email flow's limits (5 tries a code, 5 starts an hour and 10 a day
+    per address, 15 failures an hour per source) plus one budget of 10 wrong codes a day per
+    review address across every source. That is at most 10 guesses a day in 10^6.
+  - Every issue, sign-in, wrong code and lockout is logged as `kind: review_sign_in`, without the
+    address or code.
+  - The wrong-code budget is checked again and counted inside the finish's transaction, under the
+    code row's lock, so concurrent finishes can't all pass it (Codex security round).
+  - Removing the four variables turns it off. `scripts/review-account.sh rotate` replaces both
+    codes and keeps the addresses, because the accounts belong to them. `plain-server review
+    unlock` then clears a lockout.
+  - The variables are set only once the build with migration 0024 runs everywhere. An older
+    build would take a stored fixed code without the review checks.
+- **The cost, accepted:** someone who learns the reviewer's address can spend its 10 wrong codes
+  a day and lock App Review out for that day. So the address is random
+  (`review-<8 random>@plainbrowser.com`), lives only in the Keychain, Railway and App Store
+  Connect, and is never committed. The repo is public under the AGPL.
+- **Rejected:**
+  - *A test Apple Account:* Apple's two-factor prompt goes to the owner's phone.
+  - *A real inbox the reviewer reads:* we'd have to share an inbox's password.
+  - *A password field:* the app has none, and adding one is a new sign-in method for one user.
+  - *A code that also creates accounts:* it would let anyone holding the code mint accounts.
+- **Someone to talk to: Plain Team, a real client** (`tools/plain-friends -review`, a LaunchAgent
+  on macdesk). Messages are end-to-end encrypted to devices, so a canned server reply is
+  impossible. The existing test-friend bot already speaks the protocol (keys, prekeys, envelopes,
+  receipts). In review mode it:
+  - signs in with the team's code;
+  - says hello in a DM once @plain.review has keys;
+  - answers only that account, with plain, true lines (no cards, edits, unsends or groups);
+  - never accepts a request, so it can't become a public chatbot;
+  - seeds three comments on plainbrowser.com once.
+
+  The lighter alternative, the owner's phone signed in as the friend, depends on the owner being
+  awake during review. It was kept as the fallback.
+- **"Already friends", honestly.** `review setup` writes `accepted` both ways, so the bot's DM is
+  a conversation, not a request. It does not publish keys for the reviewer. A key made by a script
+  would sit in no reviewer's iCloud Keychain, and their phone would stop at "Your Messages key
+  hasn't arrived" (protocol §6). So the reviewer's phone publishes the first identity, as any new
+  account's does, and the hello follows within about 15 seconds.
+- **Repeatable:** `scripts/review-account.sh reset` deletes the reviewer through the API's Delete
+  Account, so the running service's devices layer cleans up. `railway ssh -- plain-server review
+  setup` then makes a fresh, key-less account with the same handle. Reset before each submission:
+  a second reviewer on another Apple Account would otherwise meet the first reviewer's key.
+- **Handles:** `plain.review` and `plain.team` are reserved words (handles rule 6). Only this
+  command assigns them, so setup takes a held one back after a deletion.
+## Haptics under Reduce Motion: what reports stays, what is scored to motion goes (2026-12-07)
+
+- **Ruling (UI and motion lead):** under Reduce Motion, haptics that report something (an
+  outcome, a threshold, a touch: `success`, `failed`, `close`, `nothingThere`, `threshold`) still
+  play, timed with the crossfade. Haptics scored to a motion (the splash's fold and dive taps,
+  `SplashHaptics`) go with the motion: no fold, no taps. splash-fold-all's "no taps" stands.
+- **Why:** a reporting haptic carries meaning the crossfade no longer shows, so it matters more
+  with motion reduced. A scored haptic is the motion's own felt figure (the haptic music's
+  territory): with nothing moving it describes nothing, which is decoration (ui-motion §4.5), and
+  someone who asked for less movement should not feel the movement instead. Test: if the haptic
+  would still make sense with the screen off, it stays.
+- **Docs and code agree:** ui-motion §1.5 and §4.4, research/haptics.md "Accessibility";
+  `LaunchSplash` makes no `HapticCuePlayer` under Reduce Motion (`SplashPlan`), the only scored
+  haptics Plain has. No code change.
+
+## Splash polish: the status bar and the keyboard arrive with the app (2026-12-07, splash-polish)
+
+- **Status bar.** The splash's window holds the icon field's status bar (dark text over Dawn's
+  mint). It now hands over to the app's style as the opening clears the top of the screen
+  (`FixedChoices.splashStatusBarAt`, 0.45 s into the dive), with the crossfade on the Reduce
+  Motion and no-art paths, on a skip, and before the window goes on every path. Before, iOS kept
+  the dark text over a dark app for ~0.3 s after the splash (captures, 17 dark mode).
+- **Keyboard.** `FixedChoices.splashKeyboardAt` 0.6 to 0.45 s: the keyboard shows its first rows
+  ~0.1 s (device) to ~0.25 s (simulator) after it is asked for, so at 0.6 it rose a beat after
+  the dive had cleared. Simulator captures: first rows ~0.15 s after the clear, from ~0.3 s.
+  The device pass confirms the device timing.
+- **The crease sliver** in splash-fold-all's strip did not reproduce at 6x slow, before or after
+  (the fold already renders with 4x MSAA); the dark stair-step in that frame reads as the video's
+  compression on a hard diagonal. No change.
+
+## App Store header and search results assets (2026-12-07, store-assets lane)
+
+iOS 27's App Store shows an optional creative asset in the product page header and in search
+results (specs and ids in `docs/app-store-submission.md`, "Header and search results").
+
+- **Two dedicated assets, not one universal.** Apple asks different things of them: the header
+  carries the brand, the search asset shows the app at a glance. A universal 16:9 asset would
+  have to do both inside a 1402x962 safe area.
+- **Header: the mark's dawn, full bleed.** The view inside the icon's ring and the view the splash
+  dives into: night violet to peach, the sun just risen over the planet's mint rim, the headline
+  "The web, plainly." on Paper. The dark planet below gives the App Store's own title and button
+  room to read, in Light and Dark Mode alike. The sun's corona is held back at this size (Codex:
+  the full corona reads as a blur). No icon or mark: the App Store shows the icon beside it.
+- **Search: Plain itself.** Paper and the screenshots' headline style, "Browse without the
+  clutter.", and the Duo's inner screen on the long read: the landscape capture stays legible in
+  a card about 360 pt wide, where a portrait phone would be a sliver. It dissolves into the paper
+  below the safe area rather than ending in an edge.
+- **No toolbar row in the search asset** (lead, 2026-12-07, the safer path): the field showed the
+  made-up site's host, which App Review could read as a website URL (Codex flagged it too), and
+  the Duo inner screen's status time and Wi-Fi ring sit in that row and read as noise in a
+  marketing image. Cropping the row is cleaner and more honest than writing a title into the
+  field: the tab strip below already carries the page title, and the tab, the page and its
+  sunrise still say "browser". `captureTop` in `scripts/store-creative.json` sets the cut.
+- **Rendered, not drawn by hand:** `scripts/store-creative.swift` (SunArt's stops and the brand
+  colors, ±1 level of dither against banding), so a new capture or headline regenerates them.
+
+
+## Friends get each other's name when a request is accepted (owner, 2026-12-07, friend-names)
+
+Owner: "when I add some one by user name I should get their name once they accept or we both
+accept and in the profile show the persons name always".
+
+- **Cause.** Names travel only in `profile` bodies (protocol §9), and a device sent its profile to
+  a DM only when it wrote there (`send`, media) or when it accepted. Add sends no message, so the
+  person who asked never sent theirs: after Ben accepted Ana's Add, Ana showed "Ben Ortiz" and
+  Ben showed "ana" until Ana wrote something. Group members had the same gap: someone put in a
+  group showed others only by handle until they wrote.
+- **Both sides send on accept.** The accepter's phone sends its profile with the accept, as
+  before; the asker's phones send theirs on the `request_accepted` row (api §8), again even where
+  a message request carried it (a request deleted unread voids it, and a restarted request would
+  otherwise never hear the name). Every phone of the asking account gets that row and sends once
+  (a `profile` is idempotent, the newest wins; the photo goes under the ref already sent while the
+  server keeps it, and an upload already done for the conversation is not repeated). Add also
+  sends it at once where the other side had already accepted this account (they asked first).
+- **A DM adopted from the server is checked too.** `createDM` reads the other member's state
+  whether it made the DM or found it there (another phone of the account made it), so an Add on
+  a second phone marks the unanswered request as sent and holds the name like the first phone.
+- **Groups.** A phone that joins a group someone else made, as a member (not a request), sends its
+  profile there; a group request sends it at Accept, as before.
+- **Before the answer: the handle only, except with a message.** A DM this account asked for and
+  the other side has not answered (`outgoing_request`) hears this account's name only with a
+  message (a message request says who wrote, as before, "Messages: profile photos"); a bare Add, a
+  rename, or a new phone of theirs tells a stranger nothing until they accept, and what changed
+  meanwhile goes on the accept. The recipient never sends its name before it accepts (its DM is a
+  request, never `active`). A DM a server lists as accepted before its first message (api §8,
+  before 2026-12-07) is not treated as joined, so that path cannot tell an asker the name either.
+- **One rule for the name.** `ShownName` (MessagesCore) stays the only rule: the name the person
+  set, else their handle. Add Friends' "@username" fallback now asks `ShownName.given`, so every
+  screen agrees on who has a name. Info shows the name large (the Passport's serif title) with
+  "@username" under it; with no name the username is the title already, so it is not said twice
+  (`ChatPerson.handleLine`, also for group members). A name that arrives crossfades in place.
+- **Tests:** `FriendNamesTests` (fake server with requests at create): names both ways after
+  accept, the asker sees the handle until then, renames after accept, a name set while waiting is
+  held until the accept, a message request still carries the name, group members get each
+  other's names. `LiveRoundTripTests/anAcceptedAddShowsNamesBothWays` on the dev server.
+## Friend-request notifications (owner, 2026-12-07, request-push lane)
+
+Owner, answering the lead's proposal: "yes build the request notification". Until now requests
+never pushed (the "No 'who can add me'" entry counted that as anti-spam), so a friend request
+waited unseen until Plain was opened. Now a request gets one quiet notification.
+
+- **What it says:** "Ana wants to add you" when this phone already knows Ana's name (the trust
+  snapshot), else "@ana wants to add you". Never the request's message: it stays hidden until
+  accepted. Passive and silent (interruption level passive, no sound), in one "requests" thread,
+  category `req` with no actions. A tap opens Messages and Add Friends over it, where Friend
+  Requests are answered, cold or warm.
+- **What starts one:** a DM created by someone the recipient has not accepted, a new DM request
+  generation (asked again after a delete), and a group create or add by someone not accepted. The
+  request's own envelopes still never push (`pushKind`).
+- **Never:** when either blocked the other, or the recipient ever reported the sender (checked when
+  the request starts and again when the job is claimed, with a request still pending from that
+  sender, and the sender not banned). A block also deletes the pending job (`dropPushBetween`). A
+  report also marks the pair in `request_pushes` (at the epoch, outside every day's count), so it
+  stays quiet after the report's evidence expires at 90 days; migration 0025 marks the reports
+  already stored.
+- **Once per person:** one push per (recipient, sender) pair, ever (`request_pushes`). A second
+  message, a request asked again after a delete, or a later group add stays quiet.
+- **Caps:** at most 10 request pushes a day per recipient (`requestPushDay`): more people asking
+  in a day is a pile-on, and the requests still wait in Add Friends. The count and its reservation
+  run under a per-recipient transaction lock (taken last, after lock 5), so racing requests never
+  make an 11th. Delete Account replaces a sender's id in its pairs with a random one instead of
+  deleting them, so deleting the asking account never frees the cap; the sweep removes those rows
+  after their day. Each sender is already held by
+  moderation's new-request limit (20 a day under 7 days old, 50 after), which refuses the request
+  itself; no second counter.
+- **Privacy: nobody in the clear.** The alert APNs carries is the fixed "New friend request". Who
+  asks travels in `p.h`, sealed to the device: AES-256-GCM under HMAC-SHA256(push_secret,
+  label("plain.pushreq.v1")), the label as additional data, holding the asker's account id, the
+  conversation and the handle. The server knows only the handle (names are in sealed profiles),
+  and Apple sees neither. The extension shows a name only from the phone's own snapshot.
+- **No retract push.** The filtering entitlement is not granted (every device registers
+  `filtering: false`), so an `x`-style removal is impossible. The app removes a request row once its
+  request no longer waits (answered here or on another device), judged after the engine catches up
+  and again on every return to Plain. Answered while Plain is closed, the row stays until Plain
+  opens.
+- **Old builds: no version gate.** A TestFlight build's extension (checked at `tf/2612070846`)
+  fails to decode kind `r` and shows the push as sent: "New friend request", passive. Its app
+  ignores the tap of an unknown category, so Plain opens where it was. Nothing garbled, no crash,
+  so every build gets the push.
+- **Deploy order: none.** Migration 0025 is additive (kind `r` in the check, the new table); a
+  `r` job the old server build claims during the overlap is dropped by its recheck. The app works
+  with either server.
+- **Not done:** a UI test of the tap (the app has no fake Messages server to sign in to, and a
+  simulator grants notifications only through the Passport's prompt after a first send); the tap
+  is covered by the delegate test and the opening by the shell's existing notification path.
+
+## An address that can't be found: correct, suggest or search (owner, 2026-12-07, did-you-mean)
+
+Owner: "when a website isn't available like for example I typed in developer.apple.clm have the
+engine search it or maybe we can use the browse for me to search it and give us something like
+did you mean with a properly styled screen and navigation to the actual page. this needs to work
+only when needed … fix it we just can't open or something like that. which is wrong". Until now
+a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLookupFailed`:
+`LoadFailure.notFound`) ended on "Plain can't find this site." with Try Again.
+
+- **Only when needed.** Only an address the person typed or pasted in the address bar
+  (`TypedAddress`, set by `load(_:kind:typed:)`: Return on an address, the copied-link row), only
+  when that load itself fails with `notFound` at the address typed (same host, path and query).
+  Never a link, a redirect, a page's own navigation that replaced it, a subresource (those never
+  set `loadError`), a picked suggestion (history already knew it) or a search. A load that ends
+  well drops the mark; the check's answer is used only if the tab's failure count is unchanged
+  and the network is still up (else the offline page, and a retry once back online).
+- **Offline: the offline page, then a retry.** When the network path is unsatisfied
+  (`SystemAccessMonitor.isOnline`, the path monitor Plain already runs) nothing is guessed: the
+  page says "You're offline." (also for a `notFound` that arrives offline, where the network is
+  the cause), and when the path comes back (`onReconnect`, only when no cellular switch changed:
+  that path already reloads) the page that failed offline loads again, once, if it is still on
+  screen and still failed. A typed address stays typed for that retry, so a typo found only
+  after reconnecting is still corrected.
+- **Local first, no model, no network for the guess** (`HostCorrection`, BrowserCore, tested
+  on macOS). Candidates, best first: the ending fixed (`FixedChoices.mistypedEndings`: `.clm`,
+  `.con`, `.cmo`, `.ocm`, `.comm`, `.ogr`, `.nte` and the like, none of them a real top-level
+  domain), a real ending that is often a typo (`.co`, `.cm`, `.om`, `.ne`), a dot left out
+  (`www.applecom`), a host in the profile's history or favorites one edit away (Damerau distance 1,
+  compared without `www.`, but the candidate is the host exactly as visited, never one made from
+  it; `AppDatabase.knownHosts`: the hosts of the 3,000 most used pages through the frecency index,
+  parsed from each stored URL, plus every favorite), and a big site one edit away (`FixedChoices.wellKnownSites`, by the end of the
+  host: `developer.aple.com` gives `developer.apple.com`). Names under four letters before the
+  ending are not compared. Then each candidate is looked up (`HostLookup`: `getaddrinfo` per name
+  on a utility queue, in parallel, 1.5 s at most); one that doesn't resolve is dropped.
+- **Never the wrong site.** Only two kinds of candidate open by themselves: the ending fixed when
+  the typed ending can't exist (every other label kept exactly as typed: the same name), and a
+  site the person has visited or saved. Everything else is a row the person taps: a real ending
+  (`.co` can exist), a missing dot (`www.intercom` is not `inter.com`), and every well-known site
+  (most typos of big names are registered by someone else, so Plain never decides between two
+  names on its own). Two sure candidates that differ are both only offered. A sure one opens only
+  when it is the only candidate that resolves. Plain has no public suffix list (the brief assumed
+  one; there is none in the code), so the rule is stated on labels: an ending fix changes the last
+  label only. Unit tests: `HostCorrectionTests` (lookalikes never go, two sure answers are offered).
+- **High confidence: go, with a note.** The corrected address (same path and query) loads at once,
+  counted as typed, and a toast says "Went to developer.apple.com instead." (no
+  button: Back is the way out, and the typo has no page to go back to). Chrome and Safari correct
+  the same way. The brief's "Went to developer.apple.com, not developer.apple.clm." was cut to
+  "not d…" in the toast's two lines on an iPhone 17 (capture): the pill already shows the new
+  address, so the note names only where Plain went. A toast is never cut (lead, 2026-12-07: the
+  SE cut even that to "… in…"): where a message would take more than two lines, the toast shows
+  its shorter form (`ShellToast.show(_:orShorter:)`): "Went to developer.apple.com", and for the
+  search "Searched instead." Either wraps as far as it needs; VoiceOver reads the whole message.
+- **Otherwise: the "Did you mean" page** (`DidYouMeanView`, over the page like the error page):
+  paper, "Plain can't find “developer.apple.co”." in the ink's secondary step, "Did you mean" in New
+  York (title 2, semibold, as the sheets' titles), up to three sites as large rows on a paper card
+  (the host semibold, the characters Plain changed in the accent, the disclosure chevron), then a
+  second card with Search for "developer.apple.co" (`Glyph.search`) and Try Again
+  (`Glyph.retry`), their glyphs in the accent and titles in the ink, as a sheet's rows, so the
+  site offered stays the first thing seen. It crossfades in (`Motion.crossfadeDuration`); rows press with `Palette.pressed`
+  on `Motion.quick`. A 440 pt column, centered a little above the middle, scrolling at large text.
+  Try Again keeps the address typed, so the page comes back if it still can't be found.
+- **Nothing likely: search at once, not a page with a Search button.** What was typed goes to the
+  person's engine, as Safari does and as the owner saw there, with a toast: "Can't find
+  plaintest.com. Searched instead." Why not a page: with no good guess, the next step is always
+  the search, so a page would be one more tap to the same place; the results page also finds the
+  right site when the name is far from it (two or more edits), which no local rule can. The toast
+  keeps the person told why the address became a search.
+- **Private and local names keep the error page.** Only a name under a public ending is corrected
+  or searched (`HostCorrection.isPublicName`): a country's two letters, the common generic endings
+  (`FixedChoices.publicEndings`) or a known mistyping of one. Never `FixedChoices.privateNameEndings`
+  (`.local`, `.lan`, `.home.arpa`, `.internal`, `ts.net` and the like), an unknown ending (an
+  intranet's `build.team`), an IP address, `localhost`, an explicit port, or an address with a user
+  or password (it would go into the search, or to another host): a search can't find a printer
+  and would send the name to the engine.
+- **Private tabs** never read history: only the ending rules and the well-known sites. The search
+  fallback still searches, as a typed search there would.
+- **Browse for Me: not now.** It loads a results page in a hidden view, then up to five pages,
+  then runs the on-device model: several seconds at best, slower than the search fallback's one
+  page, only on phones with Apple Intelligence on, and its answer is a summary, not the site.
+  The results page already puts the site first for a misspelled name. Revisit only if a
+  "find the page you meant" needs the page's content, not its name.
+- **Codex design round (1), taken:** the action titles in the ink, not the accent (Search drew
+  the eye from the site offered); the address in the caption quoted, so its period never reads as
+  part of it. Not taken: "Search for this address" in place of the typed text (the row says
+  exactly what goes to the engine; a long one wraps).
+- **Every retry goes one way** (`reloadFailedPage`: Try Again, back online, cellular data back
+  on), so a typed address stays typed across it, and a reconnect that also changed a cellular
+  switch reloads once (the monitor reports one or the other).
+- **Codex review (code and security, 1 round), taken:** the check tied to the typed load (exact
+  address, failure count) instead of the host; visited hosts exactly as visited and read from the
+  stored URL (the searchable address decodes `%2F`, so `a.com%2F@b.com` read as `a.com`); public
+  endings only, so an intranet's own ending is never searched; no user or password; one retry
+  path; the network checked again before the answer is used.
+- **Main thread.** The history read is the store's own queue, the candidates are made in a
+  detached task, the lookups on `HostLookup`'s queue. While the check runs (tens of
+  milliseconds typically, 1.5 s at most) the page the load left stays, as during the load, and the
+  error page is held back. Signposts: `address.correction` (interval, ends with the outcome),
+  `address.didYouMean` (a row tapped), `page.reconnectRetry`.
 ## The default-browser card trusts a web link, waits for a real "not the default" (2026-12-07, fix-default-card)
 
 TestFlight: the empty tab offered Set as Default Browser on a phone where Plain already was the
@@ -10997,6 +11510,75 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   `.notifications` carries `group.dev.abrahamgonzalez.plainbrowser` and the `.shared` Keychain
   group, matching their Info.plists.
 
+## The side pane offers Messages from the first frame (2026-12-07, fix-pane-messages)
+
+- **Problem:** TestFlight 2612070846, the Duo's inner screen, signed in: no Messages segment in
+  the side pane's picker. `SidePaneSection.shown` asked whether Messages' model existed, once, when
+  the picker was built. The model needs the app's service, made after the first frame; a pane left
+  open is restored with the window before that, so it was built with Reader, Find and History only
+  and kept them for the whole run (the controller lives as long as its window). The pill's glyph,
+  the start screen's shortcut and More's dot already read `MessagesEntry.isOffered` (set before any
+  window) and had no such race. Captures and UI tests missed it: the design fixtures make the model
+  on first ask.
+- **Chosen:** the picker offers Messages wherever the app does (`isOffered`, or a model already
+  here), so the segment is in place from the first frame and nothing pops in. Picking it in the
+  moment before the service exists makes the service, as the pill's tap does. A Messages section
+  shown before the service (the pane restored on Messages) is empty for that moment and fills with
+  a crossfade when the service arrives. Where a picker was still built without Messages (a host
+  that does not offer it up front), `SidePaneController.messagesDidArrive` adds the segment when
+  the service comes: the others and the pill move on `Motion.selection` while the new segment
+  fades in where it lands (Reduce Motion: a crossfade). Every window is told on each connection
+  (`startMessagesIfNeeded`); with nothing new it does nothing. Launch waits for nothing.
+
+- **Review (Codex, 2026-12-07): no blocking findings.** P2 (the tests never checked that Messages'
+  content fills) fixed: `SidePaneMessagesLaunchTests` now relaunches on Messages and waits for its
+  list. P3 left: in right-to-left, a segment added by `messagesDidArrive` while the track also
+  changes width moves with the track during its fade. The app never takes that path (the segment
+  is there from the first frame wherever Messages is offered).
+
+## Messages is a button of Plain's own bar (2026-12-07, messages-bar)
+
+- **Owner:** "the side button in the duo outer screen should change when in messages also I want
+  to add the messages button to the side bar and equivalent in other screens and take messages out
+  from in the three dots menu. this will make it more accessible and that other navigation will be
+  pointless at that point. really ensure it fits in well in all screens and phones we support".
+- **Chosen:** `PageButton.messages` (`Glyph.messages`) in every bar: the phone bar's trailing
+  capsule by the pill (Messages, Tabs, More), the start screen's capsule beside the pill, the top
+  bar's trailing group (Messages, Tabs, New Tab, More), the skinny bar, the Duo's vertical bar
+  after Back and Forward. Red dot with unread; selected (`messagesShown`, accent) while Messages is
+  on screen, where a tap goes back to the page. Beside the Duo's vertical bar (the outer screen,
+  where Messages fills the window and the system's bar stays), the page's buttons rest and the
+  selected Messages button is the way back.
+- **Removed:** the pill's Messages glyph (Site Comments stays), More's dot and the page sheet's
+  Messages chip, and the start screen's Messages shortcut. One way in, always in the same place:
+  a second way that is sometimes there taught the user nothing (the pill's glyph came and went
+  with unread). The start screen's bar has the button, so the shortcut under the mark would only
+  repeat it.
+- **Private tabs keep it:** Messages is a place, not a page; nothing of the private tab reaches it.
+- **Fit:** the phone bar's pill gives the button its 44 pt (the SE's pill is the tightest; captures
+  in the lane). Every target stays 44 pt.
+
+## The SE's phone bar: Forward leaves the row, a private pill may drop Not Secure's symbol (2026-12-07)
+
+The lead's call, open to the owner's veto. With the bar's Messages button the SE's pill gave up
+44 pt: about 119 pt with Forward showing, and a private page that is not secure read "…lhost".
+
+- **Forward on a narrow phone:** below `FixedChoices.phoneBarForwardMinWidth` (390 pt: the SE and
+  the mini, upright) the phone bar has one place for history. Back has it while it can act; then
+  Back's long press lists the pages forward in a section of their own after the pages back, and
+  the page sheet's address row keeps Forward. With nowhere back (one Back from a tab's second
+  page) Forward takes Back's place, so going forward again is still one tap.
+  Landscape and every wider phone keep it in the row. Forward is the least used of the bar's
+  buttons (Safari 26 hides it until Back is used); the address is used on every page.
+- **Not Secure on a private narrow pill:** only on a private page, only when keeping the warning's
+  symbol would leave the host fewer than `FixedChoices.privatePillKeepsHostCharacters` (10)
+  characters, the symbol goes and the host keeps that room. Acceptable because the warning
+  protects the user from typing into an unprotected page they think is someone else's; a host cut
+  to five letters is itself the bigger risk (the user can no longer tell where they are). Not
+  Secure is still in the page sheet's address row (VoiceOver hears the address itself, http://),
+  and the private glass and mark stay. A pill that is not private never drops it: there the symbol stays
+  and the host is cut, as before.
+
 ## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
 
 - **Why:** owner, TestFlight 2612071607: messages to a friend who had not accepted his request
@@ -11022,6 +11604,60 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
 - **Kept:** a failed message (state 3) never held the ones after it; `HeldSendTests` guards that
   too. An identity change's hold (`waitForKey`, also state 0) in a conversation that waits for an
   accept is resealed at the connect and held again without a POST.
+
+## What waits for an accept says so, and goes by itself (2026-12-07, pending-ux)
+
+- **Why:** owner, TestFlight 2612071607: "cant send messages they aren't going through to
+  Gabriela". The hotfix above made held sends go. What was left is what the person sees. A DM
+  request takes one message and no attachment until the other side accepts (api §8, §9). A photo
+  or a file sent into one was refused at its reserve and shown as "Not sent" with Retry, which
+  could only fail again. A link's card kept the room of a picture that never came. A held text
+  said "Waiting for them to accept" under the last message only, and nothing in the conversation
+  said the request was pending.
+- **Photos and files wait, whole.** A reserve refused `request_pending` holds the message: its
+  outbox item stays `uploading` (6) with the mark `upload_request_pending`, so the messages sent
+  after it wait behind it and the order holds. No upload starts while the mark stands. The
+  `request_accepted` row lets it go; so does a connect, after one `GET /v1/conversations/{id}`
+  per conversation that holds some shows the other side is no longer `request` (an accept this
+  phone missed). The conversation is asked first so a video is not sealed again at every connect
+  only to be refused. An accept that lands while a reserve is on its way makes the refusal older
+  than it (`acceptCounts`): the item asks again at once. A photo an earlier build failed this way
+  (`request_pending` on a failed item, within a day) waits now, with no tap.
+- **A link's card into a request goes without its picture, and stays that way.** Its title, host
+  and text are the request's message; the recipient sees the request with the link. The picture
+  does not follow after the accept. An edit can't add one (an edit carries text only, protocol
+  §9), and a second bundle would be a second message, or a new body kind that every earlier build
+  shows as "Update Plain". The card opens the page with one tap either way. The sender's own
+  bubble drops the picture's room when the upload did not happen (`card_data` loses the aspect and
+  the stand-in), so both sides see the same card. This also covers a card whose picture failed for
+  want of a network.
+- **Not chosen:** keeping the picture on the phone to upload after the accept for a card that was
+  itself held (a second link before the accept). It needs the picture stored across launches and
+  the body rewritten at release; a link sent while a request is pending is text-only, whichever
+  place it has.
+- **On the bubble:** a held message shows the clock (`Glyph.waiting`: in Messages the clock means
+  waiting to send) under it, and the last held one the words, "Sends when Gabriela accepts". Never
+  "Not sent", never Coral, no Retry: nothing failed and nothing is for the person to do. One line,
+  not one per bubble (every string earns its place); the clock alone carries the earlier ones, and
+  VoiceOver reads the words on each.
+- **In the conversation:** "Hasn't accepted yet" under the person's name in the header, where a
+  group has its member count. Once, no banner, no button, nothing to dismiss. Not in the
+  composer's field: the bubble's line sits right above it and would say the same thing twice.
+- **At the accept:** the header's line folds away and the rows close up on `Motion.content`; each
+  footer crossfades to its new state (`Motion.crossfadeDuration`). Reduce Motion: a crossfade,
+  nothing moves. No haptic: the person did nothing, and the change is on screen.
+- **A failed message's tap:** a tap anywhere on a message that did not go (its text, card or
+  photo) opens a menu on it with Retry and Delete (`UIEditMenuInteraction`; "Try Again" after a
+  Retry that failed, the footer's own word). Before, only the footer's Retry and a long press
+  answered, and a tap on a failed card opened its page. The footer's Retry stays one tap.
+- **Recommendation, not built: should the server take one card picture with a request?** No, for
+  now. A request is the one message a stranger can put in front of someone; today it can only be
+  text, so it can't carry an image the recipient did not ask for (the reason attachments wait for
+  the accept). A card's picture is whatever the sender's phone uploads, not what the page shows:
+  the server can't check it, it is sealed. If the owner wants request cards with pictures later,
+  the safe form is: the server takes one `card_image` reserve per request generation (the size
+  class it already has), and the recipient's phone does not fetch or show it until the accept.
+  That is a server rule, a client rule and a fake-server rule; nothing here blocks it.
 
 ## A reinstalled phone keeps the old phone's lists (2026-12-07, fix-pending-outbox, hotfix)
 
@@ -11102,3 +11738,48 @@ Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both
   a slide of the tab sets (on a phone there is no tab set on screen to slide, and a mode change
   keeps its place, docs/ui-motion.md §4.2); a window-wide `transitionCrossDissolve` (the pill
   rising into the field would show twice). Signpost `tab.privateModeSwitch`.
+## Wallet passes from pages (2026-12-07, wallet-passes)
+
+Owner (TestFlight): "I pressed the add to wallet button on a page and it just downloaded the file
+and didn't add it to my wallet at all."
+
+- **Cause.** A page's "Add to Apple Wallet" serves a pass (`application/vnd.apple.pkpass`,
+  `.pkpass`) or a bundle (`application/vnd.apple.pkpasses`, `.pkpasses`, a zip of passes).
+  WebKit can't show either, so `NavigationRules.responseDecision` made it a download like any
+  other file, and nothing offered it to Wallet. Safari offers the system's Add sheet.
+- **Detection (`WalletPassRules`).** A pass by its type; behind a type that says only "a file"
+  (`application/octet-stream`, `binary/octet-stream`, zip types, none), by the `.pkpass` or
+  `.pkpasses` name: `Content-Disposition`'s (RFC 6266, `filename*` first) or a link's `download`
+  name, else the address's. A page of another type at a pass's address (an HTML error page) stays
+  a page. Checked on the navigation's response and again on every `WKDownload` (a `download`
+  link, `blob:` and `data:` links, Download File), and on the blob fallback.
+- **The pass still downloads, then goes to Wallet.** A main-frame pass becomes a `WKDownload`
+  (even where WebKit could show it), so it is fetched in the page's own session: its cookies and a
+  POST's answer, which a separate fetch would lose. The navigation stops there, so the page stays
+  where it was. The download writes to the staging folder (never Files) and has no Downloads row.
+  When it ends, its bytes are read and decoded off the main thread (`WalletPassReader`, at most
+  `FixedChoices.walletMaxBytes`; a bundle is unzipped with `ZipReader`, moved from BrowserImport
+  to BrowserCore for this, at most `walletMaxPassesPerBundle` passes, and every pass must read).
+  Only the sheet runs on the main thread: `PKAddPassesViewController(passes:)`, presented over
+  whatever is on screen; the staging file is deleted. iOS 27's `PKAddPassesViewController(
+  passesArchiveData:)` reads a bundle itself, but on the main thread, so it is not used.
+- **When Wallet can't take it** (PassKit can't read it, it is too big, or the sheet can't show):
+  it is saved as a normal download, and its toast says so: "ticket.pkpass is in Downloads. Wallet
+  couldn't read it." with Show. A device that can't add passes (`canAddPasses()` false) gets
+  the normal download from the start.
+- **A tab opened only for the pass** (`target=_blank`, `window.open`) never shows a page: it
+  closes after the sheet (or the fallback's download), and its opener shows again, as after a
+  page's `window.close()` (`WebViewPool.closeIfBlankPopup`; no Reopen toast).
+- **Private tabs:** the same; nothing is kept (no row, no file).
+- **No entitlement.** Adding passes through `PKAddPassesViewController` needs none; the Pass
+  Type ID entitlement is only for reading the app's own passes from `PKPassLibrary`.
+- **Testing.** PassKit refuses any pass not signed through Apple: in the iOS 27.2 simulator an
+  unsigned pass and one signed with a throwaway self-signed certificate both fail with
+  PKPassKitError 1 ("isn't valid"), and Apple's sample passes are not ours to ship. So the tests
+  read the test passes (`tools/wallet-test-passes/make.py`) with a stand-in reader that checks
+  their structure only (`WalletPassReader.standIn`; `-PlainTestWalletPasses` in UI tests, Debug
+  only), and the UI tests see a stand-in sheet where the system's would be. Detection, the
+  download, the fallback with the real reader, the blank tab and private tabs are tested for
+  real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
+  checked on the device.
+- **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).

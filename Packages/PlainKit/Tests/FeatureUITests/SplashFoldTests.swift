@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import BrowserCore
 @testable import FeatureUI
-import Soundtrack
+@testable import Soundtrack
 import simd
 
 /// The first-run launch's fold before the dive (docs/decisions.md, "Launch splash: the fold
@@ -76,6 +76,58 @@ import simd
         let ring = CGPoint(x: g.creasePoint.x - g.normal.x * 10, y: g.creasePoint.y - g.normal.y * 10)
         #expect(bend(screen(ring), SplashFold.uniforms(at: SplashFold.duration, layout: layout)).z == 0)
         #expect(MemoryLayout<SplashFoldUniforms>.stride == 7 * 16)
+    }
+
+    // MARK: Every splash (owner, 2026-12-07: "All should do this")
+
+    @Test func everySplashFoldsAndIsFelt() {
+        for firstRun in [true, false] {
+            let plan = SplashPlan(firstRun: firstRun, reduceMotion: false)
+            #expect(plan.folds, "firstRun \(firstRun)")
+            #expect(plan.haptics, "firstRun \(firstRun)")
+        }
+    }
+
+    /// Only the first run's first frame waits for the pictures; a normal launch never does, and
+    /// goes on without them (no splash, or no fold) if they are late.
+    @Test func onlyTheFirstRunWaitsForThePictures() {
+        #expect(SplashPlan(firstRun: true, reduceMotion: false).firstFrameWait == FixedChoices.splashFirstRunWait)
+        #expect(SplashPlan(firstRun: false, reduceMotion: false).firstFrameWait == 0)
+        #expect(FixedChoices.splashFirstRunWait <= 0.35)
+    }
+
+    /// The fold starts once the system's fade is over, sooner than the dive alone would, and the
+    /// dive still starts after the fade and no sooner than the minimum time.
+    @Test func theFoldStartsAfterTheSystemsFade() {
+        for elapsed in [0.1, 0.25, 0.4, 0.8, 2.0] {
+            let fold = SplashPlan.stillHold(elapsed: elapsed, folds: true)
+            let dive = SplashPlan.stillHold(elapsed: elapsed, folds: false)
+            #expect(fold >= FixedChoices.splashFoldHandoff && fold <= dive, "elapsed \(elapsed)")
+            #expect(fold + SplashFold.added >= FixedChoices.splashHandoff)
+            #expect(elapsed + fold + SplashFold.added >= FixedChoices.splashMinimumTime - 1e-9)
+            // The fold adds at most its own length to the dive's start.
+            #expect(fold + SplashFold.added - dive <= SplashFold.added + 1e-9)
+        }
+        #expect(FixedChoices.splashFoldHandoff < FixedChoices.splashHandoff)
+        #expect(FixedChoices.splashFoldHandoff >= 0.17)
+    }
+
+    /// Reduce Motion: the folded mark and a crossfade, no turn and no taps, and nothing waits.
+    @Test func reduceMotionHasNoFoldAndNoTaps() {
+        for firstRun in [true, false] {
+            let plan = SplashPlan(firstRun: firstRun, reduceMotion: true)
+            #expect(!plan.folds && !plan.haptics && plan.firstFrameWait == 0, "firstRun \(firstRun)")
+        }
+    }
+
+    /// The taps follow the haptic music's rules on top of the plan: the music glyph off, Low
+    /// Power Mode, a hot phone and isolated test runs mean none.
+    @Test func theTapsFollowTheHapticMusicsRules() {
+        #expect(HapticCuePlayer.allowed(mode: .live, on: true, lowPower: false, hot: false))
+        #expect(!HapticCuePlayer.allowed(mode: .live, on: false, lowPower: false, hot: false))
+        #expect(!HapticCuePlayer.allowed(mode: .live, on: true, lowPower: true, hot: false))
+        #expect(!HapticCuePlayer.allowed(mode: .live, on: true, lowPower: false, hot: true))
+        #expect(!HapticCuePlayer.allowed(mode: HapticCompanion.launchMode(arguments: [TestIsolation.inMemoryArgument]), on: true, lowPower: false, hot: false))
     }
 
     // MARK: Haptics

@@ -70,7 +70,8 @@ struct ContentModeTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         let top = try await topParagraph(harness, tab)
-        #expect(top.hasPrefix("Para 60"), "top paragraph \(top), \(await place(harness, tab))")
+        let scrolledPlace = await place(harness, tab)
+        #expect(top.hasPrefix("Para 60"), "top paragraph \(top), \(scrolledPlace)")
     }
 
     /// Where the page is, for a failure's message: the page's own scroll and the scroll view's.

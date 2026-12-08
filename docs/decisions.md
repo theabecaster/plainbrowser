@@ -11717,7 +11717,9 @@ Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both
   change what the switcher shows by mode, against the 2026-11-29 rule).
 - **A New Tab of a list with no tabs takes its fallback**, also while another list is on screen
   (`offscreenLoneFallback`: New Tab, New Private Tab, the switcher's empty-list button, a link
-  arriving), so an empty tab nobody opened never appears beside the new one.
+  arriving), so an empty tab nobody opened never appears beside the new one. Content arriving
+  ends the fallback it fills at once, not when the load commits: until then its list counted no
+  tabs (TabCloseTests caught it as a flake).
 - **The last close rests, keyboard down** (lead, for the owner's "go to the no tabs state",
   2026-12-07): closing a list's last tab, Close All, and the switcher's last card end on the
   fallback's start screen with no field, in both modes. Until then the search field opened there

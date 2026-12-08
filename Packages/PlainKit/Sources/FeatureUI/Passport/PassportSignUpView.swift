@@ -4,6 +4,7 @@ import DesignSystem
 import Messages
 import PerfSignposts
 import SwiftUI
+import UIKit
 
 // MARK: - Buttons
 
@@ -148,6 +149,8 @@ struct PassportSignUpView: View {
     @State private var held: PassportPage?
     @State private var inkShown = true
     @State private var crossing: Task<Void, Never>?
+    /// Keyboards that finished rising over the page: the profile's wait ends on one (`cross`).
+    @State private var keyboardsUp = 0
 
     /// What the page shows: the flow's own stages as they come. A stage that belongs to another
     /// screen (the Turn On card, the Passport) keeps the last one, so the page leaving in
@@ -217,6 +220,7 @@ struct PassportSignUpView: View {
                     if live.isSignInPage { kept = live }
                     if old.isSignInPage, live.isSignInPage, old.part != live.part { cross(from: old, to: live) }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in keyboardsUp += 1 }
                 .task(id: page.art) {
                     let art = page.art
                     if art == .card, page.phase.isEngaged {
@@ -267,9 +271,11 @@ struct PassportSignUpView: View {
             // From the start's buttons the username field takes the keyboard: the new page comes
             // once the keyboard is up and the page has its shape over it, never moving under it.
             if old.phase == .start, live.part == .profile {
-                let before = room
+                let before = room, risen = keyboardsUp
                 var waited: TimeInterval = 0
-                while room == before, waited < FixedChoices.passportKeyboardWait {
+                // The room changes on a page sheet; a form sheet (iPad) moves instead, and only
+                // the keyboard's own "up" says it is done.
+                while room == before, keyboardsUp == risen, waited < FixedChoices.passportKeyboardWait {
                     try? await Task.sleep(for: .milliseconds(30))
                     waited += 0.03
                 }

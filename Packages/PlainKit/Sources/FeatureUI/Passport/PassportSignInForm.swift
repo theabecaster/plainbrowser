@@ -425,7 +425,7 @@ struct PassportSignInForm: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
                         .padding(.vertical, typeSize.isAccessibilitySize ? Spacing.s : 0)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: typeSize.isAccessibilitySize ? nil : .infinity)
                         .contentShape(.rect)
                 }
                 .accessibilityIdentifier(place.emailID)

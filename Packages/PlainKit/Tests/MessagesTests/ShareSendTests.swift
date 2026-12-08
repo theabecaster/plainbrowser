@@ -38,8 +38,8 @@ import Testing
 
         /// Ana's own messages in the DM: text and delivery.
         func mine() async -> [String] {
-            await pair.ana.engine.messages(conversationID: pair.conversation, limit: 200).items.filter { $0.isMine && !$0.isKeyChangeRow }.map {
-                "\($0.text ?? $0.card?.url.absoluteString ?? "?"):\($0.delivery.map { "\($0)" } ?? "-")"
+            await pair.ana.engine.messages(conversationID: pair.conversation, limit: 200).items.filter { $0.sender.isMe && !$0.isKeyChangeRow }.map {
+                "\($0.text ?? "?"):\($0.delivery.map { "\($0)" } ?? "-")"
             }
         }
 

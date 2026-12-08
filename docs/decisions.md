@@ -11742,3 +11742,107 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## Share sheet: Send sends (2026-12-07, share-send)
+
+Owner, 2026-12-07: "the share extension should send the message not have me open the browser to
+send it that's a silly design". Until now "Plain" in another app's share sheet wrote a record and
+said "It sends the next time you open Plain." (the entry "Messages: extensions", "The Share
+extension writes records and never sends"). This replaces that part.
+
+- **Chosen: the extension seals and posts the message itself**, the way protocol §14 "Handoff
+  records" and storage S6.20/S6.21 already describe, which phase 1 had left out. Per pick: write
+  the record (durable), seal the bundle against the trust snapshot, store the sealed bundle in the
+  record (durable), post it, store the server's answer in the record, let the record go to the
+  app. Plain never opens. Code: `ShareSender` (Messages/Notifications/ShareSend.swift), called
+  by `ShareSession.send`; the app's side is `MessagesEngine.enqueueHandoff(…sealed:sent:)`.
+- **Why this is safe with two processes.** A message here is not a ratchet step. Each envelope is
+  signed by the device key and sealed to a recipient device's prekey with a fresh HPKE context
+  (protocol §8): the sender keeps no chain, counter or session that a second sender could fork.
+  The only shared things are (1) the message's identity and (2) who may post it:
+  1. *Identity:* the client id is made once, in the record, before anything else. The server's
+     dedup key is (account, device, client id) with the bundle's hash. The sealed bundle is
+     durable in the record before its first post, and whoever posts next (the sheet's Try Again,
+     or the app's outbox after an import) posts those bytes, so the server answers with the first
+     `seq` and never sees one id with two bodies. Only an answer that proves nothing was accepted
+     (a 4xx other than `id_reused`) removes the stored bundle.
+  2. *One sender at a time:* the record's `flock`, taken while the folder still has its temporary
+     name and held until the sheet lets the record go. The app imports a record only when it can
+     take that lock. The kernel frees it if the extension dies, so a killed extension hands over
+     at once, with or without a bundle.
+- **History without duplicates.** The app learns of the message two ways, and either may come
+  first. The record: imported under its own client id, with the stored bundle as the outbox row's
+  sealed bytes; with the server's answer too (`sent.json`), the row is settled in the same pass
+  and the message is sent from the start, with nothing posted. The queue: the sending device is
+  one of the bundle's required devices, so its own `self` copy arrives like any other device's.
+  A record whose id already names a message or a replay record is consumed, not imported, and a
+  copy whose message is already here changes nothing (S6.21 step 1).
+- **Considered and rejected.**
+  - *(A, literally) the extension opens the app's database and runs the engine's outbox.* Two
+    writers on `messages.sqlite`, the engine's in-memory chains and trust in two processes, the
+    whole engine inside the extension's memory limit, and a process iOS may end mid-transaction.
+    The chosen design keeps the extension out of the database: it needs only what the snapshot
+    already gives it.
+  - *(B) a sealed-at-rest request the app sends later.* That is what shipped, and it is the
+    complaint. An extension cannot wake its app: a background URLSession's events go to the
+    process that made the session (and a session made in an extension still cannot run the app's
+    engine), and a push needs the server to already have the message.
+  - *(C) a sub-ratchet or pre-derived one-time keys reserved for the extension.* It solves a
+    forked sender chain, which this protocol does not have. It would add key material for the
+    extension to hold and a provisioning step, for no gain.
+- **What the extension reads, exactly. Nothing new.** From the shared Keychain group
+  (`AfterFirstUnlockThisDeviceOnly`, never synced, never in a backup): the snapshot key, the
+  session token and this device's signing key. All three were already in that group for the
+  notification extension (it opens envelopes with the prekeys there and fetches its queue row
+  with the token), and `.share` already had the group's entitlement. New is only that the Share
+  extension now *uses* the token (two kinds of request: `GET /v1/accounts/{id}/devices` and its
+  `history`, `POST /v1/bundles`) and the device key (to sign envelopes). The account key stays in
+  the app's own group: `KeychainSecretStore` refuses app-only items to an extension process
+  before any query, and the extension's entitlement does not include that group. So a
+  compromised Share extension can do what a compromised notification extension could already do
+  with these items (send as this device until the device is removed) and still cannot change the
+  device list, add a device or replace the identity. From the App Group: the session file, the
+  trust snapshot (public keys, names, membership; MAC'd with the snapshot key, `0600`, protected
+  until first unlock) and its own `Handoff/` records, which hold the shared link or text in the
+  clear, as before, plus now the sealed bundle (ciphertext) and the server's `seq`.
+- **It never writes trust.** The audience is the conversation's members and membership version
+  from the snapshot, and each member's devices from the server's current list, run through the
+  same pin rules as the app (`ContactTrust.offer` on the snapshot's pinned list; missing versions
+  are fetched and each checked). A newer list that passes is used for this one send and
+  forgotten. A new account key, a list that needs the person's say, a rollback, a fork, a removed
+  device back, a member the snapshot does not hold, anyone who would be left out: nothing is
+  sealed, and the record goes to the app, which can ask. The session file is read again before
+  sealing and before posting, the snapshot's generation again between the two.
+- **What it sends.** A link as a card of its address and the title the sharing app gave, text,
+  or both, to one or several friends or groups; several picks are separate sends. The body is
+  made by the same code as the app's (`HandoffRecord.Content.message`,
+  `ShareSender.body`; `ShareSendTests.theSealedBodyIsTheOnePlainStores`). A note's `@handle`
+  does not ping from the sheet. **Not yet: the card's picture and images.** Both need the
+  attachment pipeline (reserve, encrypt, upload, finalize, the outbox's upload states), which
+  lives in the engine with the database; the sheet's activation rule still takes links and text
+  only, so Plain is not offered for a photo. A follow-up lane.
+- **When it cannot send.** One line and two choices; never a silent loss, never a spinner
+  without an end (each request gives up after `ShareSendChoices.requestTimeout`, 10 s):
+  | Cause | Line | Offered |
+  |---|---|---|
+  | No answer (no network, a timeout, a 5xx) | "No connection. Not sent to Ana." | Try Again, Send Later from Plain |
+  | The request is not accepted yet (403 `request_pending`) | "Ana hasn't accepted your request yet." | Send Later from Plain |
+  | A key or device change the person must see | "Plain needs to check a new key before it sends to Ana." | Send Later from Plain |
+  | Anything else only the app can settle (membership moved, a limit) | "Couldn't send to Ana from here." | Try Again, Send Later from Plain |
+  Try Again sends the same record (same id, the stored bytes if there are any). Send Later from
+  Plain lets the records go to the app's outbox, which holds, asks or retries as it does for its
+  own sends, and the sheet says "It sends when you open Plain." Cancel deletes what was kept:
+  Cancel never sends later. If the sheet is swiped away or killed instead, the kept records go
+  to the app (the person tapped Send; nothing is lost without a word).
+- **The sheet.** The people grid is unchanged. Send shows the wait in place ("Sending", the
+  system's activity indicator, the accent fill kept), then a check and "Sent" on the same button
+  (`Motion.quick`, one bounce, the `success` haptic), and the sheet goes after
+  `ShareChoices.sentHoldMs` (0.9 s; 2 s under VoiceOver). While sending, and while a failure waits
+  for a choice, the picks, the search field and the note are fixed: they are what the records
+  hold. Signposts: `messages.share.send` now covers the whole send; `messages.share.later`.
+- **Server: nothing needed.** Every call and every answer used is in docs/messages-api.md §4, §5
+  and §14 as deployed.
+- **Left.** `sent_record` / `sent_audience` (S6.21) are still not written by anyone, as for the
+  app's own sends. A send the person cancelled after a lost answer may still have been accepted;
+  the app then shows it from its own queue copy (a dormant sending device gets no copy and would
+  not show it).

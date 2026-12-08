@@ -1052,7 +1052,10 @@ Accepted limits:
     (protocol §14). The kernel releases it when the holder dies or iOS ends a suspended holder;
   - the payload files (downscaled as the UX plan says);
   - `bundle.bin`, optional: the sealed bundle, its hash, and for each payload the finalized
-    attachment's server id, key, SHA-256 and `expires_at`.
+    attachment's server id, key, SHA-256 and `expires_at`. (As built, 2026-12-07: the bundle
+    request's JSON, which carries its hash; no payloads yet.)
+  - `sent.json`, optional, written after the server's answer: `{"seq", "accepted_at"}`. The
+    import settles the outbox row with it in the same pass, so nothing is posted again.
 
   The directory is published by durable rename (S3.7) from `Handoff/.tmp-<uuid>/` with
   `record.json` and the payloads inside. If the extension can upload and seal, it publishes

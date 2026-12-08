@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The share sheet sends by itself (2026-12-07):** built on branch `share-send`, for the next
+  TestFlight once merged. Owner: "the share extension should send the message not have me open
+  the browser to send it that's a silly design". "Plain" in another app's share sheet now sends
+  from the sheet: pick people, add a note, tap Send; the button shows "Sending", then a check and
+  "Sent", and you are back in the app you were in. Plain never opens. The message is in the
+  chat, as sent, the next time you look. With no connection (or a request not accepted yet, or a
+  new key to check) the sheet says so in one line and offers Try Again and "Send Later from
+  Plain"; Cancel then sends nothing. Links and text; photos and a link's picture from the sheet
+  are a follow-up. The account key still never leaves the app; the extension uses only what it
+  could already read. Guarded by `ShareSendTests` (with Plain's engine running beside the
+  sheet's send), `LiveShareSendTests` (dev server) and `ShareSheetTests`. docs/decisions.md,
+  "Share sheet: Send sends".
 - **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
   `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
   going through to Gabriela". The hotfix made held messages go; this is what the person sees

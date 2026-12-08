@@ -1238,9 +1238,11 @@ UTF-8 JSON:
 
 ### Handoff records [ext, app]
 
-The Share extension sends only one-to-one (UX plan §4), so it needs no commit handling beyond
-creating a DM with a contact already in the snapshot. Its sends follow these steps, and the app's
-own outbox follows the same rules:
+The Share extension sends to any accepted conversation in the snapshot, groups too, at the
+membership version the snapshot holds; it creates no conversation and handles no commit (a
+`membership_stale` leaves the record to the app). Built 2026-12-07 (docs/decisions.md, "Share
+sheet: Send sends"); before that the extension only wrote the record. Its sends follow these
+steps, and the app's own outbox follows the same rules:
 
 The record's files and the app's import transaction are storage S6.20 to S6.22. The rules:
 
@@ -1263,6 +1265,8 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    resends a stored bundle unchanged, so the server's dedup key answers with the first `seq`; a
    record without a stored bundle was never sent, so the app seals it fresh with the same client
    id. A dormant sending device gets no `self` copy, so the record is the app's only source.
+   When the extension had the server's answer it stores it in the record too (`sent.json`:
+   `seq`, `accepted_at`), and the import settles the message with it instead of posting again.
 5. Because every send of a client id carries the stored bundle, `id_reused` (same id, other hash)
    cannot happen in an honest flow. If it does, a bundle from this device with this id is
    committed (the dedup key includes the device), so the app treats the message as sent with the

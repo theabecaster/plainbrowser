@@ -24,10 +24,13 @@ public enum CommentHost {
               // WebKit hands the page's host over in ASCII (`xn--…`); a URL made from typed text
               // may keep it in Unicode: `key(forHost:)` maps both the same way.
               let host = url.host(percentEncoded: false),
-              // A `%` in the host is an escape: decoded, it could name another host
+              // A `%` in the host as written is an escape: decoded, it could name another host
               // (`exa%2Emple.com`) or cut one short (`%00`), so it has no key, never decoded. The
-              // server refuses it too (`bad_host`). WebKit hands a page's host over unescaped.
-              url.host(percentEncoded: true).map({ !$0.contains("%") }) == true, !host.contains("%") else { return nil }
+              // server refuses it too (`bad_host`). `encodedHost` is the host as the address has
+              // it (`xn--…` for one typed in Unicode); `host(percentEncoded: true)` would escape a
+              // Unicode host itself (`b%C3%BCcher.de`) and refuse a real site.
+              URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost.map({ !$0.contains("%") }) == true,
+              !host.contains("%") else { return nil }
         return key(forHost: host)
     }
 

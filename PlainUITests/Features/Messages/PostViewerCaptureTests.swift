@@ -104,6 +104,8 @@ final class PostViewerCaptureTests: XCTestCase {
 
     /// Every platform of the audit: what its post looks like in the viewer, signed out.
     func testCapture5Platforms() throws {
+        // Twelve real posts, about 25 s each.
+        executionTimeAllowance = 600
         let posts: [(String, String, CGFloat)] = [
             ("instagram-post", "https://www.instagram.com/p/BJBGjUSDf2T/", 0.5),
             ("instagram-reel", "https://www.instagram.com/reel/DDmBy_zRria/", 0.5),

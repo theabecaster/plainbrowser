@@ -13,8 +13,8 @@ final class PostFrameCaptureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// An Instagram post: the embed shows, Open in Instagram goes to the full site in the tab
-    /// (no app on a simulator), and Back returns to the frame.
+    /// An Instagram post: the embed shows, Show Website goes to the full site in the tab, and
+    /// Back returns to the frame.
     func testCapture1InstagramPostOpenAndBack() throws {
         let app = launch("https://www.instagram.com/p/BJBGjUSDf2T/", author: "National Geographic")
         let frame = app.descendants(matching: .any)["postFrame"].firstMatch
@@ -24,8 +24,8 @@ final class PostFrameCaptureTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["postFrame.fallback"].firstMatch.exists, "the post shows, not the fallback")
 
         let open = app.buttons["postFrame.open"].firstMatch
-        XCTAssertTrue(open.waitFor(timeout: 5), "the header has Open in Instagram")
-        XCTAssertEqual(open.label, "Open in Instagram")
+        XCTAssertTrue(open.waitFor(timeout: 5), "the header has Show Website")
+        XCTAssertEqual(open.label, "Show Website")
         open.tap()
         pause(6)
         XCTAssertFalse(frame.exists, "the full site takes the frame's place")
@@ -122,14 +122,12 @@ final class PostFrameCaptureTests: XCTestCase {
         XCTAssertTrue(frame.waitFor(timeout: 10), "an Instagram card opens in the frame")
         pause(6)
         shot("card-frame")
-        let back = app.buttons["back"].firstMatch
-        XCTAssertTrue(back.waitFor(timeout: 10), "the post's tab has Back")
-        let beside = app.descendants(matching: .any)["sidePane"].firstMatch.exists
-        back.tap()
+        // The card's post opens in the viewer over the chat: its close button returns to it.
+        let close = app.buttons["postViewer.close"].firstMatch
+        XCTAssertTrue(close.waitFor(timeout: 10), "the viewer has Close")
+        close.tap()
         pause(1.5)
-        if !beside {
-            XCTAssertTrue(conversation.waitFor(timeout: 10) && conversation.isHittable, "Back returns to the conversation")
-        }
+        XCTAssertTrue(conversation.waitFor(timeout: 10) && conversation.isHittable, "Close returns to the conversation")
         shot("card-back")
         app.terminate()
     }

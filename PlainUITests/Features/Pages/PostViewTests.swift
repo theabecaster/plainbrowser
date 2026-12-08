@@ -107,6 +107,8 @@ final class PostViewTests: XCTestCase {
     /// link's page crossfading to Post View, Show Website holding Post View's picture until the
     /// page has drawn and crossfading to it, and Back. Runs on request (`PLAIN_CAPTURE=1`).
     func testCaptureMotionStrip() throws {
+        // Four motions at a tenth of their speed.
+        executionTimeAllowance = 300
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch(extra: ["-PlainAnimationSpeed", "0.1"])
         func strip(_ name: String, frames: Int) {

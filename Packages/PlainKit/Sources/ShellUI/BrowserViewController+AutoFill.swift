@@ -50,7 +50,7 @@ final class AutoFillUIState {
     /// The tab the bar is for (`shown`), to measure again when the keyboard moves.
     weak var shownTab: Tab?
 
-    deinit {
+    isolated deinit {
         keyboardObservers.forEach(NotificationCenter.default.removeObserver)
     }
 }

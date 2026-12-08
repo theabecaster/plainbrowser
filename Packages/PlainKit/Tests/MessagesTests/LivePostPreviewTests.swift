@@ -95,7 +95,8 @@ struct LivePostPreviewTests {
             if case .card(let card, _)? = item?.content { return card }
             return nil
         }
-        try await eventually("Ben's card, with its picture", seconds: 90) { await shown(ben)?.imageFile != nil }
+        try await eventually("Ben's card", seconds: 60) { await shown(ben) != nil }
+        try await eventually("the card's picture on Ben's phone", seconds: 90) { await shown(ben)?.imageFile != nil }
         let theirs = try #require(await shown(ben))
         #expect(theirs.url.absoluteString == "https://www.instagram.com/reel/DDmBy_zRria/")
         #expect(theirs.authorName == "SunshineNate" && theirs.handle == "sunshinenateastro" && theirs.isVideo)

@@ -176,20 +176,21 @@ final class PostFrameCaptureTests: XCTestCase {
         for post in posts {
             let app = launch(post.address, author: nil)
             let frame = app.descendants(matching: .any)["postFrame"].firstMatch
-            XCTAssertTrue(frame.waitFor(timeout: 30), "\(post.name): Post View")
-            // Past the measure wait (3 s after the embed's frame loads) and a slow load.
-            pause(10)
+            // A refusal may fall back before Post View is ever found: only a shown post waits
+            // for it.
+            if post.shown { XCTAssertTrue(frame.waitFor(timeout: 30), "\(post.name): Post View") }
+            // Past the measure wait (3 s after the embed's frame loads), the document's read and
+            // a slow load.
+            pause(post.shown ? 10 : 20)
             shot("new-\(post.name)")
             XCTAssertEqual(frame.exists, post.shown, "\(post.name): \(post.shown ? "stays in Post View" : "falls back to its page")")
             app.terminate()
         }
     }
 
-    /// Facebook's landscape video in dark mode: 16:9 at full width on Plain's ground, no black
-    /// below it.
+    /// Facebook's landscape video: 16:9 at full width on Plain's ground, no black below it. Run
+    /// it on the matrix's dark row too (`scripts/matrix.sh --rows 17-dark -only-testing:` this).
     func testCapture9FacebookDark() throws {
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
         let app = launch("https://www.facebook.com/facebook/videos/10153231379946729/", author: nil)
         XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitFor(timeout: 30))
         pause(10)

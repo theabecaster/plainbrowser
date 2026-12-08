@@ -5,10 +5,11 @@ import Testing
 /// Every JSON fixture of wire §16 except the protocol vectors.
 let wireFixtureNames: [String] = {
     let all = (try? FileManager.default.contentsOfDirectory(atPath: Fixtures.directory.path)) ?? []
+    // `ai-reports.json` (the summary Report route) is read by BrowserCoreTests and the Go server.
     // Site Comments' fixtures (`comment-*`) share the folder with the Go server's tests; they are
     // not Messages wire models and SiteCommentsClientTests checks them. Decrypted bodies
     // (`body-*`) are no wire models either: BodyFixtureTests parses them.
-    return all.filter { $0.hasSuffix(".json") && $0 != "protocol-vectors.json" && !$0.hasPrefix("comment-") && !$0.hasPrefix("body-") }.sorted()
+    return all.filter { $0.hasSuffix(".json") && $0 != "protocol-vectors.json" && !$0.hasPrefix("comment-") && !$0.hasPrefix("body-") && $0 != "ai-reports.json" }.sorted()
 }()
 
 /// Milestone 4: the wire models (wire §3 to §14) against every fixture of wire §16: decode under

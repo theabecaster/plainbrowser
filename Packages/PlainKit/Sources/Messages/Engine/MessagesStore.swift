@@ -195,6 +195,25 @@ final class MessagesStore: Sendable {
             // S12.5: a file whose row went (an unsend, a delete, a cancelled send) is removed after
             // the commit by `sweepAttachmentFiles`, whatever its age, and again after a crash.
         }
+        m.registerMigration("m10.deleted-for-me") { db in
+            // Messages deleted for me on any phone of the account (protocol §9C kind 4, MS-212):
+            // `target` is conversation || author || client id, the message's name everywhere; `at`
+            // when it was deleted. The queue, the history log and a placeholder never bring one
+            // back. A deleted conversation takes the names its range covers.
+            try db.execute(sql: """
+                CREATE TABLE message_deleted (
+                  target BLOB PRIMARY KEY NOT NULL,
+                  seq INTEGER NOT NULL DEFAULT 0,
+                  at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                """)
+            // A phone that read the log before this build skipped deletion records as an unknown
+            // kind and marked them seen: it reads the log once more for them (`rescanDeletions`).
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO engine_value (key, value)
+                SELECT 'history.rescan-deletions', x'01' WHERE EXISTS (SELECT 1 FROM engine_value WHERE key = 'history.cursor')
+                """)
+        }
         return m
     }
 

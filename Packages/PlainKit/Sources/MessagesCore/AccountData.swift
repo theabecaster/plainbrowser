@@ -112,7 +112,19 @@ public enum AccountData {
                 snapshotRecordID(conversation: s.conversation, author: s.author, client: s.client)
             case .unsent(let u):
                 unsentRecordID(conversation: u.conversation, author: u.author, client: u.client)
+            case .deleted(let d):
+                deletedRecordID(conversation: d.conversation, author: d.author, client: d.client)
             }
+        }
+
+        /// The record id of a message deleted for me: one per message, whichever device deletes it.
+        public func deletedRecordID(conversation: ID16, author: ID16, client: ID16) -> Data {
+            var w = ByteWriter(capacity: 80)
+            w.label("plain.historydeleted.v1")
+            w.id(conversation)
+            w.id(author)
+            w.id(client)
+            return Data(HMAC<SHA256>.authenticationCode(for: w.data, using: historyID)).prefix(16)
         }
 
         /// The record id of an unsent message's place.
@@ -255,15 +267,22 @@ public enum HistoryRecord: Equatable, Sendable {
         }
     }
 
+    /// A message deleted for me on a phone of this account (kind 4, MS-212): no words, only which
+    /// message, so every phone, one that signs in later too, deletes it and never shows it again.
+    /// `at` is when it was deleted; `seq` the message's, or 0 if it had none.
+    public typealias Deleted = Unsent
+
     case envelope(Envelope)
     case snapshot(Snapshot)
     case unsent(Unsent)
+    case deleted(Deleted)
 
     public var conversation: ID16 {
         switch self {
         case .envelope(let e): e.conversation
         case .snapshot(let s): s.conversation
         case .unsent(let u): u.conversation
+        case .deleted(let d): d.conversation
         }
     }
 
@@ -272,6 +291,7 @@ public enum HistoryRecord: Equatable, Sendable {
         case .envelope(let e): e.seq
         case .snapshot(let s): s.seq
         case .unsent(let u): u.seq
+        case .deleted(let d): d.seq
         }
     }
 
@@ -300,8 +320,8 @@ public enum HistoryRecord: Equatable, Sendable {
             w.id(s.client)
             w.u32(UInt32(s.json.count))
             w.bytes(s.json)
-        case .unsent(let u):
-            w.u8(3)
+        case .unsent(let u), .deleted(let u):
+            if case .deleted = self { w.u8(4) } else { w.u8(3) }
             w.id(u.conversation)
             w.u64(u.seq)
             w.u64(u.at)
@@ -330,9 +350,10 @@ public enum HistoryRecord: Equatable, Sendable {
         case 2:
             guard let author = try? r.id(), let client = try? r.id(), let n = try? r.u32(), let json = try? r.bytes(Int(n)) else { return nil }
             record = .snapshot(Snapshot(conversation: conversation, seq: seq, at: at, author: author, client: client, json: json))
-        case 3:
+        case 3, 4:
             guard let author = try? r.id(), let client = try? r.id() else { return nil }
-            record = .unsent(Unsent(conversation: conversation, seq: seq, at: at, author: author, client: client))
+            let place = Unsent(conversation: conversation, seq: seq, at: at, author: author, client: client)
+            record = kind == 3 ? .unsent(place) : .deleted(place)
         default:
             return nil
         }

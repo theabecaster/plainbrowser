@@ -18,12 +18,18 @@ import UIKit
         /// A save that takes this long, as a database still opening does.
         var saveDelay: Duration = .zero
 
+        private var _saves = 0
         var all: [DownloadEntry] { lock.withLock { Array(rows.values) } }
+        /// Saves that have run to the end.
+        var saves: Int { lock.withLock { _saves } }
 
         func entries() async -> [DownloadEntry] { lock.withLock { rows.values.sorted { $0.finishedAt < $1.finishedAt } } }
         func save(_ entry: DownloadEntry) async {
             if saveDelay > .zero { try? await Task.sleep(for: saveDelay) }
-            lock.withLock { rows[entry.id] = entry }
+            lock.withLock {
+                rows[entry.id] = entry
+                _saves += 1
+            }
         }
         func remove(_ ids: [UUID]) async { lock.withLock { for id in ids { rows[id] = nil } } }
         func removeAll() async { lock.withLock { rows = [:] } }
@@ -138,7 +144,9 @@ import UIKit
         let tab = try await harness.loadedTab("/a")
         _ = try await download("/notes.txt", in: harness, tab: tab, count: 1)
         harness.pool.downloads.clearList()
-        try await Task.sleep(for: .milliseconds(900))
+        // The slow save and the clear both ran: the clear, queued last, wins.
+        try await waitUntil("the slow save ran") { store.saves == 1 }
+        await harness.pool.downloads.writesSettled()
         #expect(store.all.isEmpty)
     }
 

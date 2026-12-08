@@ -41,7 +41,7 @@ enum CapturedValue: Codable, Equatable, Hashable, CustomStringConvertible {
     }
 }
 
-struct CapturedStatement: Codable, Equatable {
+struct CapturedStatement: Codable, Equatable, Sendable {
     /// Order inside the step, kept (re-numbered after sorting in an unordered step).
     var index: Int
     /// What the gate does with it (`SQLGate`): application SQL and trigger markers compare
@@ -81,16 +81,16 @@ enum TypedValue: Codable, Equatable {
 /// `null`, `integer:5`, `real:<hex of Double.bitPattern>`, `text:<hex of UTF-8 bytes>`,
 /// `blob:<hex>`. Rows are sorted, so row order never depends on insert order; order that matters
 /// is in the columns (`position`, `rowID`, `revision`).
-struct TableDump: Codable, Equatable {
+struct TableDump: Codable, Equatable, Sendable {
     var columns: [String]
     var rows: [[String]]
 }
 
-struct Transcript: Codable, Equatable {
+struct Transcript: Codable, Equatable, Sendable {
     var scenario: String
     var steps: [Step]
 
-    struct Step: Codable, Equatable {
+    struct Step: Codable, Equatable, Sendable {
         var call: String
         /// False where the code's own statement order comes from Dictionary or Set iteration
         /// (tab session writes, the blocking allow list, tracker rows): statements are then
@@ -105,7 +105,7 @@ struct Transcript: Codable, Equatable {
 
 /// A JSON value with a stable encoding: objects with sorted keys, doubles as text so the exact
 /// value round trips.
-indirect enum JSONValue: Codable, Equatable {
+indirect enum JSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
     case int(Int64)

@@ -105,9 +105,13 @@ struct PassportSignInForm: View {
     /// The scroll view's visible height (with the keyboard up, what is left over it): where the
     /// whole form fits, all of it is kept in view, else the active field and what follows it.
     var room: CGFloat = 0
+    /// The sheet's page as it shows it (`PassportSignUpView.page`): the form follows it, not the
+    /// flow, while the page leaves for another screen. Nil (the intro): the flow.
+    var pinned: PassportPage?
 
     @FocusState private var focus: PassportFormField?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var fit = PassportFormFit()
@@ -123,17 +127,30 @@ struct PassportSignInForm: View {
     /// moves, and it is back with the keyboard down (ui-polish-2, 2026-12-06).
     @State private var hidesApple = false
 
-    private var phase: PassportFlow.FormPhase { flow.formPhase }
+    private var phase: PassportFlow.FormPhase { pinned?.phase ?? flow.formPhase }
+    private var stage: PassportFlow.Stage { pinned?.stage ?? flow.stage }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
+    /// The form's parts opening and closing. Reduce Motion: none, everything is at its place at
+    /// once and only the parts' fades run (docs/ui-motion.md §4.4).
+    private var layout: Animation? { reduceMotion ? nil : Motion.reveal }
+    /// A part's contents swapping in place (the email row, Send and its progress, the code's
+    /// links). Reduce Motion: `PassportMotion.still`, since the layout no longer animates them.
+    private var fade: AnyTransition { reduceMotion ? PassportMotion.still : .opacity }
     /// A part arriving opens its room and fades in a little below its place; leaving, it fades.
     /// Under Reduce Motion only the fade.
+    /// The leaving part's ink goes first (`PassportMotion.partOut`) and the arriving one fades in
+    /// as it clears, so two parts' words never show over each other (docs/ui-motion.md §4.2:
+    /// the start's buttons giving way to a new account's name and username).
     private var arrival: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity)
+        reduceMotion ? PassportMotion.still : .asymmetric(
+            insertion: .opacity.animation(Motion.reveal.delay(PassportMotion.partOut)).combined(with: .offset(y: -6)),
+            removal: .opacity.animation(.easeOut(duration: PassportMotion.partOut))
+        )
     }
 
     var body: some View {
         VStack(spacing: Spacing.m) {
-            switch flow.stage {
+            switch stage {
             case .handle:
                 profile.transition(arrival)
             case .name:
@@ -188,7 +205,7 @@ struct PassportSignInForm: View {
                         .accessibilityIdentifier("passportUpdate")
                 }
             case .loading, .offer, .email:
-                start
+                start.transition(arrival)
             }
             // Signed in and setting up: Continue is the way on; Not Now would mean nothing here.
             if case .intro(let notNow, _) = place, flow.stage != .print, flow.stage != .notifications,
@@ -224,10 +241,10 @@ struct PassportSignInForm: View {
             // The keyboard rising or settling changes the room: scroll again for the room it leaves.
             if focus != nil { keepInView(focus, after: 0.05) }
         }
-        .animation(reveal, value: phase)
-        .animation(reveal, value: flow.setup)
-        .animation(reveal, value: flow.stage == .print)
-        .animation(reveal, value: flow.stage == .notifications)
+        .animation(layout, value: phase)
+        .animation(layout, value: flow.setup)
+        .animation(layout, value: flow.stage == .print)
+        .animation(layout, value: flow.stage == .notifications)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
         .onChange(of: focus) { _, field in fieldFocused(field) }
         .onChange(of: flow.emailStep) { _, step in
@@ -302,7 +319,7 @@ struct PassportSignInForm: View {
                         .foregroundStyle(Style.accent)
                         .frame(minHeight: Metrics.tapTarget)
                         .accessibilityIdentifier("passportNewAccount")
-                        .transition(.opacity)
+                        .transition(fade)
                         .confirmationDialog("Start a new account?", isPresented: $confirmsNewAccount, titleVisibility: .visible) {
                             Button("Use a New Account", role: .destructive) { Task { await flow.startNewAccount() } }
                             Button("Cancel", role: .cancel) {}
@@ -317,7 +334,7 @@ struct PassportSignInForm: View {
                         .foregroundStyle(Style.accent)
                         .frame(minHeight: Metrics.tapTarget)
                         .accessibilityIdentifier("passportCodeRetry")
-                        .transition(.opacity)
+                        .transition(fade)
                 }
                 if phase == .code {
                     // The anchor's room under it keeps the last control clear of the keyboard.
@@ -370,7 +387,7 @@ struct PassportSignInForm: View {
                 sentTo
                     .padding(.leading, Spacing.l)
                     .padding(.trailing, Spacing.s)
-                    .transition(.opacity)
+                    .transition(fade)
             } else if open {
                 HStack(spacing: Spacing.s) {
                     TextField("Email", text: Binding(get: { flow.emailText }, set: { flow.setEmailText($0) }))
@@ -393,27 +410,33 @@ struct PassportSignInForm: View {
                 }
                 .padding(.leading, Spacing.l)
                 .padding(.trailing, Spacing.s)
-                .transition(.opacity)
+                .transition(fade)
             } else {
                 Button {
                     if place.isIntro { Signposts.signposter.emitEvent(Signposts.introMessagesAction, "email") }
                     Signposts.signposter.emitEvent(Signposts.passportReveal, "email")
                     flow.startEmail()
                 } label: {
+                    // Its words grow and wrap, never cut ("Continue with…" at the accessibility
+                    // sizes): only fixed-height chrome stops growing (docs/ui-reference.md).
                     Label("Continue with Email", systemImage: "envelope")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Style.accent)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
+                        .padding(.vertical, typeSize.isAccessibilitySize ? Spacing.s : 0)
+                        .frame(maxWidth: .infinity, maxHeight: typeSize.isAccessibilitySize ? nil : .infinity)
                         .contentShape(.rect)
                 }
                 .accessibilityIdentifier(place.emailID)
-                .transition(.opacity)
+                .transition(fade)
             }
         }
         // Closed, exactly the height of Apple's button: its label fills the capsule for the tap,
         // and must not stretch it into the room the page leaves (it did, to 250 pt, on the sheet
         // and the intro: captures 2026-12-05).
-        .frame(minHeight: open ? 56 : MessagesButtons.height, maxHeight: open ? nil : MessagesButtons.height)
+        // At the accessibility sizes it grows with its words instead.
+        .frame(minHeight: open ? 56 : MessagesButtons.height, maxHeight: open || typeSize.isAccessibilitySize ? nil : MessagesButtons.height)
         .formTop(of: .email, in: fit)
         .background { if open { shape.fill(Style.card) } }
         .overlay { shape.strokeBorder(ring, lineWidth: open && flow.failure == .emailInvalid ? 1.5 : 1) }
@@ -464,7 +487,7 @@ struct PassportSignInForm: View {
                 .controlSize(.regular)
                 .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
                 .accessibilityLabel("Sending code")
-                .transition(.opacity)
+                .transition(fade)
         } else {
             Button { Task { await flow.sendCode() } } label: {
                 // `submit`: the arrow that turns around in right-to-left languages.
@@ -478,7 +501,7 @@ struct PassportSignInForm: View {
             .disabled(!flow.canSendCode)
             .accessibilityLabel("Send Code")
             .accessibilityIdentifier("passportSendCode")
-            .transition(.opacity)
+            .transition(fade)
         }
     }
 

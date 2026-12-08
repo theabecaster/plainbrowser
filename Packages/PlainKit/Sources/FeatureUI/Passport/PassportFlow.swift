@@ -346,6 +346,28 @@ public final class PassportFlow {
         }
     }
 
+    /// What the top of the sign-in page shows (`PassportSignUpView`).
+    public enum Art: Equatable, Sendable {
+        /// No account: a short conversation, what Messages is.
+        case conversation
+        /// An account to print on the card: its username as it is written, the print, the home.
+        case card
+    }
+
+    /// The card is the account's (owner, 2026-12-08: an empty card "shouldn't show at all on the
+    /// logged out views"). It shows only once the engine holds an account and the stage is one
+    /// that writes on it; every state without one (never signed in, signed out, the session
+    /// ended, the email and code, an update to make, banned, still loading) shows the
+    /// conversation. A returning account's sign-in keeps the form busy at the offer until its
+    /// keys are made (`sync`): no card there, since nothing would be written on it yet.
+    public var art: Art {
+        guard service.account.account != nil else { return .conversation }
+        switch stage {
+        case .handle, .name, .print, .notifications, .home: return .card
+        case .loading, .offer, .email, .stopped: return .conversation
+        }
+    }
+
     /// The account is banned: the intro's step ends instead of showing the line.
     public var isBanned: Bool { service.account == .banned }
     /// Where setting up this phone stands, publishing included; nil once ready or signed out

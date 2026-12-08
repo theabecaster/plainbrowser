@@ -44,7 +44,9 @@ final class StoreReadinessUITests: XCTestCase {
         XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
-        XCTAssertTrue(app.buttons["settings.import"].waitFor(timeout: 3))
+        // The list, not a row in it: rows below the first screen (Import, since AutoFill came
+        // above it) are made only once scrolled to.
+        XCTAssertTrue(app.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
         about.tap()
         for id in ["aboutPrivacy", "aboutTerms", "aboutSupport"] {

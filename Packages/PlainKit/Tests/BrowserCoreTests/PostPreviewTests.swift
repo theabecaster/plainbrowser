@@ -117,7 +117,7 @@ import Testing
     @Test func redditPost() throws {
         // Reddit's page answers a logged-out phone with a check page: nothing is read from it.
         let page = try Self.card("https://www.reddit.com/r/thespikegame/comments/1h8z1kd/enough_setters/", page: "reddit-botcheck.html").card
-        #expect(page.isFallback && page.site?.key == .reddit && page.fallbackTitle == "Reddit")
+        #expect(page.isFallback && page.site?.key == .reddit && page.platform == .reddit && page.fallbackTitle == "Reddit post")
         // Its keyless oEmbed gives the title and the author.
         let url = try #require(URL(string: "https://old.reddit.com/r/thespikegame/comments/1h8z1kd/enough_setters/?share_id=1"))
         #expect(CardRead.redditOEmbed(url)?.absoluteString
@@ -136,7 +136,7 @@ import Testing
             "https://www.facebook.com/NASA/videos/10155497958441772/", page: "facebook-login.html",
             final: "https://m.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2FNASA%2Fvideos%2F10155497958441772%2F"
         ).card
-        #expect(login.isFallback && login.fallbackTitle == "Facebook")
+        #expect(login.isFallback && login.fallbackTitle == "Facebook video" && login.isVideo)
 
         let profile = try Self.card("https://www.threads.com/@zuck", page: "threads-profile.html").card
         #expect(profile.site?.key == .threads && profile.authorName == "Mark Zuckerberg" && profile.handle == "zuck")
@@ -144,7 +144,7 @@ import Testing
         let wall = try Self.card(
             "https://www.threads.com/@mosseri/post/C8QWTWWxKQH", page: "threads-wall.html", final: "https://www.threads.com/?error=invalid_post"
         ).card
-        #expect(wall.isFallback && wall.fallbackTitle == "Threads")
+        #expect(wall.isFallback && wall.fallbackTitle == "Threads post")
     }
 
     @Test func songs() throws {

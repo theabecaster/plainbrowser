@@ -65,11 +65,12 @@ struct AddressPillMessagesTests {
     }
 
     /// The inner screen upright with the side pane open leaves the pill narrow: the glyph gives
-    /// the host its room rather than leave "l…ost".
+    /// the host its room rather than leave "l…ost". 116 pt: the room 150 pt had beside Reload,
+    /// which gives its room first on a pill that narrow (the name does not fit beside it).
     @Test func aNarrowPillKeepsTheHostWhole() throws {
-        let narrow = pill(width: 150, url: URL(string: "http://localhost:8080/long"))
+        let narrow = pill(width: 116, url: URL(string: "http://localhost:8080/long"))
         let glyph = try #require(narrow.messagesButton)
-        #expect(glyph.alpha == 0, "it yields at 150 pt")
+        #expect(glyph.alpha == 0, "it yields at 116 pt")
         #expect(narrow.restingHostFits)
         let wide = pill(width: 320, url: URL(string: "http://localhost:8080/long"))
         #expect(wide.messagesButton?.alpha == 1)
@@ -80,6 +81,10 @@ struct AddressPillMessagesTests {
     /// Windows kept for the suite's run, so the pill is in one and its changes take the animated
     /// path (the model values the assertions read are set at once on that path too).
     private static var windows: [UIWindow] = []
+    /// "wikipedia.org" in the pill's font.
+    private static var siteWidth: CGFloat {
+        ceil(("wikipedia.org" as NSString).size(withAttributes: [.font: UIFont.preferredFont(forTextStyle: .body)]).width)
+    }
 
     private func commentsPill(width: CGFloat, unread: Bool, url: URL? = URL(string: "https://www.apple.com/iphone")) -> AddressPill {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 200))
@@ -125,7 +130,9 @@ struct AddressPillMessagesTests {
     /// Room for one glyph only: Site Comments keeps it (a bubble turning into another bubble in
     /// the same spot read as the site's news); the unread shows on More's dot.
     @Test func aPillWithRoomForOneKeepsSiteComments() throws {
-        let pill = commentsPill(width: 220, unread: true, url: URL(string: "https://en.wikipedia.org/wiki/News"))
+        // Room for the site and one glyph, Reload gone first: 16 pt at the end, 2 + 44 at the start.
+        let pill = commentsPill(width: Self.siteWidth + 16 + 46 + 20, unread: true, url: URL(string: "https://en.wikipedia.org/wiki/News"))
+        #expect(pill.reloadYields, "Reload gives its room first")
         let messages = try #require(pill.messagesButton)
         let comments = try #require(pill.commentsButton)
         #expect(comments.alpha == 1 && comments.isUserInteractionEnabled)
@@ -138,7 +145,8 @@ struct AddressPillMessagesTests {
     /// The top bar's pill beside a side pane: Page Appearance never yields there, so its room
     /// counts when Messages and Site Comments measure theirs.
     @Test func pageAppearanceCountsWhereItNeverYields() throws {
-        let pill = commentsPill(width: 260, unread: true, url: URL(string: "https://en.wikipedia.org/wiki/News"))
+        // Room for the site and two glyphs, not three, Reload gone first.
+        let pill = commentsPill(width: Self.siteWidth + 16 + 90 + 20, unread: true, url: URL(string: "https://en.wikipedia.org/wiki/News"))
         pill.setPageAppearance(.shown(.dark), isOwn: false, menu: nil, animated: false)
         pill.layoutIfNeeded()
         let comments = try #require(pill.commentsButton)

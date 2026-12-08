@@ -53,6 +53,13 @@ while (( $# )); do
 done
 [[ -f PlainUITests/$plan.xctestplan ]] || { print -u2 "test.sh: no plan PlainUITests/$plan.xctestplan"; exit 2; }
 (( slow )) && export PLAIN_SLOW_TESTS=1 TEST_RUNNER_PLAIN_SLOW_TESTS=1
+# Swift Testing starts every test of a target at once by default (no width limit). On the
+# simulator that put about 21 WebEngine tests, each with its own web views and server, on the CPU
+# together: a localhost page took 0.8 s at the median and up to 18 s, and waits timed out under
+# load (lane flaky-tests, 2026-12-08). At most one test case per core runs at a time, and at most
+# 8 (WebEngineTests at 8: 121 s instead of 233 s, slowest page load 2.5-3.9 s instead of 10-18 s).
+cores=$(sysctl -n hw.ncpu)
+export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${PLAIN_TEST_WIDTH:-$(( cores < 8 ? cores : 8 ))}
 
 PREFIX=${PLAIN_SIM_PREFIX:-plain}
 [[ $PREFIX == plain || $PREFIX == plain-* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain"; exit 1; }
@@ -175,6 +182,9 @@ run_tests() {
   # A second try of the failures alone is fair only when the first run reached every test.
   local listargs=() expected=0 a
   for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
+  # stopped early ("N of 0 tests ran") and lost its retry.
+  rm -f ${bundle:r}-list.json
   if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
       -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
     expected=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)

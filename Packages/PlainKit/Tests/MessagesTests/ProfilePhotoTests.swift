@@ -99,7 +99,8 @@ import UniformTypeIdentifiers
         let anaID = await ana.accountID
         let jpeg = Self.photo(red: 0.9)
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
-        #expect(await photo(ana, of: anaID) == jpeg)
+        // The probe hears of the photo through the engine's events, after the save returns.
+        try await eventually("ana shows her photo") { await photo(ana, of: anaID) == jpeg }
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
         try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }

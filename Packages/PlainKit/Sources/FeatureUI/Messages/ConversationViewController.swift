@@ -256,8 +256,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         MessagesObservation.track(self) { [weak self] in self?.modelChanged() }
         // Uploads and downloads move their rings only: nothing is measured again.
         MessagesObservation.track(self) { [weak self] in self?.updateTransfers() }
-        // People Nearby's mark on its own: who is near changes nothing else on screen.
-        MessagesObservation.track(self) { [weak self] in self?.nearbyChanged() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -341,10 +339,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     // MARK: Model
-
-    private func nearbyChanged() {
-        titleButton.showNearby(model.nearby(in: conversationID).count, animated: viewIfLoaded?.window != nil)
-    }
 
     private func modelChanged() {
         guard let summary else {
@@ -2035,10 +2029,6 @@ final class ConversationTitleButton: UIControl {
     private let name = UILabel()
     private let detail = UILabel()
     private let mutedGlyph = UIImageView(image: UIImage(systemName: "bell.slash.fill"))
-    /// People Nearby's mark on the avatar's corner: over it, so the title never moves.
-    private let nearbyMark = ChatNearbyMark()
-    private var baseLabel = ""
-    private var isGroup = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2067,12 +2057,7 @@ final class ConversationTitleButton: UIControl {
         row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
-        nearbyMark.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(nearbyMark)
         NSLayoutConstraint.activate([
-            // Its center a little inside the avatar's lower trailing corner, as a badge sits.
-            nearbyMark.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 5),
-            nearbyMark.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 4),
             avatar.widthAnchor.constraint(equalToConstant: 32),
             avatar.heightAnchor.constraint(equalToConstant: 32),
             row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
@@ -2113,22 +2098,7 @@ final class ConversationTitleButton: UIControl {
             detail.alpha = line == nil ? 0 : 1
         }
         mutedGlyph.isHidden = !summary.isMuted()
-        isGroup = summary.isGroup
-        baseLabel = [summary.title, line, summary.isMuted() ? MessagesWording.muted : nil].compactMap { $0 }.joined(separator: ", ")
-        updateLabel()
-    }
-
-    /// How many people here People Nearby shows near now (`MessagesUIModel.nearby(in:)`): a DM
-    /// shows the mark alone, a group the number from two on.
-    func showNearby(_ count: Int, animated: Bool) {
-        nearbyMark.show(isGroup ? count : min(count, 1), animated: animated)
-        updateLabel()
-    }
-
-    private func updateLabel() {
-        let count = nearbyMark.shown
-        let nearby = count == 0 ? nil : isGroup ? MessagesWording.nearbyCount(count) : MessagesWording.nearby
-        accessibilityLabel = [baseLabel, nearby].compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [summary.title, line, summary.isMuted() ? MessagesWording.muted : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     override var isHighlighted: Bool {

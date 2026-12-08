@@ -129,7 +129,7 @@ extension WebViewPool {
     /// its enclosing link when it was on one. Nil without a press in the last two seconds.
     private func pressedImage(in webView: WKWebView) async -> (image: URL?, link: URL?, time: Double)? {
         let reply: PressedImageReply? = await withWebKitTimeout(
-            fallback: nil, timeout: EngineChoices.pressedElementTimeout
+            fallback: nil, timeout: pressedElementTimeout
         ) { done in
             webView.callAsyncJavaScript(
                 UserScripts.pressedImageQuery, arguments: [:], in: nil, in: UserScripts.world

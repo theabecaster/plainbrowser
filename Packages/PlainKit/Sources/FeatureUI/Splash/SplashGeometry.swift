@@ -35,6 +35,20 @@ nonisolated enum SplashGeometry {
         hypot(q.x - StemGeometry.center.x, q.y - StemGeometry.center.y) < StemGeometry.inner && !flapContains(q)
     }
 
+    /// How much of the dive's full roll the window's edge takes at `angle` (radians, from the
+    /// x axis toward y, which points down), when the fold line goes `reach` canvas units out at
+    /// most: all of it, except next to the flap, where the fold line stops at the flap's inner
+    /// edge, and none where the flap lies over the window's edge. So the counter keeps its shape
+    /// as its edge turns back. The mesh carries it per angle (`SplashMesh.shares`).
+    static func rollShare(at angle: CGFloat, reach: CGFloat) -> CGFloat {
+        let d = StemGeometry.creaseDistance, outer = StemGeometry.outer
+        let b = 2 * d * (cos(angle) * normal.x + sin(angle) * normal.y)
+        let disc = b * b - (4 * d * d - outer * outer)
+        guard b > 0, disc >= 0 else { return 1 }
+        let meets = b - disc.squareRoot()
+        return min(max((meets - StemGeometry.inner) / max(reach, 1e-3), 0), 1)
+    }
+
     /// The flap's nearest point to the ring's centre, along the normal: the cap's far edge
     /// (the ring's outer radius) mirrored over the crease.
     static let flapReach = 2 * StemGeometry.creaseDistance - StemGeometry.outer

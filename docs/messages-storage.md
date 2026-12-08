@@ -1360,7 +1360,13 @@ and the session token are this-device-only Keychain items.
 - **S11.6** The App Group holds `Messages/session`, published by durable rename (S3.7): signed in
   or out, and a generation that grows at every sign-in and sign-out. The Share extension reads it
   before writing a record and puts the generation in the record (S6.20); the app imports only
-  records of the current generation. Sign Out and Delete Account run, in order, each step
+  records of the current generation. A signed-in session the server ended ("Sign in again") or
+  an account it banned is written as `ended` (`sign_in_again`, `banned`) under the same
+  generation, so saved records wait for the account; a lifted ban clears it. The Share extension
+  that hears `session_invalid` or `account_banned` itself publishes `Messages/session-ended`
+  (generation, the token's SHA-256, which end); it stops offering to send, and the app asks the
+  server at its next activation, takes that answer, and deletes the mark (docs/decisions.md,
+  "Share sheet: the session's end"). Sign Out and Delete Account run, in order, each step
   finishing before the next:
   1. Publish the marker `Messages.deleting` by durable rename. It names the operation (`signOut`
      or `deleteAccount`) and holds what the later steps need once the database is gone: the

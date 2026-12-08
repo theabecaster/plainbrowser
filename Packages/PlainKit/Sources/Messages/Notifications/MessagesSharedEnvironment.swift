@@ -81,6 +81,8 @@ public struct MessagesSharedFiles: Sendable {
     public var trustSnapshot: URL { root.appending(path: "trust.snapshot") }
     public var avatars: URL { root.appending(path: "avatars", directoryHint: .isDirectory) }
     public var session: URL { root.appending(path: "session") }
+    /// What the Share extension heard from the server about the session (`MessagesSessionEndMark`).
+    public var sessionEndMark: URL { root.appending(path: "session-ended") }
     public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }
 
     /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
@@ -108,16 +110,29 @@ public struct MessagesSharedFiles: Sendable {
 public struct MessagesSessionFile: Equatable, Sendable {
     public static let version: UInt64 = 1
 
+    /// Why a device that is still signed in cannot use Messages: the extensions send nothing
+    /// and say so. Not a sign-out: the session's generation stays, so what the Share extension
+    /// saved waits for the account instead of being dropped (a ban can be lifted).
+    public enum Ended: String, Equatable, Sendable {
+        /// The server ended the session (another phone, an expiry, a removed device): "Sign in again".
+        case signInAgain = "sign_in_again"
+        /// The account is banned.
+        case banned
+    }
+
     public var signedIn: Bool
     public var generation: UInt64
     public var accountID: ID16?
     public var deviceID: ID16?
+    /// Nil while the session works. Written by the app whenever its account state changes.
+    public var ended: Ended?
 
-    public init(signedIn: Bool, generation: UInt64, accountID: ID16?, deviceID: ID16?) {
+    public init(signedIn: Bool, generation: UInt64, accountID: ID16?, deviceID: ID16?, ended: Ended? = nil) {
         self.signedIn = signedIn
         self.generation = generation
         self.accountID = accountID
         self.deviceID = deviceID
+        self.ended = ended
     }
 
     private struct File: Codable {
@@ -126,6 +141,8 @@ public struct MessagesSessionFile: Equatable, Sendable {
         var generation: UInt64
         var account_id: String?
         var device_id: String?
+        /// Optional: a file written before it reads as a working session.
+        var ended: String?
     }
 
     /// Nil when the file is missing or unreadable: an extension treats that as signed out.
@@ -134,12 +151,113 @@ public struct MessagesSessionFile: Equatable, Sendable {
         else { return nil }
         return MessagesSessionFile(
             signedIn: f.signed_in, generation: f.generation,
-            accountID: f.account_id.flatMap(ID16.init(uuidString:)), deviceID: f.device_id.flatMap(ID16.init(uuidString:))
+            accountID: f.account_id.flatMap(ID16.init(uuidString:)), deviceID: f.device_id.flatMap(ID16.init(uuidString:)),
+            // A value this build does not know is still an ended session: fail closed.
+            ended: f.ended.map { Ended(rawValue: $0) ?? .signInAgain }
         )
     }
 
     public func write(to url: URL) throws {
-        let f = File(v: Self.version, signed_in: signedIn, generation: generation, account_id: accountID?.uuidString, device_id: deviceID?.uuidString)
+        let f = File(
+            v: Self.version, signed_in: signedIn, generation: generation, account_id: accountID?.uuidString, device_id: deviceID?.uuidString,
+            ended: ended?.rawValue
+        )
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        try DurableFile.publish(try e.encode(f), at: url)
+    }
+}
+
+/// `Messages/session-ended`: the Share extension's word that the server answered its send with
+/// `session_invalid` or `account_banned`. Only the extension writes it, only the app deletes it.
+/// The extension stops offering to send at once; the app asks the server at its next activation
+/// (`MessagesEngine.checkSessionEndMark`), takes the answer as its own, and deletes the mark. It
+/// counts only for the session it was written under: the same generation and the same token
+/// (by its SHA-256, so the file holds nothing that signs in). UTF-8 JSON, durable rename.
+public struct MessagesSessionEndMark: Equatable, Sendable {
+    public static let version: UInt64 = 1
+
+    public var generation: UInt64
+    /// SHA-256 of the session token the server refused.
+    public var tokenHash: Data
+    public var ended: MessagesSessionFile.Ended
+
+    public init(generation: UInt64, token: Data, ended: MessagesSessionFile.Ended) {
+        self.init(generation: generation, tokenHash: Crypto.sha256(token).raw, ended: ended)
+    }
+
+    init(generation: UInt64, tokenHash: Data, ended: MessagesSessionFile.Ended) {
+        self.generation = generation
+        self.tokenHash = tokenHash
+        self.ended = ended
+    }
+
+    private struct File: Codable {
+        var v: UInt64
+        var generation: UInt64
+        var token_sha256: String
+        var ended: String
+    }
+
+    /// Whether the mark is about this session and this token.
+    public func applies(to session: MessagesSessionFile, token: Data?) -> Bool {
+        guard session.signedIn, session.generation == generation, let token else { return false }
+        return Crypto.sha256(token).raw == tokenHash
+    }
+
+    public static func read(_ url: URL) -> MessagesSessionEndMark? {
+        guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data), f.v == version,
+              let hash = Data(base64Encoded: f.token_sha256), hash.count == 32
+        else { return nil }
+        return MessagesSessionEndMark(generation: f.generation, tokenHash: hash, ended: MessagesSessionFile.Ended(rawValue: f.ended) ?? .signInAgain)
+    }
+
+    /// Publishes the mark under the mark's lock (`withLock`), so the app never removes a mark it
+    /// did not read.
+    /// Only under the lock: a mark written beside the app's compare-and-remove could be removed
+    /// unread. Without the lock in time nothing is written; the sheet that heard the end still
+    /// stops (`SessionEndLatch`), and Plain meets the same answer on its own next call.
+    @discardableResult
+    public func publish(in files: MessagesSharedFiles) -> Bool {
+        Self.withLock(files) { (try? write(to: files.sessionEndMark)) != nil } ?? false
+    }
+
+    /// Removes the mark only if it is still `expected` (any mark when nil), under the lock.
+    /// Without the lock in time nothing is removed: the mark stays for the next pass.
+    @discardableResult
+    public static func remove(in files: MessagesSharedFiles, ifStill expected: MessagesSessionEndMark?) -> Bool {
+        withLock(files) {
+            if let expected, read(files.sessionEndMark) != expected { return false }
+            return (try? FileManager.default.removeItem(at: files.sessionEndMark)) != nil
+        } ?? false
+    }
+
+    /// One writer or remover at a time across the app and the extension: an exclusive `flock` on
+    /// `session-ended.lock`, held for one small file write at most. `flock` belongs to the open
+    /// file, so the kernel releases it when its process dies (a Share extension iOS ends, killed
+    /// or crashed, never keeps it). A holder that is alive but suspended (iOS froze the extension
+    /// mid-write) is waited on for `lockWait` at most, never blocking: nil when the lock was not
+    /// had. Never called on the main thread (the engine's actor, the extension's detached send).
+    static func withLock<T>(_ files: MessagesSharedFiles, wait: Duration = lockWait, _ body: () -> T) -> T? {
+        try? FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
+        let fd = open(files.sessionEndMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        let deadline = ContinuousClock.now + wait
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return nil }
+            usleep(10_000)
+        }
+        defer { flock(fd, LOCK_UN) }
+        return body()
+    }
+
+    /// Long enough for the other process's one small write, short enough that a frozen holder
+    /// costs nothing anyone waits on.
+    static let lockWait: Duration = .milliseconds(300)
+
+    public func write(to url: URL) throws {
+        let f = File(v: Self.version, generation: generation, token_sha256: tokenHash.base64EncodedString(), ended: ended.rawValue)
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
         try DurableFile.publish(try e.encode(f), at: url)

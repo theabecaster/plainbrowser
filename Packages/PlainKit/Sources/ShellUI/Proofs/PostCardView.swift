@@ -152,6 +152,7 @@ final class PostCardView: UIView {
         case .tiktok: "music.note"
         case .youtube: "play.rectangle"
         case .x: "text.bubble"
+        case .some(let other): other.symbolName
         case nil: "link"
         }
     }

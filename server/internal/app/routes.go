@@ -113,6 +113,8 @@ func (a *App) routes() http.Handler {
 	app("DELETE /v1/comments/{id}/like", cm.HandleUnlike)
 	app("GET /v1/comments/liked", cm.HandleLiked)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
+	// AI summary reports: anonymous, no session read (docs/privacy.md).
+	app("POST /v1/ai-reports", a.AIRep.Handle)
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,

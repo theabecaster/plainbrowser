@@ -1924,10 +1924,17 @@ final class HostLabel: UILabel {
         let wholeWidth = ceil(whole.size().width)
         guard wholeWidth > ceil(room) + 0.5 else { return nil }
         let least = CGFloat(FixedChoices.pillHostMinimumScale)
-        // A hundredth under the exact share, so the rounded widths still fit.
-        let scale = max(least, (room / wholeWidth * 100).rounded(.down) / 100)
-        let drawn = scaled(text, by: scale)
-        let width = ceil(drawn.size().width)
+        // From the exact share down by hundredths until it fits: the system font's spacing
+        // changes with its size, so a text at 95% is not 95% as wide. At most ten measurements,
+        // once per text and width.
+        var scale = max(least, (room / wholeWidth * 100).rounded(.down) / 100)
+        var drawn = scaled(text, by: scale)
+        var width = ceil(drawn.size().width)
+        while width > ceil(room) + 0.5, scale > least {
+            scale = max(least, ((scale - 0.01) * 100).rounded() / 100)
+            drawn = scaled(text, by: scale)
+            width = ceil(drawn.size().width)
+        }
         let leadLength = max(0, text.length - hostLength)
         let leadWidth = leadLength > 0
             ? ceil(drawn.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width) : 0

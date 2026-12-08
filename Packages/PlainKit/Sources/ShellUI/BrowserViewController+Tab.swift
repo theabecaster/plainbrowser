@@ -380,6 +380,9 @@ extension BrowserViewController {
     ///   profile changes only by an explicit pick").
     func show(_ tab: Tab, pickingProfile: Bool = false) {
         guard self.currentTab !== tab else { return }
+        // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
+        // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
+        dismissPostViewer()
         guard pickingProfile || !session.tabs.isOfOtherProfile(tab) else {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)

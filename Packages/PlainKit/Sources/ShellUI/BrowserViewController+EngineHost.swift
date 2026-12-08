@@ -15,6 +15,9 @@ extension BrowserViewController: EngineHost {
     // MARK: TabPresenter
 
     public func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab) {
+        // A page in the post viewer opened a window: the viewer's page becomes a tab first, so
+        // the new one has an opener in the list to sit beside and go back to.
+        if opener === messagesUI.viewer.tab { promotePostViewer() }
         session.tabs.add(child, after: opener)
         // A popup of a page of another profile (one the window left) waits in that profile's list:
         // only an explicit pick moves the window to another profile (F14 of the tab model).
@@ -25,6 +28,8 @@ extension BrowserViewController: EngineHost {
     }
 
     public func pool(_ pool: WebViewPool, tabRequestsClose tab: Tab) {
+        // The post viewer's page is in no list: its `window.close()` closes the viewer.
+        if isPostViewerTab(tab) { return dismissPostViewer() }
         closeTab(tab, offer: .undoOnly)
     }
 

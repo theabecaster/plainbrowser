@@ -638,6 +638,8 @@ actor PreviewBackend: MessagesBackend {
         if visible { markRead(conversationID: conversationID) }
     }
 
+    func setTyping(_ typing: Bool, conversationID: String) {}
+
     func setMuted(until: Date?, conversationID: String) throws {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
         byID[conversationID]?.summary.mutedUntil = until

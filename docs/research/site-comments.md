@@ -71,7 +71,8 @@ committed URL of the page on screen, after redirects; with Reader open, the arti
 2. No user name or password in the URL. Port absent or the scheme's default (80, 443). Otherwise:
    none. A non-default port is a developer's server, not a site.
 3. Host: IDNA ToASCII (UTS 46, nontransitional), then lowercase, then one trailing dot removed.
-   ToASCII fails: none. The key is the ASCII form (`xn--…`), so one host has one key however it
+   The exact flags are pinned in `messages-api.md` §16a ("Host mapping", 2026-12-08) and held by
+   the shared vectors `messages-fixtures/comment-host-idna.json`. ToASCII fails: none. The key is the ASCII form (`xn--…`), so one host has one key however it
    was typed.
 4. None for: an IP literal (v4 or v6); a single label; `localhost` and `*.localhost`; hosts ending
    in `.local`, `.internal`, `.lan`, `.home.arpa`, `.arpa`, `.onion`, `.test`, `.example`,
@@ -175,7 +176,10 @@ On the phone: the sheet's data lives in memory and goes when the sheet closes. T
 ids of comments it liked (to draw the filled heart), in the Messages database; Clear History and
 Data and Sign Out erase them. The heart is this phone's memory, not the server's: after a sign-out
 or on another phone a liked comment shows an empty heart, and a tap answers with the server's
-`{liked, like_count}`, which the app takes as the truth (accepted). A draft is kept per host in memory while the app runs, never on disk.
+`{liked, like_count}`, which the app takes as the truth (accepted). **Superseded 2026-12-08
+(owner rule: user data follows the account):** `GET /v1/comments/liked` (`messages-api.md`
+§16a) gives the account's liked ids, so a new phone or a reinstall fills the same hearts; the
+phone's list becomes a cache of it. The route names no host, so reads stay without an account. A draft is kept per host in memory while the app runs, never on disk.
 
 ### Privacy text
 

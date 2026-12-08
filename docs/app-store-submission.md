@@ -23,8 +23,8 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
 0. **Blocker: the notification filtering entitlement.** The App Store 1.0 release waits for Apple
    to grant `com.apple.developer.usernotifications.filtering`, request **N86APMPNY9**, for the
    notification extension. Nothing can check it through the API. The owner watches his email and
-   the developer portal for the grant. When it comes, apply it as `docs/messages-followups.md` §1
-   says, before the 1.0 build. What App Review sees with and without it:
+   the developer portal for the grant. When it comes, apply it with the checklist in
+   `docs/research/messages-notifications.md` §13, before the 1.0 build. What App Review sees with and without it:
    `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version.** The ASC version is `1.0`; `project.yml` has `MARKETING_VERSION: "0.1.0"`, and
    App Store Connect attaches only a build whose version string equals the version's. Set

@@ -313,7 +313,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         item.filename = name
         // A Wallet pass goes to the Add to Wallet sheet, not to Downloads, where this device can
         // add passes and a window is there to show the sheet.
-        if isPass, item.pool?.host != nil, walletPasses.canAddPasses() {
+        // The answer loads PassKit the first time (off the main thread): the download may have been
+        // cancelled meanwhile, and its row then stays as it is.
+        if isPass, item.pool?.host != nil, await walletPasses.canAddPasses(), active[ObjectIdentifier(download)] === item {
             item.isWalletPass = true
             downloads.removeAll { $0 === item }
         }
@@ -440,13 +442,14 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 else {
                     throw URLError(.cannotDecodeContentData)
                 }
-                if item.isWalletPass
-                    || (WalletPassRules.isPass(mimeType: result["type"] as? String, filename: item.filename, url: nil)
-                        && item.pool?.host != nil && walletPasses.canAddPasses()) {
-                    if await offerToWallet(data, from: item) {
-                        end(item, .inWallet)
-                        return
-                    }
+                var isPass = item.isWalletPass
+                if !isPass, WalletPassRules.isPass(mimeType: result["type"] as? String, filename: item.filename, url: nil),
+                   item.pool?.host != nil {
+                    isPass = await walletPasses.canAddPasses()
+                }
+                if isPass, await offerToWallet(data, from: item) {
+                    end(item, .inWallet)
+                    return
                 }
                 guard let destination = await reserveDestination(for: item.filename) else {
                     throw URLError(.cannotCreateFile)

@@ -43,6 +43,10 @@ public enum NotificationChoices {
     /// A notification's text is cut here: a lock-screen row shows a few lines, and the extension
     /// has 24 MB.
     public static let maxBodyScalars = 300
+    /// A reaction row quotes the reacted-to message's first line up to here (iMessage-style
+    /// `Reacted ❤️ to "see you at 8"`): a row is one or two lines, and the reaction, not the
+    /// quote, is the news.
+    public static let reactionQuoteScalars = 80
     /// A photo's picture is fetched for its row only up to this sealed size (2026-12-07): a photo
     /// as Plain sends it (2,048 px, JPEG at 0.82) is about 0.3 to 1.5 MB, so nearly every photo
     /// gets one; a larger one (a big PNG) costs a phone's data and the extension's 30 seconds for
@@ -118,7 +122,7 @@ public enum NotificationComposer {
         info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
     ) -> NotificationPlan {
         guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID),
-              let text = bodyText(opened.body)
+              let text = bodyText(opened.body, me: snapshot.accountID)
         else { return .generic }
         let h = opened.header
         let contact = snapshot.contact(h.senderAccount)
@@ -183,17 +187,52 @@ public enum NotificationComposer {
         .init(accountID: c.accountID, handle: c.handle, name: ShownName.of(name: c.name, handle: c.handle), avatar: c.avatar)
     }
 
-    /// §8 Wording. Nil: a kind that is never shown.
-    static func bodyText(_ body: Body) -> String? {
+    /// §8 Wording. Nil: a kind that is never shown. `me`: this account, for a reaction's target.
+    static func bodyText(_ body: Body, me: ID16?) -> String? {
         switch body {
         case .text(let text, _): clipped(text)
         case .card(_, let text): firstLine(text) ?? "Sent a link"
         case .media(let items, let text): firstLine(text) ?? Self.mediaLine(items)
         // The file's name, without an emoji of Plain's (§8: "no emoji added by Plain").
         case .file(let file, let text): firstLine(text) ?? clipped(file.name)
-        case .reaction(_, _, let emoji, let remove): remove ? nil : "Reacted \(emoji) to your message"
+        // The extension cannot read the target today (it holds no history; notifications spec
+        // §8 "Reaction quotes"), so a reaction to this account's message says "your message".
+        case .reaction: reactionText(body, me: me, target: nil)
         default: nil
         }
+    }
+
+    /// §8 "Reaction": the reaction and what it was to, iMessage-style. `me`: this account, when
+    /// the caller can tell; a reaction whose signed `target_author` is someone else then never
+    /// says "your" (the server's `quiet` is only the sender's claim). `target`: the reacted-to
+    /// message, only from a source that holds this account's own messages and drops unsent and
+    /// deleted ones; nil says "your message". Nil result: a removal, which never shows.
+    static func reactionText(_ body: Body, me: ID16?, target: ReactionTarget?) -> String? {
+        guard case .reaction(_, let author, let emoji, let remove) = body, !remove else { return nil }
+        if let me, author != me { return "Reacted \(emoji) to a message" }
+        guard let target else { return "Reacted \(emoji) to your message" }
+        switch target {
+        case .quote(let text):
+            guard let quote = quoted(text) else { return "Reacted \(emoji) to your message" }
+            return "Reacted \(emoji) to \u{201C}\(quote)\u{201D}"
+        case .photo: return "Reacted \(emoji) to your photo"
+        case .photos: return "Reacted \(emoji) to your photos"
+        case .video: return "Reacted \(emoji) to your video"
+        case .videos: return "Reacted \(emoji) to your videos"
+        case .photosAndVideos: return "Reacted \(emoji) to your photos and videos"
+        case .link: return "Reacted \(emoji) to your link"
+        }
+    }
+
+    /// A reacted-to message's words for the row: its first line, sanitized, cut at
+    /// `NotificationChoices.reactionQuoteScalars`. Nil when nothing readable is left.
+    static func quoted(_ text: String) -> String? {
+        guard let line = MessageText.sanitized(text).split(separator: "\n", omittingEmptySubsequences: true).first else { return nil }
+        let s = line.trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { return nil }
+        guard s.unicodeScalars.count > NotificationChoices.reactionQuoteScalars else { return s }
+        let cut = String(String.UnicodeScalarView(s.unicodeScalars.prefix(NotificationChoices.reactionQuoteScalars)))
+        return cut.trimmingCharacters(in: .whitespaces) + "…"
     }
 
     /// "Photo", "Video", "3 Photos", "2 Photos, 1 Video": what a `media` message holds.
@@ -231,6 +270,39 @@ public enum NotificationComposer {
     }
 }
 
+
+/// What a reaction row says the reaction was to (notifications spec §8 "Reaction quotes"): this
+/// account's own message, as its source read it. No source exists in the extension yet, so
+/// rows say "your message"; the wording is ready for one.
+enum ReactionTarget: Equatable, Sendable {
+    /// Words to quote: a text, a caption, a link's text, a file's name.
+    case quote(String)
+    case photo, photos, video, videos, photosAndVideos
+    /// A link with no text of its own.
+    case link
+
+    /// The target as its own body reads: a caption first, as the row of the message itself does.
+    /// Nil for a kind that is not a message.
+    init?(_ body: Body) {
+        switch body {
+        case .text(let text, _): self = .quote(text)
+        case .card(_, let text): self = text.flatMap { NotificationComposer.quoted($0) }.map(Self.quote) ?? .link
+        case .media(let items, let text):
+            if let caption = text.flatMap({ NotificationComposer.quoted($0) }) { self = .quote(caption); return }
+            let videos = items.filter { $0.type == .mp4 }.count, photos = items.count - videos
+            switch (photos, videos) {
+            case (0, 0): return nil
+            case (1, 0): self = .photo
+            case (_, 0): self = .photos
+            case (0, 1): self = .video
+            case (0, _): self = .videos
+            default: self = .photosAndVideos
+            }
+        case .file(let file, let text): self = .quote(text.flatMap { NotificationComposer.quoted($0) } ?? file.name)
+        default: return nil
+        }
+    }
+}
 
 /// The photo a notification shows (owner, 2026-12-07): the first item of a `media` message, when
 /// it is a picture whose sealed object is at most `NotificationChoices.pictureMaxBytes`. The

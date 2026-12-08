@@ -142,9 +142,17 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 		if req.MembershipVersion != uint64(version) || (req.MembershipHash != nil && string(*req.MembershipHash) != string(head)) {
 			return membershipStale(ctx, tx, &conversation{ID: conv, Version: uint64(version)}, req.MembershipVersion)
 		}
+		// A request is not a conversation yet (wire §8): nothing is relayed
+		// from a member whose own state is not accepted, nor to one. The
+		// answer is the same 202, so the sender learns nothing from it.
+		states, err := memberRows(ctx, tx, conv)
+		if err != nil {
+			return err
+		}
+		senderAccepted := states[sess.Account].State == "accepted"
 		// Every target is a current, non-revoked device of a current member.
 		// Targets between blocked accounts are dropped.
-		rows, err := tx.Query(ctx, `SELECT d.device_id, `+blockedBetweenSQL("d.account_id", "$3")+`
+		rows, err := tx.Query(ctx, `SELECT d.device_id, d.account_id, `+blockedBetweenSQL("d.account_id", "$3")+`
 			FROM devices d JOIN conversation_members m ON m.conversation_id = $1 AND m.account_id = d.account_id
 			WHERE d.device_id = ANY($2) AND d.in_list AND d.signed_out_at IS NULL`, conv, targets, sess.Account)
 		if err != nil {
@@ -152,11 +160,11 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 		}
 		deliver := map[ids.ID]bool{}
 		n := 0
-		var d ids.ID
+		var d, owner ids.ID
 		var blocked bool
-		if _, err := pgx.ForEachRow(rows, []any{&d, &blocked}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&d, &owner, &blocked}, func() error {
 			n++
-			if !blocked {
+			if !blocked && senderAccepted && states[owner].State == "accepted" {
 				deliver[d] = true
 			}
 			return nil

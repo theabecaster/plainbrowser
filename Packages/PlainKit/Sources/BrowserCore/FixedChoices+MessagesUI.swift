@@ -33,6 +33,11 @@ extension FixedChoices {
     public static let messagesComposerCountdownFrom = 200
     /// A swipe on a bubble arms Reply after this travel; it follows the finger at half speed past it.
     public static let messagesReplySwipeArm = 56.0
+    /// A reply swipe begins only when the finger comes down on the message itself (bubble, card,
+    /// photos, quote), grown by this much on every side: a thumb on a one-word bubble's rounded
+    /// corner still catches it, and the empty row beside it stays Back's (owner, 2026-12-07:
+    /// "only if I swipe the bubble of that message").
+    public static let messagesReplySwipeSlop = 4.0
     /// How far the conversation slides to show its times.
     public static let messagesTimestampReveal = 64.0
     /// Jump to Latest shows once the newest message is further below than this.
@@ -132,4 +137,12 @@ extension FixedChoices {
     /// The viewer's deepest zoom, and a double tap's.
     public static let messagesViewerMaxZoom = 4.0
     public static let messagesViewerDoubleTapZoom = 2.5
+    /// A typing bubble that ends holds its place this long for its person's message: the signal
+    /// and the message come one after the other, and the bubble turns into the message instead
+    /// of closing its room and opening it again. Under a third of a second, so a bubble that
+    /// ends with no message (the field cleared) still leaves as it should.
+    public static let messagesTypingHandoff = 0.3
+    /// A group's typing bubble shows at most this many faces beside it: three read at a glance,
+    /// and more would push the bubble across the screen.
+    public static let messagesTypingFaces = 3
 }

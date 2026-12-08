@@ -12,6 +12,9 @@ enum BodyEncoder {
         (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
 
+    /// `typing` (§9): class `ephemeral` only, never stored.
+    static func typing(on: Bool) -> Data { json(["t": "typing", "on": on]) }
+
     static func text(_ text: String, mentions: [ID16] = []) -> Data {
         var o: [String: Any] = ["t": "text", "text": clean(text)]
         if !mentions.isEmpty { o["mentions"] = mentions.map(\.uuidString) }

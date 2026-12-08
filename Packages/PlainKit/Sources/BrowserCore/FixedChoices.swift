@@ -1464,6 +1464,20 @@ public enum FixedChoices {
     /// glyph yields only when fewer characters than this would be left (2026-11-29: it came and
     /// went by site on a 6.3" phone, where whole hosts rarely fit beside it).
     public static let privatePillKeepsHostCharacters = 10
+    /// The pill asks for a host's site and subdomain on every chrome update, so the answers are
+    /// kept (`HostDisplay`): this many hosts, far more than a session's open tabs, then the store
+    /// starts over. An answer is a few short strings.
+    public static let hostDisplayCacheLimit = 512
+    /// A site's name that does not fit the resting pill, once every glyph has given it its room,
+    /// is drawn smaller, down to this share of the text size: 90% still reads as the same text
+    /// (about 15 pt of the body's 17), and buys a name one or two more characters, enough for
+    /// "wikipedia.org" on a 375 pt phone. Smaller, the address would read as a caption. Only the
+    /// narrowest pills ever use it (docs/decisions.md, "The pill shows the site").
+    public static let pillHostMinimumScale: Double = 0.9
+    /// A host still wider than its room fades at its head over this many points instead of an
+    /// ellipsis: about two characters, so the fade reads as the text going on, and what is left
+    /// of the name stays sharp. Brave uses 20 pt, Firefox 40 pt on wider bars.
+    public static let pillHostFadeWidth: Double = 18
     /// The phone bar keeps Forward in its row only from this window width (points): narrower (the
     /// SE and the mini, 375 pt), Back, the pill, Messages, Tabs and More already fill it, and with
     /// Forward too the pill was about 119 pt, a host cut to a few letters. There Forward is in

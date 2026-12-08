@@ -165,6 +165,7 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
             }
         }
+        if blocked { await typingEnded(byBlocked: account) }
         await publishAll()
     }
 
@@ -191,6 +192,7 @@ extension MessagesEngine {
         // was here is read before the first try: the stream may store it just after that try, so
         // a look afterwards would find it and give up.
         guard let conversation = ID16(uuidString: conversationID) else { return false }
+        typingEndedBySend(conversation)
         let known = (try? await self.store?.read { db in try db.conversationRowID(conversation) != nil }) ?? false
         if await store(message, id: id, conversationID: conversationID) { return true }
         guard token != nil, !known else { return false }
@@ -482,7 +484,10 @@ extension MessagesEngine {
             let content = OutboxContent(
                 body: BodyEncoder.reaction(target: ref.clientID, targetAuthor: ref.author, emoji: wire, remove: one == nil),
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
-                quietAccount: ref.author == own.account ? nil : ref.author.uuidString
+                // Only a reaction that adds tells the author (`quiet`); a removal pushes nothing
+                // (notifications spec §8: a removal never shows, and without the filtering
+                // entitlement the extension could only show "New message" for it).
+                quietAccount: ref.author == own.account || one == nil ? nil : ref.author.uuidString
             )
             try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             return nil
@@ -660,6 +665,8 @@ extension MessagesEngine {
             await markRead(conversationID: conversationID)
             startVisibleSignal()
         } else if visibleConversation == conversation {
+            // Left the conversation: no bubble of this account stays behind.
+            await setTyping(false, conversationID: conversationID)
             visibleConversation = nil
             visibleTask?.cancel()
             visibleTask = nil
@@ -786,7 +793,11 @@ extension MessagesEngine {
     func setReadReceipts(_ on: Bool) async throws {
         guard store != nil else { throw MessagesError.notSignedIn }
         await noteSettings([.readReceipts(on)])
-        if !on { await dropReadReceipts() }
+        if !on {
+            await dropReadReceipts()
+            // Off: this account neither sends nor shows typing.
+            clearTypingIn()
+        }
         await publishAll()
     }
 }

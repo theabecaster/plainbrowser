@@ -1520,9 +1520,9 @@ Research and sources: docs/research/print-pdf.md.
 
 Research and sources: docs/research/cookie-banners.md.
 
-- **Chosen:** DuckDuckGo's autoconsent 18.12.0 (MPL-2.0), unmodified, bundled by
+- **Chosen:** DuckDuckGo's autoconsent 18.20.0 (MPL-2.0, bumped 2026-12-08), unmodified, bundled by
   `tools/autoconsent` (npm + esbuild, pinned) into `ContentBlocking/Resources/CookieBanners`: a
-  129 KB script (engine and Plain's 40-line bridge) and 736 KB of rules. It finds the consent
+  131 KB script (engine and Plain's 40-line bridge) and 845 KB of rules. It finds the consent
   manager (OneTrust, Cookiebot, Didomi, Sourcepoint, TrustArc, Usercentrics and about 1,600
   rules for the long tail), clicks through to "reject all" including second-layer settings
   screens, and checks the result. Default on (`FixedChoices.cookieBannersHandled`); "Turn Off
@@ -8339,74 +8339,6 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
 - Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
   `HandoffStore`'s lifetimes, each with its reason in place.
 
-## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
-
-The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
-`Engine/` the store, the wire client and the sync loops). The specs are the contract; these are
-the choices where they were silent, or where phase 1 does less than they describe.
-
-- **The seam.** `MessagesService` (`@Observable @MainActor`) publishes plain values
-  (`ConversationSummary`, `MessageItem`, `Friend`, `FriendRequest`) and takes actions; a
-  `MessagesBackend` protocol sits under it with two implementations, the live `MessagesEngine`
-  and the in-memory fixtures (`MessagesService.preview()`, `-PlainMessagesFixtures`). Ids on the
-  seam are lowercase UUID strings, as on the wire. Send is synchronous and optimistic (the
-  bubble's id is its client id from the tap on); everything else is `async`.
-- **The store lives in the `Messages` target, not `Storage`** (storage S4.1 says `Storage`).
-  The engine owns the single instance and nothing else reads it, and `Storage` was closed to
-  other lanes while it moved off GRDB. The schema is the spec's block byte for byte (`m1.initial`,
-  generated from `docs/messages-storage.md`; a test compares them). `m2.engine` and `m3.groups`
-  add the engine's own columns: delivered and read marks on a message, the DM's other member,
-  who added this account to a group, a sent-profile mark, the pin's verification date.
-- **Own edits and reactions are applied when they are sent**, not when their own envelope comes
-  back (storage S6.13, S6.18 draw them from the outbox until then). The own copy only gives them
-  their `seq`. Simpler to read, and the bubble never changes twice; the cost is that an edit the
-  server refuses for good stays on the sender's screen as edited.
-- **Pins are stored as the accepted chain of lists and rebuilt from it.** A rebuilt pin knows
-  which devices left but not at which queue number, so after a relaunch an envelope from a
-  removed device that was queued before its removal is held as unverified instead of accepted.
-  Phase 1 has one device per person, so this only meets a reinstall.
-- **A phone without the account key replaces the identity** (protocol §6): a reinstall on a
-  simulator, or a phone with iCloud Keychain off. Contacts see the identity change and must
-  accept it. At the 5-device cap, enrollment replaces the oldest entry without asking: in phase 1
-  every entry is a dead install of the same phone.
-- **A DM is created when the conversation is opened**, online, not as a queued outbox operation
-  (share-profile §5.2 step 5 queues it). Offline, opening a new conversation fails with
-  `.offline` and nothing is pinned.
-- **Receipts.** `delivered` goes out once per sender per queue batch; `read` on `markRead`, only
-  with the switch on and only in accepted conversations. A request tells its sender nothing.
-- **Reports** send what the reporter saw: evidence rows up to `seenThroughSeq`, counted as built
-  (10 chosen, 40 context, 50 in all; context farthest from a chosen message goes first).
-- **The server by build** (owner, 2026-12-05): `FixedChoices.MessagesServer.resolve`. Plain Dev
-  and Debug builds use `api.dev.plainbrowser.com`; the TestFlight and App Store app uses
-  `api.plainbrowser.com`. Each server has its own store folder and Keychain service. An
-  unreachable server leaves Messages signed out or offline; nothing else in Plain depends on it.
-- **Not in phase 1's engine:** photos and videos (a `media` message shows "Update Plain to see
-  this message."), the profile photo (the name is sent; the photo is kept nowhere), resend
-  requests for messages that could not be opened (they show as such), the trust snapshot and
-  handoff records for the extensions (the push and share lanes), typing, search on the seam (the
-  FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
-  failed for lack of network.
-
-## Messages: dev sign-in (2026-12-05, msg-core lane)
-
-The spec has no way to make an account without Apple or a passkey, and the simulator and the
-engine's tests need two accounts that talk. `POST /v1/auth/dev` (`server/internal/auth/dev.go`)
-takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same account.
-
-- **Dev only, twice over:** the route is registered only when `PLAIN_ENV=dev` and
-  `PLAIN_DEV_AUTH_SECRET` (at least 32 characters) is set; config refuses the variable in prod.
-  A wrong secret answers 404, like a server without the route.
-- **The secret is the gate:** the invite gate and the accounts-created limits are skipped; the
-  account cap and tombstones still apply. The account's method row is an `apple_identities` row
-  with sub `dev:<name>` and no refresh token, so every later path treats it as an ordinary account.
-- **In the app:** `MessagesService.signInForDevelopment(name:)` works only against the dev
-  server and only when the build carries the secret: the Info.plist key `PlainDevAuthSecret`,
-  filled from the gitignored `Config/Signing.local.xcconfig` in Debug builds only, or the
-  `PLAIN_DEV_AUTH_SECRET` environment variable in tests. A Release build, Plain Dev on a phone
-  included, never carries it and signs in with Apple.
-- `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
-  server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).
-
 ## Messages engine: groups and what the extensions read (2026-12-05, msg-core lane)
 
 - **Groups on the seam** (`MessagesService+Groups.swift`): create with a name and members, add,
@@ -11419,15 +11351,6 @@ background for a while and come back I'm not logged in anymore."
   a sign-out and a clear never undone, private tabs never saved, and the vault's format and late
   saves. `StaySignedInTests` (UI, launch): the five kinds of site data after the app left and was
   ended; on dev it came back "Kept 4 of 5", the session cookie lost.
-## The pill's lead word gives way to its symbol, never to a cut (2026-12-07, pill-fit)
-
-- **Chosen:** where "Reader — host", "Translated — host" or "Not Secure — host" does not fit the
-  resting pill, the word becomes the lead's symbol (`Glyph.reader`, `.translate`, `.insecure`, the
-  ones its menu items show) and the host stays whole. Measured everywhere, not only on the top
-  bar's narrow pill. Not Secure already did this on the top bar.
-- **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
-  longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
-  nothing. The symbol keeps the mode said in the room there is.
 
 ## The pill: Messages only while unread, Site Comments always (2026-12-07, pill-comments)
 
@@ -11854,3 +11777,291 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
+
+Owner: "make reactions quote the message like iMessage does".
+
+- **Words:** `Reacted ❤️ to “see you at 8”`; "your photo", "your photos", "your video", "your
+  videos", "your photos and videos", "your link"; a caption's or a link's text quoted; a file by
+  its caption, else its name. The quote is the first line, sanitized, at most
+  `NotificationChoices.reactionQuoteScalars` (80) scalars with "…". Nothing readable: "your
+  message". Table and iMessage's words: notifications spec §8, "Reaction quotes".
+- **No source in the extension yet.** The reaction body names its target by id; the extension
+  never opens the database (storage S3.1, S4.5) and the snapshot holds no messages. The words are
+  built and tested behind `reactionText(_:me:target:)`; the extension passes no target, so rows
+  say "your message" as before. Two sources are proposed in the spec (a sealed
+  `target_preview` in the reaction body, recommended; or a local quote file). Either needs the
+  lead's decision: one changes the protocol, the other the storage contract.
+- **Owner decision (2026-12-08): keep "your message".** Neither source is built. No quote of the
+  message text in a reaction row, so nothing unsent can ever show. Both proposals stay in the spec
+  as not chosen.
+- **Never "your" for someone else's message.** The server's `quiet` is the sender's claim; the
+  row now checks the signed `target_author` and says "Reacted ❤️ to a message" otherwise.
+- **A removal pushes nothing.** The sender now sends a reaction removal with `notify: none`
+  (the matrix allows both values for a reaction, so the wire is unchanged; protocol §8's sender
+  rule now says `quiet` only for an add). Before, a removal went
+  `quiet`, and the extension, which cannot show nothing without the filtering entitlement, showed
+  "New message".
+- **Rejected:** quoting from a copy of the database in the App Group (S3.1 forbids it: a second
+  reader of the message store, outside its `secure_delete`).
+
+## Server audit fixes (2026-12-08, server-audit)
+
+An audit for the Android plan (`~/plainbrowserAndroid/docs/inventory/07-server.md` SV-022, SV-023,
+plan 05 §2.10) found five server gaps on `dev`. Each was checked against the code first.
+
+- **A report of a `file` message verifies.** The verifier knew `text`, `card`, `media` and `edit`,
+  so a file item always printed "Could not be verified" and could never support a ban. It now
+  checks the file ref with the app's `FileRef` rules (lowercase RFC 6838 type of 3 to 127 bytes,
+  a name of 1 to 255 scalars after the text rules with no `/`, `\`, `:`, line feed, leading dot
+  or edge space) under class `message`, and `reports show` prints the type, the name and the
+  caption. A flow test reports each kind a client sends.
+- **Invite links are minted as `/join#<code>`.** `POST /v1/invites` answered `/join/<code>`, a
+  path the web host never served. The `/join` page and the app read the code from the fragment,
+  which no server or edge log sees, so the minted link moved to that form, not the page to the
+  path. Dormant while the invite gate is off.
+- **The Site Comments host mapping is pinned** to the URL Standard's domain to ASCII (UTS #46,
+  nontransitional, CheckBidi and CheckJoiners on, CheckHyphens and STD3 off), the mapping a
+  browser applies to the host it loads (`messages-api.md` §16a). The server's own NFKC, lowercase
+  and Punycode differed from ICU on dotted capital I (`İstanbul.com` gave `istanbul.com`), soft
+  hyphen, zero width space, a ZWJ after a virama and a leading combining mark. Only the Unicode
+  step changed: an ASCII host is never remapped, and every `xn--` label accepted before is still
+  accepted, so no stored key, author tag or `/c#` link changes (plan 05 §2.10's rule). The shared
+  vectors `docs/messages-fixtures/comment-host-idna.json` were checked against Foundation's `URL`
+  (ICU) on NFC input and agree on every Unicode case.
+- **New dependency: `golang.org/x/net` (BSD-3-Clause), for `idna` only**, pinned at v0.58.0, the
+  last release that keeps `golang.org/x/text` at the server's v0.41.0. Why: UTS #46 needs the
+  Unicode IDNA mapping table; writing it by hand is what drifted. The same authors as
+  `golang.org/x/text`, already the server's.
+- **Likes follow the account.** The server already kept one row per account and comment;
+  `GET /v1/comments/liked` returns the account's liked ids (1,000 a page, newest like first, only
+  visible comments). It takes no host, so the read routes stay without an account. No migration.
+- **CI runs the server's checks:** a `server` job in `.github/workflows/ci.yml` (Ubuntu) runs
+  `go vet ./...` and `server/scripts/test.sh -race ./...` against a throwaway Postgres from the
+  runner's own install, on every push to `dev` and nightly.
+- **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
+  Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
+  the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
+## The pill shows the site (2026-12-07, url-fit)
+
+Owner: "in regular devices like the 14 pro the url gets truncated weird, see if you have a more
+elegant way to make it fit". With Back, Forward, the glyphs, Reload, Messages, Tabs and More in
+the bar, a 393 pt phone's pill read "…loper.apple.com". The survey is
+`docs/research/url-display.md`.
+
+- **Chosen: the whole host while it fits, else the site alone.** The site is the registrable
+  domain (the public suffix plus one label): "developer.apple.com" becomes "apple.com",
+  "news.bbc.co.uk" becomes "bbc.co.uk". No ellipsis, no half a subdomain. The whole address is one
+  tap away, as before. Chromium's guidelines allow exactly this in a narrow bar, and Safari shows
+  "just the domain name" by default.
+- **The subdomain is dimmed** (`Palette.textSecondary`; the site in the ink) where the whole host
+  shows, as Firefox does. The site is the part that says whose page this is, so it is the part
+  that stands out.
+- **Phishing is the hard rule.** A subdomain is the attacker's to fill: "apple.com.evil.example"
+  shows dimmed "apple.com." before "evil.example" where it fits and "evil.example" alone where it
+  does not. The pill never shows part of a subdomain, so a trusted name can never sit beside a
+  cut. A site's own name is never cut while anything else can give way: Messages, Site Comments
+  and Page Appearance yield first (they measured against the host's last ten characters before;
+  now against the whole site), and a private page's word "Private" goes first (its mark stays),
+  on every pill, not only the phone bar's.
+- **A site still too long is drawn smaller, then fades; never an ellipsis** (the lead, after the
+  SE's captures: its pill held about eight characters at full size). Once the glyphs have given
+  way the host is drawn down to 90% of its size (`FixedChoices.pillHostMinimumScale`: enough for
+  "wikipedia.org" on a 375 pt phone, and still the same text to the eye). If it is still wider,
+  the text stays whole in the label, keeps its end, and its head fades over 18 pt
+  (`pillHostFadeWidth`) behind the lead, which stays whole (`HostLabel`: the private mark and
+  word, a lead's symbol). The fade says the name goes on; nothing is cut silently, and no "…"
+  stands where letters were. Chrome on Android, Firefox and Brave mark the cut the same way. The
+  same label draws hosts with no known site (an IP address), so the pill has one cut mark.
+  The scale is the last step before the fade, never used to keep a glyph or a subdomain.
+- **The ladder, in order:** lead in words and the whole host; the lead as its symbol and the
+  whole host (pill-fit's rule: a word gives way before anything is cut); the site alone, the lead
+  in words again if they fit ("Reader — apple.com"), else its symbol; the glyphs yield
+  (Messages, Site Comments, Page Appearance); a private page's word goes; the site is drawn
+  smaller, to 90%; its head fades. The collapsed bar keeps the form the resting bar chose, so a scroll never
+  changes the host. A host sliding in on a bar swipe is in the form it will rest in.
+- **`www.` still goes, but never when it is the site itself.** "www.co.uk" and "www.github.io"
+  are registrable names; the old rule showed them as "co.uk" and "github.io", a suffix anyone can
+  register under. `m.` is a subdomain like any other (dimmed, first to go): Chrome keeps it in
+  the address bar on every platform.
+- **Hosts with no known site are as before:** IP addresses, localhost, one-label names, names
+  whose ending the list does not know (printer.lan) and a public suffix itself (github.io) show
+  whole and are cut at the head when they must be. The list's fallback rule (an unknown ending is
+  a suffix) is not used: Plain does not vouch for a site it cannot name.
+- **The Public Suffix List is in the binary, whole.** A hand-kept set of common endings (co.uk,
+  com.au) would be wrong for the rest, and a wrong site is a spoofing risk ("evil.co.uk" as
+  "co.uk"). Both sections are used: under a private suffix each name is someone else's site
+  ("alice.github.io" is not GitHub's; the top band's `baseDomain` note of 2026-11 hit exactly
+  this without a list). `tools/public-suffix/generate.py` writes
+  `BrowserCore/PublicSuffixRules.swift`: 10,563 rules as one sorted text (international names in
+  their ASCII form, as `URL.host()` gives them), about 150 KB. `PublicSuffixList` does a binary
+  search over that text: nothing is loaded, parsed or kept in memory, no file is read, nothing
+  runs at launch. A lookup is a few dozen byte comparisons, and `HostDisplay` keeps the answer
+  per host (`FixedChoices.hostDisplayCacheLimit`). Layout never asks: the texts are built once per
+  `display`, and the form is measured once per text, room and font.
+- **Licence:** the list is MPL-2.0. The generated file keeps the MPL header and stays MPL-2.0 (a
+  modified copy of the list is still Covered Software). MPL 2.0 §3.3 allows it in a Larger Work
+  under other terms, and the AGPL-3.0 is a named Secondary License (§1.12); the FSF lists MPL 2.0
+  as compatible with the AGPL 3. The source is named in the file's header. Update: run the
+  script and commit; do it with each release, like the cookie banner rules.
+- **International names** show in their ASCII form (xn--…), as before: no lookalike letters.
+  Only a name in plain ASCII is split at all: a percent-encoded label ("alice.%67ithub.io") or
+  raw Unicode would miss its rule, so such a host is shown whole (Codex's security round).
+- **Not done, and why:**
+  - *Shrinking the font before anything else gives way:* no browser does, and a host whose size
+    changes from site to site reads as a fault. It is only the step before the fade.
+  - *Reload giving its room on the SE:* it would free 34 pt (four characters), but a control
+    that comes and goes by the site's length is worse than a faded head. Open to the lead.
+  - *A private page that is not secure dropping its warning triangle for the site* (Codex's
+    security round asked for it): the triangle stays while ten characters of the host show, as
+    before. A warning is worth more than the faded head of a name, and the fade is not silent.
+  - *One history button on 390 to 430 pt phones:* not needed. With the site alone every common
+    host fits beside Forward on a 393 pt phone (captures), and Forward in the row is worth more
+    than a subdomain. The narrow-phone rule (`phoneBarForwardMinWidth`) is unchanged. Open to
+    the owner's veto.
+  - *The title instead of the address* (Arc): the title is the page's to write.
+- **Known rough, for a follow-up (captures, 2026-12-08):** the SE's pill holds a site of up to
+  13 characters whole ("wikipedia.org", drawn smaller); longer ones fade at the head
+  ("overflow.com"), and in a private tab the mark costs room, so the fade starts at about ten
+  ("ample.com"). On a 393 pt phone a 17-character site fades by a letter or two. The
+  owner-approved list of well-known site names (keyed by the exact registrable domain) is not
+  built: the lane was handed back under "ship fast", and several of the names are no shorter
+  than the room ("Stack Overflow"). Reload giving its room on the SE is the other lever.
+- **Tests:** `HostDisplayTests` (multi-part and wildcard suffixes, exceptions, private suffixes,
+  international names, IPs, localhost, attack hosts, percent-encoded and over-long names, the
+  list's order), `AddressPillSiteFitTests` (every width from 110 to 430 pt in six states: only
+  the whole host or the site ever shows, never an ellipsis; the glyphs yield before the scale;
+  the scale never goes under 90%; the lead is whole). Captures: `UrlFitCaptureTests`.
+
+- **Signposts:** `wallet.load` (interval, off main, once per process: see "PassKit loads on the
+  first pass"), `wallet.read` (interval, off main), `wallet.show` (event).
+
+## PassKit loads on the first pass (2026-12-07, perf-launch)
+
+TestFlight build 2612071923 launched slower and held more memory: the batch A/B against
+`perf-baseline` failed on first frame (+14%), search field (+10%), last-tab launch (+15%) and
+memory (+4 MB), with every other metric the same.
+
+- **Culprit.** The `wallet-passes` merge (cf6c4a38), alone. Measured against its parent
+  (d924df0a) on m6desk, launch tests only, 3 rounds: first frame 512.8 to 572.2 ms (+60.9),
+  search field 246.6 to 272.2 ms (+26.2), last-tab launch 357.6 to 406.1 ms (+42.6), memory
+  66.5 to 69.9 MB (+3.5). That is the whole regression. The send fix, the bar's Messages
+  button, `pending-ux` and the re-download changes cost nothing that the A/B can see.
+- **Cause.** `import PassKit` in WebEngine and ShellUI. An import links the framework into the
+  app (`otool -L`: `PassKit.framework/PassKit` and `libswiftPassKit.dylib`), so every launch
+  loads PassKit and what it needs, and pays for it after `main` too (the intervals start at
+  `main`), though only a page's "Add to Apple Wallet" ever uses it. No Wallet code ran at
+  launch; the link alone was the cost.
+- **Fix.** No app source imports PassKit. `WalletPassKit` (WebEngine) loads it with `dlopen`
+  the first time a page serves a pass, off the main thread, once per process, and makes its
+  three public calls through the Objective-C runtime: `PKPass(data:)`,
+  `PKAddPassesViewController.canAddPasses()` and `PKAddPassesViewController(passes:)`. A pass
+  is held as `NSObject`. The sheet's delegate answers `addPassesViewControllerDidFinish:` by
+  its selector. `WalletPassReader.canAddPasses` became async (it is the first ask, so it
+  loads), and a download cancelled while it waits stays a cancelled download. The feature is
+  unchanged for the person.
+- **Result.** `scripts/perf-ab.sh perf-baseline --host m6desk` on e14d36f5 (the fix with dev
+  c61c2a06 merged in), 5 rounds: every metric the same. First frame 498.6 to 500.8 ms, search
+  field 246.8 to 244.5 ms, last-tab launch 348.4 to 351.9 ms, memory 66.5 to 66.5 MB. The
+  built app no longer lists PassKit among its libraries (`otool -L`).
+- **Why not a weak link or a lazy link.** A weak link still loads the framework at launch when
+  it is there. The linker's lazy loading (`-lazy_framework`) is for C functions, not for a framework's
+  Objective-C classes, which is all PassKit is to us. A framework of
+  our own around PassKit, loaded on demand, would need a new embedded target for three calls.
+- **Guards.** `scripts/check.sh --lint` refuses an import of PassKit in app code, in any form
+  (the list is `lazy_frameworks`: add a framework there when it is used rarely and costs a
+  launch). `WalletPassTests.passKitLoadsOnAskAndAnswersThroughTheRuntime` checks the load, that
+  `PKPass(data:)` is reached (PassKit's own error comes back) and that the names used are
+  PassKit's. `aPassCancelledWhileWalletIsAskedStaysACancelledDownload` covers the new wait.
+  The system sheet with a real, Apple-signed pass is checked on the device, as before.
+- **Rule from this.** A system framework that most launches never use is not imported in app
+  code. Before a new `import` of one, measure the launch A/B, or load it on first use.
+## Messages: typing indicators (2026-12-07, typing lane)
+
+Owner: "can you add typing indicators for single chats and for group chats. note how iMessage
+does it to show who is typing in a group chat". And: "ensure the ui is smooth and elegant like
+the rest of the app".
+
+- **What shows.** In a conversation, a bubble on the other side's edge under the last message,
+  with three dots, in the other side's bubble color and shape. In a group the faces of who is
+  typing stand beside it where a message's avatar would, overlapping, up to three
+  (`messagesTypingFaces`), the first to start in front. No names in the thread: the faces say
+  who, as in iMessage. In the list, the row says it in place of the last message: "Typing…" in
+  a DM (the row is the person), "Ana is typing…", "Ana and Leo are typing…" or "3 people are
+  typing…" in a group; a pinned person's name line says "Typing…". Words in the list, not dots:
+  a list of loops would move all the time, and a row must be readable by VoiceOver.
+- **Transport: the protocol's `ephemeral` class, which was specified and built on the server
+  from the start but never used by the app** (protocol §8, §9 `typing`; api §10). One
+  end-to-end encrypted envelope per device of the other members, body `{"t":"typing","on":bool}`,
+  signed and sealed like a message, padded to one size (528 bytes), posted to
+  `POST /v1/conversations/{id}/typing`. The server relays it to open streams only: it is never
+  queued, never pushed, never counted, and nothing about it is stored on either phone (memory
+  only, gone with the stream). Chosen over a `control` bundle like receipts: a control bundle is
+  queued for 30 days, takes a `seq`, wakes the outbox and reaches closed apps hours later, all
+  wrong for a signal that is stale in seconds. The server sees that an account is typing in a
+  conversation, as it sees that it sends; it cannot read the body, and "typing" and "stopped"
+  are the same size. The account's own other devices are not told.
+- **When a signal goes** (`TypingRules`, values in `FixedChoices`): the first keystroke sends
+  "typing"; while typing continues one more goes at most every 5 s (`messagesTypingRefresh`),
+  never one per keystroke; "stopped" goes when the field is cleared, the conversation leaves the
+  screen or Plain leaves the foreground. Sending a message sends no "stopped": the message
+  itself ends the bubble on the other side, one request fewer. Two signals of a conversation are
+  never closer than 3.5 s (`messagesTypingMinGap`; the server takes one per 3 s), so a "stopped"
+  inside the gap waits for its end and nothing is ever refused. The receiver drops a bubble 10 s
+  after its last "typing" (`messagesTypingTimeout`: two refreshes, so one lost signal changes
+  nothing). A "stopped" the other side no longer needs (10 s passed) is not sent. A signal is
+  never retried. The service tells the engine about keystrokes at most once a second, so a
+  keystroke costs the main thread a dictionary lookup.
+- **Who never gets one, and whose never shows.** Checked on both phones, so neither relies on
+  the other or on the server: only an accepted conversation, never a request in either
+  direction (a request must not learn that its target is there); never to or from a blocked
+  person (in a group the blocked member is left out of the audience, and theirs is dropped);
+  never to someone whose key change waits for Accept (as a message leaves them out); never in a
+  group this account left. The server drops typing between blocked accounts already; it now
+  also drops it to and from a member whose conversation is a request (`typing.go`, flow test
+  `TestTypingInRequests`; the answer is the same 202). That is defense in depth: the app's rules
+  hold without it, so the app does not wait for the deploy.
+- **No new setting: typing follows Read Receipts.** Off means this account neither sends nor
+  shows typing. Why not always on, as iMessage: a typing bubble says "I have your message open
+  right now", which is more than a read receipt says, so someone who turned Read Receipts off
+  would be telling what they chose not to tell. Why not its own switch: Plain adds a setting
+  only when no single default can be right, and one privacy choice ("tell others what I am
+  doing in a conversation") covers both. It is reciprocal like receipts (others' Read shows
+  only while this account sends its own), and like them it is off on a new phone until the
+  account's choice has been read. The row keeps its name and gains no words.
+- **Checks on a signal received.** The full opening of protocol §8 (steps 4 to 10) against the
+  current device list and the receive state, plus: what the stream said about it (conversation,
+  sender account and device) must be what the sender signed; it must be newer than the last
+  signal from that device in that conversation (typing has no replay record, so this is what
+  keeps a replayed "typing" from bringing a bubble back); the gates above. A device this phone
+  does not know yet has its list read once, at most once an hour per person. Every failure
+  drops the signal silently: nothing is stored, shown or answered.
+- **Old builds ignore it.** Every build since Messages shipped reads the stream's `typing`
+  event and drops it before opening it (`readStream`: `case .heartbeat, .typing, .unknown,
+  .malformed: break`, checked at the released tag and on `dev`), and `typing` has been a known
+  body kind since protocol v1. So no version or capability gate: an old build shows nothing and
+  sends nothing, and a new one simply never sees a bubble from it.
+- **Motion** (docs/ui-motion.md §3). The bubble is not a row: it sits in room the layout keeps
+  under the rows (`ChatCollectionLayout.footer`), so a signal never measures a message again.
+  Arriving: it grows from the corner by the avatar's side (0.6 to 1) and fades in while the
+  history rises by its height, all on `Motion.content`; reading further up, it takes its room
+  below and nothing on screen moves. A message from the person typing takes the bubble's place:
+  the engine ends the bubble as the message is published, the bubble holds its place up to 0.3 s
+  (`messagesTypingHandoff`) for it, and then the message fades in where the bubble is while the
+  bubble fades out, with no rise from the composer. Leaving with no message: the ink goes and
+  the bubble folds back toward its corner (`stepFadeOut`), then its room closes on
+  `Motion.content`. A second person joining: their face fades in and the bubble makes room on
+  `Motion.content`. The dots: `Motion.typingDot…`, one wave every 1.2 s, each dot rising 3 pt
+  and coming to full ink 0.16 s after the one before, at rest between; one Core Animation loop
+  capped at 60 frames a second, running only while the bubble is in a window. Reduce Motion:
+  the dots stand still, and every move is the crossfade.
+- **Signposts:** `messages.typingSend` (interval, off main), `messages.typingReceive` (event),
+  `messages.typingBubble` (interval: "in", "out", "message").
+- **Tests.** `TypingTests` (engine, fake server): start, refresh, stop, the stop inside the gap,
+  the timeout, a message in the bubble's place with no "stopped", backgrounding and a lost
+  stream, a group with two typers in order, nothing to or from a request or a blocked person
+  (also when a client or a server sends anyway), Read Receipts off, and that a signal, a replay
+  and an unreadable one store nothing. `LiveRoundTripTests/typingReachesTheOtherPhone` (dev
+  server). `TestTypingInRequests`, `TestTyping`, `TestBlocks` (server). Captures and strips:
+  `MessagesTypingCaptureTests` on the `typing` fixture.

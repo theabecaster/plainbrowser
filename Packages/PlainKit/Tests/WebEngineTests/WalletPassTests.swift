@@ -11,6 +11,23 @@ import WebKit
 /// (unsigned, and signed with a throwaway self-signed certificate): PassKit refuses both, as it
 /// refuses any pass not signed through Apple, so the engine tests read them with the stand-in
 /// reader (`WalletPassReader.standIn`) and check PassKit's refusal on its own.
+/// Holds `canAddPasses` open until the test lets it answer.
+@MainActor
+private final class AskGate {
+    private(set) var isWaiting = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        isWaiting = true
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func open() {
+        waiter?.resume()
+        waiter = nil
+    }
+}
+
 @Suite(.serialized) @MainActor
 struct WalletPassTests {
     // MARK: Detection
@@ -70,6 +87,26 @@ struct WalletPassTests {
             #expect(await WalletPassReader.decode(try Self.fixture(name)) == nil, "\(name)")
         }
         #expect(await WalletPassReader.decode(Data("not a pass".utf8)) == nil)
+    }
+
+    /// PassKit is loaded on the first pass and called through the Objective-C runtime, never
+    /// linked (launch paid 50 to 70 ms for it, perf A/B 2026-12-07). The calls reach PassKit:
+    /// its own error comes back for bytes that are no pass, and the names used are its names.
+    @Test func passKitLoadsOnAskAndAnswersThroughTheRuntime() async throws {
+        #expect(await WalletPassKit.load())
+        let answer = WalletPassKit.pass(Data("not a pass".utf8))
+        #expect(answer.pass == nil)
+        #expect(answer.error != nil, "PKPass(data:) was not reached")
+        // Asked on the main thread, as the app asks; the simulator's answer is its own.
+        _ = WalletPassKit.canAddPasses()
+        let sheet = try #require(NSClassFromString("PKAddPassesViewController") as? NSObject.Type)
+        #expect(sheet.isSubclass(of: UIViewController.self))
+        #expect(sheet.responds(to: NSSelectorFromString("canAddPasses")))
+        #expect(sheet.instancesRespond(to: NSSelectorFromString("initWithPasses:")))
+        #expect(sheet.instancesRespond(to: NSSelectorFromString("setDelegate:")))
+        let delegates = try #require(objc_getProtocol("PKAddPassesViewControllerDelegate"))
+        let finish = protocol_getMethodDescription(delegates, NSSelectorFromString("addPassesViewControllerDidFinish:"), false, true)
+        #expect(finish.name != nil, "the delegate's method has another name")
     }
 
     @Test func theStandInReadsPassesAndBundlesByTheirStructure() async throws {
@@ -184,6 +221,32 @@ struct WalletPassTests {
         #expect(file.lastPathComponent == "ticket.pkpass")
         #expect(harness.pool.downloads.downloads.contains { $0 === download })
         try await waitUntil("the page's address") { tab.url == harness.server.url("/page") }
+    }
+
+    /// Cancelled while Wallet is asked (the first ask loads PassKit, off the main thread): the
+    /// download is a cancelled download like any other, its row still in the list.
+    @Test func aPassCancelledWhileWalletIsAskedStaysACancelledDownload() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let gate = AskGate()
+        harness.pool.downloads.walletPasses = WalletPassReader(
+            canAddPasses: { await gate.wait(); return true },
+            read: { _ in WalletPasses(standInCount: 1) }
+        )
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/page", in: tab)
+        _ = try await harness.evaluate("location.href = '/ticket'; 0", in: tab)
+        try await waitUntil("Wallet asked") { gate.isWaiting }
+        let download = try #require(harness.pool.downloads.downloads.first)
+        download.cancel()
+        try await waitUntil("cancelled") { download.state == .cancelled }
+        gate.open()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!download.isWalletPass)
+        #expect(harness.pool.downloads.downloads.contains { $0 === download })
+        #expect(harness.host.walletOffers.isEmpty)
+        #expect(Self.files(in: harness).isEmpty)
     }
 
     /// The sheet can't be shown (the window is going): the pass is saved instead.

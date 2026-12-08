@@ -11,8 +11,8 @@ final class PostViewTests: XCTestCase {
     private func launch(extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil { server = try startTestServer() }
-        var origin = server.address("")
-        if origin.hasSuffix("/") { origin.removeLast() }
+        // The address as WebKit has it (the typed form has no scheme).
+        let origin = "http://" + server.address("")
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainPostViewTestSite", origin] + extra
         app.launch()
@@ -99,6 +99,7 @@ final class PostViewTests: XCTestCase {
         app.webViews.links["Removed post"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15), "the real page took its place")
         XCTAssertFalse(postView(app).exists, "never a broken frame")
+        XCTAssertFalse(app.descendants(matching: .any)["postFrame.fallback"].firstMatch.exists)
     }
 
     /// The motion, slowed ten times (`-PlainAnimationSpeed 0.1`), as a strip of frames: the

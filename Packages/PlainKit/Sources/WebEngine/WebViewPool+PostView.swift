@@ -18,11 +18,7 @@ extension WebViewPool {
     struct SlotPostView {
         /// The main-frame navigation in flight that went to a post: the first post address it
         /// reached and what Plain knew of the navigation then. Nil for any other navigation.
-        var pending: (url: URL, navigation: PostViewRules.Navigation)?
-        /// The posts the user asked to see as the website in this tab (`PostViewRules.websiteKey`):
-        /// Show Website, and the real page that took the place of a post the platform would not
-        /// show. Memory only: the tab's history keeps the page; a new link to the post is new.
-        var websiteWanted: Set<String> = []
+        var pending: (url: URL, navigation: PostViewRules.Navigation, id: WKNavigation?)?
         /// Post View's picture over the website while it loads (`revealWebsite`).
         var revealCover: UIView?
         var revealWatch: Task<Void, Never>?
@@ -32,19 +28,26 @@ extension WebViewPool {
     /// same navigation (a share link's redirect, or the platform's own redirect to a sign-in
     /// page) keeps the post it already reached.
     func notePostViewAction(_ action: WKNavigationAction, url: URL, in slot: Slot, webView: WKWebView) {
+        // A redirect hop of the navigation that reached the post keeps it: the same navigation
+        // where WebKit names it, else an untapped hop while that navigation is in flight (Plain's
+        // own loads, Back and Forward clear the post first: `userNavigated`).
+        let isHop: Bool = {
+            guard let pending = slot.postView.pending, slot.isNavigationProvisional else { return false }
+            if let id = pending.id, let current = action.mainFrameNavigation { return id === current }
+            return action.navigationType == .other
+        }()
+        if isHop { return }
         guard let link = SocialLink(url), FixedChoices.postFramePlatforms.contains(link.platform) else {
-            // A redirect hop (an untapped navigation while one is in flight) keeps the post.
-            if !(action.navigationType == .other && slot.isNavigationProvisional) { slot.postView.pending = nil }
+            slot.postView.pending = nil
             return
         }
-        if slot.postView.pending != nil, action.navigationType == .other, slot.isNavigationProvisional { return }
         let isForm = action.request.httpMethod == "POST" || action.navigationType == .formSubmitted
             || action.navigationType == .formResubmitted
         slot.postView.pending = (url, PostViewRules.Navigation(
             isBackForward: action.navigationType == .backForward, isReload: action.navigationType == .reload,
             isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.url,
-            websiteWanted: slot.postView.websiteWanted
-        ))
+            websiteWanted: slot.tab?.postViewWebsiteWanted ?? []
+        ), action.mainFrameNavigation)
     }
 
     /// The page's answer came: the post Post View shows in its place, or nil when the page
@@ -73,6 +76,7 @@ extension WebViewPool {
             ) {
                 surface.alpha = 1
             }
+            UIAccessibility.post(notification: .screenChanged, argument: surface)
         }
         if coversPage { tab.set(\.canGoBack, true) }
         // The tab shows the post now: its title, its address (`showPostFrame`) and, once the
@@ -91,7 +95,7 @@ extension WebViewPool {
         let link = frame.post.link
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "\(why.rawValue, privacy: .public)")
         let slot = slot(for: tab)
-        slot?.postView.websiteWanted.insert(PostViewRules.websiteKey(link))
+        tab.postViewWebsiteWanted.insert(PostViewRules.websiteKey(link))
         let cover = frame.surface?.window == nil ? nil : frame.surface?.snapshotView(afterScreenUpdates: false)
         let covered = frame.coversPage
         load(frame.post.url, in: tab)
@@ -111,7 +115,10 @@ extension WebViewPool {
         let webView = slot.webView
         tab.set(\.canGoBack, webView.canGoBack)
         tab.set(\.isLoading, webView.isLoading)
+        // The page's own connection verdict again ("Not Secure" on http).
+        slot.handler.updateSecurity(of: webView)
         if let cover { fadeOut(cover, in: slot) }
+        UIAccessibility.post(notification: .screenChanged, argument: webView)
     }
 
     /// The tab has no post frame any more (nothing to return to).
@@ -138,9 +145,11 @@ extension WebViewPool {
         slot.postView.revealWatch = Task { [weak self, weak slot] in
             while ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled, let slot, slot.postView.revealCover === cover else { return }
-                // Moved off screen meanwhile: nothing to fade.
-                guard cover.superview === slot.container else { break }
+                // The tab closed or its page went: the picture goes with it, now.
+                guard !Task.isCancelled, let slot, slot.postView.revealCover === cover,
+                      slot.container != nil, slot.webView.superview === cover.superview else {
+                    return cover.removeFromSuperview()
+                }
                 let webView = slot.webView
                 let committed = !slot.isNavigationProvisional && webView.url.map { CardSite($0)?.key == site } == true
                 if committed, !webView.isLoading || webView.estimatedProgress >= FixedChoices.postViewRevealProgress { break }

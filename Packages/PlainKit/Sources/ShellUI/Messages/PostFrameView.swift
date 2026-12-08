@@ -25,7 +25,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     private let mark = UIImageView()
     private let nameLabel = UILabel()
     private let detailLabel = UILabel()
-    private let openButton = UIButton(configuration: .plain())
+    private let openButton = RowTallButton(configuration: .plain())
     private let stage = UIView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let reloadButton = UIButton(configuration: .plain())
@@ -261,7 +261,8 @@ final class PostFrameView: UIView, PostFrameSurface {
             let most = max(Metrics.tapTarget, (right - textLeft) * 2 / 3)
             let size = openButton.sizeThatFits(CGSize(width: most, height: headerHeight))
             let width = min(most, ceil(size.width))
-            // The capsule at its own height, centered in the row; its touch area is the row's.
+            // The capsule at its own height, centered in the row; its touch area is 44 pt tall
+            // (`RowTallButton`).
             let height = min(headerHeight - Spacing.s, max(Metrics.tapTarget - Spacing.s * 2, ceil(size.height)))
             openButton.bounds = CGRect(x: 0, y: 0, width: width, height: height)
             let frame = placed(CGRect(x: right - width, y: (headerHeight - height) / 2, width: width, height: height))
@@ -304,6 +305,15 @@ final class PostFrameView: UIView, PostFrameSurface {
         guard let tab = postFrame?.tab, tab.showsPostFrame else { return }
         Haptic.tap.play(in: self)
         tab.showWebsite()
+    }
+}
+
+/// A capsule drawn at its own height whose touch area is a full tap target (44 pt) tall: the
+/// header's row around it answers too.
+private final class RowTallButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let grow = max(0, (Metrics.tapTarget - bounds.height) / 2)
+        return bounds.insetBy(dx: 0, dy: -grow).contains(point)
     }
 }
 

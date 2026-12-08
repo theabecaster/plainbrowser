@@ -24,8 +24,9 @@ import Testing
                 Issue.record("\(address) did not open in the post frame")
                 continue
             }
-            // The address shared is the post's own, without tracking parameters.
-            #expect(post.url.query() == nil)
+            // The address shared is the post's own, without tracking parameters (a YouTube
+            // video's id is its query).
+            #expect(post.url.query() == nil || post.url.query() == "v=\(post.link.id)")
         }
         for address in [
             "https://www.youtube.com/@NASA",

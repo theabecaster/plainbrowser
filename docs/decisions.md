@@ -12064,8 +12064,8 @@ policy is used.
   play 30 s previews only, which their pages already do. They load as pages, as today.
 - **Privacy.** Nothing loads before the user opens the post (a card's tap, or the tab's own
   navigation; the card stays as built). The embed runs in the pool's embed web view: a
-  non-persistent data store (no cookie of the user's, nothing kept; the platform sees a
-  signed-out visitor and cannot tie the view to the user's account), no Plain page scripts,
+  non-persistent data store (no cookie of the user's, nothing kept; the embed is a signed-out
+  visitor), no Plain page scripts,
   one listening bridge in its own content world, the host page under `https://plainbrowser.com/`
   as its Referer (YouTube needs one). Plain's content rule lists are not compiled into it:
   the embed is the platform's own player, a site exception list would have to be kept for it,
@@ -12073,6 +12073,15 @@ policy is used.
   Post View is the same embed: nothing of it is written (`PostFrames` skips private tabs), and
   History gets nothing (`recordsHistory`). A regular tab records the post's visit once, as its
   page would have; the chat viewer records nothing until "Open as Tab".
+- **What Post View does not hide, in a tab.** The tab's own request for the post's address went
+  out before its answer was replaced, with the tab's cookies, exactly as the page load did
+  before Post View (it is the request that lets iOS and WebKit hand the link to an app first).
+  So a user signed in to the platform in Plain is known to the platform for that one request;
+  the embed after it is not. Avoiding it would mean deciding before the request, which is what
+  would stand in the app links' way. From a card the request is the embed's only.
+- **Logged, not fixed (review, polish):** a post the platform refuses, or one left by Show
+  Website, is in History twice (Post View's visit, then the page's). Post View over a page does
+  not survive a relaunch as such: the tab comes back on the page the link was on.
 - **Media from the page's metadata (og:video) in Plain's own player: no.** Instagram's and
   Threads' or Facebook's media addresses are signed and expire in days, TikTok's need signed
   links and cookies, YouTube's terms bar direct play, X's work but using them outside X for

@@ -321,7 +321,11 @@ extension WebViewPool {
                 container.addSubview(surface)
             }
         }
-        if let webView { surface.setObscured(webView.obscuredContentInsets) }
+        if let webView {
+            surface.setObscured(webView.obscuredContentInsets)
+            // The page under Post View is not on screen: VoiceOver does not read it.
+            webView.accessibilityElementsHidden = true
+        }
         if frame.phase == .idle { frame.start() }
     }
 
@@ -341,6 +345,7 @@ extension WebViewPool {
     func leavePostFrame(in tab: Tab) {
         guard tab.showsPostFrame else { return }
         restPostFrame(of: tab)
+        slot(for: tab)?.webView.accessibilityElementsHidden = false
         tab.set(\.showsPostFrame, false)
         tab.set(\.isLoading, false)
         if let webView = slot(for: tab)?.webView, let url = webView.url {

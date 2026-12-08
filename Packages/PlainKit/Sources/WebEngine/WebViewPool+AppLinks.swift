@@ -200,6 +200,8 @@ extension WebViewPool {
     func userNavigated(in tab: Tab) {
         // A navigation from a post frame leaves it: the tab's own web view is its page again.
         leavePostFrame(in: tab)
+        // A navigation Plain starts is a new one: no earlier post's answer carries over.
+        slot(for: tab)?.postView.pending = nil
         tab.navigationCount &+= 1
         slot(for: tab)?.appLinks.promptGate.userNavigated()
         endAppLinkWait(of: tab)

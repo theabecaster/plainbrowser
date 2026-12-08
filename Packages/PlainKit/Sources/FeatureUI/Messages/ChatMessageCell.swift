@@ -555,9 +555,10 @@ final class ChatMessageCell: UICollectionViewCell {
         let parts: [UIView?] = [
             hasCardView ? cardView : nil, hasMediaView ? mediaView : nil, bubbleView, quoteText, quoteAuthor,
         ]
+        let slop = -CGFloat(FixedChoices.messagesReplySwipeSlop)
         return parts.contains { part in
             guard let part, !part.isHidden, part.superview === body else { return false }
-            return part.frame.insetBy(dx: -4, dy: -4).contains(inBody)
+            return part.frame.insetBy(dx: slop, dy: slop).contains(inBody)
         }
     }
 

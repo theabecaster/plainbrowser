@@ -83,6 +83,46 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["messages.list"].firstMatch.isHittable, "the conversation stays")
     }
 
+    /// Beside someone's bubble, in the empty trailing side of its row: Back, not a reply (owner
+    /// 2026-12-07: the reply "should only happen if I swipe the bubble of that message").
+    func testContentSwipeBesideTheirBubblePops() throws {
+        let app = launchConversation()
+        if app.descendants(matching: .any)["sidePane"].firstMatch.exists {
+            throw XCTSkip("Messages is in the side pane: testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane")
+        }
+        let window = app.windows.firstMatch
+        let theirs = onScreen(app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", "second half"
+        )))
+        XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
+        let x = theirs.frame.maxX + 24
+        XCTAssertLessThan(x, window.frame.width * 0.8, "their bubble leaves room beside it")
+        let y = theirs.frame.midY / window.frame.height
+        window.coordinate(withNormalizedOffset: CGVector(dx: x / window.frame.width, dy: y)).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: y)),
+            withVelocity: .default, thenHoldForDuration: 0.05
+        )
+        XCTAssertTrue(waitForList(app), "a swipe beside their bubble goes back to the list")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "no reply was set up")
+    }
+
+    /// A swipe right on my own bubble (on the trailing side) is the reply too, not Back.
+    func testSwipeRightOnMyBubbleRepliesAndStays() throws {
+        let app = launchConversation()
+        let window = app.windows.firstMatch
+        let own = onScreen(app.descendants(matching: .any).matching(identifier: "chat.bubble.own"))
+        XCTAssertTrue(own.waitFor(timeout: 5), "a message of mine is on screen")
+        let y = own.frame.midY / window.frame.height
+        let x = (own.frame.minX + min(24, own.frame.width * 0.3)) / window.frame.width
+        window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: y)),
+            withVelocity: .default, thenHoldForDuration: 0.1
+        )
+        pause(1)
+        XCTAssertTrue(app.descendants(matching: .any)["chat.composer.context"].firstMatch.waitFor(timeout: 3), "the swipe set up a reply")
+        XCTAssertFalse(app.descendants(matching: .any)["messages.list"].firstMatch.isHittable, "the conversation stays")
+    }
+
     /// Beside the page (the Duo's inner screen, an iPad): a conversation in the side pane goes
     /// back to the list with a swipe across it toward the trailing edge, and only from the list
     /// does that swipe close the pane.

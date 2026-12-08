@@ -231,7 +231,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         collectionView.addGestureRecognizer(tap)
         collectionView.addInteraction(failedMenu)
         pan.addTarget(self, action: #selector(panned(_:)))
-        // One finger: its touch-down point decides reply or Back (`panTouchDown`).
+        // One finger: its touch-down point decides reply or Back (`panStart`).
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
         collectionView.addGestureRecognizer(pan)
@@ -1434,40 +1434,50 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return false
         }
         guard gestureRecognizer === pan else { return true }
-        let velocity = pan.velocity(in: collectionView)
-        guard abs(velocity.x) > abs(velocity.y) * 1.4 else { return false }
-        // Toward the trailing edge it is a reply only on a message (or through a pile of photos);
-        // off one it never begins, and the navigation's full-width swipe takes it back to the list
-        // (iMessage's rule). Toward the leading edge it is the times, anywhere.
+        // Decided by where the finger came down (`panStart`), not where it is now: the pan begins
+        // some way into the move. Toward the trailing edge it is a reply only on a message (or
+        // through a pile of photos); off one it never begins and the navigation's full-width
+        // swipe, which never waited for it there, goes back (iMessage's rule).
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        guard velocity.x * (rtl ? -1 : 1) > 0 else { return true }
-        // Where the finger came down, not where it is now: the pan begins some way into the move.
-        let point = panTouchDown ?? pan.location(in: collectionView)
-        guard let indexPath = collectionView.indexPathForItem(at: point),
-              let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message
-        else { return false }
-        let inCell = collectionView.convert(point, to: cell)
-        if message.media.count > 1, !expandedStacks.contains(message.id), case .media(.item) = cell.part(at: inCell) { return true }
-        return message.kind == .message && message.delivery != .failed && cell.isOnMessage(at: inCell)
+        let velocity = pan.velocity(in: collectionView)
+        panKind = ChatSwipeStart.decide(towardTrailing: velocity.x * (rtl ? -1 : 1), vertical: velocity.y, at: panStart)
+        return panKind != nil
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         false
     }
 
-    /// Where the pan's finger came down (`gestureRecognizerShouldBegin` reads it): the pan's own
-    /// translation can still be zero when it asks.
-    private var panTouchDown: CGPoint?
+    /// What lay under the pan's finger as it came down (`gestureRecognizerShouldBegin` and
+    /// `panned` read it): the pan's own translation can still be zero when it asks.
+    private var panStart = ChatSwipeStart.Touch(onMessage: false, onPile: false, at: nil)
+    /// What the pan was let begin as (`gestureRecognizerShouldBegin`).
+    private var panKind: ChatSwipeStart?
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if gestureRecognizer === pan { panTouchDown = touch.location(in: collectionView) }
+        if gestureRecognizer === pan { panStart = swipeTouch(at: touch.location(in: collectionView)) }
         return true
     }
 
+    /// The message under `point` (in the collection view), if a reply swipe may start there: the
+    /// message itself (`ChatMessageCell.isOnMessage`), a sent or received message, not a failed one.
+    private func swipeTouch(at point: CGPoint) -> ChatSwipeStart.Touch {
+        guard let indexPath = collectionView.indexPathForItem(at: point),
+              let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message
+        else { return .init(onMessage: false, onPile: false, at: nil) }
+        let inCell = collectionView.convert(point, to: cell)
+        var onPile = false
+        if message.media.count > 1, !expandedStacks.contains(message.id), case .media(.item) = cell.part(at: inCell) { onPile = true }
+        let onMessage = message.kind == .message && message.delivery != .failed && cell.isOnMessage(at: inCell)
+        return .init(onMessage: onMessage, onPile: onPile, at: indexPath)
+    }
+
     /// On a message the reply goes first: the navigation's full-width swipe back waits for it to
-    /// fail (it fails at once off a message, `gestureRecognizerShouldBegin`).
+    /// fail. Off one it does not wait at all, so Back follows the finger from the first point
+    /// (asked per touch, after `shouldReceive`).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         gestureRecognizer === pan && other === navigationController?.interactiveContentPopGestureRecognizer
+            && ChatSwipeStart.backWaits(for: panStart)
     }
 
     /// The leading edge belongs to Back.
@@ -1493,30 +1503,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let travel = pan.translation(in: collectionView).x * (rtl ? -1 : 1)
         switch pan.state {
         case .began:
-            // Toward the trailing edge on a message: a reply. The other way: the times. Where the
-            // finger came down, as `gestureRecognizerShouldBegin` decided.
-            let point = panTouchDown ?? pan.location(in: collectionView)
-            // On a pile of photos: through the pile, either way (Messages' stack).
-            if let indexPath = collectionView.indexPathForItem(at: point),
-               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,
-               message.media.count > 1, !expandedStacks.contains(message.id),
-               case .media(.item) = cell.part(at: collectionView.convert(point, to: cell)) {
+            // As `gestureRecognizerShouldBegin` decided, from where the finger came down.
+            switch (panKind, panStart.at) {
+            case (.stack, let indexPath?):
+                // On a pile of photos: through the pile, either way (Messages' stack).
                 swipe = .stack(indexPath)
-                return
-            }
-            if pan.velocity(in: collectionView).x * (rtl ? -1 : 1) > 0 {
-                guard let indexPath = collectionView.indexPathForItem(at: point),
-                      let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,
-                      message.kind == .message, message.delivery != .failed else {
-                    pan.state = .cancelled
-                    return
-                }
+            case (.reply, let indexPath?):
                 swipe = .reply(indexPath)
                 replyLatch.reset()
                 Haptic.threshold.prepare(in: view)
-            } else {
+            case (.times, _):
                 swipe = .times
                 Signposts.signposter.emitEvent(Signposts.messagesTimestamps)
+            default:
+                pan.state = .cancelled
             }
         case .changed:
             switch swipe {

@@ -125,26 +125,26 @@ struct AddressPillMessagesTests {
     /// Room for one glyph only: Site Comments keeps it (a bubble turning into another bubble in
     /// the same spot read as the site's news); the unread shows on More's dot.
     @Test func aPillWithRoomForOneKeepsSiteComments() throws {
-        let pill = commentsPill(width: 220, unread: true, url: URL(string: "https://developer.apple.com/news"))
+        let pill = commentsPill(width: 220, unread: true, url: URL(string: "https://en.wikipedia.org/wiki/News"))
         let messages = try #require(pill.messagesButton)
         let comments = try #require(pill.commentsButton)
         #expect(comments.alpha == 1 && comments.isUserInteractionEnabled)
         #expect(messages.alpha == 0 && !messages.isUserInteractionEnabled, "Messages gives way")
         #expect(abs(comments.frame.minX - Spacing.xxs) < 0.5, "at the end, where it always is")
         #expect(pill.restingHostFrame.minX >= comments.frame.maxX - 0.5, "the host clears the one glyph")
-        #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (cut at its head)")
+        #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (the site alone)")
     }
 
     /// The top bar's pill beside a side pane: Page Appearance never yields there, so its room
     /// counts when Messages and Site Comments measure theirs.
     @Test func pageAppearanceCountsWhereItNeverYields() throws {
-        let pill = commentsPill(width: 260, unread: true, url: URL(string: "https://developer.apple.com/news"))
+        let pill = commentsPill(width: 260, unread: true, url: URL(string: "https://en.wikipedia.org/wiki/News"))
         pill.setPageAppearance(.shown(.dark), isOwn: false, menu: nil, animated: false)
         pill.layoutIfNeeded()
         let comments = try #require(pill.commentsButton)
         #expect(pill.messagesButton?.alpha == 0, "room for Site Comments and Page Appearance only")
         #expect(comments.alpha == 1)
-        #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (cut at its head)")
+        #expect(pill.restingHostFrame.width >= 80, "room for the host's shortest form (the site alone)")
     }
 
     @Test func editingTakesSiteCommentsAway() throws {

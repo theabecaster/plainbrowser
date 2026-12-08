@@ -11843,4 +11843,94 @@ plan 05 §2.10) found five server gaps on `dev`. Each was checked against the co
 - **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
   Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
   the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
-||||||| 2eaef683
+## The pill shows the site (2026-12-07, url-fit)
+
+Owner: "in regular devices like the 14 pro the url gets truncated weird, see if you have a more
+elegant way to make it fit". With Back, Forward, the glyphs, Reload, Messages, Tabs and More in
+the bar, a 393 pt phone's pill read "…loper.apple.com". The survey is
+`docs/research/url-display.md`.
+
+- **Chosen: the whole host while it fits, else the site alone.** The site is the registrable
+  domain (the public suffix plus one label): "developer.apple.com" becomes "apple.com",
+  "news.bbc.co.uk" becomes "bbc.co.uk". No ellipsis, no half a subdomain. The whole address is one
+  tap away, as before. Chromium's guidelines allow exactly this in a narrow bar, and Safari shows
+  "just the domain name" by default.
+- **The subdomain is dimmed** (`Palette.textSecondary`; the site in the ink) where the whole host
+  shows, as Firefox does. The site is the part that says whose page this is, so it is the part
+  that stands out.
+- **Phishing is the hard rule.** A subdomain is the attacker's to fill: "apple.com.evil.example"
+  shows dimmed "apple.com." before "evil.example" where it fits and "evil.example" alone where it
+  does not. The pill never shows part of a subdomain, so a trusted name can never sit beside a
+  cut. A site's own name is never cut while anything else can give way: Messages, Site Comments
+  and Page Appearance yield first (they measured against the host's last ten characters before;
+  now against the whole site), and a private page's word "Private" goes first (its mark stays),
+  on every pill, not only the phone bar's.
+- **A site still too long is drawn smaller, then fades; never an ellipsis** (the lead, after the
+  SE's captures: its pill held about eight characters at full size). Once the glyphs have given
+  way the host is drawn down to 90% of its size (`FixedChoices.pillHostMinimumScale`: enough for
+  "wikipedia.org" on a 375 pt phone, and still the same text to the eye). If it is still wider,
+  the text stays whole in the label, keeps its end, and its head fades over 18 pt
+  (`pillHostFadeWidth`) behind the lead, which stays whole (`HostLabel`: the private mark and
+  word, a lead's symbol). The fade says the name goes on; nothing is cut silently, and no "…"
+  stands where letters were. Chrome on Android, Firefox and Brave mark the cut the same way. The
+  same label draws hosts with no known site (an IP address), so the pill has one cut mark.
+  The scale is the last step before the fade, never used to keep a glyph or a subdomain.
+- **The ladder, in order:** lead in words and the whole host; the lead as its symbol and the
+  whole host (pill-fit's rule: a word gives way before anything is cut); the site alone, the lead
+  in words again if they fit ("Reader — apple.com"), else its symbol; the glyphs yield
+  (Messages, Site Comments, Page Appearance); a private page's word goes; the site is drawn
+  smaller, to 90%; its head fades. The collapsed bar keeps the form the resting bar chose, so a scroll never
+  changes the host. A host sliding in on a bar swipe is in the form it will rest in.
+- **`www.` still goes, but never when it is the site itself.** "www.co.uk" and "www.github.io"
+  are registrable names; the old rule showed them as "co.uk" and "github.io", a suffix anyone can
+  register under. `m.` is a subdomain like any other (dimmed, first to go): Chrome keeps it in
+  the address bar on every platform.
+- **Hosts with no known site are as before:** IP addresses, localhost, one-label names, names
+  whose ending the list does not know (printer.lan) and a public suffix itself (github.io) show
+  whole and are cut at the head when they must be. The list's fallback rule (an unknown ending is
+  a suffix) is not used: Plain does not vouch for a site it cannot name.
+- **The Public Suffix List is in the binary, whole.** A hand-kept set of common endings (co.uk,
+  com.au) would be wrong for the rest, and a wrong site is a spoofing risk ("evil.co.uk" as
+  "co.uk"). Both sections are used: under a private suffix each name is someone else's site
+  ("alice.github.io" is not GitHub's; the top band's `baseDomain` note of 2026-11 hit exactly
+  this without a list). `tools/public-suffix/generate.py` writes
+  `BrowserCore/PublicSuffixRules.swift`: 10,563 rules as one sorted text (international names in
+  their ASCII form, as `URL.host()` gives them), about 150 KB. `PublicSuffixList` does a binary
+  search over that text: nothing is loaded, parsed or kept in memory, no file is read, nothing
+  runs at launch. A lookup is a few dozen byte comparisons, and `HostDisplay` keeps the answer
+  per host (`FixedChoices.hostDisplayCacheLimit`). Layout never asks: the texts are built once per
+  `display`, and the form is measured once per text, room and font.
+- **Licence:** the list is MPL-2.0. The generated file keeps the MPL header and stays MPL-2.0 (a
+  modified copy of the list is still Covered Software). MPL 2.0 §3.3 allows it in a Larger Work
+  under other terms, and the AGPL-3.0 is a named Secondary License (§1.12); the FSF lists MPL 2.0
+  as compatible with the AGPL 3. The source is named in the file's header. Update: run the
+  script and commit; do it with each release, like the cookie banner rules.
+- **International names** show in their ASCII form (xn--…), as before: no lookalike letters.
+  Only a name in plain ASCII is split at all: a percent-encoded label ("alice.%67ithub.io") or
+  raw Unicode would miss its rule, so such a host is shown whole (Codex's security round).
+- **Not done, and why:**
+  - *Shrinking the font before anything else gives way:* no browser does, and a host whose size
+    changes from site to site reads as a fault. It is only the step before the fade.
+  - *Reload giving its room on the SE:* it would free 34 pt (four characters), but a control
+    that comes and goes by the site's length is worse than a faded head. Open to the lead.
+  - *A private page that is not secure dropping its warning triangle for the site* (Codex's
+    security round asked for it): the triangle stays while ten characters of the host show, as
+    before. A warning is worth more than the faded head of a name, and the fade is not silent.
+  - *One history button on 390 to 430 pt phones:* not needed. With the site alone every common
+    host fits beside Forward on a 393 pt phone (captures), and Forward in the row is worth more
+    than a subdomain. The narrow-phone rule (`phoneBarForwardMinWidth`) is unchanged. Open to
+    the owner's veto.
+  - *The title instead of the address* (Arc): the title is the page's to write.
+- **Known rough, for a follow-up (captures, 2026-12-08):** the SE's pill holds a site of up to
+  13 characters whole ("wikipedia.org", drawn smaller); longer ones fade at the head
+  ("overflow.com"), and in a private tab the mark costs room, so the fade starts at about ten
+  ("ample.com"). On a 393 pt phone a 17-character site fades by a letter or two. The
+  owner-approved list of well-known site names (keyed by the exact registrable domain) is not
+  built: the lane was handed back under "ship fast", and several of the names are no shorter
+  than the room ("Stack Overflow"). Reload giving its room on the SE is the other lever.
+- **Tests:** `HostDisplayTests` (multi-part and wildcard suffixes, exceptions, private suffixes,
+  international names, IPs, localhost, attack hosts, percent-encoded and over-long names, the
+  list's order), `AddressPillSiteFitTests` (every width from 110 to 430 pt in six states: only
+  the whole host or the site ever shows, never an ellipsis; the glyphs yield before the scale;
+  the scale never goes under 90%; the lead is whole). Captures: `UrlFitCaptureTests`.
+

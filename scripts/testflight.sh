@@ -278,7 +278,8 @@ if (( INTERNAL )) && [[ $WHERE != cloud ]]; then
   exit 0
 fi
 for i in {1..5}; do
-  if asc POST "/v1/betaGroups/$GROUP_ID/relationships/builds" "{\"data\":[{\"type\":\"builds\",\"id\":\"$ID\"}]}" >/dev/null; then
+  if asc POST "/v1/betaGroups/$GROUP_ID/relationships/builds" "{\"data\":[{\"type\":\"builds\",\"id\":\"$ID\"}]}" >/dev/null \
+      || asc POST "/v1/builds/$ID/relationships/betaGroups" "{\"data\":[{\"type\":\"betaGroups\",\"id\":\"$GROUP_ID\"}]}" >/dev/null; then
     rm -rf build/testflight
     say "done: build $BUILD is in ${GROUP% *}"
     exit 0

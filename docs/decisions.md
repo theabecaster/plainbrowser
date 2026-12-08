@@ -11918,17 +11918,27 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
   - Only fields a person can see and edit: `display:none`, `visibility:hidden`, transparent
     (under 10% with its ancestors), smaller than 8 px, pushed off the page, clipped away by an
     ancestor, `aria-hidden`, covered by another element, disabled or read-only fields get nothing.
-    This is the hidden-field phishing attack answered. One hole stays, as in every browser: a
-    cover drawn with `pointer-events:none` hides a field from the user but not from hit testing.
-    The block rule bounds it: such a page gets at most the rest of the address the user chose to
-    fill, never a card.
+    A cover is anything a tap on the field's middle would land on, except the field's own label
+    and see-through text beside it (a placeholder a site draws itself). So is a field more than
+    1500 px above or below the focused one, or off to the side of the screen: a page made tall or
+    wide to park fields where nobody looked. This is the hidden-field phishing attack answered.
+    Two holes stay, as in every browser: a cover drawn with `pointer-events:none` hides a field
+    from the user but not from hit testing, and a field within those 1500 px but scrolled out of
+    view is filled (a form taller than the screen is normal). The block rule bounds both: such a
+    page gets at most the rest of the address the user chose to fill, never a card.
+  - A snapshot never changes. Every focus makes a new one with its own key, and keeps each
+    field's own words (tag, type, `autocomplete`, name, id, label, placeholder). At the fill, a
+    field whose words changed since gets nothing, and if the focused field changed nothing fills
+    at all: a page can't swap fields under an offer while Face ID is up.
   - Fields the user already typed in are left (the focused one is replaced).
   - Cards only on HTTPS pages, in HTTPS frames (`autoFillCardsNeedHTTPS`); the offer is not made
     and a fill asked for anyway is refused.
   - A frame of another site (a payment provider's card fields) gets a card only, never an
     address, and the suggestion names that site ("•••• 4242 js.stripe.com") before the tap. A fill
     goes to the focused frame and to frames of that same origin (a provider's one-frame-per-field
-    form), never to another origin: Chromium's rule.
+    form), never to another origin: Chromium's rule. Those frames are the ones known when the
+    user tapped; each gets only the kinds of field not placed yet, so the number is written once;
+    and they get nothing when the focused form took nothing.
   - A frame must itself be something a person can see. A frame laid transparent over the page's
     own fields would take the tap meant for them, and the card with it; so when a field inside a
     frame takes the keyboard, the page's own document is asked whether that frame is visible, of
@@ -11946,7 +11956,13 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
   new page drops it.
 - **Saving.** The script reports a form's values (only the classified fields the engine marked,
   never the security code) once the form was sent: a `submit`, the fields gone after a button
-  press (a checkout sent by script), or the page leaving on a form navigation. The shell asks in
+  press (a checkout sent by script), or the page leaving on a form navigation. Only what the user
+  put in a field themselves is reported (a trusted `input` on that field), only from a field that
+  still says what it said when the engine read it (a name field turned into a code field reports
+  nothing), and only on events the browser made itself. Typing a page dispatches counts in Debug
+  builds only, for the tests. An offer waits at most 30 seconds behind a sheet and is dropped when
+  its tab is no longer on screen (`autoFillSaveOfferWait`). A card open in Settings closes when
+  the app goes to the background. The shell asks in
   one toast, 8 seconds, with Save ("Save Visa •••• 4242 and this address?"), once per set of
   details per launch, never for what Plain itself filled, never for an expired or invalid card or
   an address already saved. A renewed card (same brand and last four, new expiry) takes the old

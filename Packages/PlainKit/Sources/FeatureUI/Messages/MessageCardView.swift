@@ -193,7 +193,8 @@ final class MessageCardView: UIView {
         addressLabel.isHidden = layout.address == nil
         hasPicturePlace = layout.image != nil
         pictureView.isHidden = !hasPicturePlace
-        playBadge.isHidden = !card.isVideo
+        // A profile's small picture is a face, not a video to play.
+        playBadge.isHidden = !card.isVideo || card.isProfile
         durationLabel.text = card.durationSeconds.map(Self.duration)
         durationLabel.isHidden = durationLabel.text == nil
         accessibilityLabel = [card.site?.name, authorLabel.text, captionLabel.text, card.durationSeconds.map(Self.duration)]

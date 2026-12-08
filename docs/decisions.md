@@ -11817,6 +11817,140 @@ and didn't add it to my wallet at all."
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
 
+## Post previews: every shared link gets its card (2026-12-07, post-previews lane)
+
+Owner: "the experience needs to be improved for instagram links I don't even see the preview in
+the thread like I was on instagram does. probably needs to be reviewed for other platforms too".
+The audit, each platform's sources and the limits are in `docs/research/post-previews.md`.
+
+- **A link shared from another app is built into a card by Plain, when Plain sends it.** The
+  Share extension still writes only a record (it never sends: "Messages: extensions"); the app's
+  import builds the card with the same `CardBuilder` a pasted link uses, within
+  `FixedChoices.messagesShareCardWait` (4 s). Not in the extension: the app sends the message
+  anyway, and one builder in one process keeps the fetch rules in one place. The cost: the
+  message shows in the thread up to 4 s after Plain opens. (Superseded 2026-12-08: the
+  extension sends now, so it builds the card; see "A shared post is one card, whoever sends
+  it".)
+- **What the sharing app hands over fills the card, and never overrides the page.** The item's
+  title, and its preview picture when it offers one, are kept with the record (`picture.jpg`
+  beside it, a card-sized JPEG) and used only where the page gave no words or no picture. A
+  page's own author and caption are better than "Reel from …"; a walled or slow page still gets
+  a card with a picture.
+- **A share or short link is the post it leads to.** The card carries the post's canonical
+  address when the fetch's redirects end on one (`vm.tiktok.com`), or when the page names it
+  in `og:url` and is on the same site (Instagram's `/share/` links). So the mark, the play
+  glyph and the tap (the post, not a plain page) are right. The page's claim is trusted only
+  for its own site: a page can never get another site's mark.
+- **A sign-in page is never read into a card.** A fetch that ends on a login, consent or
+  challenge page, or on the site's front page in a post's place, gives nothing. Before, such a
+  card said "Log into Facebook".
+- **Send waits for a card in progress, 1.5 s at most** (`FixedChoices.messagesCardSendWait`),
+  then sends what is ready. Before, a link pasted and sent at once went as text. Not longer: a
+  slow site must not hold a message. A card is never upgraded after it is sent: the protocol has
+  no card edit, and a later upgrade would be a fetch the receiver's copy depends on after the
+  fact.
+- **Marks for ten sites, by host, as SF Symbols** (`CardSite`): Instagram `camera`, TikTok
+  `music.note`, YouTube and Vimeo `play.rectangle`, X `quote.bubble`, Reddit
+  `bubble.left.and.bubble.right`, Facebook `person.2`, Threads `at`, Spotify `waveform`, Apple
+  Music `music.quarternote.3`. No logos: Plain ships no one else's marks, and none is licensed.
+  The site's name is on the card in text, which is what names it. `SocialLink.Platform` stays
+  the four sites with a post frame; `CardSite` is only the card's mark and name.
+- **X is read from its own page first, its oEmbed second.** The page gives the post's picture;
+  the oEmbed never did. Same company, no cookies either way.
+- **Reddit is read from its keyless oEmbed only.** Its pages answer a logged-out phone with a
+  check page, and answering a bot check is out.
+- **TikTok has no keyless source left.** Its oEmbed now returns only the player's iframe (no
+  title, author or thumbnail; measured 2026-12-07), and its page's head is its slogan. The card
+  is the handle from the address plus what TikTok's share sheet hands over.
+- **YouTube's picture is shown at the video's shape.** The oEmbed thumbnail is 4:3 with black
+  bars; the card's place is 16:9 (9:16 for a Short) and the picture fills it, so the bars are
+  cropped away. The stored picture is unchanged.
+- **The caption is two lines,** not three (`ChatCardLayout.captionLines`; owner's brief). A
+  page's card shows its headline rather than its description, under the site's own name.
+- **Never "Link" with an address.** A card with nothing read says what the address is:
+  "Instagram reel", "YouTube Short", "Reddit", or the host.
+- **The composer shows a link's card being read:** the row appears at once with the site's
+  mark, the address and a spinner in the picture's place (a wait with no known end; the
+  system's spinner, as elsewhere in Messages).
+- **No wire or storage change.** `MessageCard` is unchanged; the handoff record's JSON is
+  unchanged (the picture is a file beside it, and an older app ignores it).
+## The post viewer (2026-12-07, post-viewer lane)
+
+Owner (2026-12-07): "the media should open in a sort of web view that gives me the option to make
+it into a tab in the browser. this will prevent users from having a bunch of open tabs etc. make
+it performant maybe even caching things properly if you think is worth it and it can be done
+elegantly". Research and the per-platform table: `docs/research/post-viewing.md`.
+
+- **A card's tap opens a viewer over the chat, not a tab.** This supersedes "post tabs" (a new
+  tab per card with a typed way back, `MessagesOpener`, the post frame as a tab's first page:
+  "The post frame (2026-12-05)" above, first bullet and "Back from the full site"). Kept from
+  that design: the post frame itself (the platform's official embed under Plain's header, its
+  fallback, "Tap to reload", "Open in <platform>", nothing loading before the post is on
+  screen, the cap of two live embeds), YouTube on its own mobile page, and the card-to-page zoom
+  with the card's picture standing in until the page paints. Post tabs made before this build
+  keep their way back (`MessagesEntry.openers` is still read); no new one is made.
+- **The viewer's page is a tab that is in no list** (`EngineTabs.makeDetachedTab`). The pool
+  owns its web view as any tab's, and the post frame is tab state already, so the viewer needed
+  no second kind of web view and no second frame. The store never hears of the page: no card in
+  the switcher, no row, no saved state, no iCloud tab, no relaunch restore, no `PostFrames`
+  entry. The pool writes nothing of it to disk either (`Tab.isDetached`: no state file, no
+  thumbnail), so a crash leaves no trace of a post that was only looked at. Considered: a hidden entry in `TabStore` (every list, count and sync path would need to
+  skip it), and a separate web view outside the pool (the pool owns every web view; and a
+  promotion would then have to reload).
+- **"Open as Tab" moves the same web view.** `EngineTabs.adoptDetached` puts the page's id in
+  the store and `show(tab)` re-parents the web view (`WebViewPool.attach`, which already moves
+  an attached tab between panes without a reload). Nothing loads, and what plays goes on
+  playing; the UI test checks the tab's navigation count is unchanged. The tab opens at the end
+  of the list, as a tab the user asked for; it has no way back to the conversation (it is a
+  tab now, and Messages is one tap away).
+- **History starts at "Open as Tab".** A post looked at in the viewer is not a visit: nothing
+  is written to History, the address bar's suggestions or the Privacy Report while it is only
+  in the viewer. On promotion the page on screen is recorded once, as a link visit, and every
+  later page as usual. Why: the viewer is a look at something a friend sent, and the owner's
+  point is that it leaves nothing behind unless asked.
+- **Private mode.** The viewer's page is always a regular page of the window's profile, as post
+  tabs were ("cards never open in a private tab"): Messages is the signed-in account's and is
+  never private. In a window showing a private tab, "Open as Tab" opens a regular tab, and the
+  window shows it alone (the tab model's one-window-one-mode rule), exactly as a card's tap did
+  before.
+- **Close keeps the page warm for one minute** (`FixedChoices.postViewerWarmSeconds`). The page
+  pauses (`pauseAllMediaPlayback`, its embed's too) and waits in a hidden view; the same card
+  again within the minute shows it as it was, with no load. One page shows and at most one
+  waits: another card, the minute's end, a memory warning or the window's end releases it. No
+  cache of our own: WebKit's HTTP cache already serves a second load of the same post, and a
+  media cache would store the platforms' video (YouTube III.E.1, App Review 5.2.3).
+- **No load before the tap** (`FixedChoices.postViewerLoadsBeforeTap = false`). Loading on
+  touch-down would save about 100 ms and would fire on every scroll that starts on a card;
+  loading the first visible card's embed would tell the platform which posts the user's friends
+  sent, before the user chose to look. The load starts at the tap and runs under the 0.3 s zoom,
+  from the pool's pre-warmed web view.
+- **Placement.** Over Messages' full-screen surface the viewer is the screen and zooms from the
+  card. With Messages in the side pane (the Duo's inner screen, iPad) the viewer takes the page
+  area beside the chat, in a fade, and the chat stays: there the page area is the natural
+  place for a post, and a second full-screen layer would hide the chat it came from. Another
+  card's tap replaces the post shown. Showing another tab or the switcher from the bar closes it.
+- **The header:** Close, Back (only when the page went on from the post), the page's title and
+  host (the host only over a post frame, whose own header names the author), "Open as Tab"
+  (`Glyph.open`, the glyph "Open in a tab" already has), and a menu with Share and Copy Link.
+  A swipe down on the header drives the closing zoom under the finger, by the opener swipe's
+  commit share and flick speed.
+- **Gestures agree with the swipe-back rules** (`docs/research/gestures-audit.md`). The viewer
+  is a look at one thing, like the photo viewer: it has no Back of its own and closes with a
+  swipe down on its header (the page under the header scrolls). The leading edge is the page's
+  own Back when the page went on from the post (WebKit's swipe). The browser's own edge swipes
+  (the opener's, the sidebar's, the side pane's) stand down while the viewer is up, as they do
+  under Messages: beside the side pane they would have acted on the tab hidden under it.
+- **A window the page opens** (`window.open`, `target=_blank`) promotes the viewer first, so the
+  new tab has an opener in the list; while the viewer is still opening or closing, the window
+  is refused. `window.close()` closes the viewer.
+- **Signposts:** `postViewer.open` and its first frame, `postViewer.ready` (the tap until the
+  post can be watched: the page's load ended, or the embed shows), `postViewer.close`,
+  `postViewer.promote`, `postViewer.warmDrop`, `postViewer.menu`.
+- **Left for the app-links lane:** when an app takes the link the viewer's page was loading
+  (`pool(_:appTookLinkIn:)`), `closeTabTakenByApp` ignores a tab that is in no list, so the
+  viewer stays open on an empty page until Close. One line there (`dismissPostViewer()` when
+  `isPostViewerTab(tab)`) closes it; that file is `app-links-stay`'s.
+
 ## AutoFill for addresses and cards (2026-12-07, autofill)
 
 Owner: "Google and safari have very nice credit card or card info auto fill as well as name and
@@ -12482,3 +12616,40 @@ extension writes records and never sends"). This replaces that part.
   large text sizes and is never cut; and that line holds 2.2 s (one sentence), not the 4 s of a
   two-sentence outcome. The captures also showed the notice above the link losing its last line
   when it took more than one (on dev too, `share-partial`): the label now gives the height.
+
+## A shared post is one card, whoever sends it (2026-12-08, post-previews merged with share-send)
+
+share-send made the Share extension seal and post the message itself; post-previews built the
+link's card when Plain imported the record. Merged as they were, the sheet would send a bare
+address and title, and Plain could then show (or re-seal) a different card for the same id.
+
+- **The card is built once, before anything is sealed, and kept in the record.** The sheet
+  builds it (`ShareSession.prepare`, the same `CardBuilder` and fetch rules as a pasted link,
+  within `messagesShareCardWait`, 4 s). The build starts when the sheet lists the chats, so a
+  tap on Send rarely waits. Its words go in `record.json` (`card`), its picture in
+  `picture.jpg`, written with the record before the folder has its name and under the sender's
+  lock. `HandoffRecord.Content.message` is the one place both processes get the message from.
+- **The sheet uploads the picture and seals the whole card.** It reserves, PUTs and finalizes
+  the encrypted picture (api §9, kind `card_image`), stores the ref as `picture-ref.json`
+  (durable before the bundle that carries it), then seals the card with that ref into
+  `bundle.bin`. A second seal of the same record (a stale prekey) uses the same ref. A picture
+  that did not go up leaves the card with its words, as Plain's own send does. This is what
+  storage S6.20 planned for `bundle.bin` ("for each payload the finalized attachment's server
+  id, key, SHA-256").
+- **A sealed record is never changed.** With `bundle.bin`, Plain's import builds nothing: its
+  bubble shows the record's card, with the picture only if `picture-ref.json` is there (it
+  keeps the file and the attachment row; it uploads nothing), and the outbox posts the sheet's
+  exact bytes. Exactly-once is unchanged: it rests on the stored bundle and the id.
+  The stored outbox body carries the sheet's picture ref too, and the picture's row commits
+  with the message, so a seal Plain must make itself (stale prekeys, or a `bundle.bin` that
+  does not check out) is the same card: the same ref when the sheet uploaded one, no picture
+  when it did not. A picture that could not be written beside the record is not part of it:
+  the sheet neither uploads nor seals it.
+- **Only an unsealed record with no card gets one in Plain.** The sheet was offline, or the
+  build did not end in time and nothing was sealed, or the record is from an older build: the
+  import builds the card and the outbox seals it once. A record sealed with a plain card (the
+  build failed, then the send went) stays a plain card.
+- **Cost.** The card build and one picture upload now run in the extension. The builder decodes
+  through ImageIO at the card's size, so memory stays small, but the extension's peak memory
+  with a large page is not measured on a phone yet. Send waits up to 4 s for a slow page.
+

@@ -351,7 +351,7 @@ extension BrowserViewController {
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
-              !sidePaneUI.isAnimating, !messagesUI.isSurfaceShown else { return false }
+              !sidePaneUI.isAnimating, !messagesUI.isSurfaceShown, !isShowingPostViewer else { return false }
         return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
     }
 

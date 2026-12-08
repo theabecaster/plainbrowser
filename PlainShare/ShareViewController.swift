@@ -356,6 +356,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             targets = all
             shown = all
             phase = .ready
+            // The link's card is built while the person picks, so Send rarely waits for it.
+            if content.url != nil, let source {
+                let content = content
+                Task.detached(priority: .userInitiated) { await source.warm(content) }
+            }
             grid.reloadData()
         }
         render()
@@ -824,10 +829,17 @@ protocol ShareSource: Sendable {
     func discardKept()
     func saveForLater(_ content: HandoffRecord.Content) throws
     func avatar(named name: String) -> Data?
+    /// Starts building the shared link's card ahead of Send.
+    func warm(_ content: HandoffRecord.Content) async
+}
+
+extension ShareSource {
+    func warm(_ content: HandoffRecord.Content) async {}
 }
 
 extension ShareSession: ShareSource {
     func avatar(named name: String) -> Data? { environment.files.avatar(named: name) }
+    func warm(_ content: HandoffRecord.Content) async { _ = await prepare(content) }
 }
 
 /// The values the Share extension fixes.

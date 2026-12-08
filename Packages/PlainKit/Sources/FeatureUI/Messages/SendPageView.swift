@@ -399,7 +399,7 @@ private struct SendCardPreview: View {
                 if let picture {
                     Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
                 } else {
-                    Image(systemName: MessageCardView.symbol(for: card.platform)).foregroundStyle(Style.inkSecondary)
+                    Image(systemName: card.markSymbol).foregroundStyle(Style.inkSecondary)
                 }
             }
             .frame(width: 52, height: 52)

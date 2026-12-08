@@ -206,11 +206,18 @@ extension MessagesEngine {
     ///   posted it (storage S6.21): the outbox row starts `sealed` with those bytes, in the same
     ///   transaction, so the first post from here is the identical bundle and the server's
     ///   dedup key answers with the first `seq`.
+    /// - Parameter uploaded: the card's picture as the Share extension uploaded it and sealed it
+    ///   in. Nothing is uploaded here: the stored body carries that ref from the start (so a
+    ///   seal made here after stale prekeys is the same card), and the picture's file and row
+    ///   commit with the message.
     /// - Parameter answered: the caller holds the server's answer for that bundle and settles
     ///   the row right after this returns: the row waits `messagesHandoffSettleWait` before the
     ///   outbox may post it, so the two never race into a post nobody needs.
     @discardableResult
-    func store(_ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false) async -> Bool {
+    func store(
+        _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
+        uploaded: HandoffRecord.Picture? = nil
+    ) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
         guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
@@ -250,10 +257,17 @@ extension MessagesEngine {
                 imageAspect: c.imageAspect, thumb: c.imageThumb
             ))
         }
+        var onServer: (up: Uploaded, file: String?, w: Int, h: Int)?
+        if let uploaded, card != nil, let jpeg = message.cardImage, let up = uploaded.uploaded, let ref = uploaded.ref {
+            card?.imageRef = ref
+            onServer = (up, saveCardImage(jpeg, id: up.id), uploaded.width, uploaded.height)
+        }
+        let keptPicture = onServer
         let firstCard = card
         let cardExtras = extras
         let mentioned = pings
-        let hasPicture = card != nil && message.cardImage != nil
+        // A picture this device still has to upload.
+        let hasPicture = card != nil && message.cardImage != nil && keptPicture == nil
         @Sendable func content(_ card: BodyEncoder.Card?, reply: (ID16, ID16)?) -> OutboxContent {
             OutboxContent(
                 body: card.map { BodyEncoder.card($0, text: text) } ?? BodyEncoder.text(text, mentions: mentioned),
@@ -270,9 +284,18 @@ extension MessagesEngine {
             let me = try db.contactID(own.account, nowMs: now)
             try Self.replyAccepts(conversationRow: conversationRow, in: db)
             // The id was used before (a handoff record imported twice, a message already consumed).
-            if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
-                || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
-            { return .exists }
+            if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) {
+                // This device's own copy came from the queue first: it has the card, and its
+                // picture's ref, but a copy of one's own message fetches no picture. The
+                // record brought the picture itself: the bubble keeps it.
+                if let kept = keptPicture,
+                   try db.int("SELECT 1 FROM message WHERE id = ? AND state != 4 AND card_url IS NOT NULL", [existing]) != nil,
+                   try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2", [existing]) == nil {
+                    try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: existing, nowMs: now, in: db)
+                }
+                return .exists
+            }
+            if try db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil { return .exists }
             var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
             if let target = message.replyTo, let ref = try Self.messageRef(target, conversation: conversation, in: db) {
                 reply = (ref.clientID, ref.author, ref.rowID, ref.authorContact)
@@ -302,6 +325,9 @@ extension MessagesEngine {
                     arguments: [sealed, Int64(now + (answered ? UInt64(FixedChoices.messagesHandoffSettleWait * 1000) : 0)), client.bytes]
                 )
             }
+            if let kept = keptPicture {
+                try Self.insertCardImage(kept.up, w: kept.w, h: kept.h, fileName: kept.file, messageID: messageID, nowMs: now, in: db)
+            }
             if hasPicture {
                 // The picture goes up first; if the app dies meanwhile, the card goes without it
                 // once this wait ends.
@@ -314,8 +340,9 @@ extension MessagesEngine {
         }
         guard let stored else { return false }
         guard case .new(_, let messageID, let reply) = stored else {
-            if case .exists = stored { return true }
-            return false
+            guard case .exists = stored else { return false }
+            if keptPicture != nil { emit(.messagesChanged(conversationID: conversationID)) }
+            return true
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))

@@ -3,6 +3,7 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 import ImageIO
+import Messages
 import Observation
 import UniformTypeIdentifiers
 
@@ -43,6 +44,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// card, with its picture) went, and a text and a photo wait for her accept. A message
         /// that is exactly "accept" makes her accept.
         case pending
+        /// One conversation whose cards are built now, by the real card builder, from live public
+        /// links of every platform (`previewLinks`): what a shared link looks like today
+        /// (docs/research/post-previews.md). Needs the network; a link that gives nothing shows
+        /// its fallback card. Ends with the line "Previews ready".
+        case previews
         /// The standard world with people typing: Ana (pinned), Mia and two of Run club in the
         /// list. Opening Ana's or Run club's conversation plays the bubble through its states
         /// (`playTyping`), for the frame strips.
@@ -88,6 +94,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
         if scenario == .store {
             buildStore()
+            return
+        }
+        if scenario == .previews {
+            buildPreviews()
             return
         }
         build()
@@ -580,6 +590,57 @@ extension MessagesFixtureModel {
         public static let bookClub = MessagesFixtureModel.id(108)
         /// The pending scenario's request Gabriela has not accepted.
         public static let gabriela = MessagesFixtureModel.id(110)
+        /// The previews scenario's one conversation.
+        public static let previews = MessagesFixtureModel.id(111)
+    }
+
+    /// The previews scenario's links: public posts of every platform a card is built for.
+    nonisolated public static let previewLinks: [String] = [
+        "https://www.instagram.com/reel/DDmBy_zRria/?igsh=MWQ1ZGUxMzBkMA==",
+        "https://www.instagram.com/p/CUyGAcRJBLx/",
+        "https://www.instagram.com/natgeo/",
+        "https://www.instagram.com/stories/natgeo/",
+        "https://www.tiktok.com/@nba/video/7255379108241198378",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtube.com/shorts/tPEE9ZwTmy0?si=share",
+        "https://x.com/NASA/status/1383221042504638464",
+        "https://www.reddit.com/r/thespikegame/comments/1h8z1kd/enough_setters/",
+        "https://www.facebook.com/NASA/",
+        "https://www.threads.com/@zuck",
+        "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8",
+        "https://music.apple.com/us/album/never-gonna-give-you-up/1559885420?i=1559885421",
+        "https://arstechnica.com/",
+    ]
+
+    /// The previews scenario: Mia's conversation, filled as each link's card is built.
+    private func buildPreviews() {
+        let mia = ChatPerson(id: Self.id(3), name: "Mia Chen", handle: "mia")
+        friends = [mia]
+        history[Conversation.previews] = []
+        membership[Conversation.previews] = []
+        conversations.append(ChatSummary(
+            id: Conversation.previews, title: mia.name, isGroup: false, people: [mia], preview: "", date: now
+        ))
+        picturesTask = Task { [weak self] in
+            let builder = CardBuilder()
+            for (index, link) in Self.previewLinks.enumerated() {
+                guard let url = URL(string: link) else { continue }
+                let card = await builder.build(url).card
+                guard let self, !Task.isCancelled else { return }
+                let own = index % 2 == 0
+                self.history[Conversation.previews, default: []].append(ChatMessage(
+                    id: Self.id(9300 + index), sender: own ? self.me : mia, isOwn: own, text: "", card: card,
+                    date: self.now.addingTimeInterval(Double(index) * 60), delivery: own ? .delivered : nil
+                ))
+                self.refreshSummary(Conversation.previews)
+            }
+            guard let self else { return }
+            self.history[Conversation.previews, default: []].append(ChatMessage(
+                id: Self.id(9399), sender: mia, isOwn: false, text: "Previews ready",
+                date: self.now.addingTimeInterval(Double(Self.previewLinks.count) * 60)
+            ))
+            self.refreshSummary(Conversation.previews)
+        }
     }
 
     private func build() {
@@ -944,11 +1005,23 @@ extension MessagesFixtureModel {
             handle: "cityrunners", caption: "Sunday long run moves to the river path while the bridge is closed. Same time, same coffee."
         ),
         PostCard(url: URL(string: "https://www.instagram.com/p/CPrivate000/")!, platform: .instagram),
-        PostCard(
-            url: URL(string: "https://www.instagram.com/p/DSquare4567/")!, platform: .instagram, authorName: "Ivy Tran", handle: "ivy.tran",
-            caption: "Found this little guy on the trail.", imageAspect: 1
-        ),
+        squareCard,
     ]
+
+    /// The square photo's card. `-PlainFixturePost <address>` (captures and UI tests of the post
+    /// viewer) gives it a real post's address, so its tap opens something that plays.
+    private nonisolated static let squareCard: PostCard = {
+        let arguments = ProcessInfo.processInfo.arguments
+        var url = URL(string: "https://www.instagram.com/p/DSquare4567/")!
+        if let index = arguments.firstIndex(of: "-PlainFixturePost"), index + 1 < arguments.count,
+           let asked = URL(string: arguments[index + 1]), asked.scheme == "https" {
+            url = asked
+        }
+        return PostCard(
+            url: url, platform: SocialLink(url)?.platform, authorName: "Ivy Tran", handle: "ivy.tran",
+            caption: "Found this little guy on the trail.", imageAspect: 1
+        )
+    }()
 }
 
 /// The made-up cards' pictures: soft two-color washes with a sun, drawn once.

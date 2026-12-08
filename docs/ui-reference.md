@@ -116,6 +116,14 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
   while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
   closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
+- **A link's card in Messages (2026-12-07; docs/research/post-previews.md).** Top line: the
+  site's mark (an SF Symbol from `CardSite`, never a logo), who posted it (the author, else the
+  handle, else what the address is: "Instagram reel", "Reddit", the host), and the site's name at
+  the line's end. Then the picture at its own shape (9:16 for a reel or a Short, never taller than
+  340 pt), with a play glyph for video and the length where the site says it. Then two lines: a
+  post's caption, a page's headline, a song's title. A card with nothing read adds its address
+  and never says only "Link". A person's or a page's own address (a profile, not a post) shows its picture as a small square beside the words. Words that only repeat the first line are left out. In the composer the card's row shows as soon as a link settles,
+  with a spinner where the picture goes; Send waits for it 1.5 s at most.
 - **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
   + leads the composer's field (Photos, Camera, Files); what is picked waits in a tray above the
   field and goes with the text as its caption. One photo is a rounded bubble at its own shape; two
@@ -125,6 +133,13 @@ Every text field lays out on every screen Plain supports with the keyboard up
   back into the bubble. Files are bubbles with their icon, name and size, opened in Quick Look.
   Plain never asks to read the photo library: the system picker hands copies over, and Save adds
   with add-only access.
+- **A shared post opens over the chat, not in a tab (2026-12-07, owner: "a sort of web view that
+  gives me the option to make it into a tab").** A card's tap zooms its post out of the card into
+  the post viewer: Plain's header (Close, the page's title and host, Open as Tab, a menu with
+  Share and Copy Link) over the post. Close or a swipe down on the header puts it back in its
+  card. "Open as Tab" is the only way a post becomes a tab, and it moves the page as it is:
+  nothing reloads and a playing video keeps playing. Beside the side pane the viewer takes the
+  page area and the chat stays (docs/state-rules.md, "The post viewer").
 - **A message's actions are where Messages has them**: the long press (reactions on top, then
   Reply, Copy, Save, Edit, Undo Send), a swipe toward the trailing edge to reply, a double tap on
   its text for the reactions alone. Undo Send for 2 minutes and Edit for 15 (5 times), as in

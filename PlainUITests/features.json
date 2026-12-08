@@ -614,8 +614,10 @@
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",
+        "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
-        "MessagesMediaPerfTests"
+        "MessagesMediaPerfTests",
+        "PostPreviewCaptureTests"
       ]
     },
     "autofill": {

@@ -24,7 +24,7 @@ public struct CardBuild: Sendable, Codable {
     public var imageMs: Double
     /// The whole build, the picture included.
     public var totalMs: Double
-    /// Where it read the card from: "oembed", "opengraph", or "none".
+    /// Where it read the card from: "oembed", "opengraph", "wall" (a sign-in page answered), or "none".
     public var source: String
     /// Why something was not read, when it was not.
     public var failure: String?
@@ -38,6 +38,17 @@ public struct CardBuild: Sendable, Codable {
     public var pictureFailure: String? = nil
 }
 
+extension MessageCard {
+    /// A built card as the message carries it. The picture travels beside it
+    /// (`OutgoingMessage.cardImage`).
+    public init(_ post: PostCard) {
+        self.init(
+            url: post.url, title: post.title, caption: post.caption, authorName: post.authorName, handle: post.handle,
+            isVideo: post.isVideo, durationSeconds: post.durationSeconds, imageAspect: post.imageData == nil ? nil : post.imageAspect
+        )
+    }
+}
+
 /// Builds a card for a pasted or shared link (§6, step 2 and 3): one fetch on an ephemeral
 /// session (no cookies, no cache), then the image. Runs off the main thread throughout.
 public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -45,8 +56,10 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// Instagram serves Open Graph to a phone browser logged out.
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
-    public override init() {
+    /// `protocols`: tests answer the builder's requests from saved pages (`URLProtocol` classes).
+    public init(protocols: [AnyClass]? = nil) {
         let configuration = URLSessionConfiguration.ephemeral
+        if let protocols { configuration.protocolClasses = protocols }
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
@@ -68,7 +81,9 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// Signposts: `proof.cardBuild` for the whole build, `proof.cardFetch`, `proof.cardParse` and
     /// `proof.cardImage` for its phases, `proof.cardText` when the text is ready.
     @concurrent
-    public func build(_ url: URL, textReady: (@Sendable (CardBuild) -> Void)? = nil) async -> CardBuild {
+    public func build(
+        _ url: URL, within seconds: Double = LinkFetchRules.totalSeconds, textReady: (@Sendable (CardBuild) -> Void)? = nil
+    ) async -> CardBuild {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.proofCardBuild, id: signposter.makeSignpostID(), "\(url.host() ?? "")")
         defer { signposter.endInterval(Signposts.proofCardBuild, interval) }
@@ -79,7 +94,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             card: PostCard(url: target, platform: link?.platform, handle: link?.handle, isVideo: link?.isVideoByAddress ?? false),
             fetchMs: 0, parseMs: 0, imageMs: 0, totalMs: 0, source: "none"
         )
-        let deadline = start + .seconds(LinkFetchRules.totalSeconds)
+        let deadline = start + .seconds(min(seconds, LinkFetchRules.totalSeconds))
         // What has been read so far: kept when the deadline cuts the build short.
         let box = BuildBox(build)
         do {
@@ -127,8 +142,29 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let fetchStart = ContinuousClock.now
         var endPhase = phase(Signposts.proofCardFetch)
         defer { endPhase() }
-        if let link, let endpoint = OEmbed.endpoint(for: link) {
-            let data = try await fetch(endpoint, limit: 512 * 1024, stopAtHead: false)
+        // X's own page gives the post's picture as well as its text; its oEmbed, the text only.
+        // The page is read first and the oEmbed answers when the page says nothing.
+        var pageRead = false
+        if let link, link.platform == .x, let page = try? await fetch(url, limit: LinkFetchRules.pageBytes, stopAtHead: true),
+           !CardRead.leftItsSite(original: url, final: page.final) {
+            let tags = OpenGraph.parse(String(decoding: page.data, as: UTF8.self))
+            if !CardRead.isWall(original: url, final: page.final, tags: tags), tags["og:title"] != nil || tags["og:description"] != nil {
+                let fetchMs = Self.ms(since: fetchStart)
+                imageURL = OpenGraph.imageURL(tags)
+                box.update { build in
+                    build.fetchMs = fetchMs
+                    if imageURL != nil { build.card.imageAspect = OpenGraph.imageAspect(tags, link: link) }
+                    build.card.apply(openGraph: tags, link: link)
+                    build.source = "opengraph"
+                }
+                pageRead = true
+            }
+        }
+        let oembedEndpoint = pageRead ? nil : (link.flatMap(OEmbed.endpoint(for:)) ?? CardRead.redditOEmbed(url))
+        if pageRead {
+            endPhase()
+        } else if let endpoint = oembedEndpoint {
+            let data = try await fetch(endpoint, limit: 512 * 1024, stopAtHead: false).data
             let fetchMs = Self.ms(since: fetchStart)
             endPhase()
             endPhase = phase(Signposts.proofCardParse)
@@ -138,38 +174,70 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             let parseMs = Self.ms(since: parseStart)
             box.update { build in
                 // The picture's place, from the answer: the card does not move when it lands.
-                if imageURL != nil, let width = oembed.thumbnailWidth, let height = oembed.thumbnailHeight, width > 0, height > 0 {
+                if imageURL != nil, let link, link.platform == .youtube {
+                    build.card.imageAspect = CardRead.youTubeAspect(link)
+                } else if imageURL != nil, let width = oembed.thumbnailWidth, let height = oembed.thumbnailHeight, width > 0, height > 0 {
                     build.card.imageAspect = width / height
                 }
                 build.fetchMs = fetchMs
-                build.card.authorName = CardText.clean(oembed.authorName, limit: 80)
-                if link.platform == .x {
-                    build.card.caption = CardText.clean(oembed.postText, limit: 400)
-                } else {
+                if link == nil {
+                    // Reddit: the post's title, under its community (from the address) or its author.
+                    build.card.authorName = CardRead.subreddit(url) ?? CardText.clean(oembed.authorName, limit: 80).map { "u/" + $0 }
                     build.card.title = CardText.clean(oembed.title, limit: 200)
+                } else {
+                    build.card.authorName = CardText.clean(oembed.authorName, limit: 80)
+                    if link?.platform == .x {
+                        build.card.caption = CardText.clean(oembed.postText, limit: 400)
+                    } else {
+                        build.card.title = CardText.clean(oembed.title, limit: 200)
+                    }
                 }
-                if link.platform == .youtube { build.card.isVideo = true }
+                if link?.platform == .youtube { build.card.isVideo = true }
                 build.source = "oembed"
                 build.parseMs = parseMs
             }
             endPhase()
         } else {
-            let data = try await fetch(url, limit: LinkFetchRules.pageBytes, stopAtHead: true)
+            let page = try await fetch(url, limit: LinkFetchRules.pageBytes, stopAtHead: true)
             let fetchMs = Self.ms(since: fetchStart)
             endPhase()
             endPhase = phase(Signposts.proofCardParse)
             let parseStart = ContinuousClock.now
-            let tags = OpenGraph.parse(String(decoding: data, as: UTF8.self))
+            // A sign-in page, or the site's front page in the post's place, says nothing of the link.
+            // Nor does another site's page, reached through a known site's link.
+            let read = OpenGraph.parse(String(decoding: page.data, as: UTF8.self))
+            // A short or share link is the post it leads to (`CardRead.link`).
+            let resolved = link ?? CardRead.link(original: url, final: page.final, tags: read)
+            let elsewhere = resolved == nil && CardRead.leftItsSite(original: url, final: page.final)
+            let walled = elsewhere || CardRead.isWall(original: url, final: page.final, tags: read)
+            let tags = walled ? [:] : read
             imageURL = OpenGraph.imageURL(tags)
             let parseMs = Self.ms(since: parseStart)
             box.update { build in
                 build.fetchMs = fetchMs
-                if imageURL != nil { build.card.imageAspect = OpenGraph.imageAspect(tags, link: link) }
-                build.card.apply(openGraph: tags, link: link)
-                build.source = tags.isEmpty ? "none" : "opengraph"
+                if link == nil, let resolved {
+                    build.card.url = resolved.canonicalURL
+                    build.card.platform = resolved.platform
+                    build.card.handle = resolved.handle
+                    build.card.isVideo = resolved.isVideoByAddress
+                }
+                if imageURL != nil { build.card.imageAspect = OpenGraph.imageAspect(tags, link: resolved) }
+                build.card.apply(openGraph: tags, link: resolved)
+                build.source = tags.isEmpty ? (walled ? "wall" : "none") : "opengraph"
                 build.parseMs = parseMs
             }
             endPhase()
+            // Reddit's short link (`redd.it`) ends on a post: its title comes from the oEmbed, as
+            // a post's own address does (whatever the page there said: Reddit's is often a check page).
+            if link == nil, let final = page.final, final != url, let endpoint = CardRead.redditOEmbed(final),
+               let answer = try? await fetch(endpoint, limit: 512 * 1024, stopAtHead: false).data,
+               let oembed = try? JSONDecoder().decode(OEmbed.self, from: answer) {
+                box.update { build in
+                    build.card.authorName = CardRead.subreddit(final) ?? CardText.clean(oembed.authorName, limit: 80).map { "u/" + $0 }
+                    build.card.title = CardText.clean(oembed.title, limit: 200)
+                    build.source = "oembed"
+                }
+            }
         }
         try Task.checkCancellation()
         // The card is ready: its text shows now, the picture follows.
@@ -179,7 +247,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         if let imageURL, LinkFetchRules.isAllowed(imageURL), ContinuousClock.now < deadline {
             endPhase = phase(Signposts.proofCardImage)
             let imageStart = ContinuousClock.now
-            let data = try await fetch(imageURL, limit: LinkFetchRules.imageBytes, stopAtHead: false)
+            let data = try await fetch(imageURL, limit: LinkFetchRules.imageBytes, stopAtHead: false).data
             // The decode cannot be interrupted: it starts only with time left (a 2400 px
             // thumbnail takes tens of milliseconds).
             try Task.checkCancellation()
@@ -227,8 +295,8 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 
     /// GETs `url` (redirects re-checked by the delegate), reading at most `limit` bytes, or up to
-    /// the end of `<head>` when `stopAtHead`.
-    private func fetch(_ url: URL, limit: Int, stopAtHead: Bool) async throws -> Data {
+    /// the end of `<head>` when `stopAtHead`. `final` is where the redirects ended.
+    private func fetch(_ url: URL, limit: Int, stopAtHead: Bool) async throws -> (data: Data, final: URL?) {
         guard LinkFetchRules.isAllowed(url) else { throw BuildError.refusedHost }
         let (bytes, response) = try await session.bytes(from: url, delegate: self)
         // Every way out stops the transfer: what is not read is not downloaded.
@@ -253,16 +321,30 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
                 throw BuildError.tooLarge
             }
         }
-        return data
+        return (data, http.url)
     }
 
     /// The image decoded through ImageIO only, as a thumbnail of the card's size
     /// (`LinkFetchRules.cardPixels`, never the picture's full size), after checking the declared
     /// size, then re-encoded as JPEG. Nil for anything that is not a sane image.
-    static func thumbnail(_ data: Data) -> (Data, Double)? {
+    public static func thumbnail(_ data: Data) -> (Data, Double)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, options),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+        return CGImageSourceCreateWithData(data as CFData, options).flatMap(thumbnail)
+    }
+
+    /// The same from a file, read by ImageIO as it decodes: the whole file is never in memory
+    /// (the Share extension's picture). Nil past `LinkFetchRules.imageBytes`.
+    public static func thumbnail(file: URL) -> (Data, Double)? {
+        guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0, size <= LinkFetchRules.imageBytes else {
+            return nil
+        }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        return CGImageSourceCreateWithURL(file as CFURL, options).flatMap(thumbnail)
+    }
+
+    private static func thumbnail(_ source: CGImageSource) -> (Data, Double)? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
               width > 0, height > 0, width * height <= LinkFetchRules.maxDeclaredPixels else { return nil }

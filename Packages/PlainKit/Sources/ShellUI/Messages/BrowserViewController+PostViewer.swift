@@ -1,0 +1,604 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import FeatureUI
+import PerfSignposts
+import TabGalleryUI
+import UIKit
+import WebEngine
+import os
+
+/// The post viewer's state on one browser window (docs/research/post-viewing.md): the page on
+/// screen, the one kept warm after a close, and the zoom's bookkeeping. The pages are tabs of
+/// the pool's that are in no list (`EngineTabs.makeDetachedTab`); the pool owns their web views.
+final class PostViewerShellState {
+    var rules = PostViewerState()
+    var view: PostViewerView?
+    /// The page on screen.
+    var tab: Tab?
+    var post: MessagesPost?
+    var content: PostViewerContent?
+    var placement = PostViewerPlacement.overMessages
+    weak var source: MessagesViewController?
+    var observation: TabObservation?
+    /// Watches for the page having something to show (the cover drops, the ready interval ends).
+    var readyWatch: Task<Void, Never>?
+    var readyInterval: OSSignpostIntervalState?
+    /// The closing zoom while a swipe down drives it.
+    var closing: TabGalleryTransition?
+    /// The page closed last, alive and paused in `warmHolder` until its time is up.
+    var warmTab: Tab?
+    var warmHolder: UIView?
+    var warmExpiry: Task<Void, Never>?
+    /// Bumped at every open and close, so a late end of an older one is ignored.
+    var generation = 0
+    #if DEBUG
+    /// The page's navigations when "Open as Tab" was tapped, and after the tab showed: equal
+    /// means the promotion loaded nothing (the UI test reads `postViewer.promoted`'s value).
+    var promotedNavigations: (before: Int, after: Int)?
+    /// When the card was tapped: the UI test reads the tap-to-ready time (`postViewer.ready`).
+    var tappedAt: ContinuousClock.Instant?
+    var markers: [String: UIView] = [:]
+    #endif
+}
+
+extension BrowserViewController {
+    private var viewerUI: PostViewerShellState { messagesUI.viewer }
+
+    /// Whether the post viewer is on screen (opening, shown or closing).
+    var isShowingPostViewer: Bool { viewerUI.rules.phase != .closed }
+
+    /// The viewer's page, or nil: the tab is in no list, so nothing else may treat it as one.
+    func isPostViewerTab(_ tab: Tab) -> Bool { tab === viewerUI.tab || tab === viewerUI.warmTab }
+
+    // MARK: Open
+
+    /// A card was tapped: its post opens in the viewer, over the chat. From Messages'
+    /// full-screen surface the viewer grows out of the card (the switcher's card-to-page zoom);
+    /// with Messages in the side pane it takes the page area beside the chat, in a fade.
+    /// - Returns: false when the card's address is not one the viewer loads.
+    @discardableResult
+    func openPostViewer(_ post: MessagesPost, from controller: MessagesViewController) -> Bool {
+        guard let content = PostViewerContent(post.card) else { return false }
+        let state = messagesUI
+        let viewer = viewerUI
+        let key = PostViewerKey(message: post.message, url: content.url)
+        let how = viewer.rules.open(key, now: Date())
+        if how == .refused { return true }
+        let overMessages = controller === state.surface && state.isSurfaceShown
+        let placement = PostViewerPlacement(messagesInSidePane: !overMessages)
+        let signposter = Signposts.signposter
+        let label = how == .reuseWarm ? "warm" : how == .replace ? "replace" : "load"
+        let interval = signposter.beginInterval(Signposts.postViewerOpen, id: signposter.makeSignpostID(), "\(label, privacy: .public)")
+        let firstFrame = signposter.beginInterval(Signposts.postViewerOpenFirstFrame, id: signposter.makeSignpostID())
+        endPostViewerReady("left")
+        viewer.readyInterval = signposter.beginInterval(Signposts.postViewerReady, id: signposter.makeSignpostID(), "\(label, privacy: .public)")
+        viewer.generation += 1
+        let generation = viewer.generation
+        controller.view.endEditing(true)
+
+        // The page: the one kept warm for this very card, else a new one.
+        let tab: Tab
+        var reused = false
+        switch how {
+        case .reuseWarm:
+            viewer.warmExpiry?.cancel()
+            viewer.warmExpiry = nil
+            if let warm = viewer.warmTab {
+                tab = warm
+                reused = true
+            } else {
+                tab = session.tabs.makeDetachedTab()
+            }
+            viewer.warmTab = nil
+        case .replace:
+            releasePostViewerPage(viewer.tab)
+            tab = session.tabs.makeDetachedTab()
+        case .load(let dropsWarm):
+            if dropsWarm { dropWarmPostViewerPage("replaced") }
+            tab = session.tabs.makeDetachedTab()
+        case .refused:
+            return true
+        }
+        PostFrames.detached.insert(tab.id)
+        viewer.tab = tab
+        viewer.post = post
+        viewer.content = content
+        viewer.placement = placement
+        viewer.source = controller
+        #if DEBUG
+        viewer.promotedNavigations = nil
+        viewer.tappedAt = .now
+        postViewerMarker("postViewer.ready").accessibilityValue = "waiting"
+        #endif
+
+        let viewerView = viewer.view ?? makePostViewerView()
+        viewer.view = viewerView
+        viewerView.alpha = 1
+        viewerView.isHidden = false
+        viewerView.frame = postViewerFrame(placement)
+        view.addSubview(viewerView)
+        viewerView.layoutIfNeeded()
+        let picture = controller.postPicture(for: post.message)
+        let pageSize = viewerView.pageContainer.bounds.size
+        func makeCover() -> UIView {
+            switch content {
+            case .frame(let framed): PostFrameView.standIn(for: framed, picture: picture, size: pageSize, top: 0)
+            case .page: PostViewerView.pictureCover(picture, size: pageSize)
+            }
+        }
+        if !reused {
+            if case .frame(let framed) = content { session.pool.framePost(framed, in: tab) }
+            viewerView.setCover(makeCover())
+        } else {
+            viewerView.setCover(nil)
+        }
+        session.pool.attach(tab, to: viewerView.pageContainer)
+        if case .page(let url) = content, !reused, tab.url == nil { tab.load(url) }
+        viewerView.keepCoverOnTop()
+        watchPostViewerPage(tab, reused: reused)
+
+        switch placement {
+        case .pageArea:
+            // The pane gives the page area its room, as it did for a post's tab.
+            messagesMakeWayForPage()
+            viewerView.frame = postViewerFrame(placement)
+            // Beside the chat: nothing to zoom from across the divider. A fade (ui-motion §4.2).
+            signposter.endInterval(Signposts.postViewerOpenFirstFrame, firstFrame)
+            viewerView.alpha = 0
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                viewerView.alpha = 1
+            } completion: { [weak self] _ in
+                signposter.endInterval(Signposts.postViewerOpen, interval)
+                guard let self, self.viewerUI.generation == generation else { return }
+                self.viewerUI.rules.openEnded(landed: true)
+                UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+            }
+        case .overMessages:
+            guard state.zoom == nil else {
+                // Another zoom runs (it cannot from a tap, but never two at once): no motion.
+                signposter.endInterval(Signposts.postViewerOpenFirstFrame, firstFrame)
+                signposter.endInterval(Signposts.postViewerOpen, interval)
+                viewer.rules.openEnded(landed: true)
+                return true
+            }
+            // The live viewer loads under the moving picture of it.
+            viewerView.isHidden = true
+            let standIn = PostViewerView.standIn(
+                title: reused ? tab.title : nil, url: content.url, cover: makeCover(), size: viewerView.bounds.size,
+                safeTop: view.safeAreaInsets.top
+            )
+            state.zoomGeneration += 1
+            let zoomGeneration = state.zoomGeneration
+            let source = MessagesZoomSource(controller)
+            state.zoomSource = source
+            let transition = TabGalleryTransition(
+                itemID: post.message, source: source, container: view, snapshot: standIn,
+                pageFrame: viewerView.frame, contentTop: view.safeAreaInsets.top + PostViewerView.headerHeight, from: .gallery,
+                fades: controller.postFrame(for: post.message, in: view) == nil,
+                signposts: (Signposts.postViewerOpen, Signposts.postViewerOpenFirstFrame),
+                interval: interval, firstFrameInterval: firstFrame
+            ) { [weak self] end in
+                self?.postViewerOpenEnded(at: end, zoomGeneration: zoomGeneration, generation: generation)
+            }
+            state.zoom = transition
+            transition.run()
+        }
+        return true
+    }
+
+    private func postViewerOpenEnded(at end: TabGalleryTransition.End, zoomGeneration: Int, generation: Int) {
+        let state = messagesUI
+        let viewer = viewerUI
+        guard zoomGeneration == state.zoomGeneration else { return }
+        state.zoom = nil
+        state.zoomSource = nil
+        guard generation == viewer.generation, let viewerView = viewer.view else { return }
+        switch end {
+        case .page:
+            viewer.rules.openEnded(landed: true)
+            viewerView.isHidden = false
+            view.bringSubviewToFront(viewerView)
+            UIAccessibility.post(notification: .screenChanged, argument: viewerView)
+        case .gallery:
+            // Turned back to the card mid-way: the page that had begun to load goes.
+            viewer.rules.openEnded(landed: false)
+            endPostViewerReady("left")
+            let tab = viewer.tab
+            clearPostViewer()
+            releasePostViewerPage(tab)
+        }
+    }
+
+    // MARK: The page
+
+    private func makePostViewerView() -> PostViewerView {
+        let viewerView = PostViewerView()
+        viewerView.onClose = { [weak self] in self?.closePostViewer() }
+        viewerView.onOpenAsTab = { [weak self] in self?.promotePostViewer() }
+        viewerView.onBack = { [weak self] in
+            // The full site's first page goes back to the post frame it came from.
+            guard let tab = self?.messagesUI.viewer.tab, !tab.returnToPostFrame() else { return }
+            tab.goBack()
+        }
+        viewerView.onShare = { [weak self] source in self?.sharePostViewer(from: source) }
+        viewerView.onCopyLink = { [weak self] in self?.copyPostViewerLink() }
+        viewerView.dismissPan.addTarget(self, action: #selector(postViewerPanned(_:)))
+        return viewerView
+    }
+
+    /// Where the viewer sits in the window: all of it over Messages' surface, or the page area
+    /// when Messages is beside the page.
+    private func postViewerFrame(_ placement: PostViewerPlacement) -> CGRect {
+        switch placement {
+        case .overMessages: view.bounds
+        case .pageArea: pageClip.convert(pageClip.bounds, to: view)
+        }
+    }
+
+    /// The window was laid out: the viewer follows its place (a fold, a divider's move).
+    func layoutPostViewer() {
+        let viewer = viewerUI
+        guard let viewerView = viewer.view, viewerView.superview === view, messagesUI.zoom == nil else { return }
+        if viewer.placement == .pageArea, !isMessagesInPane {
+            // The pane closed: nothing holds the viewer beside it.
+            viewer.placement = .overMessages
+        }
+        let frame = postViewerFrame(viewer.placement)
+        if viewerView.frame != frame { viewerView.frame = frame }
+    }
+
+    /// The header follows the page, and the cover leaves once the page has something to show.
+    private func watchPostViewerPage(_ tab: Tab, reused: Bool) {
+        let viewer = viewerUI
+        viewer.observation?.cancel()
+        tab.onProgress = { [weak self, weak tab] progress in
+            guard let self, let tab, tab === self.viewerUI.tab else { return }
+            self.viewerUI.view?.setProgress(progress, isLoading: tab.isLoading)
+        }
+        viewer.observation = TabObservation(tab) { [weak self, weak tab] _, new in
+            guard let self, let tab, tab === self.viewerUI.tab, let viewerView = self.viewerUI.view else { return }
+            // A framed post's own header says who posted it: the viewer's says where it is from.
+            viewerView.setTitle(tab.showsPostFrame ? nil : new.title, url: new.shownAddress ?? self.viewerUI.content?.url)
+            viewerView.setProgress(tab.progress, isLoading: new.isLoading)
+            viewerView.setCanGoBack(new.canGoBack || tab.returnsToPostFrame)
+        }
+        viewer.readyWatch?.cancel()
+        if reused {
+            endPostViewerReady("warm")
+            return
+        }
+        let deadline = ContinuousClock.now + FixedChoices.postFrameLoadWait
+        viewer.readyWatch = Task { [weak self, weak tab] in
+            var how = "failed"
+            while ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, let self, let tab, tab === self.viewerUI.tab else { return }
+                if tab.showsPostFrame {
+                    // A post frame says itself when its embed is in (or will not come).
+                    guard let phase = tab.postFrame?.phase, phase != .loading, phase != .idle else { continue }
+                    how = phase == .shown ? "frame" : "failed"
+                    break
+                }
+                if tab.isLoading { continue }
+                if tab.loadError != nil { break }
+                // Committed and no longer loading, however fast that was (a cached page can end
+                // before the first look): the web view has an address only once a page is in it.
+                if tab.tier == .live, self.session.pool.webView(for: tab)?.url != nil {
+                    // Loaded: one more beat for WebKit to put the first frame on screen.
+                    try? await Task.sleep(for: .milliseconds(100))
+                    how = "page"
+                    break
+                }
+            }
+            guard !Task.isCancelled, let self, let tab, tab === self.viewerUI.tab else { return }
+            self.endPostViewerReady(how)
+            self.viewerUI.view?.dropCover()
+        }
+    }
+
+    private func endPostViewerReady(_ how: String) {
+        guard let interval = viewerUI.readyInterval else { return }
+        viewerUI.readyInterval = nil
+        Signposts.signposter.endInterval(Signposts.postViewerReady, interval, "\(how, privacy: .public)")
+        #if DEBUG
+        if let tappedAt = viewerUI.tappedAt {
+            let elapsed = ContinuousClock.now - tappedAt
+            let ms = Int(Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15)
+            postViewerMarker("postViewer.ready").accessibilityValue = "\(how) \(ms)"
+        }
+        #endif
+    }
+
+    /// The viewer holds no page and is off screen.
+    private func clearPostViewer() {
+        let viewer = viewerUI
+        viewer.observation?.cancel()
+        viewer.observation = nil
+        viewer.readyWatch?.cancel()
+        viewer.readyWatch = nil
+        viewer.tab?.onProgress = nil
+        viewer.tab = nil
+        viewer.post = nil
+        viewer.content = nil
+        viewer.closing = nil
+        viewer.view?.setCover(nil)
+        viewer.view?.removeFromSuperview()
+    }
+
+    /// The pool releases everything it held for a viewer's page.
+    private func releasePostViewerPage(_ tab: Tab?) {
+        guard let tab else { return }
+        tab.onProgress = nil
+        PostFrames.detached.remove(tab.id)
+        session.tabs.closeDetached(tab)
+    }
+
+    // MARK: Close
+
+    /// Close, or a swipe down's start: the viewer shrinks back into its card (a fade when the
+    /// card is gone, or beside the side pane), and its page is kept warm for a moment.
+    /// - Parameter driven: a swipe drives the zoom; it does not run by itself.
+    func closePostViewer(driven: Bool = false) {
+        let state = messagesUI
+        let viewer = viewerUI
+        guard let viewerView = viewer.view, let post = viewer.post, state.zoom == nil, viewer.rules.beginClose() else { return }
+        viewer.generation += 1
+        let generation = viewer.generation
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.postViewerClose, id: signposter.makeSignpostID())
+        let firstFrame = signposter.beginInterval(Signposts.postViewerCloseFirstFrame, id: signposter.makeSignpostID())
+        if !driven { Haptic.close.play(in: view) }
+        let surface = viewer.placement == .overMessages ? state.surface : nil
+        guard let surface, state.isSurfaceShown, let snapshot = viewerView.snapshotView(afterScreenUpdates: false) else {
+            signposter.endInterval(Signposts.postViewerCloseFirstFrame, firstFrame)
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                viewerView.alpha = 0
+            } completion: { [weak self] _ in
+                signposter.endInterval(Signposts.postViewerClose, interval)
+                guard let self, self.viewerUI.generation == generation else { return }
+                self.postViewerDidClose()
+            }
+            return
+        }
+        // The card on screen (the conversation is still at it): zoom. Gone: the viewer fades.
+        let known = surface.preparePost(conversation: post.conversation, message: post.message, reveal: true)
+        let fades = !known || surface.postFrame(for: post.message, in: view) == nil
+        state.zoomGeneration += 1
+        let zoomGeneration = state.zoomGeneration
+        let source = MessagesZoomSource(surface)
+        state.zoomSource = source
+        let transition = TabGalleryTransition(
+            itemID: post.message, source: source, container: view, snapshot: snapshot,
+            pageFrame: viewerView.frame, contentTop: viewerView.contentTop, from: .page, fades: fades,
+            signposts: (Signposts.postViewerClose, Signposts.postViewerCloseFirstFrame), fadesIntoCard: true,
+            interval: interval, firstFrameInterval: firstFrame
+        ) { [weak self] end in
+            self?.postViewerCloseEnded(at: end, zoomGeneration: zoomGeneration, generation: generation)
+        }
+        // The picture of the viewer moves; the live one waits under it, out of sight.
+        viewerView.isHidden = true
+        state.zoom = transition
+        viewer.closing = transition
+        if !driven { transition.run() }
+    }
+
+    private func postViewerCloseEnded(at end: TabGalleryTransition.End, zoomGeneration: Int, generation: Int) {
+        let state = messagesUI
+        let viewer = viewerUI
+        guard zoomGeneration == state.zoomGeneration else { return }
+        state.zoom = nil
+        state.zoomSource = nil
+        viewer.closing = nil
+        guard generation == viewer.generation else { return }
+        switch end {
+        case .gallery:
+            postViewerDidClose()
+        case .page:
+            // The swipe let go short: the viewer is the screen again.
+            viewer.rules.closeEnded(closed: false, now: Date())
+            viewer.view?.isHidden = false
+        }
+    }
+
+    /// The viewer rests in its card: its page pauses and waits, warm, in case the same card is
+    /// opened again (`FixedChoices.postViewerWarmSeconds`).
+    private func postViewerDidClose() {
+        let viewer = viewerUI
+        let tab = viewer.tab
+        endPostViewerReady("left")
+        viewer.rules.closeEnded(closed: true, now: Date())
+        clearPostViewer()
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
+        guard let tab, viewer.rules.warm != nil else { return releasePostViewerPage(tab) }
+        // Nothing plays off screen.
+        session.pool.pausePostViewerPage(tab)
+        let holder = viewer.warmHolder ?? {
+            let holder = UIView()
+            holder.isHidden = true
+            holder.isUserInteractionEnabled = false
+            holder.accessibilityElementsHidden = true
+            viewer.warmHolder = holder
+            return holder
+        }()
+        holder.frame = viewer.view?.pageContainer.bounds ?? view.bounds
+        if holder.superview !== view { view.insertSubview(holder, at: 0) }
+        session.pool.attach(tab, to: holder)
+        viewer.warmTab = tab
+        viewer.warmExpiry?.cancel()
+        viewer.warmExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.postViewerWarmSeconds))
+            guard !Task.isCancelled, let self else { return }
+            if self.viewerUI.rules.expire(now: Date()) { self.releaseWarmPostViewerPage("expired") }
+        }
+    }
+
+    /// Memory is short, the window goes, or another card opened: the warm page goes now.
+    func dropWarmPostViewerPage(_ why: String) {
+        viewerUI.rules.dropWarm()
+        releaseWarmPostViewerPage(why)
+    }
+
+    private func releaseWarmPostViewerPage(_ why: String) {
+        let viewer = viewerUI
+        viewer.warmExpiry?.cancel()
+        viewer.warmExpiry = nil
+        guard let tab = viewer.warmTab else { return }
+        viewer.warmTab = nil
+        Signposts.signposter.emitEvent(Signposts.postViewerWarmDrop, "\(why, privacy: .public)")
+        releasePostViewerPage(tab)
+        viewer.warmHolder?.removeFromSuperview()
+    }
+
+    /// The viewer's page asked to close, or cannot stay: the viewer leaves with no zoom.
+    func dismissPostViewer() {
+        let viewer = viewerUI
+        guard viewer.rules.phase != .closed else { return }
+        if let zoom = messagesUI.zoom, viewer.closing === zoom || viewer.rules.phase == .opening {
+            zoom.cancel()
+            messagesUI.zoom = nil
+            messagesUI.zoomSource = nil
+        }
+        viewer.generation += 1
+        endPostViewerReady("left")
+        let tab = viewer.tab
+        viewer.rules.dropShown()
+        clearPostViewer()
+        releasePostViewerPage(tab)
+    }
+
+    /// A swipe down on the viewer's header: the closing zoom under the finger.
+    @objc func postViewerPanned(_ pan: UIPanGestureRecognizer) {
+        let viewer = viewerUI
+        guard let viewerView = viewer.view else { return }
+        let height = Double(viewerView.bounds.height)
+        switch pan.state {
+        case .began:
+            closePostViewer(driven: true)
+        case .changed:
+            let progress = PostViewerSwipe.progress(translation: Double(pan.translation(in: view).y), height: height)
+            viewer.closing?.update(progress: CGFloat(progress))
+        case .ended, .cancelled, .failed:
+            guard let transition = viewer.closing else { return }
+            let progress = PostViewerSwipe.progress(translation: Double(pan.translation(in: view).y), height: height)
+            let closes = pan.state == .ended && PostViewerSwipe.closes(progress: progress, velocity: Double(pan.velocity(in: view).y))
+            if closes { Haptic.close.play(in: view) }
+            transition.finish(at: closes ? .gallery : .page)
+        default:
+            break
+        }
+    }
+
+    // MARK: Open as Tab
+
+    /// "Open as Tab": the viewer's page becomes a tab of the window, with the web view it has
+    /// (the pool moves it to the page's place; nothing loads, and what plays goes on playing).
+    /// From here it is a tab like any other: in the list, in History, kept across a relaunch.
+    /// - Returns: whether the page became a tab.
+    @discardableResult
+    func promotePostViewer() -> Bool {
+        let state = messagesUI
+        let viewer = viewerUI
+        guard state.zoom == nil, !isShowingGallery, presentedViewController == nil,
+              let tab = viewer.tab, let viewerView = viewer.view, viewer.rules.promote() else { return false }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.postViewerPromote, id: signposter.makeSignpostID())
+        defer { signposter.endInterval(Signposts.postViewerPromote, interval) }
+        Haptic.tap.play(in: view)
+        viewer.generation += 1
+        endPostViewerReady("left")
+        let placement = viewer.placement
+        #if DEBUG
+        let navigationsBefore = tab.navigationCount
+        #endif
+        // The viewer's picture stays over the change of place for one crossfade.
+        let picture = viewerView.snapshotView(afterScreenUpdates: false)
+        picture?.frame = viewerView.frame
+        viewer.tab = nil
+        clearPostViewer()
+        tab.onProgress = nil
+        PostFrames.detached.remove(tab.id)
+        session.tabs.adoptDetached(tab)
+        show(tab)
+        PostFrames.note(tab)
+        // The viewer kept the page out of History; a tab's page belongs in it. A load still
+        // running reports itself when it ends (`Tab.onVisit`, set by `show`).
+        if !tab.showsPostFrame, !tab.isLoading, tab.loadError == nil, let url = tab.url { tab.onVisit?(url, tab.title) }
+        if placement == .overMessages, let surface = state.surface, state.isSurfaceShown {
+            // The tab is the screen; Messages leaves, and the bar comes back.
+            state.isSurfaceShown = false
+            surface.isShown = false
+            surface.view.isHidden = true
+            setChromeHiddenForGallery(false, animated: true)
+        } else if placement == .pageArea {
+            messagesMakeWayForPage()
+        }
+        if let picture {
+            view.addSubview(picture)
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                picture.alpha = 0
+            } completion: { _ in picture.removeFromSuperview() }
+        }
+        #if DEBUG
+        viewer.promotedNavigations = (navigationsBefore, tab.navigationCount)
+        postViewerNotePromotion()
+        #endif
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
+        return true
+    }
+
+    // MARK: The menu
+
+    private func sharePostViewer(from source: UIView) {
+        guard let url = viewerUI.tab?.url ?? viewerUI.content?.url else { return }
+        Signposts.signposter.emitEvent(Signposts.postViewerMenu, "share")
+        let title = viewerUI.tab.flatMap { $0.title.isEmpty ? nil : $0.title }
+        let sheet = UIActivityViewController(activityItems: [PageShareItem(url: url, title: title)], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceItem = source
+        present(sheet, animated: true)
+    }
+
+    private func copyPostViewerLink() {
+        guard let url = viewerUI.tab?.url ?? viewerUI.content?.url else { return }
+        Signposts.signposter.emitEvent(Signposts.postViewerMenu, "copy")
+        UIPasteboard.plain.url = url
+        Haptic.success.play(in: view)
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "Link copied"))
+    }
+
+    #if DEBUG
+    /// For the UI test: an element whose value says whether "Open as Tab" loaded anything
+    /// ("same" when the page's navigation count did not change).
+    private func postViewerNotePromotion() {
+        guard let navigations = viewerUI.promotedNavigations else { return }
+        postViewerMarker("postViewer.promoted").accessibilityValue = navigations.before == navigations.after ? "same" : "reloaded"
+    }
+
+    /// An invisible element a UI test reads a value from (isolated runs only; elsewhere a view
+    /// that is never added).
+    private func postViewerMarker(_ identifier: String) -> UIView {
+        guard TestIsolation.isActive else { return UIView() }
+        if let marker = viewerUI.markers[identifier] {
+            view.bringSubviewToFront(marker)
+            return marker
+        }
+        let marker = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        marker.isAccessibilityElement = true
+        marker.accessibilityIdentifier = identifier
+        marker.isUserInteractionEnabled = false
+        view.addSubview(marker)
+        viewerUI.markers[identifier] = marker
+        return marker
+    }
+    #endif
+}
+
+extension WebViewPool {
+    /// The viewer's page left the screen but stays alive for a moment: whatever plays in it (its
+    /// own web view, or its post frame's embed) pauses.
+    func pausePostViewerPage(_ tab: Tab) {
+        webView(for: tab)?.pauseAllMediaPlayback()
+        tab.postFrame?.webView?.pauseAllMediaPlayback()
+    }
+}
+#endif

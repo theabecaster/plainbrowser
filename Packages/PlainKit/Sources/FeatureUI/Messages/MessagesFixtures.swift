@@ -45,8 +45,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// that is exactly "accept" makes her accept.
         case pending
         /// The standard and crowd worlds with People Nearby running (docs/research/nearby.md, "In a
-        /// conversation"): Ana near (a DM), two of Run club, six of Climbing, and Ben, who was
-        /// asked and has not accepted, near too: his mark never shows.
+        /// conversation"): Ana near (a DM), one of Saturday football, two of Run club, five of
+        /// Climbing, and Ben, who was asked and has not accepted, near too: his mark never shows.
         case nearby
         /// The same people coming and going: near for 6 s, gone for 6 s, over and over (the
         /// motion strips).
@@ -860,14 +860,16 @@ extension MessagesFixtureModel {
         let crowd = (0..<14).map { Self.id(20 + $0) }
         let people = friends.filter { crowd.contains($0.id) }
         let ben = requested.first
-        let date = Calendar.current.date(byAdding: .hour, value: -2, to: now) ?? now
+        // The newest: first in the list (`-PlainMessagesOpen conversation:0`), then Ana, then Run club.
+        let date = now
         // Ben was asked and has not accepted; Lucía is in the group but not near.
         add(Conversation.climbing, title: "Climbing", people: Array(people.prefix(8)) + (ben.map { [$0] } ?? []), group: true, messages: [
             ChatMessage(id: Self.id(9240), sender: people[2], isOwn: false, text: "Wall at 6?", date: date),
         ], pinned: true)
         conversations.sort { $0.date > $1.date }
         let near: Set<UUID> = [Self.id(1), Self.id(5), Self.id(7)] // Ana; Sam and Noor of Run club
-            .union(people[1...6].map(\.id)).union(ben.map { [$0.id] } ?? [])
+            // One of Saturday football (the crowd's first four), five of Climbing (its first eight).
+            .union(people[3...8].map(\.id)).union(ben.map { [$0.id] } ?? [])
         guard cycles else {
             nearbyPeople = near
             return

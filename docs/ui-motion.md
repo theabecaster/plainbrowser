@@ -65,6 +65,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Messages, Site Comments, Passport | `messages`, `siteComments`, `passport` | `bubble.left.and.bubble.right`, `text.bubble`, `person.crop.circle` |
 | Add a Friend, Requests, Group | `addFriend`, `requests`, `group` | `person.badge.plus`, `person.crop.circle.badge.questionmark`, `person.2.fill` |
 | People Nearby, looking | `nearby`, `looking` | `person.wave.2`, `dot.radiowaves.left.and.right` |
+| Someone in this conversation is near (a mark on the avatar, live only) | `looking` on an accent plate | `dot.radiowaves.left.and.right`, white on accent, 16 pt plate with a 1.5 pt ground ring; arrives on `content` from 0.4 scale, leaves on `quick` (Reduce Motion: a crossfade) |
 | Photo, Camera, Play, Back to a stack | `photo`, `camera`, `play`, `stack` | `photo`, `camera`, `play.fill`, `rectangle.stack` |
 
 Rules:
@@ -112,6 +113,9 @@ plates.
   trailing corner.
 - **A number only when it matters:** from two on (a row's unread count), or a count the user acts
   on (Requests 2). In the row's trailing meta, secondary ink; a capsule only in the list's count.
+- **Nearby is the one corner mark that asks nothing:** People Nearby's plate on a conversation's
+  avatar (the thread's header, Info's members), never on the list's pinned avatars, so it never
+  meets Not sent or Key changed.
 - **A corner mark asks for something:** a pinned avatar's lower corner carries Not sent (Coral)
   or Key changed (accent), one at a time, in that order.
 - **Outside Messages, unread is the system's red** (`UnreadMark`, `UnreadDot`,

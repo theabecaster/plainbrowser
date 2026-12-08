@@ -493,5 +493,9 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
 - **People Nearby is a section**, not a drop-down: off until Turn On (that row says it goes both
   ways), then on whenever Add Friends is on top, paused under a sheet, off with Turn Off in its •••.
   While on, the footer says "Visible to people nearby with Add Friends open."
+- **Nearby in a conversation is a mark, not a line:** People Nearby's waves in white on an accent
+  plate at the avatar's lower trailing corner of the thread's header (a group: with the number
+  from two), and on each near member's avatar in Info. No text, no setting, no prompt: it shows only
+  while People Nearby already runs, for accepted friends only, and never moves the title.
 - Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
 - State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.

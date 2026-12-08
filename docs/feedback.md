@@ -4,6 +4,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **People Nearby in chats (2026-12-08):** built on branch `nearby-in-chat`, not merged. Owner:
+  "expand the nearby feature to show an indicator in the chat thread when the other person is
+  nearby, or in a group chat think of a clever elegant way to show when others are nearby. Don't
+  have any permission or enable prompt". The mark shows on the thread's avatar (a group's with how
+  many) and on near members in Info, for accepted friends only. People Nearby still runs only while
+  Add Friends is on top, so today it shows only on a wide screen with the thread beside Add Friends.
+  Making it useful needs the owner's call on a friends-only People Nearby while a chat is open
+  (docs/research/nearby.md, "In a conversation").
 - **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
   on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
   gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which

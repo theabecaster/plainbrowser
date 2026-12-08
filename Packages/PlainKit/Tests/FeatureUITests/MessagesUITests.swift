@@ -391,9 +391,10 @@ import Testing
         typealias C = MessagesFixtureModel.Conversation
         #expect(model.nearby(in: C.ana) == [MessagesFixtureModel.id(1)])
         #expect(model.nearby(in: C.runClub) == [MessagesFixtureModel.id(5), MessagesFixtureModel.id(7)])
-        // Six of Climbing are near, and Ben too, but Ben was asked and has not accepted.
+        // Five of Climbing are near, and Ben too, but Ben was asked and has not accepted.
         let climbing = model.nearby(in: C.climbing)
-        #expect(climbing.count == 6)
+        #expect(climbing.count == 5)
+        #expect(model.nearby(in: MessagesFixtureModel.id(230)) == [MessagesFixtureModel.id(23)])
         #expect(!climbing.contains(MessagesFixtureModel.id(9)))
         #expect(model.nearby(in: C.mia).isEmpty)
         model.setNearby([])

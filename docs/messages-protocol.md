@@ -1152,7 +1152,9 @@ message is the proof, and it cannot arrive without itself.
   date it stores that, and a later clock never undoes it. In one transaction with that mark,
   every DM this account created that does not wait and has no proof (no statement kept, no
   message of theirs) waits again: an accept taken on the server's word does not outlive the date.
-  Whatever state the DM has here (a request, deleted): a state is the server's word. A DM whose
+  Whatever state the DM has here (a request, deleted): a state is the server's word. This
+  account's name and photo still queued for such a DM leave the queue, and go when the accept is
+  proved. A DM whose
   creator cannot be read then waits too. Every caller waits for that one transaction. Until it
   commits the answer is already "proof required", every later call tries it again, and no name
   or photo is queued for anyone; every write that would apply a bare accept reads the mark in

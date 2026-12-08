@@ -553,6 +553,7 @@ extension MessagesEngine {
         acceptLatched = false
         acceptLatchRead = false
         acceptLatchStored = false
+        acceptSweep = nil
         offered = [:]
         dataKeys = nil
         lastSettings = nil
@@ -1334,6 +1335,7 @@ extension MessagesEngine {
         acceptLatched = false
         acceptLatchRead = false
         acceptLatchStored = false
+        acceptSweep = nil
         offered = [:]
         dataKeys = nil
         lastSettings = nil

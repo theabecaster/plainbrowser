@@ -115,6 +115,9 @@ extension MessagesEngine {
             let asked = try String.fetchAll(db, sql: unproved).filter { !exempt.contains($0) }
             for id in asked {
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [id])
+                // This account's name and photo, queued on the accept that no longer counts and
+                // not yet gone: they go when the accept is proved.
+                try Self.dropQueuedProfiles(conversation: id, in: db)
             }
             try db.setEngineValue(Self.acceptLatchKey, Data([1]))
             return asked
@@ -124,6 +127,26 @@ extension MessagesEngine {
         await publishAll()
         for id in waits { emit(.messagesChanged(conversationID: id)) }
         return true
+    }
+
+    /// Removes `profile` controls still waiting to be sent to a DM, and owes the profile again.
+    nonisolated static func dropQueuedProfiles(conversation: String, in db: Database) throws {
+        let queued = try Row.fetchAll(
+            db, sql: """
+                SELECT o.id, o.content FROM outbox o JOIN conversation c ON c.id = o.conversation_id
+                WHERE c.server_id = ? AND c.kind = 0 AND o.kind = ? AND o.state IN (0, 1, 2)
+                """,
+            arguments: [conversation, StoredOutboxKind.control.rawValue]
+        ).map { (id: $0["id"] as Int64, content: $0["content"] as Data) }
+        var dropped = false
+        for item in queued {
+            guard let content = try? JSONDecoder().decode(OutboxContent.self, from: item.content),
+                  case .profile? = try? Body.parse(content.body)
+            else { continue }
+            try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id])
+            dropped = true
+        }
+        if dropped { try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ?", arguments: [conversation]) }
     }
 
     /// What a statement the server handed over is worth for the DM with `peer` (protocol §10A
@@ -200,19 +223,21 @@ extension MessagesEngine {
     func postAccept(_ conversation: ID16, token: String, again: Bool = false) async throws(APIError) {
         guard let signed = await signedAccept(conversation) else {
             if again {
-                await clearOwedAccept(conversation)
+                await clearOwedAccept(conversation, mark: nil)
                 throw APIError.transport
             }
             try await api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
             return
         }
-        let marked = (try? await store?.write { db -> Bool in
-            if again { return try db.int("SELECT 1 FROM conversation c WHERE c.server_id = ? AND \(Self.owedSQL)", [conversation.uuidString]) != nil }
-            try db.execute(sql: "UPDATE conversation SET accept_owed = \(Self.owedMark) WHERE server_id = ? AND kind = 0", arguments: [conversation.uuidString])
-            return true
-        }) ?? false
+        // The mark as it stands for this request: only that one is cleared by the answer.
+        let mark = (try? await store?.write { db -> Int64? in
+            if !again {
+                try db.execute(sql: "UPDATE conversation SET accept_owed = \(Self.owedMark) WHERE server_id = ? AND kind = 0", arguments: [conversation.uuidString])
+            }
+            return try Int64.fetchOne(db, sql: "SELECT c.accept_owed FROM conversation c WHERE c.server_id = ? AND \(Self.owedSQL)", arguments: [conversation.uuidString])
+        }) ?? nil
         // Taken back meanwhile (deleted, blocked, a newer request): nothing is signed.
-        if again, !marked { throw APIError.transport }
+        if again, mark == nil { throw APIError.transport }
         do {
             let answer: Wire.AcceptResponse? = try await api.callOptional(
                 "POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token, body: Wire.AcceptRequest(signed)
@@ -221,10 +246,10 @@ extension MessagesEngine {
         } catch {
             // The server answered and took nothing: the person sees the failure and accepts
             // again, or does not. Only an unknown outcome (the request may have arrived) stays owed.
-            if !error.isUnknownOutcome { await clearOwedAccept(conversation) }
+            if !error.isUnknownOutcome { await clearOwedAccept(conversation, mark: mark) }
             throw error
         }
-        await clearOwedAccept(conversation)
+        await clearOwedAccept(conversation, mark: mark)
     }
 
     /// The mark of an Accept made on this device: the request's generation plus one, so a newer
@@ -246,9 +271,14 @@ extension MessagesEngine {
         )
     }
 
-    private func clearOwedAccept(_ conversation: ID16) async {
+    /// `mark`: only the debt of that request (a newer one's stays).
+    private func clearOwedAccept(_ conversation: ID16, mark: Int64?) async {
         _ = try? await store?.write { db in
-            try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ?", arguments: [conversation.uuidString])
+            if let mark {
+                try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ? AND accept_owed = ?", arguments: [conversation.uuidString, mark])
+            } else {
+                try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ?", arguments: [conversation.uuidString])
+            }
         }
     }
 
@@ -264,13 +294,17 @@ extension MessagesEngine {
         defer { owedAcceptsRunning = false }
         let epoch = sessionEpoch
         let owed = (try? await store.read { db in
-            try String.fetchAll(db, sql: "SELECT c.server_id FROM conversation c WHERE \(Self.owedSQL) LIMIT ?", arguments: [FixedChoices.messagesRequestRecheckLimit])
+            try Row.fetchAll(
+                db, sql: "SELECT c.server_id, c.accept_owed FROM conversation c WHERE \(Self.owedSQL) LIMIT ?", arguments: [FixedChoices.messagesRequestRecheckLimit]
+            ).map { (id: $0["server_id"] as String, mark: $0["accept_owed"] as Int64) }
         }) ?? []
-        for id in owed.compactMap(ID16.init(uuidString:)) {
+        for row in owed {
             guard epoch == sessionEpoch else { return }
-            guard (try? await authed { token throws(APIError) in try await self.postAccept(id, token: token, again: true) }) != nil, epoch == sessionEpoch else { continue }
+            guard let id = ID16(uuidString: row.id),
+                  (try? await authed { token throws(APIError) in try await self.postAccept(id, token: token, again: true) }) != nil, epoch == sessionEpoch
+            else { continue }
             // The request the person accepted, still shown as one here: it is a conversation now.
-            await finishAccept(id, owedOnly: true)
+            await finishAccept(id, owedMark: row.mark)
         }
     }
 }

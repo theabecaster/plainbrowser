@@ -93,18 +93,19 @@ extension MessagesEngine {
     }
 
     /// The server took the accept: the request is a conversation here, and its sender a friend.
-    /// `owedOnly`: after a retry of an owed Accept. Only the request that Accept was for, still
-    /// shown as one (the mark stands, or the retry just cleared it for this request).
-    func finishAccept(_ conversation: ID16, owedOnly: Bool = false) async {
+    /// `owedMark`: after a retry of an owed Accept. Only the request that Accept was for (its
+    /// generation, `owedMark`), still shown as one, and its sender not blocked since.
+    func finishAccept(_ conversation: ID16, owedMark: Int64? = nil) async {
         guard let store else { return }
         let done = (try? await store.write { db -> Bool in
-            if owedOnly {
+            if let owedMark {
                 guard try db.int(
                     """
                     SELECT 1 FROM conversation c WHERE c.server_id = ? AND c.kind = 0 AND c.state = 1
+                      AND coalesce(c.request_generation, 0) + 1 = ?
                       AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
                     """,
-                    [conversation.uuidString]
+                    [conversation.uuidString, owedMark]
                 ) != nil else { return false }
             }
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])

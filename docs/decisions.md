@@ -13228,5 +13228,10 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   The phone's mark file is written again when missing. Not changed: a profile already queued
   when the person blocks someone is still delivered, as every queued item is (blocks stop
   queueing; this was so before, and is not about accepts).
+- **Code review round 3 (Codex): 2 blocking, 3 polish.** Fixed: a retry of an owed Accept
+  answered late could finish a newer request (the retry carries the request's generation and
+  finishes and clears only that one); a name queued on a bare accept and not yet sent crossed
+  the cut-over (the sweep takes it out of the queue). The sweep task is dropped at sign-out.
+  Left: the phone's mark file is written again only at the next start if its write failed.
 - **Open for the owner before 2027-03-15.** Whether a phone on which the person accepted Ana in a
   group may sign for a later DM with her by itself, so that case does not show as Requested.

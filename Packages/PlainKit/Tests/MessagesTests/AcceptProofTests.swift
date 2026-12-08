@@ -353,6 +353,33 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
+    /// Ana's name, queued on a bare accept and not yet gone when the cut-over comes, does not go:
+    /// the sweep takes it out of the queue and owes it again.
+    @Test func aNameQueuedOnABareAcceptDoesNotCrossTheCutOver() async throws {
+        let t = try await asked(proofsFrom: .max)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        // Offline, with the forged accept taken and the profile in the queue.
+        await t.ana.engine.setActive(false)
+        let store = try #require(await t.ana.engine.store)
+        let now = await t.ana.engine.nowMs
+        try await store.write { db in
+            let row = try #require(try db.conversationRowID(id))
+            try MessagesEngine.applyAccept(conversationRow: row, by: benID, nowMs: now, in: db)
+            let content = OutboxContent(body: BodyEncoder.profile(name: "Ana Lopez", photo: .none), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+            try MessagesEngine.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+            try db.execute(sql: "UPDATE conversation SET profile_sent = 1 WHERE id = ?", arguments: [row])
+        }
+        await t.ana.engine.setAcceptProofFrom(0)
+        #expect(await t.ana.engine.acceptProofRequired())
+        let left = try await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = ?", [StoredOutboxKind.control.rawValue]) }
+        #expect(left == 0)
+        #expect(await flags(t.ana, t.conversation) == "waits=1 proven=0 owed=0")
+        try await connect(t.ana)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await name(t.ben, of: t.anaID) == nil)
+        await stop(t.ana, t.ben)
+    }
+
     // MARK: Several phones
 
     /// Ana has two phones: both hear the accept and check it. A third, set up after, reads the

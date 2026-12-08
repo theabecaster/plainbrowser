@@ -82,6 +82,26 @@ final class PostViewTests: XCTestCase {
         XCTAssertFalse(postView(app).exists)
     }
 
+    /// Opening a post in Post View is one visit in History, as its page would have been.
+    func testPostViewRecordsOneVisit() throws {
+        let app = try launch()
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
+        // The history writer batches: give it a moment, then open History.
+        pause(1.5)
+        app.buttons["more"].tap()
+        let history = app.buttons["History"]
+        XCTAssertTrue(history.waitFor(timeout: 3))
+        history.tap()
+        let pane = app.otherElements["sidePane"]
+        let list: XCUIElement = pane.waitFor(timeout: 2) ? pane : app
+        let post = list.staticTexts.matching(NSPredicate(format: "label == %@", "Instagram post"))
+        XCTAssertTrue(post.firstMatch.waitFor(timeout: 5), "the post's visit is in History")
+        pause(0.5)
+        shot("history")
+        XCTAssertEqual(post.count, 1, "one visit for one post opened in Post View")
+    }
+
     /// Back on Post View shows the page its link was tapped on, as it was.
     func testBackLeavesPostView() throws {
         let app = try launch()

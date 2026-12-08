@@ -92,7 +92,8 @@ extension BrowserViewController {
         Task { [weak self] in
             if let delay { try? await Task.sleep(for: delay) }
             let likes = CommentLikes.shared
-            if force || (await likes.isStale(for: account, interval: FixedChoices.commentsLikesRefresh)) {
+            let stale = await likes.isStale(for: account, interval: FixedChoices.commentsLikesRefresh)
+            if force || stale {
                 await likes.refresh(account: account) { cursor in try await client.liked(cursor: cursor) }
             }
             self?.siteCommentsUI.likesRefreshing = false

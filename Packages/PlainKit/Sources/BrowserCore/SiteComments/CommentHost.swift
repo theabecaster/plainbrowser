@@ -35,7 +35,8 @@ public enum CommentHost {
     /// CheckHyphens and STD3 rules off), then lowercase; nil when it refuses the name. The server
     /// runs the same rule, and both pass `comment-host-idna.json`, so a host typed in Unicode
     /// lands in the thread its page has. A name with a character outside ASCII goes through
-    /// Foundation's URL host on NFC input (ICU, as WebKit maps the page's own address); an ASCII
+    /// Foundation's URL host (unescaped: the escaped form is UTF-8 percent escapes) on NFC input
+    /// (ICU, as WebKit maps the page's own address); an ASCII
     /// name is only lowercased, its `xn--` labels checked. String work only, a few microseconds,
     /// and only for a name outside ASCII or with an `xn--` label: a page's address from WebKit is
     /// already ASCII.
@@ -50,7 +51,7 @@ public enum CommentHost {
             let body = name.reversed().drop { $0 == "." }.reversed()
             let dots = String(repeating: ".", count: name.count - body.count)
             guard !body.isEmpty, !name.unicodeScalars.contains(where: { "/?#@:[]\\%".unicodeScalars.contains($0) || $0.value < 0x21 }),
-                  let host = URL(string: "https://" + String(body).precomposedStringWithCanonicalMapping + "/")?.host(percentEncoded: true),
+                  let host = URL(string: "https://" + String(body).precomposedStringWithCanonicalMapping + "/")?.host(percentEncoded: false),
                   host.utf8.allSatisfy({ $0 < 0x80 }), !host.contains("%") else { return nil }
             mapped = host.lowercased() + dots
         }
@@ -59,7 +60,8 @@ public enum CommentHost {
         for label in mapped.split(separator: ".", omittingEmptySubsequences: false) where label.hasPrefix("xn--") {
             guard let unicode = Punycode.decode(label.dropFirst(4)), unicode.unicodeScalars.contains(where: { $0.value >= 0x80 }),
                   !unicode.unicodeScalars.contains(where: { "./?#@:[]\\%".unicodeScalars.contains($0) || $0.value < 0x21 }),
-                  URL(string: "https://" + unicode + "/")?.host(percentEncoded: true)?.lowercased() == String(label) else { return nil }
+                  // In a name of two labels: Foundation leaves a single label as it is.
+                  URL(string: "https://" + unicode + ".com/")?.host(percentEncoded: false)?.lowercased() == label + ".com" else { return nil }
         }
         return mapped
     }

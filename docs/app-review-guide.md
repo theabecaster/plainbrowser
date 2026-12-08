@@ -24,7 +24,7 @@ Lead or Gap. They fall into four groups:
    receive verification code by email" even though its notes gave a fixed code. Plain's answer:
    - the code goes in the Password field, not only in the notes;
    - the notes' first lines say no email arrives, and give the code again, as Apple asks;
-   - a 30-second screen recording of the sign-in is attached (Gap 3).
+   - a screen recording of the sign-in and Messages goes in the Attachment field (Gap 3).
 2. **1.2, user-generated content.** Messages and Site Comments are user-generated content.
    Apple's four requirements:
    - a filter for objectionable material;
@@ -66,7 +66,7 @@ Status words:
 | The backend is live during review | Deploy this branch to production. Sign-ups open, under `max_accounts`, away switch off (readiness B6) | Lead |
 | Every feature reachable, nothing hidden (2.5.19) | The notes give the path to each feature. People Nearby needs two phones on one Wi-Fi network; the notes say so and name the other two ways to add someone | Done |
 | Specific notes for new features (2.3.1(a): "generic descriptions will be rejected") | Notes in `docs/app-store-submission.md`, one block per feature | Done |
-| A demo video for setups that are hard to reproduce | Recommended for the sign-in (Gap 3) | Gap |
+| A demo video for setups that are hard to reproduce | Recorded 2026-12-08: sign-in, Plain Team, a link card, Site Comments. Not yet attached (Gap 3) | Lead |
 
 ### Browser and default browser (2.5.6; the default-browser requirements)
 
@@ -260,10 +260,14 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    Submit only after a build with it passes the device check.
 2. **Production isn't running this branch.** The review sign-in, the word filter and `/terms`
    need it. Recommendation: the lead's steps 1 to 5, the day before submitting.
-3. **No sign-in video.** One 2026 report shows a fixed code can still be misread as "can't
-   receive the code". Recommendation: record a 30-second screen recording on a phone (the
-   Messages button, Continue with Email, the address, the code, Plain Team's hello). Attach it in
-   App Review Information.
+3. **The sign-in video: recorded, not attached.** One 2026 report shows a fixed code can still be
+   misread as "can't receive the code". A demo was recorded on 2026-12-08 from a Release
+   simulator build against production (main): the bar's Messages button, Continue with Email,
+   the code step, Plain Team's hello and reply, a link card sent with Send in Plain, and Site
+   Comments. The address and code are blurred. The file stays outside the repo. Recommendation:
+   the lead attaches it in App Review Information (App Store Connect, or the API's
+   `appStoreReviewAttachments`). Then run `scripts/review-account.sh reset` and `review setup`,
+   because the recording made the review account's keys.
 4. **Someone must answer reports within 24 hours, during review and after.** Report pushes
    reach the owner. Recommendation: the owner checks `plain-server reports list` every day.
    Each report gets a real decision from its content, including the reviewer's test reports.

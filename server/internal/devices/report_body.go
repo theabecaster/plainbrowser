@@ -7,6 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -153,20 +155,22 @@ func mimeType(s string) bool {
 	return true
 }
 
-// fileName: after the controls a recipient strips (§9 text rules), 1 to
-// 255 scalars, no '/', '\', ':' or line feed, no leading '.', and no
-// space or tab at either end.
+// fileName: after the app's MessageText.sanitized (C0 and C1 controls
+// but U+000A, and the bidi controls, removed; then NFC), 1 to 255 scalars,
+// no '/', '\\', ':' or line feed, no leading '.', and no space or tab at
+// either end. U+007F and U+FEFF stay, as in the app; the terminal output
+// escapes them separately (Safe).
 func fileName(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
 	}
 	var b strings.Builder
 	for _, r := range s {
-		if r == '\n' || !Escaped(r) {
+		if !strippedByApp(r) {
 			b.WriteRune(r)
 		}
 	}
-	name := []rune(b.String())
+	name := []rune(norm.NFC.String(b.String()))
 	if len(name) < 1 || len(name) > 255 || name[0] == '.' {
 		return false
 	}
@@ -180,6 +184,19 @@ func fileName(s string) bool {
 		}
 	}
 	return true
+}
+
+// strippedByApp is MessageText.isStripped (protocol §9 text rules).
+func strippedByApp(r rune) bool {
+	switch {
+	case r == '\n':
+		return false
+	case r <= 0x1f, r >= 0x80 && r <= 0x9f:
+		return true
+	case r == 0x061c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
 }
 
 // card checks a card's members (also an edit's card_data).

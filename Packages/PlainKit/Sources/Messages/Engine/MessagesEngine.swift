@@ -263,6 +263,10 @@ actor MessagesEngine: MessagesBackend {
     /// once instead of waiting for an accept that already came (owner 2026-12-07: messages to
     /// Gabriela stopped going).
     var acceptsWhileSending: Set<ID16> = []
+    /// How many `request_accepted` rows each DM got this run. A photo's or file's reserve that is
+    /// refused `request_pending` compares the count from before it asked: an accept that came
+    /// meanwhile makes the refusal older than it, and the upload asks again instead of waiting.
+    var acceptCounts: [ID16: Int] = [:]
     /// Accounts whose earlier device lists this run fetched to check an old commit (`chain(of:)`),
     /// and the fetches on their way, which a second caller waits for.
     var listHistoryDone: Set<ID16> = []

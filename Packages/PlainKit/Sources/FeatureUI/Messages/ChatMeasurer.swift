@@ -264,6 +264,15 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var footerBusy = false
     /// The footer says something went wrong, with no action ("Not delivered to Ana").
     var footerWarns = false
+    /// The message waits for the other person to accept the request: the clock (`Glyph.waiting`)
+    /// leads the footer, alone on all but the last such message.
+    var footerWaits = false
+    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone).
+    var footerSpoken: String?
+
+    /// The room the footer's clock takes before its words.
+    static func footerGlyphSide(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.footer.lineHeight) }
+    static let footerGlyphGap = CGFloat(FixedChoices.messagesFooterGlyphGap)
     /// The time at the row's trailing edge, pulled into view with the timestamps.
     var time: String?
     /// A key change row's parts (`ChatKeyChangeCell`).
@@ -499,20 +508,28 @@ nonisolated enum ChatMeasurer {
             // The way to the row whose Accept lets it through, wherever it is (review N6).
             footerParts.append(MessagesWording.review)
             layout.footerWarns = true
+        case .waitingForAccept(let name, let showsLine):
+            // Calm: the clock and, once, the words. It goes by itself at the accept.
+            let line = MessagesWording.sendsWhenAccepted(by: name)
+            layout.footerWaits = true
+            // The clock alone still says it to VoiceOver.
+            if showsLine { footerParts.append(line) } else { layout.footerSpoken = (footerParts + [line]).joined(separator: " · ") }
         case nil:
             break
         }
-        if !footerParts.isEmpty {
+        if !footerParts.isEmpty || layout.footerWaits {
             let text = footerParts.joined(separator: " · ")
-            let size = (text as NSString).size(withAttributes: [.font: fonts.footerStrong])
-            let room = width - leading - margin
+            let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : (text as NSString).size(withAttributes: [.font: fonts.footerStrong])
+            // The clock's room, before the words.
+            let glyph = layout.footerWaits ? ChatRowLayout.footerGlyphSide(fonts) + (text.isEmpty ? 0 : ChatRowLayout.footerGlyphGap) : 0
+            let room = width - leading - margin - glyph
             // Too long for one line (large text): it wraps. An action is never cut.
             let footerHeight = size.width + 12 > room ? height(of: text, font: fonts.footerStrong, width: room) : ceil(size.height)
-            let footerSize = CGSize(width: min(ceil(size.width) + 12, room), height: footerHeight)
+            let footerSize = CGSize(width: min(ceil(size.width) + 12, room) + glyph, height: footerHeight)
             var frame = place(footerSize, at: y + 3)
             if !own { frame.origin.x += insets.left }
             layout.footer = frame
-            layout.footerText = text
+            layout.footerText = text.isEmpty ? nil : text
             y = frame.maxY
         }
         if bubble.showsAvatar, let focus = layout.focus ?? layout.text {

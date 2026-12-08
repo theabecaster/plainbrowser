@@ -99,7 +99,8 @@ public enum Glyph: String, CaseIterable, Sendable {
 
     /// A message that did not leave: Coral.
     case notSent = "exclamationmark.circle.fill"
-    /// A message waiting to send (offline). Clock means only this.
+    /// A message waiting to send (offline, or held until the other person accepts a request).
+    /// Clock means only this.
     case waiting = "clock"
     case muted = "bell.slash.fill"
     case pinned = "pin.fill"

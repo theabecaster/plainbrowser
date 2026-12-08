@@ -39,6 +39,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Photos, videos and files (media-ui lane): one of each state in Ivy's conversation, and
         /// a long run of photos for the scroll test.
         case media
+        /// The standard world and a request Gabriela has not accepted: its one message (a link's
+        /// card, without a picture) went, and a text and a photo wait for her accept. A message
+        /// that is exactly "accept" makes her accept.
+        case pending
     }
 
     public private(set) var me: ChatPerson
@@ -86,6 +90,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .delivery { buildDelivery() }
         if scenario == .keychange { buildKeyChange() }
         if scenario == .crowd { buildCrowd() }
+        if scenario == .pending { buildPending() }
         loadPictures()
     }
 
@@ -132,8 +137,30 @@ public final class MessagesFixtureModel: MessagesUIModel {
         )
         history[conversation, default: []].append(message)
         refreshSummary(conversation)
+        // A request not accepted yet holds what is sent, as the service does.
+        if summary(conversation)?.isWaitingForAccept == true {
+            change(id, in: conversation) { $0.delivery = .waitingForAccept }
+            if text == "accept" {
+                Task { [weak self, sendDelay] in
+                    try? await Task.sleep(for: sendDelay * 2)
+                    self?.acceptRequest(in: conversation)
+                }
+            }
+            return id
+        }
         deliver(id, in: conversation, fails: text == "fail" || connection != .online)
         return id
+    }
+
+    /// The other person accepts the user's request: what waited goes.
+    public func acceptRequest(in conversation: UUID) {
+        update(conversation) { $0.isWaitingForAccept = false }
+        guard var messages = history[conversation] else { return }
+        for index in messages.indices where messages[index].isOwn && messages[index].delivery == .waitingForAccept {
+            messages[index].delivery = .delivered
+        }
+        history[conversation] = messages
+        refreshSummary(conversation)
     }
 
     @discardableResult
@@ -491,6 +518,8 @@ extension MessagesFixtureModel {
         public static let studio = MessagesFixtureModel.id(107)
         /// The delivery scenario's group the user was removed from.
         public static let bookClub = MessagesFixtureModel.id(108)
+        /// The pending scenario's request Gabriela has not accepted.
+        public static let gabriela = MessagesFixtureModel.id(110)
     }
 
     private func build() {
@@ -707,6 +736,43 @@ extension MessagesFixtureModel {
         update(Conversation.leo) { $0.draft = near }
         drafts[Conversation.dad] = over
         update(Conversation.dad) { $0.draft = over }
+    }
+
+    /// The pending scenario's extras, over the standard world: Gabriela, asked and not accepted.
+    private func buildPending() {
+        let gabriela = ChatPerson(id: Self.id(11), name: "Gabriela Hernández", handle: "gabriela")
+        requested.append(gabriela)
+        let start = now.addingTimeInterval(-9 * 60)
+        // The request's one message: a link's card as it goes into a request, with no picture.
+        let link = ChatMessage(
+            id: Self.id(9201), sender: me, isOwn: true, text: "The trail I told you about",
+            card: PostCard(
+                url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, platform: nil, authorName: nil,
+                title: "Mist Trail to Vernal Fall", imageAspect: nil
+            ),
+            date: start, delivery: .delivered
+        )
+        let text = ChatMessage(
+            id: Self.id(9202), sender: me, isOwn: true, text: "Are you free Saturday morning?", date: start.addingTimeInterval(60),
+            delivery: .waitingForAccept, canEdit: true, canUnsend: true
+        )
+        var photo = ChatMessage(
+            id: Self.id(9203), sender: me, isOwn: true, text: "", date: start.addingTimeInterval(120), delivery: .waitingForAccept, canUnsend: true
+        )
+        photo.media = [
+            ChatMedia(
+                id: "\(photo.id.uuidString)/0", index: 0, kind: .photo, aspect: 1.5,
+                thumb: FixturePictures.jpeg(index: 2, aspect: 1.5, width: 24)
+            ),
+        ]
+        history[Conversation.gabriela] = [link, text, photo]
+        var summary = ChatSummary(
+            id: Conversation.gabriela, title: gabriela.name, isGroup: false, people: [gabriela], preview: "", date: photo.date
+        )
+        summary.isWaitingForAccept = true
+        conversations.append(summary)
+        membership[Conversation.gabriela] = []
+        refreshSummary(Conversation.gabriela)
     }
 
     /// The key change scenario's extras, over the standard world.

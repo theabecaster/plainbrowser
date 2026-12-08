@@ -70,6 +70,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
+            row.isWaitingForAccept = summary.kind != .group && summary.isWaitingForAccept
             if summary.isReadOnly, summary.draft != nil {
                 // A chat that became read-only keeps no draft (review N11): the row never says
                 // "Draft" where nothing can be sent, and the saved text goes, once.

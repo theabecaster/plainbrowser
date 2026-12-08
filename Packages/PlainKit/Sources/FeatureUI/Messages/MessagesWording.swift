@@ -50,7 +50,15 @@ nonisolated enum MessagesWording {
     static let youName = String(localized: "You")
     static let draft = String(localized: "Draft")
     static let waitingToSend = String(localized: "Waiting to send")
-    static let waitingForAccept = String(localized: "Waiting for them to accept")
+    /// Under a message held until the other person accepts the request. It goes by itself then:
+    /// nothing failed and nothing is asked (owner 2026-12-07). Without a name: a held message
+    /// whose conversation has none to show.
+    static func sendsWhenAccepted(by name: String?) -> String {
+        name.map { String(localized: "Sends when \($0) accepts") } ?? String(localized: "Sends when they accept")
+    }
+    /// Under the person's name in a conversation's header while they have not accepted the
+    /// user's request: once, in place of nothing, gone at the accept.
+    static let hasNotAccepted = String(localized: "Hasn't accepted yet")
     static let notSent = String(localized: "Not sent")
     /// Retry tapped: the message is going again (owner 2026-12-07: Retry "feels stuck").
     static let sendingAgain = String(localized: "Sending…")
@@ -292,7 +300,7 @@ nonisolated enum MessagesWording {
     static func delivery(_ delivery: ChatDelivery) -> String {
         switch delivery {
         case .sending: sending
-        case .waitingForAccept: waitingForAccept
+        case .waitingForAccept: sendsWhenAccepted(by: nil)
         case .sent: sent
         case .delivered: delivered
         case .read: read

@@ -101,17 +101,19 @@ extension BrowserViewController: GalleryHost {
         // gallery never opens empty.
         // The window's profile's list, or with none there (and no private tabs) the latest list of
         // another profile: the switcher then says whose it is.
-        let profile = session.tabs.entries(private: false).isEmpty && session.tabs.entries(private: true).isEmpty
+        let profile = session.tabs.userTabCount(private: false) == 0 && session.tabs.userTabCount(private: true) == 0
             ? session.tabs.profileWithLatestTab ?? session.tabs.activeProfile
             : session.tabs.activeProfile
         // The mode on screen: opening the switcher never changes it. A split's empty pane has the
         // other pane's mode; nil with nothing on screen.
         let screenMode: Bool? = currentTab != nil || session.tabs.panes.count > 1 ? showsPrivateMode : nil
+        // A list holding only its fallback has no tab (principle 1): opened from its "no tabs"
+        // screen, the switcher shows that list empty, the other side one tap away.
         guard currentRules().galleryHasCards,
               let showsPrivate = GalleryRules.listToOpen(
                   screenTabIsPrivate: screenMode,
-                  regularCount: session.tabs.entries(private: false, profile: profile).count,
-                  privateCount: session.tabs.entries(private: true).count
+                  regularCount: session.tabs.userTabCount(private: false, profile: profile),
+                  privateCount: session.tabs.userTabCount(private: true)
               )
         else { return nil }
         let tabs = galleryTabs()
@@ -138,6 +140,7 @@ extension BrowserViewController: GalleryHost {
         tabsUI.toast.hide(animated: false)
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
         tabsUI.spareGallery = nil
+        dropModeCrossfades()
         // Over the page, under the chrome (which fades as the gallery's own bar arrives) and the
         // search sheet (a new tab from the gallery opens it).
         lowerSidebarForGallery()
@@ -158,7 +161,10 @@ extension BrowserViewController: GalleryHost {
         // Over the side pane with the whole width the page is out of sight: the gallery fades in.
         // A split on screen zooms whole into its one card (section 6.1): both panes, one picture.
         let splitFrame = currentTab.flatMap { splitPageFrame(for: $0.id, in: gallery) }
+        // A fallback alone in its list has no card to zoom into: the gallery fades in on that
+        // list's empty state.
         guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
+              session.tabs.loneFallback(private: tab.isPrivate, profile: tab.isPrivate ? nil : tab.profileID) != tab.id,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
               let snapshot = splitFrame.flatMap({ splitSnapshot($0) }) ?? (isStart && wasEditing
                   ? cardPicture(for: tab.id, top: session.pool.obscuredTop(for: tab))
@@ -534,9 +540,17 @@ extension BrowserViewController: GalleryHost {
             beginAddressEditing()
             return current.id
         }
-        // Always a new tab, also beside empty ones (state rules, principle 7).
-        let tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
-        show(tab)
+        // Always a new tab, also beside empty ones (state rules, principle 7); a list with no tab
+        // but its fallback off screen gets that one (`offscreenLoneFallback`).
+        let tab: Tab
+        if let lone = offscreenLoneFallback(private: isPrivate, profile: profile) {
+            session.tabs.store.endFallback(lone.id)
+            tab = lone
+        } else {
+            tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
+        }
+        // The gallery's New Tab is a pick in the list it shows: the window may move to its profile.
+        show(tab, pickingProfile: true)
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
         beginAddressEditing()
@@ -611,12 +625,11 @@ extension BrowserViewController: GalleryHost {
         // Only the batch this close made: an empty card's close made none.
         let batch = wasPrivate ? nil : tabsUI.galleryCloseBatch
         let screenTabOpen = currentTab.map { session.tabs.entry($0.id) != nil } ?? false
-        let otherCount = session.tabs.entries(private: !wasPrivate).count
-        // The close left the list's fallback on screen (principle 1): the start screen with its
-        // search field, as the last close anywhere else.
+        let otherCount = session.tabs.userTabCount(private: !wasPrivate)
+        // The close left the list's fallback on screen (principle 1): the start screen with no
+        // tabs, at rest, as the last close anywhere else (owner, 2026-12-07).
         if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == wasPrivate {
             dismissGalleryFading()
-            beginAddressEditing()
             if let batch { offerReopen(batch) }
             return
         }
@@ -774,6 +787,9 @@ extension BrowserViewController: GalleryHost {
     /// The clock and battery stay light while the dark private start screen is what shows under
     /// them; once it recedes for suggestions the sheet's paper is, and the system's style returns.
     func updateStatusBarForStart() {
+        // A change of mode holds the clock's color until halfway through its crossfade, then
+        // fades it once (`endModeCrossfade`): it never flips over the picture of the mode left.
+        guard !isChangingMode else { return }
         let start = tabsUI.start
         // Not where the system's vertical bar holds the status items (the Duo's outer screen):
         // they sit on that bar's own light strip there, not over the start screen.

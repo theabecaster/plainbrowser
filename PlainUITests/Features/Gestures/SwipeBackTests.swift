@@ -196,8 +196,8 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.waitFor(timeout: 5))
         // About is the list's last row: the list makes it once it scrolls near.
         // Scroll the sheet itself (centered beside the page on a wide screen).
-        let sheet = app.descendants(matching: .any)["settingsSheet"].firstMatch
-        let scroller: XCUIElement = sheet.exists ? sheet : app
+        let settingsSheet = app.descendants(matching: .any)["settingsSheet"].firstMatch
+        let scroller: XCUIElement = settingsSheet.exists ? settingsSheet : app
         for _ in 0..<8 where !(about.exists && about.isHittable) { scroller.swipeUp(velocity: .slow) }
         XCTAssertTrue(about.isHittable, "About is in Settings")
         about.tap()

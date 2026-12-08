@@ -368,6 +368,7 @@ final class AddressPill: UIView {
         rimMask.frame = rim.bounds
         rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
         scrim.shapes = [bounds]
+        updateReloadYield()
         updateAppearanceYield()
         fitHostText()
         addressElement.accessibilityFrameInContainerSpace = bounds
@@ -1127,7 +1128,7 @@ final class AddressPill: UIView {
         if let query, lead == nil {
             return NSAttributedString(string: query, attributes: [.foregroundColor: Palette.textPrimary])
         }
-        if let url, let host = url.host(), !host.isEmpty {
+        if let url, let host = HostDisplay.host(of: url) {
             let name = hostName(HostDisplay.parts(of: host), siteAlone: siteAlone)
             guard let lead else { return name }
             let text = NSMutableAttributedString(
@@ -1156,7 +1157,7 @@ final class AddressPill: UIView {
     /// The host's parts where the pill shows a host: nil for a search (its text is the query), a
     /// page without a host and the placeholder.
     private static func hostParts(of url: URL?, query: String?, lead: PillLead?) -> HostParts? {
-        guard query == nil || lead != nil, let host = url?.host(), !host.isEmpty else { return nil }
+        guard query == nil || lead != nil, let host = url.flatMap(HostDisplay.host(of:)) else { return nil }
         return HostDisplay.parts(of: host)
     }
 
@@ -1212,7 +1213,7 @@ final class AddressPill: UIView {
         case .notSecure: glyph = .insecure
         case .private, nil: return nil
         }
-        guard let host = url?.host(), !host.isEmpty else { return nil }
+        guard let host = url.flatMap(HostDisplay.host(of:)) else { return nil }
         let name = hostName(HostDisplay.parts(of: host), siteAlone: siteAlone)
         let symbol = UIImage(
             systemName: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
@@ -1453,7 +1454,7 @@ final class AddressPill: UIView {
         textField.font = .preferredFont(forTextStyle: hostStyle)
         let end = compact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
         if hostLeading.constant != end { hostLeading.constant = end }
-        if reloadFace == .hidden { hostTrailing.constant = -end }
+        applyReloadRoom()
         if let reloadButton {
             reloadButton.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         }
@@ -1496,8 +1497,41 @@ final class AddressPill: UIView {
 
     // MARK: Reload
 
-    /// The glyph shows: a page (`reloadFace`), the pill resting and not collapsing.
-    private var reloadShown: Bool { reloadFace != .hidden && !isEditing && reloadFade > 0 }
+    /// The glyph shows: a page (`reloadFace`), room for it (`reloadYields`), the pill resting
+    /// and not collapsing.
+    private var reloadShown: Bool { reloadFace != .hidden && !reloadYields && !isEditing && reloadFade > 0 }
+
+    /// A pill narrower than `FixedChoices.pillReloadMinWidth` (the SE's and the mini's phone bar;
+    /// any pill a side pane or Forward makes that narrow): Reload and Stop give their room to the
+    /// site's name. The page sheet keeps Reload and Stop, pull to refresh keeps reloading. Decided
+    /// by the pill's own width (the resting width through the search sheet's morph), never the
+    /// device; kept while the bar collapses, whose compact pill is the host alone at any width.
+    private(set) var reloadYields = false
+
+    /// The pill's width may have crossed `FixedChoices.pillReloadMinWidth`: Reload fades out or
+    /// in with the width's own change (a rotation's or a resize's animation; Reduce Motion: as
+    /// the system animates it), and the host takes or gives back its room. One comparison per
+    /// layout pass; only a change touches the views.
+    private func updateReloadYield() {
+        guard !isCompact, yieldWidth > 0 else { return }
+        let yields = Double(yieldWidth) < FixedChoices.pillReloadMinWidth
+        guard yields != reloadYields else { return }
+        reloadYields = yields
+        applyReloadRoom()
+        applyReloadShown()
+        updateAccessibilityElements()
+    }
+
+    /// The host's trailing room: Reload's slot while it shows there, else the pill's end. True
+    /// when it changed.
+    @discardableResult
+    private func applyReloadRoom() -> Bool {
+        let end = isSkinny ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
+        let constant = reloadFace == .hidden || reloadYields ? -end : -Self.reloadReserve
+        guard hostTrailing.constant != constant else { return false }
+        hostTrailing.constant = constant
+        return true
+    }
 
     /// Reload, Stop or nothing at the trailing end, from `ControlRules.pillReload`. Called with
     /// each chrome update; only a change touches the views.
@@ -1521,11 +1555,7 @@ final class AddressPill: UIView {
             }] : nil
         }
         // The host's room changes only between a page and none; Reload and Stop share the slot.
-        if wasHidden != (face == .hidden) {
-            let end = isSkinny ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
-            hostTrailing.constant = face == .hidden ? -end : -Self.reloadReserve
-            fitHostText()
-        }
+        if wasHidden != (face == .hidden), applyReloadRoom() { fitHostText() }
         applyReloadShown()
         updateAccessibilityElements()
     }
@@ -1572,7 +1602,7 @@ final class AddressPill: UIView {
 
     private func applyReloadShown() {
         guard let reloadButton else { return }
-        let alpha = reloadFace == .hidden || isEditing ? 0 : reloadFade
+        let alpha = reloadFace == .hidden || reloadYields || isEditing ? 0 : reloadFade
         if reloadButton.alpha != alpha { reloadButton.alpha = alpha }
         // Only at rest: a tap on a collapsing pill brings the bar back, never reloads.
         let interactive = alpha == 1
@@ -1676,6 +1706,8 @@ final class AddressPill: UIView {
         let restAt = morphing ? restWidth : nil
         if restAt != morphRestWidth {
             morphRestWidth = restAt
+            // Reload too takes its resting state from the morph's first frame.
+            updateReloadYield()
             // Messages and Site Comments (and Page Appearance) take their resting places as the
             // close starts, in their own fade and slide.
             let yields = leadingYields

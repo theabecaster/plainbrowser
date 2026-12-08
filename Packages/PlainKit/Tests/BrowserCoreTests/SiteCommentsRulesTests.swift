@@ -1,4 +1,4 @@
-import BrowserCore
+@testable import BrowserCore
 import Foundation
 import Testing
 
@@ -48,6 +48,32 @@ import Testing
             if let url = URL(string: "https://\(vector.host)/") { #expect(CommentHost.key(for: url) == vector.key, "url \(name)") }
             if let key = vector.key { #expect(CommentHost.isKey(key), "\(key)") }
         }
+    }
+
+    /// The legacy rule's round trip: encoding a label's Unicode form gives the label back
+    /// (RFC 3492's own sample among them).
+    @Test(arguments: ["bcher-kva", "fa-hia", "nxasmm1c", "kz9a", "a-wbb", "58d", "80ak6aa92e", "ls8h", "ihqwcrb4cv8a8dqg056pqjye"])
+    func punycodeRoundTrips(label: String) throws {
+        let unicode = try #require(Punycode.decode(label[...]))
+        #expect(Punycode.encode(unicode) == label)
+    }
+
+    /// Old-style `xn--` labels have a key, as on the server, but no browser mapping; invalid
+    /// Punycode has neither, in any label of a name. Keys are always the ASCII form.
+    @Test(arguments: [
+        ("xn--kz9a.com", "xn--kz9a.com"),
+        ("xn--oce.com", "xn--oce.com"),
+        ("xn--a-8pc64b.com", "xn--a-8pc64b.com"),
+        ("news.xn--kz9a.com", "news.xn--kz9a.com"),
+        ("xn--kz9a.xn--abc-.com", nil),
+        ("xn--bcher-kva-.de", nil),
+        ("xn---.com", nil),
+        ("xn--1-.com", nil),
+    ] as [(String, String?)])
+    func oldStyleLabels(host: String, key: String?) {
+        #expect(CommentHost.key(forHost: host) == key, "\(host)")
+        #expect(CommentHost.ascii(forHost: host) == nil, "\(host): no browser loads it")
+        #expect(CommentHost.key(for: URL(string: "https://\(host)/")) == key, "url \(host)")
     }
 
     @Test func aPrivateTabHasNoKey() {

@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Reply swipe only on the bubble (2026-12-07, build 2612072254):** fixed on branch
+  `reply-swipe-bubble`. Owner: "for the reply gesture, it should only happen if I swipe the bubble
+  of that message. Right now it gets in the way of the navigation back gesture from any message
+  thread." In a conversation (one-to-one and groups; Site Comments has no reply swipe) a swipe
+  right starts a reply only when your finger comes down on the message itself: its bubble, card,
+  photos or quote, with a 4 pt margin (`FixedChoices.messagesReplySwipeSlop`). Anywhere else
+  (beside a bubble, between messages, a name, an avatar, a time, a day line) the swipe goes back
+  at once: Back no longer waits for the reply gesture to decide (`ChatSwipeStart`). The screen-edge
+  swipe still goes back even over a bubble; a swipe left still shows the times; scrolling and the
+  reply's own motion are unchanged. To check on the device.
+
 - **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
   audit and ensure gestures like swiping right going back work in the whole app and all of its
   features when back is allowed of course. look at how iMessage does this and fix it". Swiping back

@@ -60,9 +60,11 @@ follow the leading edge (`OpenerEdgeSwipe.leadingEdge`, the conversation's swipe
    once the navigation's view exists (before that, it had no gestures to keep).
 2. **The conversation**: the reply swipe begins only when the finger came down on the message
    itself (bubble, card, photos, quote: `ChatMessageCell.isOnMessage`), read at the touch-down
-   point, not where the pan began. The full-width pop waits for it to fail; the reply waits for the
-   edge pop by identity (its class is UIKit's). Swiping left for the times and through a pile of
-   photos are unchanged.
+   point, not where the pan began. The full-width pop waits for it to fail only when the finger
+   came down on a message or a pile (`ChatSwipeStart.backWaits`, asked per touch): off one, Back
+   follows the finger from the first point (owner, 2026-12-07, after build 2612072254: the reply
+   "gets in the way of the navigation back gesture"). The reply waits for the edge pop by identity
+   (its class is UIKit's). Swiping left for the times and through a pile of photos are unchanged.
 3. **Reader**: `OpenerEdgeSwipe` takes the leading edge in Reader first, as Back does: the reader
    follows the finger with the pop's shadow on the page under it, a release past the pop's line
    or a flick (`FixedChoices.openerSwipeCommit`, `openerSwipeFlickSpeed`) slides it off on

@@ -149,7 +149,24 @@ Limits that stay: a provider that blocks scripted values (none known), a frame W
 reported, and an offer to save from inside a provider's frame (the frame never sees the submit;
 Plain reads it as the frame goes away, which WebKit does not always deliver).
 
-## 6. Not verified here
+## 6. Measured (2026-12-08, branch autofill)
+
+- **Classifier accuracy:** 121 of 121 fields right across the 16 checkout and address forms in
+  `Tests/WebEngineTests/Fixtures/AutoFill/` (`AutoFillCorpusTests`), no field wrongly called a
+  card or address field. The forms are Plain's own, written after common checkout shapes; live
+  sites will be lower, and the first real misses belong in the corpus.
+- **Cost:** focus to offer on a 201-field form (80 read): 15 to 45 ms median on a simulator on a
+  busy test Mac, the classifier off the main thread.
+- **The Keychain's guard on hardware** (`AutoFillDeviceTests`, the test iPhone, a passcode set):
+  a card saves, is listed (brand, last four) without an ask, and its number is refused without
+  one, both through the store and by a raw `SecItemCopyMatching` with interaction not allowed.
+  The probe's card and address are removed afterwards.
+- **Not checked on hardware, needs a person holding the phone:** the Face ID sheet itself between
+  the tap and the fill (whether the page keeps its focused frame while the sheet is up; the
+  engine holds the form either way), Scan Card on a real card (test numbers only), and the
+  keyboard's own contact suggestions beside Plain's bar.
+
+## 7. Not verified here
 
 - The keyboard's contact suggestions on web fields in Plain, on a device.
 - Shopify's and Adyen's current frame layout; Stripe's inner `autocomplete` attributes.

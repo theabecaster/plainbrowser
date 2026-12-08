@@ -13142,3 +13142,94 @@ sites".
   link to the app that claims it (`LinkSource.frameExit`), and only then does it load in the
   tab. A tap on the post itself keeps Post View, as before.
 
+
+## Hidden messages (2026-12-08, hidden-media lane)
+
+Owner, 2026-12-08: "I need to create a way to hide media from a chat thread … my wife might send
+me media sometimes that I don't want the thread to open and have it display … only expand with
+touch id … a way to make message content private for viewing in the app." Then: "this new
+feature can apply to text messages too, unlocking this in a thread will unlock every locked item
+in the thread until we leave by and come back. we should also get the option to unlock a single
+item", and "feel free to change the way I want it to work if it's for the better of the user".
+The problem to solve: private content in a chat is not on show when the chat opens or while
+someone can see the screen; seeing it takes the device owner; nothing changes by default.
+Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: docs/ui-reference.md.
+
+- **Two ways in, one cover.** Hide, in any message's menu, marks that message (text, photo,
+  video, file, link). Hide Media, in the chat's Info under Mute, hides every photo, video, file
+  and link of that chat, those already there and those to come; text stays readable. A message
+  is hidden when it is marked, or when its chat hides media and it carries one of those. The
+  chat option is about media only: a chat whose every new message is covered cannot be read,
+  and the case is pictures arriving.
+- **One fixed cover.** A covered message collapses to a small bubble of one size, whatever it
+  holds: a cover sized to the content would give away a text's length, a photo's shape, a
+  stack's count. No thumbnail and no blur (a blur keeps shape and color). Who sent it, when, and
+  its delivery line stay: they are the conversation's, not the content's.
+- **Show one, or all, until you leave.** A tap shows that message; the visit's first show asks
+  (`.deviceOwnerAuthentication`: Face ID, Touch ID, Optic ID, then the passcode), later taps in
+  the same visit don't, so two prompts never come in a row (owner: "unlocking this in a thread
+  will unlock every locked item in the thread until we leave"). Show All, in a cover's menu,
+  shows every hidden message the chat holds now. What arrives later comes covered, a tap away:
+  showing what nobody has seen yet, while someone may be watching, was never asked for (Codex
+  design round 0). While the visit may show without asking, the header's `eye.slash` (Hide Again)
+  says so; a tap covers everything and ends it. A chat left with no hidden message ends it too,
+  so the permission never outlives its control. Each chat screen holds its own visit; an answer
+  that comes after its visit ended is dropped. The first tap shows only what was tapped: that is
+  what the person asked to see, and Show All is a menu item away.
+- **Unhide and turning Hide Media off always ask**, even inside a visit that asked: they undo the
+  hiding for good, on every device. Hide and Hide Media on never ask: covering is always safe.
+- **Covering is instant.** The cover is opaque from its first frame and only its shape animates;
+  content never fades out under it (a fade leaves readable frames). Reduce Motion covers in one
+  frame.
+- **A visit ends** when the chat screen leaves (Back, another chat, Messages closing, the pane
+  closing), when its window goes to the background (the device locking too) or at Hide Again
+  (`FixedChoices.messagesHiddenCoverOnLeave`). Then the viewer, Quick Look, the system's video
+  player (picture in picture is off for hidden items) and a post viewer opened from a hidden card
+  close at once. No grace period (`messagesHiddenGraceSeconds` = 0): the case is a phone handed
+  over or seen over a shoulder, a few seconds is enough. As the app stops being active while the
+  visit may show, a cover goes over the window at once so the app switcher's snapshot never shows
+  it (`messagesHiddenCoverInSwitcher`, as `privateCoverInSwitcher`); it fades on return. A return
+  without a background (Control Center, a call's banner, the Face ID sheet itself) keeps the visit,
+  as the private lock does.
+- **No passcode on the device:** the cover is a privacy screen and a tap shows; nothing asks.
+  Hence "Hide", never "Lock". Codex proposed keeping covers shut until a passcode is set; that
+  would lock the owner out of his own messages on a phone that anyone holding can already open,
+  and the private lock does the same (nothing locks without a passcode).
+- **Why the chat option is media only.** Codex proposed Off / Media / All Messages. A chat whose
+  every message is covered cannot be read, and the case is pictures arriving; text the person
+  wants private is a long press away. One option, one switch.
+- **One ask for the app.** The private lock's LocalAuthentication code moves to `DeviceOwner`
+  (FeatureUI), used by `PrivateLock` and by hidden messages, with each one's reason line. Its Debug
+  flags (`-PlainPrivateLock`, `-PlainPrivateLockAnswer`) drive both, so UI tests run either
+  without a real face. A grant is never shared: the private lock's unlock shows no hidden
+  message, and a visit's ask unlocks no private tab. `NSFaceIDUsageDescription` adds them to the
+  line it already had: "Face ID unlocks your private tabs after you leave Plain, shows your hidden
+  messages, and confirms it's you before a saved card is filled or shown."
+- **Nothing hidden leaks around the cover.** The covered message reaches the views as a copy with
+  no content (`HiddenMessages.covered`), so a menu, VoiceOver, Copy, the viewer or a quote cannot
+  read what is not there. A reply or an edit of it under way ends when it covers. The engine marks
+  quotes whose target is hidden (`ReplyQuote.isHidden`), loaded or not; such a quote reads
+  "Hidden message" until its target is shown. The chat list's line and its search use "Hidden
+  message" or the kind with no count ("Photo", "Video", "File", "Link"). A covered message has no
+  tapback, reply swipe, Copy, Save, Edit or Report; a cover's tap always means show, whatever the
+  message's state (a failed one's Retry is in its menu). Notifications of a Hide Media chat say
+  the kind only and attach no picture, rechecked after the picture's fetch; an unsend there, or in
+  a chat with any marked message, removes its row without rebuilding it from the sender's
+  previous message. New messages carry no mark, and reaction rows never quote ("your message").
+  Rows of a message already delivered go when the chat is read, which is where Hide is reached.
+  A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.
+  What the user copied or saved outside Plain while it was shown stays there.
+- **Follows the account, no wire change.** Hide Media and the marks are two members of the sealed
+  settings record (protocol §9B): `hide_media` (chat ids) and `hidden` (chat id to message ids),
+  written as operations like pins. Builds before this one keep members they don't know, so a
+  phone on an older build leaves them alone, but it shows those messages: hiding holds on phones
+  with this build. The server sees only the sealed record. At most `messagesHiddenSyncedMarks`
+  (500: about 40 KB even with every mark in another chat, under the record's 64 KiB) marks go
+  into the record; past that a mark stays on this phone only and is never dropped. The sender is
+  never told. Notifications read Hide Media and whether a chat has marks from the extension's
+  snapshot (`hides_media`, `has_hidden`, a local file rewritten when they change). A pending
+  operation list written by this build is unreadable to an older build (a downgrade loses
+  unsynced choices), as for every operation added since phase 1.
+- **Left out on purpose:** a per-message exception inside a Hide Media chat (turn it off, then
+  Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
+  intro or tip (owner: "no update intro needed").

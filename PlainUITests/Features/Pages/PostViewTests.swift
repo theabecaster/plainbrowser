@@ -1,0 +1,103 @@
+import XCTest
+
+/// Post View in a tab (docs/research/post-viewing.md, "Post View"; owner, 2026-12-08): a post's
+/// link that stays in Plain shows the platform's embed under Plain's header, with Show Website
+/// always on screen. The local test server stands in for the platforms
+/// (`-PlainPostViewTestSite`): `/post-links` links to two posts, `/embed/...` are their embeds.
+@MainActor
+final class PostViewTests: XCTestCase {
+    private var server: TestServer!
+
+    private func launch() throws -> XCUIApplication {
+        continueAfterFailure = false
+        if server == nil { server = try startTestServer() }
+        var origin = server.address("")
+        if origin.hasSuffix("/") { origin.removeLast() }
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainPostViewTestSite", origin]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        go(app, to: "/post-links")
+        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 10), "the links page did not load")
+        return app
+    }
+
+    private func go(_ app: XCUIApplication, to path: String) {
+        let field = app.textFields["searchField"]
+        if !(field.exists && field.hasKeyboardFocus) {
+            app.buttons["addressPill"].tap()
+            XCTAssertTrue(field.waitFor(timeout: 2))
+        }
+        field.typeText(server.address(path) + "\n")
+    }
+
+    private func postView(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["postFrame"].firstMatch
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// A tapped post link: Post View in the tab, with the embed, Show Website and the pill's
+    /// "Post View"; a tap on the embed's own link to the post keeps it; Show Website loads the
+    /// post's page; Back returns to the page the link was on.
+    func testPostLinkShowsPostViewThenWebsite() throws {
+        let app = try launch()
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View took the page's place")
+        let embed = app.webViews.links["Embedded post ABC123"]
+        XCTAssertTrue(embed.waitFor(timeout: 10), "the embed shows")
+        let website = app.buttons["postFrame.open"].firstMatch
+        XCTAssertTrue(website.exists)
+        XCTAssertEqual(website.label, "Show Website")
+        XCTAssertFalse(app.webViews.staticTexts["Post Website ABC123"].exists, "the site's page never loaded")
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue((pill.label + " " + String(describing: pill.value)).contains("Post View"), "the pill names the mode: \(pill.label)")
+        shot("post-view")
+
+        // The embed's own link to the same post: Post View stays (no wall).
+        embed.tap()
+        pause(1.5)
+        XCTAssertTrue(postView(app).exists, "a tap on the post itself keeps Post View")
+        XCTAssertFalse(app.webViews.staticTexts["Post Website ABC123"].exists)
+
+        website.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website loads the post's page")
+        let gone = postView(app)
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: gone)
+        waitForExpectations(timeout: 5)
+        shot("website")
+
+        // Back: the page the link was tapped on (the website has its own place in history).
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 10), "Back returns to the links page")
+        // The same link again: the website, never Post View for a post the user chose to see as one.
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website is kept for this post in this tab")
+        XCTAssertFalse(postView(app).exists)
+    }
+
+    /// Back on Post View shows the page its link was tapped on, as it was.
+    func testBackLeavesPostView() throws {
+        let app = try launch()
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(postView(app).waitFor(timeout: 10))
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 3) && back.isEnabled, "Back is there over the links page")
+        back.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 5), "the links page again")
+        XCTAssertFalse(postView(app).exists)
+    }
+
+    /// A post the platform will not show: its real page takes Post View's place by itself.
+    func testUnavailablePostFallsBackToItsPage() throws {
+        let app = try launch()
+        app.webViews.links["Removed post"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15), "the real page took its place")
+        XCTAssertFalse(postView(app).exists, "never a broken frame")
+    }
+}

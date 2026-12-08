@@ -218,6 +218,8 @@ public final class Tab: Identifiable {
     }
 
     public func goBack() {
+        // Post View over the page its link was tapped on: that page, as it was.
+        if postViewCoversPage { return pool?.leavePostView(in: self) ?? () }
         pool?.userNavigated(in: self)
         pool?.perform(in: self) { $0.goBack() }
     }

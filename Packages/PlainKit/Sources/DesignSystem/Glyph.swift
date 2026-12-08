@@ -21,6 +21,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     case privateBrowsing = "hand.raised"
     /// The reader (Show Reader, the side pane's Reader, the pill's short Reader lead).
     case reader = "doc.plaintext"
+    /// Post View, Plain's own view of a social post (the pill's short Post View lead).
+    case postView = "play.rectangle.on.rectangle"
     /// A translated page (Translate Page, the pill's short Translated lead).
     case translate = "translate"
     /// Not secure: the connection (the pill's short Not Secure lead).

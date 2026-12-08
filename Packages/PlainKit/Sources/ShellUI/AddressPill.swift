@@ -188,6 +188,7 @@ final class AddressPill: UIView {
     /// The reader is open over the page, or the page is translated (`setMode`).
     private var isReader = false
     private var isTranslated = false
+    private var isPostView = false
     /// The glass has the private tint (`setPrivate`).
     var isPrivateTint = false
     /// The neighbour tab's host, sliding in during a bar swipe.
@@ -987,10 +988,11 @@ final class AddressPill: UIView {
     /// The reader is open, or the page is translated: the pill names the mode in place of the
     /// security word ("Reader — host"), so the page's mode shows where its address does. Called
     /// with each chrome update; only a change draws again.
-    func setMode(reader: Bool, translated: Bool) {
-        guard reader != isReader || translated != isTranslated else { return }
+    func setMode(reader: Bool, translated: Bool, postView: Bool = false) {
+        guard reader != isReader || translated != isTranslated || postView != isPostView else { return }
         isReader = reader
         isTranslated = translated
+        isPostView = postView
         display(url: url, notSecure: notSecure)
     }
 
@@ -998,7 +1000,7 @@ final class AddressPill: UIView {
     /// then Not Secure). Private draws as its own mark and word ahead of it (`hostText`'s
     /// `isPrivate`), so a private page still says Reader or Not Secure after "Private".
     private var lead: PillLead? {
-        PillLead.resolve(isPrivate: false, isReader: isReader, isTranslated: isTranslated, notSecure: notSecure)
+        PillLead.resolve(isPrivate: false, isReader: isReader, isTranslated: isTranslated, notSecure: notSecure, isPostView: isPostView)
     }
 
     /// The page's address or its lead changed (the top band's host follows it): the address, the
@@ -1104,6 +1106,7 @@ final class AddressPill: UIView {
         let glyph: Glyph
         switch lead {
         case .reader: glyph = .reader
+        case .postView: glyph = .postView
         case .translated: glyph = .translate
         case .notSecure: glyph = .insecure
         case .private, nil: return nil

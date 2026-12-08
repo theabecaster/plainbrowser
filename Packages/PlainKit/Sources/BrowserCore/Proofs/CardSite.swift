@@ -57,6 +57,13 @@ public struct CardSite: Hashable, Sendable {
     ]
 
     public init?(_ url: URL) {
+        #if DEBUG
+        if let stand = PostViewTestSite.platformURL(for: url) {
+            guard let site = CardSite(stand) else { return nil }
+            self = site
+            return
+        }
+        #endif
         guard let host = url.host()?.lowercased() else { return nil }
         guard let match = Self.hosts.first(where: { host == $0.0 || host.hasSuffix("." + $0.0) }) else { return nil }
         key = match.1

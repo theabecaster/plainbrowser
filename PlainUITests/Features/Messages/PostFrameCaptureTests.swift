@@ -76,15 +76,17 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A post Instagram will not show (deleted): Plain's fallback, with the way to the full site.
+    /// A post Instagram will not show (deleted): its real page takes Post View's place by
+    /// itself (owner, 2026-12-08: never a broken frame).
     func testCapture5Fallback() throws {
         let app = launch("https://www.instagram.com/p/CU5Ok8WhUNm/", author: nil)
-        let fallback = app.descendants(matching: .any)["postFrame.fallback"].firstMatch
-        XCTAssertTrue(fallback.waitFor(timeout: 40), "a removed post shows the fallback")
-        pause(1)
-        shot("frame-fallback")
-        XCTAssertTrue(app.buttons["postFrame.fallback.open"].firstMatch.exists)
-        XCTAssertFalse(app.buttons["postFrame.open"].firstMatch.exists, "one way out on screen, not two")
+        let frame = app.descendants(matching: .any)["postFrame"].firstMatch
+        XCTAssertTrue(frame.waitFor(timeout: 30))
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: frame)
+        waitForExpectations(timeout: 40)
+        pause(2)
+        shot("frame-fallback-website")
         app.terminate()
     }
 

@@ -40,6 +40,13 @@ public struct SocialLink: Hashable, Sendable, Codable {
 
     /// Recognizes `url`, or nil when it is not a post of a known platform.
     public init?(_ url: URL) {
+        #if DEBUG
+        if let stand = PostViewTestSite.platformURL(for: url), let link = SocialLink(stand),
+           let test = PostViewTestSite.testURL(for: link.canonicalURL) {
+            self.init(platform: link.platform, shape: link.shape, id: link.id, handle: link.handle, url: test.absoluteString)
+            return
+        }
+        #endif
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               var host = url.host()?.lowercased() else { return nil }
         for prefix in ["www.", "m.", "mobile."] where host.hasPrefix(prefix) { host.removeFirst(prefix.count) }

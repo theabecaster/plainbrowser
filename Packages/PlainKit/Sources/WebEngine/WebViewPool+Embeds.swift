@@ -284,7 +284,12 @@ final class EmbedHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             return (.cancel, preferences)
         }
         // The embed's own frame: https pages (and the blank pages frames start on).
-        if scheme == "https" || scheme == "about" || scheme == "blob" || scheme == "data" {
+        var isEmbedScheme = scheme == "https" || scheme == "about" || scheme == "blob" || scheme == "data"
+        #if DEBUG
+        // The UI tests' local stand-in for the platforms (`PostViewTestSite`).
+        if let origin = PostViewTestSite.origin, url?.absoluteString.hasPrefix(origin + "/") == true { isEmbedScheme = true }
+        #endif
+        if isEmbedScheme {
             if scheme == "https", let url { report(.frameNavigation(url)) }
             return (.allow, preferences)
         }

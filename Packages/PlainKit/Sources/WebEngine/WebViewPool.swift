@@ -2142,6 +2142,8 @@ extension WebViewPool {
         var contentMode = SlotContentMode()
         /// Real taps, the app prompt's gate and the redirect window (`WebViewPool+AppLinks`).
         var appLinks = SlotAppLinks()
+        /// Post View: the post a navigation went to, and the posts shown as the website.
+        var postView = SlotPostView()
         /// Translate Page on the current document.
         var translation = SlotTranslation()
         /// What each frame's media script last reported, by the frame's own id.
@@ -2485,7 +2487,11 @@ extension WebViewPool {
                     }
                 },
                 webView.observe(\.canGoBack, options: .new) { [weak self] webView, _ in
-                    MainActor.assumeIsolated { self?.tab?.set(\.canGoBack, webView.canGoBack) }
+                    // Post View over a page: Back shows that page (`leavePostView`).
+                    MainActor.assumeIsolated {
+                        guard let tab = self?.tab else { return }
+                        tab.set(\.canGoBack, webView.canGoBack || tab.postViewCoversPage)
+                    }
                 },
                 webView.observe(\.canGoForward, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated { self?.tab?.set(\.canGoForward, webView.canGoForward) }

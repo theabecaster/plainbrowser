@@ -98,6 +98,9 @@ final class MessagesShellState {
     var zoomSource: MessagesZoomSource?
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
+    /// A card's link is with iOS, which may hand it to its app (`messagesOpenPost`): a second
+    /// tap meanwhile does nothing.
+    var isOfferingCardToApp = false
     var openInterval: OSSignpostIntervalState?
     /// Messages was connected to this window (`startMessagesIfNeeded`), once.
     var didStart = false
@@ -430,10 +433,34 @@ extension BrowserViewController {
     /// from the side pane the post opens in the page beside the conversation.
     func messagesOpenPost(_ post: MessagesPost, from controller: MessagesViewController) {
         let state = messagesUI
-        guard state.zoom == nil, !isShowingGallery else { return }
+        guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
         let url = Self.postAddress(for: post.card)
         if messagesOpenSiteComment(url) { return }
+        // iOS first: the app that claims the link opens it, as a link tapped anywhere would
+        // (owner, 2026-12-08: "if a link opens to an app go to the app"). Only a universal link
+        // opens, with nothing on screen when no app claims it (4 to 161 ms, app-links §3); then
+        // the post opens in Plain.
+        let original = post.card.url
+        guard let scheme = original.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
+            return messagesOpenPostInPlain(post, from: controller)
+        }
+        state.isOfferingCardToApp = true
+        let scene = view.window?.windowScene
+        Task { [weak self, weak controller] in
+            let opened = await AppLinkCenter.shared.check(original, source: "card", in: scene)
+            guard let self else { return }
+            self.messagesUI.isOfferingCardToApp = false
+            guard !opened, let controller else { return }
+            self.messagesOpenPostInPlain(post, from: controller)
+        }
+    }
+
+    /// A card's post opens in Plain: no app took its link.
+    private func messagesOpenPostInPlain(_ post: MessagesPost, from controller: MessagesViewController) {
+        let state = messagesUI
+        guard state.zoom == nil, !isShowingGallery, presentedViewController == nil else { return }
+        let url = Self.postAddress(for: post.card)
         // The post opens in the viewer over the chat, never in a new tab (owner, 2026-12-07;
         // docs/research/post-viewing.md). What follows is the post tab this replaced: kept for an
         // address the viewer does not load.

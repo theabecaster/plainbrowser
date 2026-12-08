@@ -21,6 +21,14 @@ public struct FramedPost: Hashable, Sendable, Codable {
         handle = link.handle ?? named.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// A post Post View shows in a tab (no card: a link that ended up in Plain). The author is
+    /// the handle the address carries, if any.
+    public init(link: SocialLink) {
+        self.link = link
+        authorName = nil
+        handle = link.handle
+    }
+
     /// The post's real address: what the address field, Copy Link and Share give, and what
     /// "Open in <platform>" opens.
     public var url: URL { link.canonicalURL }
@@ -103,6 +111,11 @@ public struct PostFrameWatch: Sendable, Equatable {
             if phase == .loading, !measuresItself { phase = .shown }
         case .measure:
             if phase == .loading, measuresItself { phase = .shown }
+        case .player(.youtube, .error, _, _):
+            // YouTube's player says why it shows nothing: a bad id (2, 100), an HTML5 error (5),
+            // embedding turned off by the owner (101, 150), no Referer (152, 153). The page is
+            // the way to that video.
+            if phase == .loading || phase == .shown { phase = .unavailable }
         case .player(let platform, let event, let value, _):
             guard platform == .tiktok, phase == .loading || phase == .shown else { return }
             // TikTok's player says why it shows nothing: an invalid video, embedding turned

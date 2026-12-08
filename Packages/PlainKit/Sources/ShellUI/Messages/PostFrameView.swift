@@ -5,12 +5,12 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-/// What a post frame shows in its tab (docs/research/messages.md §4, "The post frame"): Plain's
-/// header (the platform, who posted, "Open in <platform>") over the platform's embed, on black
-/// for a video and on Plain's ground for a post. The embed is the platform's, untouched: this
-/// view sits around it, never on it. In its place when it cannot show: one sentence and the way
-/// to the full site (the platform will not show the post here), or "Tap to reload" (its web
-/// view went).
+/// Post View, what a post frame shows in its tab (docs/research/post-viewing.md, "Post View";
+/// docs/research/messages.md §4): Plain's header (the platform, who posted, Show Website) over
+/// the platform's embed, on black for a video and on Plain's ground for a post. The embed is the
+/// platform's, untouched: this view sits around it, never on it. When the platform will not show
+/// the post, its real page takes this view's place (`PostFrame`); "Tap to reload" when the
+/// embed's web view went.
 ///
 /// Trust (§4): the platform's name and symbol come from Plain's recognizer; the author's name
 /// and handle come from the card and show as plain text only.
@@ -20,7 +20,6 @@ final class PostFrameView: UIView, PostFrameSurface {
     private let post: FramedPost
     private var obscured = UIEdgeInsets.zero
     private weak var placedWebView: UIView?
-    private var isOpening = false
 
     private let header = UIView()
     private let mark = UIImageView()
@@ -69,17 +68,26 @@ final class PostFrameView: UIView, PostFrameSurface {
             ? "@\(post.handle ?? "") · \(platform)" : hasName ? platform : nil
         detailLabel.isHidden = detailLabel.text == nil
 
-        let openTitle = String(localized: "Open in \(platform)")
-        openButton.configuration?.title = openTitle
-        openButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: Spacing.s, leading: Spacing.s, bottom: Spacing.s, trailing: 0)
-        openButton.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        // Show Website: the way out of Plain's view to the post's real page, always on screen
+        // and plainly a button (owner, 2026-12-08: "an obvious way to close it and go to the
+        // actual page"). The words of Show Reader's kind (ui-reference: "Show Reader").
+        let openTitle = String(localized: "Show Website")
+        var website = UIButton.Configuration.tinted()
+        website.title = openTitle
+        website.cornerStyle = .capsule
+        website.contentInsets = NSDirectionalEdgeInsets(top: Spacing.xs, leading: Spacing.m, bottom: Spacing.xs, trailing: Spacing.m)
+        website.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
-            attributes.font = .preferredFont(forTextStyle: .subheadline)
+            attributes.font = .preferredFont(forTextStyle: .subheadline).withSemibold()
             return attributes
         }
+        website.titleLineBreakMode = .byTruncatingTail
+        openButton.configuration = website
         openButton.tintColor = Palette.accentTextOnGlass
+        openButton.maximumContentSizeCategory = .accessibilityMedium
         openButton.accessibilityIdentifier = "postFrame.open"
-        openButton.addAction(UIAction { [weak self] _ in self?.openOnPlatform() }, for: .primaryActionTriggered)
+        openButton.accessibilityHint = String(localized: "Leaves Post View and loads the post's page.")
+        openButton.addAction(UIAction { [weak self] _ in self?.showWebsite() }, for: .primaryActionTriggered)
 
         header.accessibilityIdentifier = "postFrame.header"
         for view in [mark, nameLabel, detailLabel, openButton] { header.addSubview(view) }
@@ -119,7 +127,7 @@ final class PostFrameView: UIView, PostFrameSurface {
         // White words on a filled button: the deeper step of Lagoon keeps them 4.5:1 or more.
         fallbackOpen.tintColor = Palette.accentFill
         fallbackOpen.accessibilityIdentifier = "postFrame.fallback.open"
-        fallbackOpen.addAction(UIAction { [weak self] _ in self?.openOnPlatform() }, for: .primaryActionTriggered)
+        fallbackOpen.addAction(UIAction { [weak self] _ in self?.showWebsite() }, for: .primaryActionTriggered)
         fallbackRetry.configuration?.title = String(localized: "Try Again")
         // The header's action color: readable on paper, as strong as Open in <platform>.
         fallbackRetry.tintColor = Palette.accentTextOnGlass
@@ -145,6 +153,19 @@ final class PostFrameView: UIView, PostFrameSurface {
 
     func postFrameDidChange() {
         update(animated: window != nil)
+    }
+
+    func drawAttentionToWebsite() {
+        Haptic.tap.play(in: self)
+        // The pulse of a thing the screen points at (ui-motion §3): out on `quick`, back on
+        // `zoomReturn`, once. Under Reduce Motion the haptic alone.
+        guard !Motion.prefersCrossfade, !openButton.isHidden else { return }
+        let button = openButton
+        Motion.animate(Motion.quick) {
+            button.transform = CGAffineTransform(scaleX: Motion.pulseScale, y: Motion.pulseScale)
+        } completion: {
+            Motion.animate(Motion.zoomReturn) { button.transform = .identity }
+        }
     }
 
     func setObscured(_ insets: UIEdgeInsets) {
@@ -240,7 +261,11 @@ final class PostFrameView: UIView, PostFrameSurface {
             let most = max(Metrics.tapTarget, (right - textLeft) * 2 / 3)
             let size = openButton.sizeThatFits(CGSize(width: most, height: headerHeight))
             let width = min(most, ceil(size.width))
-            openButton.frame = placed(CGRect(x: right - width, y: 0, width: width, height: headerHeight))
+            // The capsule at its own height, centered in the row; its touch area is the row's.
+            let height = min(headerHeight - Spacing.s, max(Metrics.tapTarget - Spacing.s * 2, ceil(size.height)))
+            openButton.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            let frame = placed(CGRect(x: right - width, y: (headerHeight - height) / 2, width: width, height: height))
+            openButton.center = CGPoint(x: frame.midX, y: frame.midY)
             textRight = right - width - Spacing.s
         }
         let textLeft = left + markSide + Spacing.m
@@ -270,28 +295,22 @@ final class PostFrameView: UIView, PostFrameSurface {
         )
     }
 
-    // MARK: Open in <platform>
+    // MARK: Show Website
 
-    /// The post in the platform's own app when it is installed and claims the address (the
-    /// app-links rule, docs/research/app-links.md: iOS is asked, and only a universal link
-    /// opens), else the full site in this tab, through Plain's normal navigation: Back returns
-    /// to the frame.
-    private func openOnPlatform() {
-        guard !isOpening, let tab = postFrame?.tab else { return }
-        isOpening = true
+    /// The post's real page, in this tab (or the viewer), through Plain's normal navigation,
+    /// with this view's picture over it until the page has drawn (`WebViewPool.showWebsite`).
+    /// No app is tried here: the link already had its chance at the app before Post View showed.
+    private func showWebsite() {
+        guard let tab = postFrame?.tab, tab.showsPostFrame else { return }
         Haptic.tap.play(in: self)
-        let url = post.url
-        let scene = window?.windowScene
-        Task { [weak self, weak tab] in
-            let opened = await AppLinkCenter.shared.check(url, source: "postFrame", in: scene)
-            self?.isOpening = false
-            if opened {
-                Signposts.signposter.emitEvent(Signposts.postFrameOpenInApp)
-            } else if let tab, tab.showsPostFrame {
-                Signposts.signposter.emitEvent(Signposts.postFrameLeave, "open")
-                tab.load(url)
-            }
-        }
+        tab.showWebsite()
+    }
+}
+
+private extension UIFont {
+    func withSemibold() -> UIFont {
+        let descriptor = fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]])
+        return UIFont(descriptor: descriptor, size: 0)
     }
 }
 #endif

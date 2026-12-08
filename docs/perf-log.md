@@ -158,3 +158,4 @@ each); app plus WebKit memory 837.4, 830.6, 837.5 MB. Main-thread parse per list
 | 2026-12-08 02:34 | 374985b7 | sim-ab | 500.3 | 244.8 | n/a | 300.2 | 304 | 349.6 | 452.8 | 4.3 | 50 | 305.5 | 454.4 | 66.4 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 5 rounds on one test Mac, load 1.92-8.41) |
 | 2026-12-08 03:46 | ba3dfd42 | sim-ab | 498.6 | 243.9 | n/a | 300 | 303.8 | 349.2 | 452.9 | 4.1 | 49 | 304.9 | 456.8 | 66 | n/a | iOS 27.2 (24B91016s) | A/B base for 6f7b1a13 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 2.05-8.90) |
 | 2026-12-08 03:46 | 6f7b1a13 | sim-ab | 498.6 | 244.5 | n/a | 300 | 302.5 | 349.9 | 452.9 | 4.2 | 50 | 305.9 | 455.1 | 67.1 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 8 rounds on one test Mac, load 2.05-8.90) |
+| 2026-12-08 00:31 | 4d095ef0 | device | 244.2 | 200.2 | 0 | 324.5 | 312.1 | 254.7 | 532.9 | 4.3 | 61 | 310.5 | 538 | 67.9 | 0 | iOS 27.3 (24C5058a) | pass |

@@ -59,8 +59,10 @@ final class PostViewerCaptureTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["postFrame.fallback"].firstMatch.exists)
 
         let header = app.descendants(matching: .any)["postViewer.header"].firstMatch
-        let start = header.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 420)), withVelocity: .fast, thenHoldForDuration: 0)
+        // From the header's lower part: on a phone with a Home button the header sits right under
+        // the status bar, and a drag that starts at the very top is Notification Center's.
+        let start = header.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 420)), withVelocity: .default, thenHoldForDuration: 0)
         XCTAssertTrue(conversation.waitFor(timeout: 10) && conversation.isHittable, "a swipe down closes the viewer")
         pause(1)
         XCTAssertFalse(viewer.exists)

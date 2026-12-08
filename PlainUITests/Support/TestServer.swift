@@ -49,9 +49,9 @@ import UIKit
 ///   page may and otherwise says "Your browser doesn't support full screen" (the owner saw this on
 ///   the Duo's inner screen with the desktop site); the mobile one opens the video's own
 ///   fullscreen, the native player. `site` says which player it is.
-/// - `/to-maps`, `/hop-maps`, `/hop-b`: redirects (302), for links that end in an app: to a
-///   Maps link (`https://maps.apple.com/?q=Paris`, which the simulator's Maps claims), to
-///   `/to-maps` (a two-hop chain), and to `/b` (a tracker that ends on a plain page).
+/// - `/to-app`, `/hop-app`, `/hop-b`: redirects (302), for links that end in an app: to a
+///   link the simulator's Shortcuts claims (`TestServer.appLink`), to `/to-app` (a two-hop
+///   chain), and to `/b` (a tracker that ends on a plain page).
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
@@ -218,9 +218,13 @@ final class TestServer: @unchecked Sendable {
         </script>
         """
 
-    /// A link the simulator's Maps claims (docs/research/app-links.md, section 3).
-    static let mapsLink = "https://maps.apple.com/?q=Paris"
-    private static let redirects = ["/to-maps": mapsLink, "/hop-maps": "/to-maps", "/hop-b": "/b"]
+    /// A link an app in every simulator claims: Shortcuts takes `www.icloud.com/shortcuts/<id>`
+    /// (docs/research/app-links.md, section 3). Not Maps, whose `maps.apple.com/?q=` link works
+    /// too: its first launches on a new simulator ask for location and then contacts, and those
+    /// system alerts stay over Plain when the test comes back and take its next tap. Shortcuts
+    /// opens with a screen of its own and asks the system for nothing. The id names no shortcut.
+    static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
+    private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {

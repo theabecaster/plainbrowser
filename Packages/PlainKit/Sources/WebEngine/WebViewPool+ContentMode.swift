@@ -30,6 +30,11 @@ final class ContentModeCoordinator {
     /// until the check that follows it runs. Every notice in between belongs to the same change,
     /// so the place read at the first one (before any reflow) is the one a switch puts back.
     var changeOpen = false
+    /// How long after a pane change's last notice its pages are checked:
+    /// `FixedChoices.contentModeSettleDelay`, always, in the app. A test that plays a fold step by
+    /// step and waits for the page between two notices sets it longer for that wait, so a busy
+    /// simulator's slow page can't let the check run in the middle of the fold.
+    var settleDelay = FixedChoices.contentModeSettleDelay
 }
 
 /// A tab's mode bookkeeping, kept on its slot.
@@ -172,7 +177,7 @@ extension WebViewPool {
     public func panesMayChange() {
         guard FixedChoices.contentModeFollowsFold else { return }
         readPlaces(notice: "may")
-        if !modeChecks.panesChanging { scheduleContentModeCheck(after: FixedChoices.contentModeSettleDelay) }
+        if !modeChecks.panesChanging { scheduleContentModeCheck(after: modeChecks.settleDelay) }
     }
 
     /// A pane is about to change size (a fold, an unfold, a rotation): checks wait for it.
@@ -191,7 +196,7 @@ extension WebViewPool {
     public func panesDidChange() {
         WebViewPool.contentModeLogger.notice("panes did change (change \(self.modeChecks.changeID))")
         modeChecks.panesChanging = false
-        scheduleContentModeCheck(after: FixedChoices.contentModeSettleDelay)
+        scheduleContentModeCheck(after: modeChecks.settleDelay)
     }
 
     func scheduleContentModeCheck(after delay: Duration) {
@@ -471,7 +476,7 @@ extension WebViewPool {
         Signposts.signposter.endInterval(Signposts.contentModeSwitch, change.interval, "\(outcome)")
         // A fold or another pane change came while it ran: the page may want the other mode again.
         if !modeChecks.debounce.isCurrent(change.generation) || modeChecks.panesChanging {
-            scheduleContentModeCheck(after: FixedChoices.contentModeSettleDelay)
+            scheduleContentModeCheck(after: modeChecks.settleDelay)
         }
     }
 

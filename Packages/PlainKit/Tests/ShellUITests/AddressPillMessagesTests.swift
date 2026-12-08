@@ -65,11 +65,12 @@ struct AddressPillMessagesTests {
     }
 
     /// The inner screen upright with the side pane open leaves the pill narrow: the glyph gives
-    /// the host its room rather than leave "l…ost".
+    /// the host its room rather than leave "l…ost". 116 pt: the room 150 pt had beside Reload,
+    /// which yields on a pill that narrow (`FixedChoices.pillReloadMinWidth`).
     @Test func aNarrowPillKeepsTheHostWhole() throws {
-        let narrow = pill(width: 150, url: URL(string: "http://localhost:8080/long"))
+        let narrow = pill(width: 116, url: URL(string: "http://localhost:8080/long"))
         let glyph = try #require(narrow.messagesButton)
-        #expect(glyph.alpha == 0, "it yields at 150 pt")
+        #expect(glyph.alpha == 0, "it yields at 116 pt")
         #expect(narrow.restingHostFits)
         let wide = pill(width: 320, url: URL(string: "http://localhost:8080/long"))
         #expect(wide.messagesButton?.alpha == 1)

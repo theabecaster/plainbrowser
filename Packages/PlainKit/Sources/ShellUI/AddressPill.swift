@@ -142,7 +142,12 @@ final class AddressPill: UIView {
     private(set) var isEditing = false
     /// The bar is collapsed, or on its way there: only the tap works (and the indicator hides).
     var isCompact = false {
-        didSet { if isCompact != oldValue { updateLeadingGlyphs(animated: true) } }
+        didSet {
+            guard isCompact != oldValue else { return }
+            // Back at rest, Reload decides again by the resting width.
+            if !isCompact { updateReloadYield() }
+            updateLeadingGlyphs(animated: true)
+        }
     }
     /// A bar swipe between tabs is moving the hosts: the indicator belongs to the page leaving.
     private var isSlidingHost = false

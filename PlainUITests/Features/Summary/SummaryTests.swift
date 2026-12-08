@@ -126,6 +126,55 @@ final class SummaryTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    /// The Report row: only on a finished summary; its sheet shows exactly what is sent, Send waits
+    /// for a reason, a failed send says so and stays for one more try, and a sent report turns the
+    /// row into Reported. No network: the shell answers for the server (`-PlainAIReportFails`
+    /// fails the first Send).
+    func testReportSummary() throws {
+        let app = try launch(["-PlainTestSummaries", "-PlainAIReportFails"])
+        let field = app.textFields["searchField"]
+        field.typeText("trail running shoes")
+        let row = app.buttons["browseForMe"]
+        XCTAssertTrue(row.waitFor(timeout: 2))
+        row.tap()
+        let report = app.buttons["summaryReport"]
+        XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15))
+        XCTAssertFalse(report.exists, "nothing to report while the summary is written")
+        XCTAssertTrue(app.buttons["summarySource.1"].waitFor(timeout: 15))
+        app.swipeUp()
+        XCTAssertTrue(report.waitFor(timeout: 3), "the row ends a finished summary")
+        attachMainScreen("r1-row")
+
+        report.tap()
+        let query = app.descendants(matching: .any)["summaryReport.query"].firstMatch
+        XCTAssertTrue(query.waitFor(timeout: 3))
+        XCTAssertTrue(query.label.contains("trail running shoes"), query.label)
+        XCTAssertTrue(app.descendants(matching: .any)["summaryReport.sources"].firstMatch.exists, "the cited sources are shown")
+        XCTAssertTrue(app.descendants(matching: .any)["summaryReport.answer"].firstMatch.label.contains("The short answer"))
+        let send = app.buttons["summaryReport.send"]
+        XCTAssertFalse(send.isEnabled, "Send waits for a reason")
+        pause(0.4)
+        attachMainScreen("r2-sheet")
+
+        let reason = app.buttons["summaryReport.reason.1"]
+        if !reason.isHittable { app.swipeUp() }
+        reason.tap()
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        let failed = app.staticTexts.matching(NSPredicate(format: "label == %@", "Couldn't send the report.")).firstMatch
+        XCTAssertTrue(failed.waitFor(timeout: 3), "a failed send says so and the sheet stays")
+        attachMainScreen("r3-failed")
+
+        XCTAssertTrue(send.waitFor(timeout: 2))
+        send.tap()
+        XCTAssertTrue(query.waitForAbsence(timeout: 4), "a sent report closes its sheet")
+        let reported = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "summaryReport", "Reported")).firstMatch
+        XCTAssertTrue(reported.waitFor(timeout: 3), "the row says Reported")
+        XCTAssertFalse(reported.isEnabled, "one report per summary")
+        pause(0.5)
+        attachMainScreen("r4-reported")
+    }
+
     /// The pinch tip in the sheet of a summary chosen from the menu (forced here: its time is
     /// after a few menu summaries).
     func testPinchTipInTheSummarySheet() throws {

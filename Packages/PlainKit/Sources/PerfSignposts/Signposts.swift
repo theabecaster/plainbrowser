@@ -280,6 +280,11 @@ public enum Signposts {
     public static let summaryShowAgain: StaticString = "summary.showAgain"
     /// Event: a source opened from a summary (message: "new tab" or "background").
     public static let summaryOpenSource: StaticString = "summary.openSource"
+    /// Event: the summary's Report row opened its sheet.
+    public static let summaryReportOpen: StaticString = "summary.reportOpen"
+    /// Interval: a summary report from Send until the server answered (message: "sent" or
+    /// "failed").
+    public static let summaryReportSend: StaticString = "summary.reportSend"
 
     // MARK: Content blocking
 

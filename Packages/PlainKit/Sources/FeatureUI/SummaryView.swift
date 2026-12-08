@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import Messages
 import Observation
 import PerfSignposts
 import SwiftUI
@@ -25,6 +26,15 @@ import TipKit
     /// A one-time tip under the title (the shell's pinch-to-summarize tip), set before the sheet
     /// shows so the summary never moves down for it.
     @ObservationIgnored public var tip: (any Tip)?
+    /// Sends a report of this summary (`AIReportClient`): true once the server has it. Nil
+    /// leaves the Report row out.
+    @ObservationIgnored public var onSendReport: ((AIReport, UUID, AIReportReason) async -> Bool)?
+    /// The report was sent: the row says Reported for the rest of this summary.
+    public private(set) var isReported = false
+    /// The Report sheet is up.
+    var isReporting = false
+    /// The open report's id: kept across tries, new for each opening of the sheet.
+    @ObservationIgnored var reportID = UUID()
 
     @ObservationIgnored private var pending: SummaryProgress?
     @ObservationIgnored private var flush: Task<Void, Never>?
@@ -56,6 +66,33 @@ import TipKit
 
     func markOpened(_ url: URL) {
         openedInBackground.insert(url)
+    }
+
+    /// The report this summary would send, or nil while there is none (no finished answer, or no
+    /// way to send).
+    var report: AIReport? {
+        guard onSendReport != nil else { return nil }
+        return AIReport(progress: progress)
+    }
+
+    func openReport() {
+        guard !isReported, report != nil else { return }
+        Signposts.signposter.emitEvent(Signposts.summaryReportOpen)
+        reportID = AIReportClient.makeID()
+        isReporting = true
+    }
+
+    /// Sends once; on success the row turns to Reported with the success haptic.
+    func sendReport(_ report: AIReport, id: UUID, reason: AIReportReason) async -> Bool {
+        guard let onSendReport else { return false }
+        let state = Signposts.signposter.beginInterval(Signposts.summaryReportSend)
+        let sent = await onSendReport(report, id, reason)
+        Signposts.signposter.endInterval(Signposts.summaryReportSend, state, "\(sent ? "sent" : "failed", privacy: .public)")
+        if sent {
+            isReported = true
+            Haptic.success.play()
+        }
+        return sent
     }
 
     /// The same stage, sources and outline: only words within the current title or points grew.
@@ -105,6 +142,7 @@ public struct SummaryView: View {
                     if !progress.draft.isEmpty { summary.transition(.opacity) }
                     if case .failed(let failure) = progress.stage { failureView(failure).transition(.opacity) }
                     if progress.stage == .done, !progress.citedSources.isEmpty { sourcesList.transition(.opacity) }
+                    if model.isReported || model.report != nil { reportRow.transition(.opacity) }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
@@ -122,7 +160,37 @@ public struct SummaryView: View {
             })
         }
         .paperSheet()
+        .sheet(isPresented: Binding(get: { model.isReporting }, set: { model.isReporting = $0 })) {
+            if let report = model.report {
+                SummaryReportView(report: report, model: model, id: model.reportID)
+            }
+        }
         .accessibilityIdentifier("summaryScreen")
+    }
+
+    // MARK: Report
+
+    /// One quiet row at the end of a finished summary: Report, then Reported with a check that
+    /// lands once the server has it (App Store 1.2: a way to flag generated content in the app).
+    private var reportRow: some View {
+        Button { model.openReport() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: model.isReported ? "checkmark" : "flag")
+                    .contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(model.isReported ? Style.accent : Style.inkSecondary)
+                Text(model.isReported ? String(localized: "Reported") : String(localized: "Report"))
+                    .foregroundStyle(Style.inkSecondary)
+                    .contentTransition(.opacity)
+            }
+            .font(.footnote)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isReported)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3), value: model.isReported)
+        .accessibilityLabel(model.isReported ? String(localized: "Reported") : String(localized: "Report Summary"))
+        .accessibilityIdentifier("summaryReport")
     }
 
     private var sheetTitle: String {

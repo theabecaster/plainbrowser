@@ -392,6 +392,7 @@ actor FakeServer: MessagesTransport {
         let kept = Array((history[name] ?? []).prefix(keep))
         history[name] = kept
         historyHeads[name] = kept.last?.pos ?? 0
+        historyFloors[name] = 0
         for (token, s) in sessions where s.name == name {
             sessions[token] = nil
             if let d = s.device {
@@ -428,6 +429,7 @@ actor FakeServer: MessagesTransport {
     func rollBackHistory(_ name: String, to kept: [(pos: UInt64, id: Data, blob: Data)]) {
         history[name] = kept
         historyHeads[name] = kept.last?.pos ?? 0
+        historyFloors[name] = 0
         forgotten[name] = []
     }
 

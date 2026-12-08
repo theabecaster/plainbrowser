@@ -1338,11 +1338,18 @@ import Testing
         try await eventually("ana1 has after") { await ana1.texts(in: chat) == ["keep", "after"] }
         await ana1.engine.readHistory()
 
+        // A trim before the restore: this phone learned a floor.
+        await server.trimHistory("ana", through: 1)
+        await ana1.engine.readHistory()
         await server.rollBackHistory("ana", to: restorePoint)
         #expect(await deletions(of: "ana", keys: keys) == 0)
         #expect(await logHolds("gone", of: "ana", keys: keys))
         await ana1.engine.readHistory()
         try await eventually("the deletion went up again") { await deletions(of: "ana", keys: keys) == 1 }
+        // The restored log's floor is learned again: a trim there sends it up once more.
+        let store = try #require(await ana1.engine.store)
+        let floor = try await store.read { db in try db.engineValue("history.floor") }
+        #expect(floor == nil || floor == Data("0".utf8))
 
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 restored") { await ana2.texts(in: chat).contains("keep") }

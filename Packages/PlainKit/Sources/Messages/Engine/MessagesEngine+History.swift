@@ -492,6 +492,8 @@ extension MessagesEngine {
                 Self.log.error("history log is behind this device: reading it again")
                 await resendDeletions(keys)
                 await saveHistoryCursor(0)
+                // The restored log has its own trim point: it is learned again from 0.
+                _ = try? await store.write { db in try db.setEngineValue("history.floor", nil) }
                 continue
             }
             // The log's trim passed records this phone had not seen trimmed before: deletion

@@ -301,6 +301,8 @@ final class Harness {
         )
         pool.host = host
         host.pool = pool
+        // The image is in the menu once the page answers; no test here checks the cap itself.
+        pool.pressedElementTimeout = .seconds(10)
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         window.isHidden = false
         container = UIView(frame: CGRect(origin: .zero, size: paneSize))
@@ -328,8 +330,15 @@ final class Harness {
 
     func waitForLoad(of url: URL, in tab: Tab) async throws {
         let webView = try #require(pool.existingWebView(for: tab))
-        try await waitUntil("load of \(url.path())") {
-            webView.url == url && !webView.isLoading && tab.url == url && !tab.isLoading
+        do {
+            try await waitUntil("load of \(url.path())") {
+                webView.url == url && !webView.isLoading && tab.url == url && !tab.isLoading
+            }
+        } catch is Timeout {
+            // What a stalled load was doing, for the failure message.
+            throw Timeout(what: "load of \(url.path()) (web view at \(webView.url?.path() ?? "nil"), loading \(webView.isLoading), "
+                + "progress \(webView.estimatedProgress); tab at \(tab.url?.path() ?? "nil"), loading \(tab.isLoading); "
+                + "served \(server.requests.map(\.path)))")
         }
     }
 

@@ -38,6 +38,19 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
+    /// The signed-out Passport (owner, 2026-12-08: never an empty card): never signed in, the
+    /// session ended by the server, an update to make, the email step, and Sign Out's end state.
+    func testCapture1SignedOut() throws {
+        for (scene, wait) in [("offer", 4.0), ("again-replaced", 4.0), ("update", 4.0), ("email", 4.0), ("motion-out", 9.0)] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            pause(wait)
+            shot("passport-signedout-\(scene)")
+            app.terminate()
+        }
+    }
+
     /// The safety lane's scenes alone (review package 4): requests with their menu, progress and
     /// failure line, the ban notice, and the card's Notifications row.
     func testCapture5SafetyScenes() throws {

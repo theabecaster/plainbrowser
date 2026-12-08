@@ -79,8 +79,13 @@ struct EdgeCaseTests {
         let opener = harness.pool.makeTab()
         harness.pool.attach(opener, to: harness.container)
         try await harness.load("/opener", in: opener)
+        // One instant for the whole burst: a loaded simulator can spread the five asks past the
+        // window, which would let a second window's worth through.
+        let instant = ContinuousClock.now
+        harness.pool.popupClock = { instant }
+        // Each window.open asks the engine at once (WebKit waits for its answer), so every ask has
+        // been answered when the script's result is back.
         _ = try await harness.evaluate("for (let i = 0; i < 5; i++) window.open('/child?' + i); 0", in: opener)
-        try await Task.sleep(for: .milliseconds(300))
         #expect(harness.host.opened.count == EngineChoices.popupLimit)
     }
 

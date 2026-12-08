@@ -94,6 +94,9 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         // The sheet's paper behind the keyboard while it moves.
         Paper.apply(to: view)
         addChild(hosting)
+        // Clear, so the paper is all there is behind the content: the hosting view's own white
+        // showed as a block at the foot of a leaving Passport sheet (design lead, 2026-12-08).
+        hosting.view.backgroundColor = .clear
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting.view)
         // With no keyboard the content runs to the sheet's foot (SwiftUI keeps the home

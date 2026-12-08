@@ -27,10 +27,16 @@ public enum NotificationPresenter {
             userInfo: original.userInfo,
             presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
         )
-        return await content(
+        let shown = await content(
             for: decision, original: original, files: environment.files,
             picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
         )
+        // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
+        // the account, as if it had come after.
+        if decision != .untouched, let now = MessagesSessionFile.read(environment.files.session), !now.signedIn {
+            return signedOut(original)
+        }
+        return shown
     }
 
     /// What shows when the push cannot be opened in time or at all: "New message", passive and
@@ -100,7 +106,25 @@ public enum NotificationPresenter {
             return empty(badge: original.badge)
         case .request(let row):
             return request(row, original: original)
+        case .signedOut:
+            return signedOut(original)
         }
+    }
+
+    /// A push to a device that signed out: badge 0, passive and silent, and only Plain's own
+    /// generic words. Without the filtering entitlement the row cannot be dropped; the app removes
+    /// it at its next return (`MessagesNotifications.clearIfSignedOut`).
+    static func signedOut(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        let request = original.categoryIdentifier == NotificationChoices.requestCategory
+            || NotificationProcessor.info(userInfo: original.userInfo)?.k == .request
+        c.title = ""
+        c.subtitle = ""
+        c.body = request ? NotificationChoices.requestGenericBody : NotificationChoices.genericBody
+        c.sound = nil
+        c.interruptionLevel = .passive
+        c.badge = 0
+        return c
     }
 
     /// A friend request's row: quiet (passive, no sound) whatever the push asked, in the

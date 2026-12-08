@@ -132,12 +132,45 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   where it moved. Guarded by four more `SavedTabTests` (`leavingTheScreenDuringANavigation…`,
   `closingDuringANavigationKeepsThePage…`, `closingDuringANavigationKeepsWhereThePageMovedItself`,
   `discardingDuringANavigation…`).
-- **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
-  tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations
-  complete" (it gives up after 60 s, every step), so something in the link menu or its preview
-  animates without end.
-  `DuoTests/testOpenInOtherPaneFromTheLinkMenu` is quarantined until the fix; take it off the
-  list then.
+- **The app never goes idle while a link menu is open on the iPad (2026-12-06):** closed
+  2026-12-07, not an app bug. The idle probe (`-PlainIdleProbe`) names one open animation state
+  under the menu: UIKit's drag lift (`_UIDragSourceLiftEffect`), paused at 0 while the menu is up
+  so the link can still be dragged out of it. It draws nothing and costs no frames; the link
+  preview and Plain animate nothing. This is the known cause in docs/decisions.md, "UI test idle
+  stalls", and users keep the drag. The test now passes `-PlainUITestNoMenuDrag`, as the other
+  menu-only tests do: 13 to 24 s instead of 145 s, and off the quarantine list.
+- **The test debt handed over on 2026-12-07 (tests-debt lane):** the quarantine list is empty.
+  - `DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip`: neither the test
+    nor the suggestion is wrong on dev. It passed 5 of 5 on the iPad Pro 13" simulator (4 on
+    template clones, 1 on a simulator made from scratch, the last under heavy load). The failing
+    run of 2026-12-06 took 358 s: every step waited 60 s for the app to idle, so the card's 8 s
+    were over before the test looked. That run could not be made to happen again.
+  - `AppLinkTests/testALinkAnAppClaimsOpensTheAppAndMakesNoTab`: Maps did take the link; three
+    faults in the tests hid it. The fast waits slept the main thread between looks, and XCTest
+    brings `XCUIApplication.state` to the main queue, so a wait for Plain to leave the foreground
+    never saw it leave when the other app came up after the wait began. `waitUntil` now runs the
+    main run loop between looks. Back in Plain, the tap on Tabs was aimed while the window still
+    zoomed in and landed beside the button, on Messages; the tap now waits until the button
+    stands still. And Maps' first launches on a new simulator ask for location, then contacts,
+    system alerts that stay over Plain when the test comes back. The tests now use a link the
+    simulator's Shortcuts claims (`TestServer.appLink`), which asks the system for nothing. The
+    two redirect tests failed the same ways in turn and are covered by the same fixes.
+  - `ContentModeTests` (`foldSwitchesToMobileAndBackKeepingTheParagraph`,
+    `unfoldKeepsThePlaceReadBeforeTheFirstReflow`): two races in the tests, none in the app. They
+    scrolled by script 100 ms before they read the place. On a busy simulator the load ends
+    before the scroll view has the page's height (518 pt of a page many screens long), it answers
+    the script's scroll with the top, and the page goes back there. The tests now wait for the
+    page's height in the scroll view, scroll, and wait until the scroll view is where the page
+    says it is. The unfold test also waited a fixed 150 ms, then on the page's answer, between
+    the fold's first notice and its resize; past the 450 ms settle delay the app checks, forgets
+    the place and reads it again after the reflow. That wait is now for the page's new width,
+    with the settle delay held longer meanwhile (`ContentModeCoordinator.settleDelay`, the app's
+    value unchanged).
+  - `DarkPagesTests/lightAppLeavesPagesAloneAndDarkensLiveWithoutReload`: it expected `.inactive`
+    200 ms after the load, but that is only the state before the engine's check, which runs
+    250 ms (`darkPagesCheckDelay`) after the page's load event and answers `.native` for a light
+    page in a light app. Under load the 50 ms between the two went. The test now waits for
+    `.native`, the answer that stays.
 
 - **An Instagram ad link said "This site is restricted on this iPhone" (2026-12-05):** fixed on
   dev, ships in the next release. Owner: "I got a page that says the site is restricted on this

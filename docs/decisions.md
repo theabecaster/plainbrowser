@@ -12750,10 +12750,10 @@ policy is used.
   alone instead of the mobile page's "Open App" banners and feed. Supersedes "YouTube on its own
   mobile page" (owner, 2026-12-05) for Post View; a video with embedding off falls back to that
   page by itself. RMF: the header is above the player, never over it.
-- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** Their official embeds load signed
-  out (research, 2026-12-08), but `SocialLink.Platform` is part of the Messages card that
-  friends' apps decode: a new case would fail to decode on older builds. They need their own
-  recognizer outside the card's type, and a device check each. Spotify and Apple Music embeds
+- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** (Superseded the same day by
+  "Post View, more sites" below: the card on the wire never carried the platform.) Their
+  official embeds load signed out (research, 2026-12-08), but `SocialLink.Platform` was thought
+  to be part of the Messages card that friends' apps decode. Spotify and Apple Music embeds
   play 30 s previews only, which their pages already do. They load as pages, as today.
 - **Privacy.** Nothing loads before the user opens the post (a card's tap, or the tab's own
   navigation; the card stays as built). The embed runs in the pool's embed web view: a
@@ -12828,4 +12828,40 @@ Reload never yields. No rule was invented; the options, for the owner:
 - **(b) A smaller minimum size (85% instead of 90%).** About one letter more; still the same text
   to the eye, barely.
 - **(c) Keep the fade.** The site's end, which says whose page it is, always shows.
+
+## Post View, more sites (2026-12-08, post-view-2 lane)
+
+Reddit, Facebook, Threads and Spotify join Post View (`FixedChoices.postFramePlatforms`), with
+the same rules as the first four. Research: `docs/research/post-viewing.md`, "Post View, more
+sites".
+
+- **No card format change.** A sealed card body is its address and its words (`BodyEncoder.Card`:
+  `url`, `title`, `caption`, `author`, `handle`, `video`, `duration_ms`, `image`, `text`); no
+  platform travels. Every build reads the platform from the address (`SocialLink(url)`), so a
+  build already in TestFlight shows a Reddit, Facebook, Threads or Spotify card as that site's
+  card and opens its page, as it always did. `SocialLink.Platform` gains four cases freely.
+- **The one stored record with a platform** is the tab frames store (`PostFrames`, local
+  defaults). Builds before this one decode it as one list, and an unknown platform would fail it
+  all, so the first key (`messages.postFrames`) keeps only the first four platforms' frames for
+  them, and the full list lives under `messages.postFrames.2`, read element by element
+  (`LossyList`): a platform a later build adds costs only its own frame. `SocialLink.scope` is
+  optional, so a frame saved before it existed still decodes.
+- **What each site gets.** Reddit: `embed.reddit.com/r/<community>/comments/<id>/` (the post
+  with its media; height by its `resize.embed` message). Only addresses that name the community
+  are recognized; `/comments/<id>`, `redd.it` and `/s/` share links redirect to one that does.
+  Threads: `threads.com/@<user>/post/<code>/embed/` (height as a bare number from its origin).
+  Facebook: videos and reels only, through `plugins/video.php` (plays signed out). A post's
+  embed refuses most people's posts and says nothing Plain could read, so a Facebook post stays
+  its page. Spotify: `open.spotify.com/embed/<kind>/<id>` for a track, album, playlist or
+  episode: the same preview the page plays, without its sign-in card. Artist and show pages
+  stay pages. Apple Music stays its page: the Music app takes its links.
+- **Facebook's refusals show in Post View.** Its video embed answers a video it will not show
+  with its own "Video Unavailable" note and the same messages as a video it shows, so Plain
+  cannot fall back by itself there; Show Website is on screen. A wrong video address is rare: a
+  shared reel or video is public in the case Post View is for.
+- **One History visit per open.** Post View's visit is recorded when the post shows
+  (`PostFrame.recordsVisit`, `WebViewPool.recordPostViewVisit`), not when it is decided: a post
+  that falls back to its page leaves that page's visit only. Show Website's load of the post
+  Post View already recorded is the same open: it adds no visit and does not rename it
+  (`SlotPostView.visited`, `quietItem`). Before, both cases recorded two visits.
 

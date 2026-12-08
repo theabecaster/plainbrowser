@@ -79,12 +79,12 @@ import Testing
             "https://www.threads.com/@mosseri/post/C0j585AvsJq", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8",
         ] {
             let url = try #require(URL(string: address))
-            // What a first build saw: no post it knows, the site's mark and name.
-            let older = PostCard(url: url, platform: nil)
-            #expect(older.site != nil && FramedPost(older) == nil, "\(address)")
-            // This build: the post, in Post View.
-            let newer = PostCard(url: url, platform: SocialLink(url)?.platform)
-            #expect(FramedPost(newer) != nil && newer.site == older.site, "\(address)")
+            let link = try #require(SocialLink(url), "\(address)")
+            // A first build recognized none of these as posts: its card is the site's, by host.
+            #expect(!SavedPostFrame.firstPlatforms.contains(link.platform) && CardSite(url) != nil, "\(address)")
+            // This build: the post, in Post View, under the same site's mark.
+            let newer = PostCard(url: url, platform: link.platform)
+            #expect(FramedPost(newer) != nil && newer.site == CardSite(url), "\(address)")
         }
     }
 }

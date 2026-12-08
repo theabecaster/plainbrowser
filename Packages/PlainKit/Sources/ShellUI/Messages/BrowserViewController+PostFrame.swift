@@ -34,7 +34,7 @@ enum PostFrames {
     private static var writing: Task<Void, Never>?
 
     /// One stored frame, in the order kept.
-    private struct Entry: Codable, Sendable {
+    nonisolated private struct Entry: Codable, Sendable {
         var id: UUID
         var frame: SavedPostFrame
     }

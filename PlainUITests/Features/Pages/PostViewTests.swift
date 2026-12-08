@@ -182,6 +182,35 @@ final class PostViewTests: XCTestCase {
         strip("5-unavailable", frames: 20)
     }
 
+    /// The three ways out of Post View at full speed, for a screen recording of the simulator
+    /// (`xcrun simctl io recordVideo`): Back over the links page, Show Website, and a post the
+    /// platform will not show falling back to its page. Each step rests 3 s so the recording's
+    /// frames around it are easy to find. Runs on request (`PLAIN_CAPTURE=1`).
+    func testCaptureCrossfades() throws {
+        executionTimeAllowance = 240
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        pause(3)
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10))
+        pause(3)
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.links["Shared post"].waitFor(timeout: 10))
+        pause(3)
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10))
+        pause(3)
+        app.buttons["postFrame.open"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10))
+        pause(3)
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.links["Removed post"].waitFor(timeout: 10))
+        pause(3)
+        app.webViews.links["Removed post"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15))
+        pause(3)
+    }
+
     /// Post View's screens for the device matrix (`scripts/matrix.sh -only-testing:` this test):
     /// Post View over a page, and the website after Show Website. Runs on request.
     func testCaptureScreens() throws {

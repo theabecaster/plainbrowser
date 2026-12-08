@@ -158,6 +158,31 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// The sites added on 2026-12-08 (post-view-2), on real posts: each shows in Post View, or
+    /// falls back to its page by itself. `shown` lists what must stay in Post View; the rest are
+    /// posts the platform will not show (removed, a wrong id) and must leave it.
+    func testCapture9NewSites() throws {
+        let posts: [(name: String, address: String, shown: Bool)] = [
+            ("reddit", "https://www.reddit.com/r/thespikegame/comments/1h8z1kd/enough_setters/", true),
+            ("reddit-gone", "https://www.reddit.com/r/thespikegame/comments/zzzzzzz/x/", false),
+            ("threads", "https://www.threads.com/@mosseri/post/C0j585AvsJq", true),
+            ("threads-gone", "https://www.threads.com/@mosseri/post/C8QWTWWxKQH", false),
+            ("facebook", "https://www.facebook.com/facebook/videos/10153231379946729/", true),
+            ("facebook-gone", "https://www.facebook.com/NASA/videos/10155497958441772/", true),
+            ("spotify", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8", true),
+        ]
+        for post in posts {
+            let app = launch(post.address, author: nil)
+            let frame = app.descendants(matching: .any)["postFrame"].firstMatch
+            XCTAssertTrue(frame.waitFor(timeout: 30), "\(post.name): Post View")
+            // Past the measure wait (3 s after the embed's frame loads) and a slow load.
+            pause(10)
+            shot("new-\(post.name)")
+            XCTAssertEqual(frame.exists, post.shown, "\(post.name): \(post.shown ? "stays in Post View" : "falls back to its page")")
+            app.terminate()
+        }
+    }
+
     // MARK: Pieces
 
     private func launch(_ address: String, author: String?, extra: [String] = []) -> XCUIApplication {

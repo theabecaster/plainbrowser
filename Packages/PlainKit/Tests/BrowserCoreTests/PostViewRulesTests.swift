@@ -181,7 +181,7 @@ import Testing
         // The bridge hears each platform's height message, from its own origin only.
         for page in [reddit, threads] {
             let bridge = page.bridge()
-            #expect(bridge.contains(page.embedOrigin) && bridge.contains("event.origin !== origin"))
+            #expect(bridge.contains(EmbedHostPage.jsString(page.embedOrigin)) && bridge.contains("event.origin !== origin"))
         }
         #expect(reddit.bridge().contains("resize.embed") && threads.bridge().contains("typeof data === \"number\""))
     }

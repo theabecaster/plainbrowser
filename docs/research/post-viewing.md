@@ -38,8 +38,8 @@ page." Decisions: `docs/decisions.md`, "Post View". Controls: `docs/state-rules.
 - **A tap on the post inside the embed stays** (the Instagram "See this post in the app" wall
   the test iPhone hit): Show Website pulses instead.
 - **YouTube now plays in its privacy-enhanced embed**, not its mobile page.
-- **Not yet:** Reddit, Threads, Facebook (their embeds work signed out; they need a recognizer
-  outside the card's decoded type), Spotify and Apple Music (previews only, as their pages).
+- **Added the same day** (branch `post-view-2`): Reddit, Threads, Facebook videos and Spotify;
+  see "Post View, more sites". Apple Music stays its page.
 
 ### Embeds, checked 2026-12-08
 
@@ -114,6 +114,31 @@ Test iPhone 14 Pro, Plain Dev, real posts, card tap in a chat (`PostViewerCaptur
 | Spotify | page | 713 | no frame |
 | Apple Music | the Music app | n/a | universal link: iOS opened the app, as intended |
 | Article | page | 979 | |
+
+## Post View, more sites (2026-12-08, branch `post-view-2`)
+
+Reddit, Facebook (videos and reels), Threads and Spotify show in Post View, with the first four's
+rules (apps first; decided at the answer; Show Website and Back always there). Decisions:
+`docs/decisions.md`, "Post View, more sites".
+
+| Site | Recognized address | Embed | Shows when | Falls back by itself when |
+|---|---|---|---|---|
+| Reddit | `/r/<community>/comments/<id>` (www, old, new, m) | `embed.reddit.com/r/<community>/comments/<id>/?embed=true&showmedia=true` | its `resize.embed` height message | no height 3 s after its frame loads ("Not supported post", "Page not found") |
+| Threads | `/@<user>/post/<code>` (threads.com, threads.net) | `www.threads.com/@<user>/post/<code>/embed/` | its height, a bare number from `www.threads.com` | no height 3 s after its frame loads |
+| Facebook | `/reel/<id>`, `/watch?v=<id>`, `/video.php?v=<id>`, `/<page>/videos/[<slug>/]<id>` | `www.facebook.com/plugins/video.php?href=<video>&show_text=false` | its frame loads | never: its "Video Unavailable" answer carries the same signs as a video it shows |
+| Spotify | `[/intl-xx]/{track,album,playlist,episode}/<22-char id>` | `open.spotify.com/embed/<kind>/<id>` | its frame loads | no answer in 15 s |
+
+Not in Post View, as pages: Reddit's `/comments/<id>`, `redd.it` and `/r/<x>/s/<code>` share
+links until they redirect to an address with the community (they always do); Facebook posts,
+pages and `/share/` links until they redirect to a video; Threads profiles; Spotify artists and
+shows; Apple Music (the Music app takes its links).
+
+Checked with plain fetches (iPhone Safari user agent, Referer `https://plainbrowser.com/`, no
+cookies): Reddit's embed needs the right community ("Not supported post" with a wrong one,
+"Page not found" without one); Threads' embed shows a public post with its video signed out and
+"Thread not available" for one it will not show; Facebook's video embed plays a public Page's
+video signed out, answers others with "Video Unavailable", and sends the same `type=resize`
+message to Plain's page in both cases; Spotify's embed shows the track with its preview.
 
 ## Bottom line (the post viewer, 2026-12-07)
 
@@ -298,8 +323,7 @@ does); the post frame's embeds never are (their store keeps nothing).
   or on the test iPhone (the frame after the tap is unchanged, 00:00); the player and its
   poster load. On the Duo the same player started on a finger's tap in the post-frame lane's
   device check. One tap by hand on a phone settles it.
-- **Reddit, Facebook and Threads in the post frame** (their official embeds), to spare a public
-  post their sign-in sheets and app prompts: `SocialLink` must know their post addresses and
-  each needs an `EmbedHostPage` template checked on a device.
+- **Reddit, Facebook and Threads in the post frame:** done on 2026-12-08 (branch `post-view-2`), with
+  Spotify; see "Post View, more sites".
 - **"Open this link in another app?" over the viewer** (Facebook, Threads) and a page an app
   took (`closeTabTakenByApp` ignores a tab in no list): the `app-links-stay` lane's file.

@@ -142,12 +142,6 @@ extension FixedChoices {
     /// other devices when their queue missed a row, and to a new phone, so seconds cost nothing;
     /// what waits is in the store and goes at the next start if the app is closed first.
     public static let messagesHistoryUploadDelay: TimeInterval = 3
-    /// Messages deleted for me that the account's settings record names (protocol §9B
-    /// `deleted`): the newest this many, about 60 bytes each, so the record stays far inside its
-    /// 64 KiB beside pins and trust. An older one falls out first. Its words left the server's
-    /// log when it was deleted, and the server never stores a forgotten id again, so only a phone
-    /// away the whole time, still holding its copy, can show it again.
-    public static let messagesDeletedForMeKept = 500
     /// A parked effect (an edit, reaction or receipt whose message is not here) is dropped this
     /// long after it was parked: past it its target can no longer arrive from the queue (30 days
     /// of accepted age, 30 in the queue, 1 of margin; storage S13.3), and a log read would have

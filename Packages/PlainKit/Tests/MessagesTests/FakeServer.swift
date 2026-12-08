@@ -402,8 +402,20 @@ actor FakeServer: MessagesTransport {
     }
 
     /// Empties an account's log (as if its messages came before the log existed).
+    /// Every forget answers 507 `history_full`, as past the server's 200,000 forgotten ids.
+    private(set) var forgetFull = false
+    func setForgetFull(_ full: Bool) { forgetFull = full }
+
     func dropHistory(_ name: String) {
         history[name] = []
+        forgotten[name] = []
+    }
+
+    /// A server restored to an earlier copy of the log: the later records are gone, the head goes
+    /// back with them, and so do ids forgotten since.
+    func rollBackHistory(_ name: String, to kept: [(pos: UInt64, id: Data, blob: Data)]) {
+        history[name] = kept
+        historyHeads[name] = kept.last?.pos ?? 0
         forgotten[name] = []
     }
 
@@ -715,6 +727,8 @@ actor FakeServer: MessagesTransport {
             guard session.device != nil, let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
                 return error(400, "malformed")
             }
+            // The server's forgotten-id budget is spent: nothing is forgotten (api §4C, 507).
+            if forgetFull { return error(507, "history_full") }
             forgotten[session.name, default: []].formUnion(ids)
             history[session.name]?.removeAll { ids.contains($0.id) }
             return (204, nil)

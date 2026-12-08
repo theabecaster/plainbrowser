@@ -240,17 +240,45 @@ func TestAccountSettings(t *testing.T) {
 }
 
 // Forgotten ids are capped per account: a stream of made-up ids cannot grow the server for free.
+// The cap is never a dead end (migration 0027): at it, ids forgotten more than 90 days ago make
+// room, and with none that old the records still go, answered 204, and only the new ids are not
+// remembered (so a late copy could be stored again; the app forgets it again when it sees it).
 func TestHistoryForgetCap(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
 	ana, _, tok := e.signUp("ana")
 	a1 := ana.first(tok)
-	e.exec(`INSERT INTO history_logs (account_id, forgotten) VALUES ($1, 199999)`, ana.account)
-	last := b(recordID())
-	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{last}}), 204, "")
-	// A retry of ids already forgotten adds nothing and is taken at the cap.
-	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{last}}), 204, "")
-	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(recordID())}}), 507, "history_full")
+	// One id forgotten 100 days ago, and the count at the cap.
+	old := recordID()
+	e.exec(`INSERT INTO history_logs (account_id, forgotten) VALUES ($1, 200000)`, ana.account)
+	e.exec(`INSERT INTO history_forgotten (account_id, record_id, forgotten_at) VALUES ($1, $2, now() - interval '100 days')`, ana.account, old)
+	// A stored record to forget at the cap.
+	kept, gone := recordID(), recordID()
+	e.want(e.call("POST", "/v1/history/records", a1.token, histBody(histRec{kept, historyBlob(45, 1)}, histRec{gone, historyBlob(45, 2)})), 200, "")
+
+	// The old id makes room: the new one is remembered.
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(gone)}}), 204, "")
+	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1 AND record_id = $2`, ana.account, old); n != 0 {
+		t.Fatalf("the old id stayed")
+	}
+	if n := e.count(`SELECT forgotten FROM history_logs WHERE account_id = $1`, ana.account); n != 200000 {
+		t.Fatalf("count after making room: %d", n)
+	}
+	e.want(e.call("POST", "/v1/history/records", a1.token, histBody(histRec{gone, historyBlob(45, 3)})), 200, "")
+	if n := e.count(`SELECT count(*) FROM history_records WHERE account_id = $1 AND record_id = $2`, ana.account, gone); n != 0 {
+		t.Fatalf("a forgotten id was stored again")
+	}
+	// A retry of an id already forgotten adds nothing and is taken at the cap.
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(gone)}}), 204, "")
+
+	// Full, with nothing old enough: the record still goes, the id is not remembered.
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(kept)}}), 204, "")
+	if n := e.count(`SELECT count(*) FROM history_records WHERE account_id = $1 AND record_id = $2`, ana.account, kept); n != 0 {
+		t.Fatalf("the record stayed at the cap")
+	}
+	if n := e.count(`SELECT forgotten FROM history_logs WHERE account_id = $1`, ana.account); n != 200000 {
+		t.Fatalf("count past the cap: %d", n)
+	}
 	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1`, ana.account); n != 1 {
 		t.Fatalf("forgotten rows: %d", n)
 	}

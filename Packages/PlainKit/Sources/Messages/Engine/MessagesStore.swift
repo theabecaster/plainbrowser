@@ -196,15 +196,15 @@ final class MessagesStore: Sendable {
             // the commit by `sweepAttachmentFiles`, whatever its age, and again after a crash.
         }
         m.registerMigration("m10.deleted-for-me") { db in
-            // Messages deleted for me on any phone of the account (protocol §9B `deleted`, MS-212):
-            // `target` is conversation || author || client id, the message's name everywhere. The
-            // queue, the history log and a placeholder never bring one back. It mirrors the
-            // settings record's entries, so it is bounded the same way.
+            // Messages deleted for me on any phone of the account (protocol §9C kind 4, MS-212):
+            // `target` is conversation || author || client id, the message's name everywhere; `at`
+            // when it was deleted. The queue, the history log and a placeholder never bring one
+            // back. A deleted conversation takes the names its range covers.
             try db.execute(sql: """
                 CREATE TABLE message_deleted (
                   target BLOB PRIMARY KEY NOT NULL,
                   seq INTEGER NOT NULL DEFAULT 0,
-                  day INTEGER NOT NULL
+                  at INTEGER NOT NULL
                 ) WITHOUT ROWID;
                 """)
         }

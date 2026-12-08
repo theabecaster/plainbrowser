@@ -187,6 +187,15 @@ extension MessagesEngine {
                     return result
                 }
                 if let existing {
+                    // An unsent message's words back in the log (a copy uploaded late, after the
+                    // server stopped remembering its forgotten id): forgotten again.
+                    if history != nil, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue, (existing["seq"] as Int64?) != nil {
+                        result.forget.append(ForgetTarget(
+                            conversation: fields.conversationID, seq: fields.seq, author: fields.senderAccount, device: fields.senderDevice,
+                            client: fields.clientID
+                        ))
+                        return result
+                    }
                     // The own message's self copy, or a repeat: only its place becomes known.
                     let id: Int64 = existing["id"]
                     if (existing["author_device"] as String?) == nil {
@@ -769,6 +778,7 @@ extension MessagesEngine {
         // The deleted words leave this device's log uploads and the server's copy too.
         let forget = try forgetTargets(id, server: server, through: through, in: db)
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
+        try retireDeletions(server, through: through, in: db)
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
@@ -799,5 +809,9 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
         try clearKeyNotices(id, through: db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]) ?? Int64.max, in: db)
+        if let row = try Row.fetchOne(db, sql: "SELECT server_id, cleared_seq FROM conversation WHERE id = ?", arguments: [id]),
+           let server = ID16(uuidString: row["server_id"] as String) {
+            try retireDeletions(server, through: UInt64(row["cleared_seq"] as Int64), in: db)
+        }
     }
 }

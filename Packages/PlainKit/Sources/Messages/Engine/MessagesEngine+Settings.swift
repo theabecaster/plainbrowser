@@ -21,9 +21,6 @@ extension MessagesEngine {
         /// never replaces a key someone on the account verified: that stays the record, and the
         /// device that took the new key holds it again when it reads the record.
         case trustAuto(String, key: String)
-        /// A message deleted for me (MS-212): conversation, the message's key (`deletedKey`), its
-        /// `seq` (0 while it has none) and the day it was deleted.
-        case deleteMessage(String, key: String, seq: UInt64, day: UInt64)
     }
 
     enum SettingsWire {
@@ -73,15 +70,6 @@ extension MessagesEngine {
             let before = (cleared[conversation] as? NSNumber)?.uint64Value ?? 0
             cleared[conversation] = max(before, through)
             record["cleared"] = cleared
-            // A deletion the cleared range covers says nothing more.
-            if var deleted = record["deleted"] as? [String: Any], var entries = deleted[conversation] as? [String: Any] {
-                entries = entries.filter { _, value in
-                    let seq = Self.deletedValue(value)?.seq ?? 0
-                    return seq == 0 || seq > max(before, through)
-                }
-                deleted[conversation] = entries.isEmpty ? nil : entries
-                record["deleted"] = deleted
-            }
         case .trust(let account, let key, let verified):
             var trust = (record["trust"] as? [String: Any]) ?? [:]
             trust[account] = ["key": key, "verified": verified]
@@ -91,106 +79,7 @@ extension MessagesEngine {
             if let entry = trust[account] as? [String: Any], entry["verified"] as? Bool == true { break }
             trust[account] = ["key": key, "verified": false, "auto": true]
             record["trust"] = trust
-        case .deleteMessage(let conversation, let key, let seq, let day):
-            let cleared = ((record["cleared"] as? [String: Any])?[conversation] as? NSNumber)?.uint64Value ?? 0
-            if seq > 0, seq <= cleared { break }
-            var deleted = (record["deleted"] as? [String: Any]) ?? [:]
-            var entries = (deleted[conversation] as? [String: Any]) ?? [:]
-            let before = entries[key].flatMap(Self.deletedValue)
-            entries[key] = [max(seq, before?.seq ?? 0), before.map { min($0.day, day) } ?? day]
-            deleted[conversation] = entries
-            record["deleted"] = deleted
-            trimDeleted(&record, keep: FixedChoices.messagesDeletedForMeKept)
         }
-    }
-
-    // MARK: Deleted for me (MS-212)
-
-    /// A message deleted for me, as the record names it: `deleted` maps a conversation id to
-    /// `{ base64url(author account id || client id): [seq, day] }`.
-    struct DeletedEntry: Sendable, Hashable {
-        let conversation: ID16
-        let author: ID16
-        let client: ID16
-        let seq: UInt64
-        let day: UInt64
-
-        /// The message's name in the store (`message_deleted.target`).
-        var target: Data { MessagesEngine.historyTarget(conversation, author, client) }
-    }
-
-    nonisolated static func deletedKey(author: ID16, client: ID16) -> String { Base64URL.encode(author.bytes + client.bytes) }
-
-    nonisolated static func deletedValue(_ value: Any) -> (seq: UInt64, day: UInt64)? {
-        guard let pair = value as? [Any], pair.count >= 2, let seq = (pair[0] as? NSNumber)?.uint64Value,
-              let day = (pair[1] as? NSNumber)?.uint64Value
-        else { return nil }
-        return (seq, day)
-    }
-
-    /// The record's deletions. A malformed entry is skipped (and kept, like any unknown member).
-    nonisolated static func deletedEntries(_ record: [String: Any]) -> [DeletedEntry] {
-        var out = [DeletedEntry]()
-        for (c, value) in (record["deleted"] as? [String: Any]) ?? [:] {
-            guard let conversation = ID16(uuidString: c), let entries = value as? [String: Any] else { continue }
-            for (key, v) in entries {
-                guard let bytes = Base64URL.decode(key), bytes.count == 32, let author = ID16(blob: bytes.prefix(16)),
-                      let client = ID16(blob: bytes.suffix(16)), let (seq, day) = deletedValue(v)
-                else { continue }
-                out.append(DeletedEntry(conversation: conversation, author: author, client: client, seq: seq, day: day))
-            }
-        }
-        return out
-    }
-
-    /// Keeps the newest `keep` deletions (by day, then by name, so every phone drops the same).
-    nonisolated static func trimDeleted(_ record: inout [String: Any], keep: Int) {
-        guard var deleted = record["deleted"] as? [String: Any] else { return }
-        var all = [(conversation: String, key: String, day: UInt64)]()
-        for (c, value) in deleted {
-            guard let entries = value as? [String: Any] else { continue }
-            for (key, v) in entries { all.append((c, key, deletedValue(v)?.day ?? 0)) }
-        }
-        guard all.count > keep else { return }
-        all.sort { ($0.day, $0.conversation, $0.key) < ($1.day, $1.conversation, $1.key) }
-        for old in all.prefix(all.count - max(keep, 0)) {
-            guard var entries = deleted[old.conversation] as? [String: Any] else { continue }
-            entries[old.key] = nil
-            deleted[old.conversation] = entries.isEmpty ? nil : entries
-        }
-        record["deleted"] = deleted.isEmpty ? nil : deleted
-    }
-
-    /// A message deleted for me on this phone (`deleteLocally`) or on another phone of the account
-    /// (the record): the row goes with what waited for it, and its name stays, so neither the
-    /// queue, the history log nor a placeholder brings it back. Returns its words to forget.
-    nonisolated static func deleteForMe(_ entry: DeletedEntry, in db: Database) throws -> ForgetTarget? {
-        try db.execute(
-            sql: "INSERT INTO message_deleted (target, seq, day) VALUES (?, ?, ?) ON CONFLICT(target) DO UPDATE SET seq = max(seq, excluded.seq)",
-            arguments: [entry.target, Int64(entry.seq), Int64(entry.day)]
-        )
-        guard let conversationRow = try db.conversationRowID(entry.conversation),
-              let authorRow = try db.int("SELECT id FROM contact WHERE account_id = ?", [entry.author.uuidString])
-        else { return nil }
-        try db.execute(
-            sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ?",
-            arguments: [conversationRow, authorRow, entry.client.bytes]
-        )
-        guard let row = try Row.fetchOne(
-            db, sql: "SELECT id, seq, author_device FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
-            arguments: [conversationRow, authorRow, entry.client.bytes]
-        ) else { return nil }
-        try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row["id"] as Int64])
-        try recountUnread(conversationRow, in: db)
-        return ForgetTarget(
-            conversation: entry.conversation, seq: (row["seq"] as Int64?).map { UInt64($0) }, author: entry.author,
-            device: (row["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: entry.client
-        )
-    }
-
-    /// Whether a message was deleted for me on a phone of this account.
-    nonisolated static func isDeletedForMe(_ conversation: ID16, _ author: ID16, _ client: ID16, in db: Database) throws -> Bool {
-        try db.int("SELECT 1 FROM message_deleted WHERE target = ?", [historyTarget(conversation, author, client)]) != nil
     }
 
     nonisolated static func settingsJSON(_ data: Data?) -> [String: Any] {
@@ -240,7 +129,7 @@ extension MessagesEngine {
                     }
                 case .mark(let conversation, let on):
                     try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
-                case .clear, .trust, .trustAuto, .deleteMessage:
+                case .clear, .trust, .trustAuto:
                     break
                 }
             }
@@ -391,15 +280,8 @@ extension MessagesEngine {
         // The record's own count of writes, sealed with it: a device never goes back to a
         // lower one.
         record["gen"] = max(Self.generation(record), known) + 1
-        var blob = try? keys.sealSettings(Self.settingsData(record))
-        // Too large: the oldest deletions go first (they are what grows), until it fits.
-        var keep = Self.deletedEntries(record).count
-        while blob == nil, keep > 0 {
-            keep = keep * 3 / 4
-            Self.trimDeleted(&record, keep: keep)
-            blob = try? keys.sealSettings(Self.settingsData(record))
-        }
-        guard let blob else {
+        let blob: Data
+        do { blob = try keys.sealSettings(Self.settingsData(record)) } catch {
             Self.log.error("settings too large to seal")
             return .skipped
         }
@@ -452,7 +334,6 @@ extension MessagesEngine {
         let pins = (record["pins"] as? [String]) ?? []
         let marks = Set((record["unread_marks"] as? [String]) ?? [])
         let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
-        let deleted = Self.deletedEntries(record)
         let wasOn = await readReceiptsOn()
         let forget = (try? await store.write { db -> [ForgetTarget] in
             var forget = [ForgetTarget]()
@@ -469,29 +350,10 @@ extension MessagesEngine {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
             }
-            // Messages deleted for me: the new ones go here too. The table mirrors the record
-            // (with this phone's deletions not written yet), so it stays as small as the record.
-            let had = Set(try Data.fetchAll(db, sql: "SELECT target FROM message_deleted"))
-            var wanted = Set(deleted.map(\.target))
-            let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
-            for case .deleteMessage(let c, let key, _, _) in pending {
-                guard let conversation = ID16(uuidString: c), let bytes = Base64URL.decode(key), bytes.count == 32,
-                      let author = ID16(blob: bytes.prefix(16)), let client = ID16(blob: bytes.suffix(16))
-                else { continue }
-                wanted.insert(Self.historyTarget(conversation, author, client))
-            }
-            for entry in deleted where !had.contains(entry.target) {
-                if let target = try Self.deleteForMe(entry, in: db) {
-                    forget.append(target)
-                }
-            }
-            for target in had.subtracting(wanted) {
-                try db.execute(sql: "DELETE FROM message_deleted WHERE target = ?", arguments: [target])
-            }
             return forget
         }) ?? []
         await self.forget(forget)
-        if !cleared.isEmpty || !forget.isEmpty {
+        if !cleared.isEmpty {
             await cancelOrphanedUploads()
             await sweepAttachmentFiles()
         }

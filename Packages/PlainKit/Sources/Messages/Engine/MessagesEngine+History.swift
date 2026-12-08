@@ -161,7 +161,15 @@ extension MessagesEngine {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: ids.map { Wire.B64($0) }))
             } catch {
                 handleSessionError(error, token: token)
-                return
+                // No answer, a 5xx other than 507, a session or rate refusal: the batch waits for
+                // the next flush. A refusal of the batch itself (a server before migration 0027
+                // whose forgotten-id budget is spent, 507; a malformed batch) would refuse it
+                // forever: it is dropped and logged, so it never holds back the forgets after it
+                // (an unsend's included).
+                let status = error.status ?? 0
+                let refused = error.code == "history_full" || ((400..<500).contains(status) && ![401, 403, 408, 429].contains(status))
+                guard refused else { return }
+                Self.log.error("history: a forget batch was refused (\(error.code ?? "?", privacy: .public)); dropped")
             }
             _ = try? await store.write { db in
                 for id in ids { try db.execute(sql: "DELETE FROM history_forget WHERE record_id = ?", arguments: [id]) }
@@ -214,6 +222,102 @@ extension MessagesEngine {
                 device: (r["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: client
             )
         }
+    }
+
+    // MARK: Delete for me (MS-212)
+
+    /// A message deleted for me: which message, when, and its `seq` (0 if it had none).
+    struct DeletedEntry: Sendable, Hashable {
+        let conversation: ID16
+        let author: ID16
+        let client: ID16
+        let seq: UInt64
+        let at: UInt64
+
+        /// The message's name in the store (`message_deleted.target`).
+        var target: Data { MessagesEngine.historyTarget(conversation, author, client) }
+        var record: HistoryRecord { .deleted(.init(conversation: conversation, seq: seq, at: at, author: author, client: client)) }
+    }
+
+    /// The row goes with what waited for it, and its name stays, so neither the queue, the
+    /// history log nor a placeholder brings it back. Returns its words to forget.
+    nonisolated static func deleteForMe(_ entry: DeletedEntry, in db: Database) throws -> ForgetTarget? {
+        try db.execute(
+            sql: "INSERT INTO message_deleted (target, seq, at) VALUES (?, ?, ?) ON CONFLICT(target) DO UPDATE SET seq = max(seq, excluded.seq)",
+            arguments: [entry.target, Int64(entry.seq), Int64(entry.at)]
+        )
+        guard let conversationRow = try db.conversationRowID(entry.conversation),
+              let authorRow = try db.int("SELECT id FROM contact WHERE account_id = ?", [entry.author.uuidString])
+        else { return nil }
+        try db.execute(
+            sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ?",
+            arguments: [conversationRow, authorRow, entry.client.bytes]
+        )
+        guard let row = try Row.fetchOne(
+            db, sql: "SELECT id, seq, author_device FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
+            arguments: [conversationRow, authorRow, entry.client.bytes]
+        ) else { return nil }
+        try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row["id"] as Int64])
+        try recountUnread(conversationRow, in: db)
+        return ForgetTarget(
+            conversation: entry.conversation, seq: (row["seq"] as Int64?).map { UInt64($0) }, author: entry.author,
+            device: (row["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: entry.client
+        )
+    }
+
+    /// Whether a message was deleted for me on a phone of this account.
+    nonisolated static func isDeletedForMe(_ conversation: ID16, _ author: ID16, _ client: ID16, in db: Database) throws -> Bool {
+        try db.int("SELECT 1 FROM message_deleted WHERE target = ?", [historyTarget(conversation, author, client)]) != nil
+    }
+
+    /// A deleted conversation covers its messages' deletions: their names go (`cleared_seq` keeps
+    /// them gone). One without a `seq` stays.
+    nonisolated static func retireDeletions(_ conversation: ID16, through: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: "DELETE FROM message_deleted WHERE substr(target, 1, 16) = ? AND seq > 0 AND seq <= ?",
+            arguments: [conversation.bytes, Int64(through)]
+        )
+    }
+
+    /// A log restored to an earlier point lost the deletions written after it: this phone sends
+    /// up again every deletion it holds (each one id, so a copy already there costs nothing).
+    private func resendDeletions(_ keys: AccountData.Keys) async {
+        let now = Int64(nowMs)
+        _ = try? await store?.write { db in
+            for r in try Row.fetchAll(db, sql: "SELECT target, seq, at FROM message_deleted") {
+                let target: Data = r["target"]
+                guard target.count == 48, let c = ID16(blob: target.prefix(16)), let a = ID16(blob: target.dropFirst(16).prefix(16)),
+                      let k = ID16(blob: target.suffix(16))
+                else { continue }
+                let entry = DeletedEntry(conversation: c, author: a, client: k, seq: UInt64(r["seq"] as Int64), at: UInt64(r["at"] as Int64))
+                guard let plain = try? entry.record.plaintext() else { continue }
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)",
+                    arguments: [keys.recordID(of: entry.record), plain, now]
+                )
+            }
+        }
+    }
+
+    /// A deletion from the log (another phone of the account, or this one before a reinstall):
+    /// applied whether or not the conversation is here yet; it needs no sender check, only the
+    /// account's devices can seal under its history key.
+    private func applyDeleted(_ d: HistoryRecord.Deleted, id: Data) async -> Bool {
+        let entry = DeletedEntry(conversation: d.conversation, author: d.author, client: d.client, seq: d.seq, at: d.at)
+        let target = (try? await store?.write { db -> ForgetTarget? in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
+            // A deleted conversation already covers it.
+            if entry.seq > 0, let cleared = try db.int("SELECT cleared_seq FROM conversation WHERE server_id = ?", [d.conversation.uuidString]),
+               entry.seq <= UInt64(cleared) {
+                return nil
+            }
+            return try Self.deleteForMe(entry, in: db)
+        }) ?? nil
+        guard let target else { return false }
+        await forget([target])
+        await cancelOrphanedUploads()
+        await sweepAttachmentFiles()
+        return true
     }
 
     // MARK: History from before the log
@@ -344,6 +448,7 @@ extension MessagesEngine {
             // 7.4): read it again from the start. Records already applied are skipped by id.
             if page.head < cursor {
                 Self.log.error("history log is behind this device: reading it again")
+                await resendDeletions(keys)
                 await saveHistoryCursor(0)
                 continue
             }
@@ -471,6 +576,7 @@ extension MessagesEngine {
     /// answer from the server): the record waits where it is.
     private func applyHistory(_ record: HistoryRecord, id: Data) async throws -> Bool {
         guard let store else { return false }
+        if case .deleted(let d) = record { return await applyDeleted(d, id: id) }
         let conversation = record.conversation
         let known = (try? await store.read { db in try db.conversationRowID(conversation) }) ?? nil
         guard known != nil else {
@@ -531,6 +637,8 @@ extension MessagesEngine {
             return try await applySnapshot(s, id: id)
         case .unsent(let u):
             return await applyUnsentPlace(u, id: id)
+        case .deleted(let d):
+            return await applyDeleted(d, id: id)
         }
     }
 
@@ -657,7 +765,7 @@ extension MessagesEngine {
             return false
         }
         let now = nowMs
-        let (parked, deletedForMe) = try await store.write { db -> ([ParkedEffect]?, Bool) in
+        let (parked, forgetCopy) = try await store.write { db -> ([ParkedEffect]?, Bool) in
             try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
             guard let conversation = try Row.fetchOne(db, sql: "SELECT id, cleared_seq FROM conversation WHERE server_id = ?", arguments: [s.conversation.uuidString]),
                   s.seq > UInt64(conversation["cleared_seq"] as Int64)
@@ -670,6 +778,10 @@ extension MessagesEngine {
             let conversationID: Int64 = conversation["id"]
             let author = try db.contactID(s.author, nowMs: now)
             if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, author, s.client.bytes]) {
+                // An unsent message's words back in the log: forgotten again, nothing applied.
+                if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
+                    return (nil, true)
+                }
                 // The message is here: the snapshot only adds what is newer. Receipts only go up
                 // (one this device could not check, its sender's keys gone, still shows); an edit
                 // past the last one applied here sets the words (a restore lost its record); a
@@ -751,7 +863,8 @@ extension MessagesEngine {
                 arguments: [conversationID, author, s.client.bytes]
             ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }, false)
         }
-        if deletedForMe { await forget([ForgetTarget(conversation: s.conversation, seq: nil, author: s.author, device: nil, client: s.client)]) }
+        // Deleted for me, or unsent here: the log's copy is forgotten again.
+        if forgetCopy { await forget([ForgetTarget(conversation: s.conversation, seq: nil, author: s.author, device: nil, client: s.client)]) }
         guard let parked else { return false }
         await applyParked(parked, conversation: s.conversation)
         return true

@@ -33,6 +33,10 @@ const (
 	historyAccountCap  = 64 << 20
 	historyTotalCap    = 8 << 30
 	historyForgetCap   = 200_000
+	// historyForgetKeep is how long a forgotten id is surely remembered: past the queue's 30-day
+	// row life and the app's 35-day snapshot re-upload window, with margin. Older ones go first
+	// when an account reaches historyForgetCap (migration 0027).
+	historyForgetKeep = 90 * 24 * time.Hour
 	// historyRowOverhead is what a record costs on disk beside its blob: the heap tuple and its
 	// header, the account id, pos and record id, and its entries in the two indexes. The caps
 	// count it, so they hold real space (migration 0020 charges stored rows the same).
@@ -57,7 +61,6 @@ var (
 	limSettingsPut  = ratelimit.Rule{Bucket: "settings_put", Limit: 120, Window: time.Hour}
 
 	errHistoryFull = httpx.E(http.StatusInsufficientStorage, "history_full", "the server's history space is full")
-	errForgetFull  = httpx.E(http.StatusInsufficientStorage, "history_full", "too many forgotten records")
 )
 
 // HistoryCaps are the size caps of the log and the daily read budgets; zero values take the
@@ -399,7 +402,11 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 }
 
 // HandleHistoryForget is POST /v1/history/forget {"ids": [...]}: the records go and their ids are
-// never stored again (an unsend, a deleted conversation).
+// not stored again (an unsend, a deleted conversation, a message deleted for me). It always
+// deletes: forgotten ids are bounded per account, and at the bound the ones forgotten more than
+// historyForgetKeep ago make room; if none are that old, the records still go and only the
+// refusal of a late re-upload is lost for the new ids (the app forgets such a copy again when it
+// sees it). It never answers 507 (migration 0027).
 func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -435,16 +442,23 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 			ON CONFLICT (account_id) DO UPDATE SET account_id = excluded.account_id RETURNING forgotten`, sess.Account).Scan(&forgotten); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO history_forgotten (account_id, record_id) SELECT $1, unnest($2::bytea[])
-			ON CONFLICT DO NOTHING`, sess.Account, list)
+		if forgotten+int64(len(list)) > historyForgetCap {
+			// At the bound: the oldest ids, past every re-upload window, make room.
+			tag, err := tx.Exec(ctx, `DELETE FROM history_forgotten WHERE account_id = $1 AND forgotten_at < $2`,
+				sess.Account, now.Add(-historyForgetKeep))
+			if err != nil {
+				return err
+			}
+			forgotten = max(forgotten-tag.RowsAffected(), 0)
+		}
+		// Only ids not forgotten before count, and only as many as there is room for.
+		room := min(max(historyForgetCap-forgotten, 0), int64(len(list)))
+		tag, err := tx.Exec(ctx, `INSERT INTO history_forgotten (account_id, record_id, forgotten_at) SELECT $1, unnest($2::bytea[]), $3
+			ON CONFLICT DO NOTHING`, sess.Account, list[:room], now)
 		if err != nil {
 			return err
 		}
-		// Only ids not forgotten before count: a retry near the cap goes through.
-		if forgotten+tag.RowsAffected() > historyForgetCap {
-			return errForgetFull
-		}
-		if _, err := tx.Exec(ctx, `UPDATE history_logs SET forgotten = forgotten + $2 WHERE account_id = $1`, sess.Account, tag.RowsAffected()); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE history_logs SET forgotten = $2 WHERE account_id = $1`, sess.Account, forgotten+tag.RowsAffected()); err != nil {
 			return err
 		}
 		var freed int64

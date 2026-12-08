@@ -795,22 +795,13 @@ or that fails to open is no record (written anew); a newer version is left alone
 
 **JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids, at most
 `FixedChoices.messagesMaxPinned`), `unread_marks` (conversation ids), `cleared` (conversation id →
-`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"),
-`deleted` (added 2026-12-08, MS-212: messages deleted for me; conversation id →
-`{base64url(author account id || client id): [seq, day]}`, `seq` the message's `seq` or 0 while
-it had none, `day` whole days since 1970 UTC when it was deleted; at most
-`FixedChoices.messagesDeletedForMeKept` (500) entries), `gen` (the record's own count of writes,
-sealed with it). Unknown members are kept and written back. A `deleted` entry that does not parse
-is skipped and kept.
+`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"), `gen` (the record's
+own count of writes, sealed with it). Unknown members are kept and written back.
 
 **Writing [app].** A device keeps its changes as operations (Read Receipts, pin, unpin, mark,
-unmark, clear, trust, delete) until a write takes them: read, apply the pending operations on top, write
+unmark, clear, trust) until a write takes them: read, apply the pending operations on top, write
 with `base` = the revision read; `revision_conflict` reads again. `cleared` takes the larger
-`through_seq`. `deleted` is a union (an entry already there keeps the larger `seq` and the earlier
-`day`); a clear drops the entries of its conversation with `0 < seq <= through_seq`, a delete that
-a clear covers is not added, and past the cap the oldest go first (by `day`, then conversation id,
-then key, so every device drops the same). A record too large to seal drops its oldest `deleted`
-entries until it fits. Each write raises `gen` above every `gen` the device has applied. A device that held
+`through_seq`. Each write raises `gen` above every `gen` the device has applied. A device that held
 Read Receipts Off before this rule writes Off when the record has no value.
 
 **Reading [app].** Once per start, after every write, and on the stream's `settings` event. A
@@ -821,11 +812,7 @@ replaced key, is no record). The
 record (with pending operations on top) is applied whole: pins and marks become exactly its own;
 each `cleared` entry deletes up to its `seq` and marks the conversation deleted unless a newer
 message exists; a `trust` entry marks a `tofu` contact whose pinned key matches as `verified`, and
-accepts a pending key change (§6) whose candidate key matches; each `deleted` entry deletes that
-message here if it is here, forgets its records (§9C), and keeps its name, so the queue, the log
-and a placeholder never bring it back (a log record of it, from a late upload or a restored server,
-is skipped and forgotten again). The device's own list of names is the record's, so it is as
-bounded. A fork on the same key (§5) is
+accepts a pending key change (§6) whose candidate key matches. A fork on the same key (§5) is
 never accepted this way. An entry for another key than the pinned one is compared with the
 contact's chain (§5 "First contact", review N13). An automatic entry (`auto`) never replaces one
 whose `verified` is true.
@@ -843,13 +830,16 @@ conversation_id || u64 seq || sender_account || sender_device || client_id)[0:16
 device that accepted the same row makes the same id. A snapshot:
 `HMAC-SHA256(history_id_key, label("plain.historysnap.v1") || conversation_id || author ||
 client_id)[0:16]`. An unsent place: the same with `label("plain.historyunsent.v1")`, so it
-never takes the snapshot id an unsend forgot.
+never takes the snapshot id an unsend forgot. A deletion (kind 4): the same with
+`label("plain.historydeleted.v1")`, one id per message whichever device deletes it.
 
 **Plaintext [app].** `u8 1` (format), `u8 kind`, `id conversation_id`, `u64 seq`, `u64 at`, then
 for kind 1 (envelope) `u32 n || H`, `u32 m || body`, `sig`; for kind 2 (snapshot) `id author`,
 `id client_id`, `u32 n || JSON` (the stored message: kind, times, text, card fields, reply target,
 edit count and last edit `seq`, delivered, read, reactions); for kind 3 (unsent place, added
-2026-12-06) `id author`, `id client_id` and nothing else: no words. Zero padding to the smallest of
+2026-12-06) `id author`, `id client_id` and nothing else: no words; for kind 4 (a message deleted
+for me, added 2026-12-08, MS-212) the same fields as kind 3, with `seq` the message's (0 if it had
+none) and `at` when it was deleted (ms): no words. Zero padding to the smallest of
 256, 512, …, 16,384, 32,768 that fits. A reader that does not know a kind skips the record.
 
 **Blob [app, server].** `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
@@ -862,7 +852,7 @@ from held, the device stores the record for upload. Messages stored before this 
 snapshots, and so do the last 35 days of messages of a device that signs in again under a new
 device id (every phone does after a server restore: operations 7.4), with the place of each
 unsent one as kind 3. An unsend, a deleted conversation (by tap, `sync`, `conversation_state` or the
-settings record) or a message deleted for me (by tap or the settings record's `deleted`) sends the erased messages' record ids (envelope, snapshot and their edits) to
+settings record) or a message deleted for me (by tap or a kind 4 record) sends the erased messages' record ids (envelope, snapshot and their edits) to
 `forget`, before any upload; an edit of a message already unsent is never uploaded.
 
 **Reading [app].** After every queue catch-up and on the stream's `history` event, from the
@@ -889,7 +879,17 @@ creates a message that is missing, with its reactions, counted like any message 
 one that is here it adds only what is newer (Delivered and Read, an edit past the last applied
 `seq`, a person's newer reaction); an edit at
 or below its last edit `seq` is not applied again. An unsent place erases the message if it is
-here, else stands as "Message unsent" at its `seq`. A placeholder this device could not open is
+here, else stands as "Message unsent" at its `seq`. **Delete for me (kind 4, MS-212).** "Delete" on
+one message writes, in the deleting transaction, a kind 4 record for upload and keeps the message's
+name (conversation, author, client id) on the device. A kind 4 record is applied at once, whether
+or not its conversation is here (no sender check: only the account's devices seal under its
+history key): the message goes if it is here, its records are forgotten, and its name is kept, so
+the queue, the log (envelope, snapshot, unsent place, an edit's record) and a placeholder never
+bring it back; a log record of it that comes back is skipped and forgotten again. A deletion a
+deleted conversation's `cleared` covers changes nothing, and a deleted conversation drops the names
+its range covers (`0 < seq <= through_seq`). A device that finds the log behind its cursor (a
+restored server) sends every name it keeps up again as kind 4 records. Older readers skip kind 4
+(the unknown-kind rule above). A placeholder this device could not open is
 filled from another device's record. A log whose `head` is below the device's cursor was restored:
 the device reads it again from 0 (seen ids are skipped); a device that signs in again under a new
 device id does the same.

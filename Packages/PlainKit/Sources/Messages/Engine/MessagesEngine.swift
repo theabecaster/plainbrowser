@@ -35,6 +35,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// How long accepted records wait before they go up to the history log (`FixedChoices`);
     /// tests shorten it.
     var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
+    /// Typing's own waits (a signal's gap, a bubble's end): real time, apart from `sleep`, whose
+    /// test double jumps the clock. Tests make it a short poll and move the clock themselves.
+    var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 }
 
 /// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
@@ -272,6 +275,21 @@ actor MessagesEngine: MessagesBackend {
     var listHistoryDone: Set<ID16> = []
     var listHistoryFetches: [ID16: Task<Bool, Never>] = [:]
 
+    // Typing indicators (`MessagesEngine+Typing`). Memory only: nothing about typing is stored.
+    /// What this device last told each conversation about its own typing.
+    var typingOut: [ID16: TypingOut] = [:]
+    /// Who is typing in each conversation, by account.
+    var typingIn: [ID16: [ID16: TypingIn]] = [:]
+    /// The newest signal's time from each device in each conversation: an older or repeated one
+    /// is dropped (typing has no replay record).
+    var typingSeen: [TypingSource: UInt64] = [:]
+    var typingExpiry: Task<Void, Never>?
+    /// When a sender's device list was last read for a typing signal from a device not known.
+    var typingListReads: [ID16: UInt64] = [:]
+    /// Senders whose message landed in the batch being processed: their bubbles leave when the
+    /// batch is published, with the message.
+    var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
+
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 
     deinit { try? FileManager.default.removeItem(at: scratchFolder) }
@@ -339,6 +357,8 @@ actor MessagesEngine: MessagesBackend {
         guard connection != value else { return }
         connection = value
         emit(.connection(value))
+        // Without the stream a "stopped" would be missed: no bubble outlives it.
+        if value != .connected { clearTypingIn() }
     }
 
     // MARK: Session file and boot
@@ -461,6 +481,8 @@ actor MessagesEngine: MessagesBackend {
                 startVisibleSignal()
             }
         } else {
+            // Before the stream goes: "stopped" to whoever sees this account typing.
+            await stopAllTyping()
             streamTask?.cancel()
             streamTask = nil
             visibleTask?.cancel()

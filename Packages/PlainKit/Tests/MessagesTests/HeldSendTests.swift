@@ -130,6 +130,38 @@ import Testing
         await pair.stop()
     }
 
+    /// Ben deletes his account while Ana's request waits: the server lists his membership as
+    /// accepted from then on, which is no accept. Her conversation still waits after a connect.
+    @Test func aDeletedAccountIsNoAccept() async throws {
+        let pair = try await requestWithOneMessage()
+        try await eventually("waits") { await waits(pair) == true }
+        try await pair.ben.engine.deleteAccount()
+        let path = "GET /v1/conversations/\(pair.conversation)"
+        let asked = await pair.server.exact(path)
+        await pair.server.dropStreams()
+        try await eventually("asked at the connect") { await pair.server.exact(path) > asked }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await waits(pair) == true)
+        await pair.stop()
+    }
+
+    /// A server from before requests at creation lists Ben as accepted until Ana's first message:
+    /// a conversation that waits with no message of hers taken is not ended by that answer.
+    @Test func anAcceptedBeforeTheFirstMessageIsNoAccept() async throws {
+        let pair = try await Pair.make()
+        let store = try #require(await pair.ana.engine.store)
+        try await store.write { db in try db.execute(sql: "UPDATE conversation SET outgoing_request = 1") }
+        await pair.ana.engine.publishAll()
+        try await eventually("waits") { await waits(pair) == true }
+        let path = "GET /v1/conversations/\(pair.conversation)"
+        let asked = await pair.server.exact(path)
+        await pair.server.dropStreams()
+        try await eventually("asked at the connect") { await pair.server.exact(path) > asked }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await waits(pair) == true)
+        await pair.stop()
+    }
+
     /// A message that failed never holds the ones after it.
     @Test func aFailedSendNeverBlocksTheNext() async throws {
         let pair = try await Pair.make()

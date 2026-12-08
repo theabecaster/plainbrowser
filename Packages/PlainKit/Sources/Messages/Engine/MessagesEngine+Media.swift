@@ -703,12 +703,35 @@ extension MessagesEngine {
 
     /// The server says the other member accepted a request this device still waits on: what the
     /// lost `request_accepted` row would have done. Nothing when the row came meanwhile.
+    ///
+    /// `accepted` is taken as an accept only where it can mean one. The request must have begun:
+    /// a message of this account the server took (its `seq`; from either of its phones), since a
+    /// server from before requests at creation lists the other side as accepted until the first
+    /// message (api §8), and an accept read there would send this account's name to someone who
+    /// never accepted. And the other account must not be deleted: the server lists a deleted
+    /// account's memberships as accepted.
     private func healAccept(_ conversation: ID16, by account: ID16) async {
-        guard let store else { return }
+        guard let store, let own else { return }
+        let begun = (try? await store.read { db in
+            try db.int(
+                """
+                SELECT 1 FROM conversation c
+                WHERE c.server_id = ? AND c.outgoing_request = 1
+                  AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)
+                  AND EXISTS (SELECT 1 FROM message m JOIN contact k ON k.id = m.author_id
+                              WHERE m.conversation_id = c.id AND k.account_id = ? AND m.seq IS NOT NULL)
+                """,
+                [conversation.uuidString, account.uuidString, own.account.uuidString]
+            ) != nil
+        }) ?? false
+        guard begun, let answer = try? await refreshDevices(account), !answer.deleted else { return }
         noteAccept(conversation)
         let now = nowMs
         let healed = (try? await store.write { db -> Bool in
-            guard try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND outgoing_request = 1", [conversation.uuidString]) != nil else { return false }
+            guard try db.int(
+                "SELECT 1 FROM conversation WHERE server_id = ? AND outgoing_request = 1 AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)",
+                [conversation.uuidString, account.uuidString]
+            ) != nil else { return false }
             try Self.applyAccept(conversation: conversation, by: account, nowMs: now, in: db)
             return true
         }) ?? false

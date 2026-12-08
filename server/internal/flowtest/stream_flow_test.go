@@ -527,6 +527,8 @@ func TestTyping(t *testing.T) {
 	bd := ben.first(btok)
 	cat, _, ctok := e.signUp("cat")
 	cd := cat.first(ctok)
+	// Friends already: typing in a request is its own test (TestTypingInRequests).
+	e.friends(ana, ben)
 	conv, head := e.dm(ana, ad, ben)
 	path := "/v1/conversations/" + conv.String() + "/typing"
 	env := func(device ids.ID) map[string]any {

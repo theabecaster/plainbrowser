@@ -273,18 +273,26 @@ final class SwipeBackTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", scene]
         app.launch()
         // The scene pushes the screen once the Passport has loaded. (The Passport's identifier
-        // covers its rows, Back's too: Back by its label.)
-        let back = app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch
-        XCTAssertTrue(back.waitFor(timeout: 25), "\(pushedTitle) shows, with Back")
+        // covers its rows, Back's too: Back by its label, the one on the Passport's sheet, not
+        // the browser's own Back in the top bar beside the page on a wide screen.)
+        let passportView = app.descendants(matching: .any)["passport"].firstMatch
+        XCTAssertTrue(passportView.waitFor(timeout: 25), "the Passport shows")
+        let backs = app.buttons.matching(NSPredicate(format: "label == 'Back'"))
+        // The topmost one inside the sheet (a phone's bar keeps its own Back at the bottom).
+        let sheetBack = {
+            backs.allElementsBoundByIndex.filter { passportView.frame.insetBy(dx: -1, dy: -1).contains($0.frame) }
+                .min { $0.frame.minY < $1.frame.minY }
+                .flatMap { $0.frame.minY < passportView.frame.minY + 120 ? $0 : nil }
+        }
+        XCTAssertTrue(waitUntil(timeout: 25) { sheetBack() != nil }, "\(pushedTitle) shows, with Back")
         pause(1)
         // The Passport sheet's own frame (centered beside the page on a wide screen).
         let passport = app.descendants(matching: .any)["passport"].firstMatch.frame
         let sheet = passport.width < app.windows.firstMatch.frame.width - 1 && !passport.isEmpty ? passport : nil
         shortEdgeSwipe(app, in: sheet)
-        XCTAssertTrue(waitUntil(timeout: 3) { back.exists && !back.frame.isEmpty }, "a short edge swipe stays on \(pushedTitle)")
+        XCTAssertTrue(waitUntil(timeout: 3) { sheetBack() != nil }, "a short edge swipe stays on \(pushedTitle)")
         edgeSwipe(app, in: sheet)
-        if back.exists { attachEveryScreen("after-edge-swipe") }
-        XCTAssertTrue(back.waitForAbsence(timeout: 3), "the edge swipe goes back from \(pushedTitle) (sheet \(String(describing: sheet)), Back \(back.frame))")
+        XCTAssertTrue(waitUntil(timeout: 3) { sheetBack() == nil }, "the edge swipe goes back from \(pushedTitle)")
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.exists, "the Passport stays")
     }
 

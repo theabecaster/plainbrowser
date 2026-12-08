@@ -12653,3 +12653,111 @@ address and title, and Plain could then show (or re-seal) a different card for t
   through ImageIO at the card's size, so memory stays small, but the extension's peak memory
   with a large page is not measured on a phone yet. Send waits up to 4 s for a slow page.
 
+
+## Post View (2026-12-08, post-view lane)
+
+Owner (2026-12-08), correcting the app-links-stay direction: "if a link opens to an app go to
+the app, don't disrupt that intended iOS feature. I just wanted when we do stay on our app for
+it to show properly and allow me to play it and watch them, so I can send it to my friends that
+don't have the social media app. Do allow users to see the actual website by showing our view
+as an obvious sort of read mode that we provide, but have an obvious way to close it and go to
+the actual page." Research and the per-platform table: `docs/research/post-viewing.md`, "Post
+View". Branch `app-links-stay` (allow without trying app links) is shelved; nothing of its
+policy is used.
+
+- **App links first, always.** Post View never decides at a navigation's start. In a tab it is
+  decided when the page's answer arrives (`decidePolicyFor response`): by then WebKit has
+  offered a tapped cross-site link to its app (`.allow` on the action, unchanged), and Plain's
+  own loads from other apps, chats and comments were offered to iOS before the tab was made
+  (`AppLinkCenter`). A link an app takes never gets an answer in Plain. No private policy value
+  is used.
+- **A card's tap asks iOS first** (`UIApplication.open` with `universalLinksOnly`, through
+  `AppLinkCenter.check`, source "card"): an installed app that claims the post's link opens it;
+  otherwise the viewer opens over the chat, with Post View inside it, as before. This replaces
+  the owner's 2026-12-04 choice ("the card opens the frame even when the app is installed");
+  the lead confirms it with the owner. A no-app answer took 4 to 161 ms in the simulator
+  (app-links §3); a second tap meanwhile does nothing.
+- **What Post View is.** The post frame (2026-12-05) under a new name: the platform's official
+  embed in Plain's host page, in an embed web view of the pool's, under Plain's header. The
+  header's action is **Show Website** (was "Open in <platform>"): a tinted capsule, always on
+  screen, words of Show Reader's kind. It loads the post's real page; no app is tried there,
+  because the link had its chance before Post View showed. The pill leads with **Post View**
+  (`PillLead.postView`, glyph `play.rectangle.on.rectangle`), as it does with Reader.
+- **When it applies in a tab: automatically**, for a post of a platform in
+  `FixedChoices.postFramePlatforms` (Instagram, TikTok, X, YouTube) that a tab goes to from
+  outside the platform's own site: a link from another app, a chat link, a tapped link on
+  another site, a typed or pasted address, a share link that redirects to a post. Never for
+  Back, Forward, Reload, a form, a restore, or a navigation inside the platform's site (the user
+  is using the site, likely signed in). Why automatic and not an offer in the pill: the owner's
+  case is a friend without the app who taps a link and must just see the post; an offer would
+  leave that friend under the sign-in wall first. The obvious way out (Show Website, Back)
+  makes it calm. Rejected: an offer like Reader's (one extra tap in the one case that matters),
+  a setting (state-rules: a smart default over a toggle).
+- **Show Website is remembered for that post in that tab** (memory only:
+  `SlotPostView.websiteWanted`, keyed by platform and id), so Back and Forward, a reload or the
+  same link again show the page the user chose. A new tab, or another post, shows Post View
+  again: a choice for one post is not a choice for the site.
+- **Back.** Over the page its link was tapped on, Post View is a stand-in for that one load: Back
+  shows that page again, as it was (the post never committed), and after Show Website the
+  website has its own place in the history, so Back goes to that page. In a new tab (a link from
+  another app) Back from the website's first page returns to Post View, as the post frame did.
+- **Motion.** Post View fades in over the page the link was on (ui-motion §4.2, a change of
+  content in place). Show Website keeps Post View's picture over the tab until the website has
+  committed and reached `FixedChoices.postViewRevealProgress` of its load (at most
+  `postViewRevealWait`), then crossfades: no white page and no previous page in between. Back
+  crossfades from Post View's picture to the page under it. All crossfades are 0.2 s
+  (`EngineChoices.postViewRevealFade`, `Motion.crossfadeDuration`), so Reduce Motion needs no
+  other form. From a card, the viewer's zoom from the card is unchanged.
+- **A tap on the post inside the embed stays in Post View.** Instagram's picture and "View more
+  on Instagram" link to the post itself, which brought up instagram.com's "See this post in the
+  app" sheet on the test iPhone. A tap that goes to the post on screen now pulses Show Website
+  (`Motion.pulseScale`, once; a haptic alone under Reduce Motion). Links to anything else (the
+  author, another post) leave as before.
+- **Fallback is the real page.** When the platform will not show the post (the watch's signs:
+  no height, a player error, a wall in the frame, nothing in 15 s; for YouTube, the player's
+  errors 2, 5, 100, 101, 150, 153) the post's page loads in its place by itself, with the same
+  crossfade: what the user would have had without Post View, never a broken frame. The old
+  fallback card stays only for a frame that settles off screen.
+- **YouTube joins** (`postFramePlatforms`), with the privacy-enhanced host
+  (`www.youtube-nocookie.com/embed`): no personalized ads and no YouTube history, and the video
+  alone instead of the mobile page's "Open App" banners and feed. Supersedes "YouTube on its own
+  mobile page" (owner, 2026-12-05) for Post View; a video with embedding off falls back to that
+  page by itself. RMF: the header is above the player, never over it.
+- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** Their official embeds load signed
+  out (research, 2026-12-08), but `SocialLink.Platform` is part of the Messages card that
+  friends' apps decode: a new case would fail to decode on older builds. They need their own
+  recognizer outside the card's type, and a device check each. Spotify and Apple Music embeds
+  play 30 s previews only, which their pages already do. They load as pages, as today.
+- **Privacy.** Nothing loads before the user opens the post (a card's tap, or the tab's own
+  navigation; the card stays as built). The embed runs in the pool's embed web view: a
+  non-persistent data store (no cookie of the user's, nothing kept; the embed is a signed-out
+  visitor), no Plain page scripts,
+  one listening bridge in its own content world, the host page under `https://plainbrowser.com/`
+  as its Referer (YouTube needs one). Plain's content rule lists are not compiled into it:
+  the embed is the platform's own player, a site exception list would have to be kept for it,
+  and the store already keeps nothing (the 2026-12-05 decision, unchanged). A private tab's
+  Post View is the same embed: nothing of it is written (`PostFrames` skips private tabs), and
+  History gets nothing (`recordsHistory`). A regular tab records the post's visit once, as its
+  page would have; the chat viewer records nothing until "Open as Tab".
+- **What Post View does not hide, in a tab.** The tab's own request for the post's address went
+  out before its answer was replaced, with the tab's cookies, exactly as the page load did
+  before Post View (it is the request that lets iOS and WebKit hand the link to an app first).
+  So a user signed in to the platform in Plain is known to the platform for that one request;
+  the embed after it is not. Avoiding it would mean deciding before the request, which is what
+  would stand in the app links' way. From a card the request is the embed's only.
+- **Logged, not fixed (review, polish):** a post the platform refuses, or one left by Show
+  Website, is in History twice (Post View's visit, then the page's). Post View over a page does
+  not survive a relaunch as such: the tab comes back on the page the link was on.
+- **Media from the page's metadata (og:video) in Plain's own player: no.** Instagram's and
+  Threads' or Facebook's media addresses are signed and expire in days, TikTok's need signed
+  links and cookies, YouTube's terms bar direct play, X's work but using them outside X for
+  Websites conflicts with its terms. Plain shows the post through the platform's own public
+  embed or page, never a scraped file.
+- **Signposts:** `postView.show` (Post View took a tab's page: platform, "over" or "new"),
+  `postView.playable` (decided until the embed shows the post or the page takes its place),
+  `postView.samePost`; `postFrame.leave` now says "website", "unavailable" or "back".
+- **Tests:** `PostViewRulesTests` (every address shape to its embed, the pages that stay pages,
+  history, forms, restores, same site, the answer's site, Show Website per post, YouTube's
+  errors, the pill); `PostViewTests` (UI, the local test server standing in for the platforms
+  through the Debug-only `-PlainPostViewTestSite`).
+- **Dependencies:** none added.

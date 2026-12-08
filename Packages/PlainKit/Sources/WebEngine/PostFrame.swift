@@ -13,6 +13,9 @@ public protocol PostFrameSurface: UIView {
     func postFrameDidChange()
     /// What the bars cover of the tab's page, so of this view.
     func setObscured(_ insets: UIEdgeInsets)
+    /// A tap in the embed went to the post already on screen: the way to the website draws the
+    /// eye (Post View stays; the platform's wall does not take over).
+    func drawAttentionToWebsite()
 }
 
 /// A shared post's frame in its tab (docs/research/messages.md §4, "Opening a shared post", and
@@ -33,6 +36,9 @@ public final class PostFrame: EmbedObserver {
     public private(set) weak var webView: WKWebView?
     /// The tab the frame is in.
     public private(set) weak var tab: Tab?
+    /// Post View shows over the page the post's link was tapped on (`WebViewPool.showPostView`):
+    /// Back shows that page; Show Website leaves nothing to return to.
+    public internal(set) var coversPage = false
     var surface: (any PostFrameSurface)?
 
     private weak var pool: WebViewPool?
@@ -41,6 +47,8 @@ public final class PostFrame: EmbedObserver {
     private var loadWait: Task<Void, Never>?
     private var measureWait: Task<Void, Never>?
     private var loadInterval: OSSignpostIntervalState?
+    /// Post View decided until the post can be played (`Signposts.postViewPlayable`).
+    private var playableInterval: OSSignpostIntervalState?
 
     init(post: FramedPost, tab: Tab, pool: WebViewPool) {
         self.post = post
@@ -48,6 +56,16 @@ public final class PostFrame: EmbedObserver {
         watch = PostFrameWatch(page)
         self.tab = tab
         self.pool = pool
+        let signposter = Signposts.signposter
+        playableInterval = signposter.beginInterval(
+            Signposts.postViewPlayable, id: signposter.makeSignpostID(), "\(post.link.platform.rawValue, privacy: .public)"
+        )
+    }
+
+    private func endPlayable(_ how: String) {
+        guard let interval = playableInterval else { return }
+        playableInterval = nil
+        Signposts.signposter.endInterval(Signposts.postViewPlayable, interval, "\(how, privacy: .public)")
     }
 
     /// The embed loads again: Reload, "Tap to reload", the fallback's Try Again (`why`, for the
@@ -86,6 +104,7 @@ public final class PostFrame: EmbedObserver {
     func rest() {
         endWaits()
         endLoadInterval("left")
+        endPlayable("left")
         pool?.releaseEmbedWebView(in: slot)
         webView = nil
         let wasLoading = watch.phase == .loading
@@ -132,9 +151,20 @@ public final class PostFrame: EmbedObserver {
         }
     }
 
-    /// A link out of the embed ("View more on Instagram", the author): the full site, in this
-    /// tab, through Plain's normal navigation. Only web addresses.
+    /// The post on screen is the one the tap went to (Instagram's picture, "View more on
+    /// Instagram"): Post View stays, and Show Website draws the eye. Anything else leaves.
     private func leave(to url: URL?) {
+        if PostViewRules.isSamePost(url, as: post.link) {
+            Signposts.signposter.emitEvent(Signposts.postViewSamePost)
+            surface?.drawAttentionToWebsite()
+            return
+        }
+        leaveToPage(url)
+    }
+
+    /// A link out of the embed (the author, another post): that page, in this tab, through
+    /// Plain's normal navigation. Only web addresses.
+    private func leaveToPage(_ url: URL?) {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", let tab,
               tab.showsPostFrame else { return }
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "link")
@@ -151,10 +181,17 @@ public final class PostFrame: EmbedObserver {
             endLoadInterval(phase.rawValue)
             endTabLoad()
         }
+        if phase == .shown || phase == .unavailable { endPlayable(phase.rawValue) }
         if phase == .unavailable || phase == .stopped {
             // Nothing of a wall or a dead page stays behind the fallback.
             pool?.releaseEmbedWebView(in: slot)
             webView = nil
+        }
+        // The platform will not show the post here: its real page takes Post View's place, as
+        // it would have without Post View (never a broken frame).
+        if phase == .unavailable, let tab, tab.showsPostFrame, surface?.window != nil {
+            pool?.showWebsite(in: tab, why: .unavailable)
+            return
         }
         surface?.postFrameDidChange()
     }
@@ -284,7 +321,11 @@ extension WebViewPool {
                 container.addSubview(surface)
             }
         }
-        if let webView { surface.setObscured(webView.obscuredContentInsets) }
+        if let webView {
+            surface.setObscured(webView.obscuredContentInsets)
+            // The page under Post View is not on screen: VoiceOver does not read it.
+            webView.accessibilityElementsHidden = true
+        }
         if frame.phase == .idle { frame.start() }
     }
 
@@ -304,6 +345,7 @@ extension WebViewPool {
     func leavePostFrame(in tab: Tab) {
         guard tab.showsPostFrame else { return }
         restPostFrame(of: tab)
+        slot(for: tab)?.webView.accessibilityElementsHidden = false
         tab.set(\.showsPostFrame, false)
         tab.set(\.isLoading, false)
         if let webView = slot(for: tab)?.webView, let url = webView.url {

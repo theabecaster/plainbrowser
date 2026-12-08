@@ -104,8 +104,12 @@ final class PostViewerCaptureTests: XCTestCase {
 
     /// Every platform of the audit: what its post looks like in the viewer, signed out.
     func testCapture5Platforms() throws {
+        // Twelve real posts, about 25 s each.
+        executionTimeAllowance = 600
         let posts: [(String, String, CGFloat)] = [
             ("instagram-post", "https://www.instagram.com/p/BJBGjUSDf2T/", 0.5),
+            ("instagram-reel", "https://www.instagram.com/reel/DDmBy_zRria/", 0.5),
+            ("youtube-video", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", 0.4),
             ("tiktok", "https://www.tiktok.com/@nba/video/7255379108241198378", 0.5),
             ("youtube-short", "https://www.youtube.com/shorts/tPEE9ZwTmy0", 0.5),
             ("x", "https://x.com/NASA/status/1383221042504638464", 0),
@@ -118,6 +122,12 @@ final class PostViewerCaptureTests: XCTestCase {
         ]
         for (name, address, tapY) in posts {
             let app = launch(address)
+            // A post whose app is installed opens in that app (a universal link, on a device):
+            // that is the card's first choice, not a failure.
+            if leavesForApp(app) {
+                print("POSTVIEWER_READY \(name) app")
+                continue
+            }
             let viewer = openCard(in: app, strip: nil)
             pause(10)
             logReady(name, in: app)
@@ -140,6 +150,23 @@ final class PostViewerCaptureTests: XCTestCase {
         ]
         app.launch()
         return app
+    }
+
+    /// Taps the card and reports whether iOS handed it to another app.
+    private func leavesForApp(_ app: XCUIApplication) -> Bool {
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30))
+        pause(2)
+        guard card(in: app).waitFor(timeout: 5) else { return false }
+        card(in: app).tap()
+        pause(3)
+        guard app.state != .runningForeground else {
+            // Still in Plain: back to the chat, for `openCard`.
+            app.terminate()
+            app.launch()
+            return false
+        }
+        app.terminate()
+        return true
     }
 
     /// The card's own button: the list under the conversation also names Ivy Tran.

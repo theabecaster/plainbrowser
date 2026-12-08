@@ -103,6 +103,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         pool.applyInterfaceStyle(to: webView, site: NavigationRules.siteKey(for: url), isPrivate: tab.isPrivate)
 
         if let slot {
+            // Whether it goes to a post Post View shows; decided when its answer comes.
+            pool.notePostViewAction(action, url: url, in: slot, webView: webView)
             // A navigation the user tapped for lets the page ask about an app again after a Cancel.
             if slot.appLinks.promptGate.isCancelled,
                pool.isTapped(
@@ -136,6 +138,17 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             isMainFrame: response.isForMainFrame, canShowMIMEType: response.canShowMIMEType,
             contentDisposition: disposition, isWalletPass: isWalletPass
         )
+        if response.isForMainFrame, let tab, let pool, let slot = pool.slot(for: tab) {
+            // A post of a platform with an official embed: Post View in place of the page. Only
+            // now, after WebKit offered the link to an app (docs/research/post-viewing.md).
+            let post = pool.postViewAnswer(final: response.response.url, in: slot)
+            if decision == .allow, response.canShowMIMEType, let post {
+                restorePageStyle(webView)
+                decisionHandler(.cancel)
+                pool.showPostView(post, in: tab)
+                return
+            }
+        }
         if response.isForMainFrame, decision == .allow, let tab, let slot = pool?.slot(for: tab) {
             slot.pendingNavigationIsPDF = NavigationRules.isPDF(mimeType: response.response.mimeType)
         }
@@ -178,6 +191,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         signposter.webView(webView, didCommit: navigation)
         if let tab, let pool, let slot = pool.slot(for: tab) {
             pool.navigationLeftProvisional(slot, navigation)
+            slot.postView.pending = nil
             tab.isFormResult = slot.pendingNavigationIsFormSubmission
             tab.set(\.isAwaitingResubmit, false)
             tab.set(\.isPDF, slot.pendingNavigationIsPDF)
@@ -243,8 +257,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if NavigationRules.isSilentError(error) {
             // Stopped (or turned into a download) before it committed: the tab is back on what it
             // showed, which for a fresh tab is nothing (docs/state-rules.md §7, Stop). The URL
-            // observer ignores nil, so the address is set here.
-            tab?.set(\.url, webView.url)
+            // observer ignores nil, so the address is set here. Post View, which took the
+            // place of the page, keeps the post's address.
+            if tab?.showsPostFrame != true { tab?.set(\.url, webView.url) }
         }
         report(error)
     }

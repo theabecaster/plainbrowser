@@ -82,7 +82,7 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 	if b.class == protocol.ClassMessage {
 		// A reply accepts: the sender's own request ends.
 		if own := states[sender]; own.State != "accepted" {
-			if err := s.acceptRequest(ctx, tx, c, sender, own, &device, now); err != nil {
+			if err := s.acceptRequest(ctx, tx, c, sender, own, &device, now, nil); err != nil {
 				return nil, err
 			}
 		}

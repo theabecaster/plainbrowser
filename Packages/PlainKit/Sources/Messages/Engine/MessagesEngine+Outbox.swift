@@ -626,8 +626,9 @@ extension MessagesEngine {
             return count + db.changesCount
         }) ?? 0
         kickTransfers()
-        // Photos and files held the same way: off this call, the connect does not wait for it.
-        Task { await self.recheckHeldUploads() }
+        // Photos and files held the same way, and requests whose accept this device missed: off
+        // this call, the connect does not wait for it.
+        Task { await self.recheckRequests() }
         guard moved > 0 else { return }
         await publishAll()
         for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {

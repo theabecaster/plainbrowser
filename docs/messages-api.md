@@ -559,6 +559,12 @@ Client rules **[app]**:
   generation 3 or later is not started again: `b`'s next `message` bundles are accepted as
   usual (`b` is not told) and reach none of `a`'s devices, as under a block; `a` writing or
   accepting ends it (`dmRequestMax`, review M17).
+- **[app]** A lost `request_accepted` row must not leave a DM waiting for good. At each connect
+  the app reads `GET /v1/conversations/{id}` for its newest DMs still waiting for an accept (at
+  most 20) and treats the other member's `accepted` as that row: the wait ends, held items go.
+  `request` and `deleted` change nothing, so a deleted request or a block shows as before. A
+  send the server took without `request_pending` never ends a wait by itself: the accept may
+  not have come (the request's one message, controls).
 - **Group requests.** Adding `a` to a group by `b` without `accepted(a, b)` makes `a`'s membership
   a request: `a` is a member (so the chain holds) and its rows are queued without pushes. Accept
   ends it. Deleting a group request is a signed `leave` commit by `a` (others see "Ana left").

@@ -123,8 +123,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
   340 pt), with a play glyph for video and the length where the site says it. Then two lines: a
   post's caption, a page's headline, a song's title. A card with nothing read adds its address
   and never says only "Link". In the composer the card's row shows as soon as a link settles,
-  with a spinner where the picture goes; Send waits for it 1.5 s at most. Inside a request not
-  accepted yet a card goes without its picture.
+  with a spinner where the picture goes; Send waits for it 1.5 s at most.
 - **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
   + leads the composer's field (Photos, Camera, Files); what is picked waits in a tray above the
   field and goes with the text as its caption. One photo is a rounded bubble at its own shape; two

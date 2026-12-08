@@ -36,7 +36,7 @@ platforms too".
 | Send in Plain (the page sheet's Send) | The full card (text first, picture after), built while the sheet is open | `SendPageView` calls `model.card(for:)` |
 | Pasted or typed link, sent after a moment | The full card | The composer builds it 350 ms after the text settles (`FixedChoices.messagesLinkSettle`) |
 | Pasted link, sent at once | Plain text with a tappable link; no card | Send took whatever card was ready; none was |
-| Any path, to someone who has not accepted yet | The card's text without its picture | By design (`pending-ux`): no attachment goes into a request. Kept |
+| Any path, to someone who has not accepted yet | The card's text without its picture | Not this lane's: the owner decided 2026-12-07 that a card in a pending request shows its picture; lane `request-card-picture` changes the server and the pending send path. Nothing here strips or hides a picture |
 
 ## 2. Each platform: what can be read, and from where
 
@@ -155,7 +155,7 @@ Checked against the code and by test:
   headline; a song's shows artist, title, artwork and length; a card with nothing read says
   "Instagram reel", "YouTube Short", "Reddit" or the host, never "Link".
 - **Unchanged:** the picture's rules (JPEG of at most 1,080 px, an encrypted attachment, a
-  32 px stand-in in the message, none inside a pending request), the card's layout and motion
+  32 px stand-in in the message), the card's layout and motion
   (the picture fades into the place the card kept), the wire format.
 
 ## 5. Limits

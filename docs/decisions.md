@@ -11890,6 +11890,8 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
   without weakening the cards). The alternative for cards (a synced item, Face ID asked by the app
   instead of enforced by the Keychain) was rejected: any code running as Plain could then read
   them. Adding a card on a new phone is one camera scan.
+  **Owner decision (2026-12-07):** cards stay on this phone only, behind Face ID or the passcode
+  as the Keychain enforces it; addresses sync. Confirmed as proposed.
 - **The bar floats; it is not an input accessory.** A `WKWebView` subclass may override
   `inputAccessoryView` (Firefox and Chrome do), but that replaces WebKit's Previous, Next and Done
   and sits where the system's password AutoFill lives, which the engine promised never to touch

@@ -415,11 +415,15 @@ import Testing
         try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
         try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
         try await eventually("replaced") { await pair.ana.item("react to me", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"] }
+        // Ben's reaction to Ana's message tells her (`quiet`).
+        #expect(await pair.server.messageNotifies.last.map { !$0.isEmpty && $0.allSatisfy { $0 == "quiet" } } == true)
         #expect(await pair.ben.item("react to me", in: pair.conversation)?.reactions.first?.includesMe == true)
         try await pair.ana.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
         try await eventually("two people") { await pair.ben.item("react to me", in: pair.conversation)?.reactions.first?.count == 2 }
         try await pair.ben.engine.react(emoji: nil, messageID: id, conversationID: pair.conversation)
         try await eventually("removed") { await pair.ana.item("react to me", in: pair.conversation)?.reactions.first?.count == 1 }
+        // His removal pushes nothing.
+        #expect(await pair.server.messageNotifies.last.map { !$0.isEmpty && $0.allSatisfy { $0 == "none" } } == true)
 
         await pair.ana.engine.setDraft("half a thought", conversationID: pair.conversation)
         #expect(await pair.ana.engine.draft(conversationID: pair.conversation) == "half a thought")

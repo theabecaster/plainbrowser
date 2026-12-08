@@ -11854,3 +11854,27 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
+
+Owner: "make reactions quote the message like iMessage does".
+
+- **Words:** `Reacted ❤️ to “see you at 8”`; "your photo", "your photos", "your video", "your
+  videos", "your photos and videos", "your link"; a caption's or a link's text quoted; a file by
+  its caption, else its name. The quote is the first line, sanitized, at most
+  `NotificationChoices.reactionQuoteScalars` (80) scalars with "…". Nothing readable: "your
+  message". Table and iMessage's words: notifications spec §8, "Reaction quotes".
+- **No source in the extension yet.** The reaction body names its target by id; the extension
+  never opens the database (storage S3.1, S4.5) and the snapshot holds no messages. The words are
+  built and tested behind `reactionText(_:me:target:)`; the extension passes no target, so rows
+  say "your message" as before. Two sources are proposed in the spec (a sealed
+  `target_preview` in the reaction body, recommended; or a local quote file). Either needs the
+  lead's decision: one changes the protocol, the other the storage contract.
+- **Never "your" for someone else's message.** The server's `quiet` is the sender's claim; the
+  row now checks the signed `target_author` and says "Reacted ❤️ to a message" otherwise.
+- **A removal pushes nothing.** The sender now sends a reaction removal with `notify: none`
+  (both values are allowed for a reaction, so no protocol change). Before, a removal went
+  `quiet`, and the extension, which cannot show nothing without the filtering entitlement, showed
+  "New message".
+- **Rejected:** quoting from a copy of the database in the App Group (S3.1 forbids it: a second
+  reader of the message store, outside its `secure_delete`).

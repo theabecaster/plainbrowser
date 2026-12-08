@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
+  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
+  gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
+  paths change, what to test): docs/research/messages-notifications.md §13, "When the filtering
+  entitlement arrives (N86APMPNY9): checklist".
+- **Reactions quote the message like iMessage (2026-12-07):** in progress on branch
+  `reaction-quote`. Owner: "make reactions quote the message like iMessage does". The wording is
+  built and tested (`Reacted ❤️ to “see you at 8”`, "your photo", the file's name); the
+  notification extension has no copy of the reacted-to message, so rows still say "your
+  message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
+  quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
+  message no longer says "your message".
 - **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
   audit and ensure gestures like swiping right going back work in the whole app and all of its
   features when back is allowed of course. look at how iMessage does this and fix it". Swiping back

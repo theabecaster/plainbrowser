@@ -249,6 +249,9 @@ public enum Signposts {
     public static let pageStateAction: StaticString = "page.stateAction"
     /// Event: Show Reader or Hide Reader from the page menu (or Back closing the reader).
     public static let readerToggle: StaticString = "page.reader"
+    /// Event: the leading edge swipe in Reader began, or was let go short ("began", "cancelled");
+    /// a committed one is `navBack` ("closes reader").
+    public static let readerSwipe: StaticString = "reader.swipe"
 
     // MARK: On-device AI (Browse for Me, Summarize Page)
 
@@ -408,6 +411,9 @@ public enum Signposts {
     public static let tabSearchPick: StaticString = "tabSearch.pick"
     /// Event: private browsing turned on or off (the gallery, the wide tab list's switch, a split ended by it).
     public static let privateMode: StaticString = "tab.privateMode"
+    /// Interval: the screen changing mode ("in": to private, "out": to regular), from the change
+    /// to the end of its crossfade (`Motion.modeChangeDuration`).
+    public static let privateModeSwitch: StaticString = "tab.privateModeSwitch"
     /// Event: the private tabs locked ("left app", "left private"), or an unlock ended
     /// ("unlocked", "cancelled", "failed"); "leave" is Leave Private from the locked screen.
     public static let privateLock: StaticString = "tab.privateLock"

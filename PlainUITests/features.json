@@ -266,6 +266,20 @@
         "HapticsTests"
       ]
     },
+    "swipe-back": {
+      "about": "Back by touch on every screen with a Back: the edge and full-width swipes in stacks, Reader's edge swipe, a swipe down on sheets and the media viewer (docs/research/gestures-audit.md).",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/SwipeBack.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Style.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesViewController.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController.swift",
+        "Packages/PlainKit/Sources/ShellUI/OpenerEdgeSwipe.swift"
+      ],
+      "classes": [
+        "SwipeBackTests",
+        "SwipeBackCaptureTests"
+      ]
+    },
     "engine": {
       "about": "Page loading, navigation, reload and per-site engine choices.",
       "paths": [

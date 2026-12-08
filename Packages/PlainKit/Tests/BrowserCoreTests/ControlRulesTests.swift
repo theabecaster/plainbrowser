@@ -793,12 +793,12 @@ import Testing
     }
 
     /// A lone fallback tab is the start screen with nothing open (principle 1 of the tab model):
-    /// no Tabs slot, no "+", no New Tab card, no Close Tab. With another tab anywhere, it is a tab
-    /// like any other.
+    /// no Tabs slot, no "+", no New Tab card, no Close Tab.
     @Test func aLoneFallbackStandsForNoTab() {
         var state = Self.firstRun
         state.hasTab = true
         state.isFallback = true
+        state.listCount = 1
         state.usesVerticalBar = true
         let rules = ControlRules(state)
         #expect(rules.standsForNoTab)
@@ -806,11 +806,36 @@ import Testing
         #expect(rules.newTab == .hidden)
         #expect(!rules.offersNewTabCard)
         #expect(!rules.menuCloseTab)
-        state.others = 1
-        let withOthers = ControlRules(state)
-        #expect(!withOthers.standsForNoTab)
-        #expect(withOthers.tabsSlot == .tabs)
-        #expect(withOthers.menuCloseTab)
+    }
+
+    /// Closing the last tab of a list leaves that list with no tabs, regular or private, whatever
+    /// the other list holds (owner, 2026-12-07): the fallback alone in its list still stands for
+    /// "no tab" (no "+", no New Tab card, no Close Tab); only the Tabs slot stays, as the way to
+    /// the other list's tabs. Until then a tab in the other list made it a tab like any other,
+    /// so closing the last private tab looked like a New Private Tab.
+    @Test func aFallbackAloneInItsListStandsForNoTabBesideTheOtherList() {
+        var state = Self.firstRun
+        state.hasTab = true
+        state.isFallback = true
+        state.isPrivate = true
+        state.listCount = 1
+        state.others = 3
+        state.usesVerticalBar = true
+        let rules = ControlRules(state)
+        #expect(rules.standsForNoTab)
+        #expect(rules.newTab == .hidden)
+        #expect(!rules.offersNewTabCard)
+        #expect(!rules.menuCloseTab)
+        #expect(!rules.menuCloseOtherTabs)
+        #expect(!rules.barSwipeSwitchesTabs)
+        #expect(rules.tabsSlot == .tabs, "the other list's tabs are one tap away")
+        #expect(rules.galleryHasCards)
+        // Another tab in its own list: the fallback is a tab like any other.
+        state.listCount = 2
+        let withTabs = ControlRules(state)
+        #expect(!withTabs.standsForNoTab)
+        #expect(withTabs.menuCloseTab)
+        #expect(withTabs.newTab == .shown)
     }
 
     // MARK: Gallery (§6)

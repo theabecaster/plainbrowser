@@ -109,7 +109,27 @@ extension WebViewPool {
     func leavePostView(in tab: Tab) {
         guard tab.showsPostFrame, tab.postFrame?.coversPage == true, let slot = slot(for: tab) else { return }
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "\(PostViewExit.back.rawValue, privacy: .public)")
-        let cover = tab.postFrame?.surface?.window == nil ? nil : tab.postFrame?.surface?.snapshotView(afterScreenUpdates: false)
+        // The live surface fades over the page first: a snapshot of it goes blank once the frame
+        // rests (its embed web view leaves), so Back would cut instead of crossfading.
+        if let surface = tab.postFrame?.surface, surface.window != nil, surface.alpha > 0 {
+            surface.isUserInteractionEnabled = false
+            UIView.animate(
+                withDuration: EngineChoices.postViewRevealFade, delay: 0, options: [.beginFromCurrentState]
+            ) {
+                surface.alpha = 0
+            } completion: { [weak self, weak tab] _ in
+                // Off screen by then (the frame rests): whole again for its next showing.
+                defer { surface.alpha = 1; surface.isUserInteractionEnabled = true }
+                guard let self, let tab, tab.postFrame?.surface === surface else { return }
+                self.finishLeavingPostView(in: tab, slot: slot)
+            }
+            return
+        }
+        finishLeavingPostView(in: tab, slot: slot)
+    }
+
+    private func finishLeavingPostView(in tab: Tab, slot: Slot) {
+        guard tab.showsPostFrame, tab.postFrame?.coversPage == true else { return }
         leavePostFrame(in: tab)
         dropPostFrame(of: tab)
         let webView = slot.webView
@@ -117,7 +137,6 @@ extension WebViewPool {
         tab.set(\.isLoading, webView.isLoading)
         // The page's own connection verdict again ("Not Secure" on http).
         slot.handler.updateSecurity(of: webView)
-        if let cover { fadeOut(cover, in: slot) }
         UIAccessibility.post(notification: .screenChanged, argument: webView)
     }
 

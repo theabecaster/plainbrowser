@@ -90,7 +90,7 @@ struct LivePostPreviewTests {
         #expect(await ana.engine.send(
             OutgoingMessage(text: "", card: MessageCard(build.card), cardImage: picture), id: id, sentAt: Date(), conversationID: conversation
         ))
-        func shown(_ device: TestDevice) async -> MessageCard? {
+        @Sendable func shown(_ device: TestDevice) async -> MessageCard? {
             let item = await device.engine.messages(conversationID: conversation, limit: 50).items.first { $0.id == id }
             if case .card(let card, _)? = item?.content { return card }
             return nil

@@ -46,7 +46,8 @@ type Service struct {
 	Push           apns.Sender
 	PushTopic      string
 	pushAuthFailed atomic.Bool
-	// JoinBase is the web origin of invite links ("https://plainbrowser.com").
+	// JoinBase is the web origin of invite links ("https://plainbrowser.com");
+	// a link is JoinBase + "/join#" + code.
 	JoinBase string
 	// Bucket is the object store for attachments.
 	Bucket bucket.Store

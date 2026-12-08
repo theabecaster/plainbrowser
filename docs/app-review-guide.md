@@ -147,7 +147,7 @@ one line on it, so the reviewer knows what to expect.
 - A blocked sender's or a muted chat's pushes are dropped.
 - Reading on one device clears the notifications on the others.
 - The owner made the grant a blocker for the 1.0 release. Apply it with
-  `docs/messages-followups.md` §1 before the 1.0 build.
+  the checklist in `docs/research/messages-notifications.md` §13 before the 1.0 build.
 
 ## The review accounts
 
@@ -256,7 +256,7 @@ The codes are already generated: `scripts/review-account.sh generate` stored
 ## Gaps (still missing for approval)
 
 1. **The notification filtering entitlement** (N86APMPNY9). The owner made it a blocker for the
-   1.0 release. Recommendation: apply it the day it's granted (`docs/messages-followups.md` §1).
+   1.0 release. Recommendation: apply it the day it's granted (`docs/research/messages-notifications.md` §13).
    Submit only after a build with it passes the device check.
 2. **Production isn't running this branch.** The review sign-in, the word filter and `/terms`
    need it. Recommendation: the lead's steps 1 to 5, the day before submitting.

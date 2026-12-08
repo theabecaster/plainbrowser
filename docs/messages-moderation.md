@@ -268,7 +268,9 @@ Only what the reporter's device sent, plus facts the server already holds.
   Verification runs each time the report is shown, from the stored request and the list
   history; nothing about it is stored.
 - A card prints its text fields (platform, author, caption, address) as text. An attachment
-  prints "Attachment (not shown)" with its kind. Nothing is fetched from the bucket or the web.
+  prints "Attachment (not shown)" with its kind. A `file` prints "Attachment (not shown): file"
+  with its type, then its name and caption as text (audit 2026-12-08: a file once never
+  verified). Nothing is fetched from the bucket or the web.
 - Output safety: every C0 and C1 control character, every bidi control (U+061C, U+200E, U+200F,
   U+202A to U+202E, U+2066 to U+2069) and U+FEFF prints as `\u{XXXX}`. The command writes no
   file.

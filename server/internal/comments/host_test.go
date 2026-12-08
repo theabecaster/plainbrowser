@@ -52,6 +52,46 @@ func TestHostKeyFixture(t *testing.T) {
 	}
 }
 
+// The pinned host mapping (docs/messages-api.md §16a, "Host mapping"):
+// the app's tests read the same vectors. ascii is the URL Standard's domain
+// to ASCII, lowercased (null: refused); key is the thread key of that host
+// (null: no thread).
+func TestHostIDNAFixture(t *testing.T) {
+	var cases []struct {
+		Host  string  `json:"host"`
+		ASCII *string `json:"ascii"`
+		Key   *string `json:"key"`
+	}
+	fixture(t, "comment-host-idna.json", &cases)
+	if len(cases) < 60 {
+		t.Fatalf("%d vectors", len(cases))
+	}
+	for _, c := range cases {
+		a, err := domainToASCII.ToASCII(c.Host)
+		switch {
+		case c.ASCII == nil && err == nil:
+			t.Errorf("%+q: mapped to %q, want refused", c.Host, a)
+		case c.ASCII != nil && (err != nil || strings.ToLower(a) != *c.ASCII):
+			t.Errorf("%+q: mapped to %q %v, want %q", c.Host, a, err, *c.ASCII)
+		}
+		key, ok := keyOfHost(c.Host)
+		switch {
+		case c.Key == nil && ok:
+			t.Errorf("%+q: key %q, want none", c.Host, key)
+		case c.Key != nil && (!ok || key != *c.Key):
+			t.Errorf("%+q: key %q %v, want %q", c.Host, key, ok, *c.Key)
+		}
+		// The same through a link's URL, and every key is one the server
+		// accepts as sent.
+		if k, ok := KeyOfURL("https://" + c.Host + "/"); ok != (c.Key != nil) || ok && k != *c.Key {
+			t.Errorf("%+q: from a URL %q %v", c.Host, k, ok)
+		}
+		if c.Key != nil && !ValidKey(*c.Key) {
+			t.Errorf("key %q is refused", *c.Key)
+		}
+	}
+}
+
 func TestValidKey(t *testing.T) {
 	for _, h := range []string{"nytimes.com", "cooking.nytimes.com", "xn--bcher-kva.de", "www.com", "a.b.c.example.org"} {
 		if !ValidKey(h) {

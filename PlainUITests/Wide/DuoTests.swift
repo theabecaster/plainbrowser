@@ -212,9 +212,12 @@ final class DuoTests: XCTestCase {
         attachEveryScreen("phone-landscape-page")
     }
 
+    /// `-PlainUITestNoMenuDrag`: the long press is for the menu alone. With the link's drag on,
+    /// UIKit holds the drag lift's paused animator open under the menu and XCUITest waits 60 s
+    /// for idle before every step (docs/decisions.md, "UI test idle stalls").
     func testOpenInOtherPaneFromTheLinkMenu() throws {
         try skipUnlessAWideWindowIsPossible()
-        let app = try launch()
+        let app = try launch(["-PlainInMemoryStore", "-PlainUITestNoMenuDrag"])
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
         app.webViews.links["Go to B"].press(forDuration: 1.2)

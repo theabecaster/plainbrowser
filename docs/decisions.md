@@ -1520,9 +1520,9 @@ Research and sources: docs/research/print-pdf.md.
 
 Research and sources: docs/research/cookie-banners.md.
 
-- **Chosen:** DuckDuckGo's autoconsent 18.12.0 (MPL-2.0), unmodified, bundled by
+- **Chosen:** DuckDuckGo's autoconsent 18.20.0 (MPL-2.0, bumped 2026-12-08), unmodified, bundled by
   `tools/autoconsent` (npm + esbuild, pinned) into `ContentBlocking/Resources/CookieBanners`: a
-  129 KB script (engine and Plain's 40-line bridge) and 736 KB of rules. It finds the consent
+  131 KB script (engine and Plain's 40-line bridge) and 845 KB of rules. It finds the consent
   manager (OneTrust, Cookiebot, Didomi, Sourcepoint, TrustArc, Usercentrics and about 1,600
   rules for the long tail), clicks through to "reject all" including second-layer settings
   screens, and checks the result. Default on (`FixedChoices.cookieBannersHandled`); "Turn Off
@@ -8339,74 +8339,6 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
 - Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
   `HandoffStore`'s lifetimes, each with its reason in place.
 
-## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
-
-The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
-`Engine/` the store, the wire client and the sync loops). The specs are the contract; these are
-the choices where they were silent, or where phase 1 does less than they describe.
-
-- **The seam.** `MessagesService` (`@Observable @MainActor`) publishes plain values
-  (`ConversationSummary`, `MessageItem`, `Friend`, `FriendRequest`) and takes actions; a
-  `MessagesBackend` protocol sits under it with two implementations, the live `MessagesEngine`
-  and the in-memory fixtures (`MessagesService.preview()`, `-PlainMessagesFixtures`). Ids on the
-  seam are lowercase UUID strings, as on the wire. Send is synchronous and optimistic (the
-  bubble's id is its client id from the tap on); everything else is `async`.
-- **The store lives in the `Messages` target, not `Storage`** (storage S4.1 says `Storage`).
-  The engine owns the single instance and nothing else reads it, and `Storage` was closed to
-  other lanes while it moved off GRDB. The schema is the spec's block byte for byte (`m1.initial`,
-  generated from `docs/messages-storage.md`; a test compares them). `m2.engine` and `m3.groups`
-  add the engine's own columns: delivered and read marks on a message, the DM's other member,
-  who added this account to a group, a sent-profile mark, the pin's verification date.
-- **Own edits and reactions are applied when they are sent**, not when their own envelope comes
-  back (storage S6.13, S6.18 draw them from the outbox until then). The own copy only gives them
-  their `seq`. Simpler to read, and the bubble never changes twice; the cost is that an edit the
-  server refuses for good stays on the sender's screen as edited.
-- **Pins are stored as the accepted chain of lists and rebuilt from it.** A rebuilt pin knows
-  which devices left but not at which queue number, so after a relaunch an envelope from a
-  removed device that was queued before its removal is held as unverified instead of accepted.
-  Phase 1 has one device per person, so this only meets a reinstall.
-- **A phone without the account key replaces the identity** (protocol §6): a reinstall on a
-  simulator, or a phone with iCloud Keychain off. Contacts see the identity change and must
-  accept it. At the 5-device cap, enrollment replaces the oldest entry without asking: in phase 1
-  every entry is a dead install of the same phone.
-- **A DM is created when the conversation is opened**, online, not as a queued outbox operation
-  (share-profile §5.2 step 5 queues it). Offline, opening a new conversation fails with
-  `.offline` and nothing is pinned.
-- **Receipts.** `delivered` goes out once per sender per queue batch; `read` on `markRead`, only
-  with the switch on and only in accepted conversations. A request tells its sender nothing.
-- **Reports** send what the reporter saw: evidence rows up to `seenThroughSeq`, counted as built
-  (10 chosen, 40 context, 50 in all; context farthest from a chosen message goes first).
-- **The server by build** (owner, 2026-12-05): `FixedChoices.MessagesServer.resolve`. Plain Dev
-  and Debug builds use `api.dev.plainbrowser.com`; the TestFlight and App Store app uses
-  `api.plainbrowser.com`. Each server has its own store folder and Keychain service. An
-  unreachable server leaves Messages signed out or offline; nothing else in Plain depends on it.
-- **Not in phase 1's engine:** photos and videos (a `media` message shows "Update Plain to see
-  this message."), the profile photo (the name is sent; the photo is kept nowhere), resend
-  requests for messages that could not be opened (they show as such), the trust snapshot and
-  handoff records for the extensions (the push and share lanes), typing, search on the seam (the
-  FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
-  failed for lack of network.
-
-## Messages: dev sign-in (2026-12-05, msg-core lane)
-
-The spec has no way to make an account without Apple or a passkey, and the simulator and the
-engine's tests need two accounts that talk. `POST /v1/auth/dev` (`server/internal/auth/dev.go`)
-takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same account.
-
-- **Dev only, twice over:** the route is registered only when `PLAIN_ENV=dev` and
-  `PLAIN_DEV_AUTH_SECRET` (at least 32 characters) is set; config refuses the variable in prod.
-  A wrong secret answers 404, like a server without the route.
-- **The secret is the gate:** the invite gate and the accounts-created limits are skipped; the
-  account cap and tombstones still apply. The account's method row is an `apple_identities` row
-  with sub `dev:<name>` and no refresh token, so every later path treats it as an ordinary account.
-- **In the app:** `MessagesService.signInForDevelopment(name:)` works only against the dev
-  server and only when the build carries the secret: the Info.plist key `PlainDevAuthSecret`,
-  filled from the gitignored `Config/Signing.local.xcconfig` in Debug builds only, or the
-  `PLAIN_DEV_AUTH_SECRET` environment variable in tests. A Release build, Plain Dev on a phone
-  included, never carries it and signs in with Apple.
-- `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
-  server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).
-
 ## Messages engine: groups and what the extensions read (2026-12-05, msg-core lane)
 
 - **Groups on the seam** (`MessagesService+Groups.swift`): create with a name and members, add,
@@ -11419,15 +11351,6 @@ background for a while and come back I'm not logged in anymore."
   a sign-out and a clear never undone, private tabs never saved, and the vault's format and late
   saves. `StaySignedInTests` (UI, launch): the five kinds of site data after the app left and was
   ended; on dev it came back "Kept 4 of 5", the session cookie lost.
-## The pill's lead word gives way to its symbol, never to a cut (2026-12-07, pill-fit)
-
-- **Chosen:** where "Reader — host", "Translated — host" or "Not Secure — host" does not fit the
-  resting pill, the word becomes the lead's symbol (`Glyph.reader`, `.translate`, `.insecure`, the
-  ones its menu items show) and the host stays whole. Measured everywhere, not only on the top
-  bar's narrow pill. Not Secure already did this on the top bar.
-- **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
-  longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
-  nothing. The symbol keeps the mode said in the room there is.
 
 ## The pill: Messages only while unread, Site Comments always (2026-12-07, pill-comments)
 
@@ -11892,3 +11815,70 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
+
+Owner: "make reactions quote the message like iMessage does".
+
+- **Words:** `Reacted ❤️ to “see you at 8”`; "your photo", "your photos", "your video", "your
+  videos", "your photos and videos", "your link"; a caption's or a link's text quoted; a file by
+  its caption, else its name. The quote is the first line, sanitized, at most
+  `NotificationChoices.reactionQuoteScalars` (80) scalars with "…". Nothing readable: "your
+  message". Table and iMessage's words: notifications spec §8, "Reaction quotes".
+- **No source in the extension yet.** The reaction body names its target by id; the extension
+  never opens the database (storage S3.1, S4.5) and the snapshot holds no messages. The words are
+  built and tested behind `reactionText(_:me:target:)`; the extension passes no target, so rows
+  say "your message" as before. Two sources are proposed in the spec (a sealed
+  `target_preview` in the reaction body, recommended; or a local quote file). Either needs the
+  lead's decision: one changes the protocol, the other the storage contract.
+- **Owner decision (2026-12-08): keep "your message".** Neither source is built. No quote of the
+  message text in a reaction row, so nothing unsent can ever show. Both proposals stay in the spec
+  as not chosen.
+- **Never "your" for someone else's message.** The server's `quiet` is the sender's claim; the
+  row now checks the signed `target_author` and says "Reacted ❤️ to a message" otherwise.
+- **A removal pushes nothing.** The sender now sends a reaction removal with `notify: none`
+  (the matrix allows both values for a reaction, so the wire is unchanged; protocol §8's sender
+  rule now says `quiet` only for an add). Before, a removal went
+  `quiet`, and the extension, which cannot show nothing without the filtering entitlement, showed
+  "New message".
+- **Rejected:** quoting from a copy of the database in the App Group (S3.1 forbids it: a second
+  reader of the message store, outside its `secure_delete`).
+
+## Server audit fixes (2026-12-08, server-audit)
+
+An audit for the Android plan (`~/plainbrowserAndroid/docs/inventory/07-server.md` SV-022, SV-023,
+plan 05 §2.10) found five server gaps on `dev`. Each was checked against the code first.
+
+- **A report of a `file` message verifies.** The verifier knew `text`, `card`, `media` and `edit`,
+  so a file item always printed "Could not be verified" and could never support a ban. It now
+  checks the file ref with the app's `FileRef` rules (lowercase RFC 6838 type of 3 to 127 bytes,
+  a name of 1 to 255 scalars after the text rules with no `/`, `\`, `:`, line feed, leading dot
+  or edge space) under class `message`, and `reports show` prints the type, the name and the
+  caption. A flow test reports each kind a client sends.
+- **Invite links are minted as `/join#<code>`.** `POST /v1/invites` answered `/join/<code>`, a
+  path the web host never served. The `/join` page and the app read the code from the fragment,
+  which no server or edge log sees, so the minted link moved to that form, not the page to the
+  path. Dormant while the invite gate is off.
+- **The Site Comments host mapping is pinned** to the URL Standard's domain to ASCII (UTS #46,
+  nontransitional, CheckBidi and CheckJoiners on, CheckHyphens and STD3 off), the mapping a
+  browser applies to the host it loads (`messages-api.md` §16a). The server's own NFKC, lowercase
+  and Punycode differed from ICU on dotted capital I (`İstanbul.com` gave `istanbul.com`), soft
+  hyphen, zero width space, a ZWJ after a virama and a leading combining mark. Only the Unicode
+  step changed: an ASCII host is never remapped, and every `xn--` label accepted before is still
+  accepted, so no stored key, author tag or `/c#` link changes (plan 05 §2.10's rule). The shared
+  vectors `docs/messages-fixtures/comment-host-idna.json` were checked against Foundation's `URL`
+  (ICU) on NFC input and agree on every Unicode case.
+- **New dependency: `golang.org/x/net` (BSD-3-Clause), for `idna` only**, pinned at v0.58.0, the
+  last release that keeps `golang.org/x/text` at the server's v0.41.0. Why: UTS #46 needs the
+  Unicode IDNA mapping table; writing it by hand is what drifted. The same authors as
+  `golang.org/x/text`, already the server's.
+- **Likes follow the account.** The server already kept one row per account and comment;
+  `GET /v1/comments/liked` returns the account's liked ids (1,000 a page, newest like first, only
+  visible comments). It takes no host, so the read routes stay without an account. No migration.
+- **CI runs the server's checks:** a `server` job in `.github/workflows/ci.yml` (Ubuntu) runs
+  `go vet ./...` and `server/scripts/test.sh -race ./...` against a throwaway Postgres from the
+  runner's own install, on every push to `dev` and nightly.
+- **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
+  Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
+  the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
+||||||| 2eaef683

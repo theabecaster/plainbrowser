@@ -11816,3 +11816,25 @@ waiting. The code's design is the right one, with one fix:
 - `queue_hold` stays in the schema, unused. Storage S6.4, S6.7, S6.8 and S12 say so. Test:
   `AckDurabilityTests` (kill after the acknowledgement with the fetch in flight: the card picture
   and a photo both arrive on the next run).
+
+## The app maps Unicode hosts as the server does (2026-12-08, messages-audit)
+
+The server-audit lane pinned the Site Comments host mapping (messages-api.md §16a, "Host
+mapping": the URL Standard's domain to ASCII) and the shared vectors
+`messages-fixtures/comment-host-idna.json`. The app's side:
+
+- **`CommentHost.ascii(forHost:)`** maps a name with a character outside ASCII through
+  Foundation's `URL` host on NFC input (ICU UTS 46, as WebKit maps the page's own address), keeps
+  trailing dots as they are, and checks every `xn--` label: it must be valid Punycode
+  (`Punycode.decode`, RFC 3492; Foundation has no public decoder) of a label the mapping gives
+  back unchanged. An ASCII name is only lowercased. `key(forHost:)` now takes Unicode too (a link
+  typed in a comment) and adds the key's label rules: 1 to 63 bytes, no hyphen at either end,
+  `--` in places 3 and 4 only in an `xn--` label.
+- **Cost.** String work only. A page's address from WebKit is already ASCII, so the Foundation
+  step runs only for a Unicode name or an `xn--` label, a few microseconds, once per address.
+- **Not taken:** linking ICU's `uidna_*` directly (not public API on iOS) or a bundled UTS 46
+  table (a second source of truth to keep current). Foundation passes 63 of the 65 vectors on its
+  own; the two others (`xn--a.com`, two trailing dots) are the checks above.
+- **Known difference.** The server also accepts `xn--` labels its earlier NFKC rule accepted; the
+  app checks the browser rule only, so a link to such a host (none a browser loads) opens no thread.
+- Test: `SiteCommentsRulesTests/unicodeHostsMapAsTheServerDoes` (ascii, key, and through a URL).

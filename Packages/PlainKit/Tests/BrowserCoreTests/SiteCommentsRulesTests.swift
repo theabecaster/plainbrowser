@@ -29,6 +29,27 @@ import Testing
         }
     }
 
+    private struct IDNAVector: Decodable {
+        let host: String
+        let ascii: String?
+        let key: String?
+    }
+
+    /// The pinned host mapping (docs/messages-api.md §16a): the same vectors the server's
+    /// `TestHostIDNAFixture` reads, so a host typed in Unicode lands in one thread on both sides.
+    @Test func unicodeHostsMapAsTheServerDoes() throws {
+        let vectors: [IDNAVector] = try Self.fixture("comment-host-idna.json")
+        #expect(vectors.count >= 60)
+        for vector in vectors {
+            let name = vector.host.unicodeScalars.map { $0.isASCII ? String($0) : "\\u{\(String($0.value, radix: 16))}" }.joined()
+            #expect(CommentHost.ascii(forHost: vector.host) == vector.ascii, "\(name)")
+            #expect(CommentHost.key(forHost: vector.host) == vector.key, "\(name)")
+            // Through a link's URL too, wherever Foundation makes one of the text.
+            if let url = URL(string: "https://\(vector.host)/") { #expect(CommentHost.key(for: url) == vector.key, "url \(name)") }
+            if let key = vector.key { #expect(CommentHost.isKey(key), "\(key)") }
+        }
+    }
+
     @Test func aPrivateTabHasNoKey() {
         #expect(CommentHost.key(for: URL(string: "https://nytimes.com/"), isPrivate: true) == nil)
         #expect(CommentHost.key(for: nil) == nil)

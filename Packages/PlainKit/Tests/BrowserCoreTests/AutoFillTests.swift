@@ -33,7 +33,7 @@ struct AutoFillClassifierTests {
         #expect(matches[2]?.kind == .phone)
         #expect(matches[3]?.kind == .cardExpiry)
         #expect(matches[4]?.kind == .state)
-        #expect(matches.values.allSatisfy(\.isDeclared))
+        #expect(matches.values.allSatisfy { $0.isDeclared })
     }
 
     @Test func tokensPlainDoesNotFillAreNeverGuessed() {

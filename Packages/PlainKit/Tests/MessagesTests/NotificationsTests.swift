@@ -518,7 +518,7 @@ extension NotificationsTests {
 
 extension NotificationsTests {
     /// The server took it: these tests are about the records, not the send (`ShareSendTests`).
-    static let accepted: (OpenHandoff, MessagesSessionFile) async -> Result<HandoffRecord.Sent, ShareFailure> = { _, _ in
+    static let accepted: @Sendable (OpenHandoff, MessagesSessionFile) async -> Result<HandoffRecord.Sent, ShareFailure> = { _, _ in
         .success(.init(seq: 1, acceptedAt: 1))
     }
 }

@@ -61,13 +61,18 @@ import Testing
         let pair = try await Pair.make(activate: activate, shared: files, requests: requests)
         // The extension's view of the Keychain: it refuses the app-only items (the account key).
         let share = ShareSession(environment: environment(files), secrets: pair.ana.secrets.view(as: .appExtension), transport: pair.server)
-        var target: ShareTarget?
-        try await eventually("Ben is a target") {
-            guard case .ready(let targets) = share.state(), let ben = targets.first(where: { $0.title == "ben" }) else { return false }
-            target = ben
-            return true
+        let ben = try #require(try await targets(share, count: 1).first { $0.title == "ben" })
+        return World(pair: pair, files: files, share: share, ben: ben)
+    }
+
+    /// What the sheet lists, once it lists at least `count`.
+    static func targets(_ share: ShareSession, count: Int, seconds: Double = 10) async throws -> [ShareTarget] {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline {
+            if case .ready(let all) = share.state(), all.count >= count { return all }
+            try await Task.sleep(for: .milliseconds(20))
         }
-        return World(pair: pair, files: files, share: share, ben: try #require(target))
+        throw TimedOut(what: "\(count) share targets")
     }
 
     static let link = HandoffRecord.Content(url: URL(string: "https://example.com/a"), title: "A", text: "look")
@@ -164,12 +169,7 @@ import Testing
     @Test func aGroupAndAFriendAreTwoSends() async throws {
         let w = try await Self.world()
         let group = try await w.pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await w.pair.ben.accountID])
-        var targets: [ShareTarget] = []
-        try await eventually("both are targets") {
-            guard case .ready(let all) = w.share.state(), all.count == 2 else { return false }
-            targets = all
-            return true
-        }
+        let targets = try await Self.targets(w.share, count: 2)
         try await eventually("Ben is in the group") { await w.pair.ben.probe.conversations.contains { $0.id == group } || w.pair.ben.probe.requests.contains { $0.id == group } }
         let result = await w.share.send(.init(url: nil, text: "to both"), to: targets)
         #expect(result.sent.count == 2 && result.failed.isEmpty)
@@ -194,16 +194,19 @@ import Testing
                 try? await Task.sleep(for: .milliseconds(3))
             }
         }
-        async let fromPlain: Void = {
+        @Sendable func plain() async {
             for n in 1...5 { _ = await w.pair.ana.send("plain \(n)", in: w.pair.conversation) }
-        }()
-        async let fromSheet: [ShareResult] = {
+        }
+        @Sendable func sheet() async -> [ShareResult] {
             var results: [ShareResult] = []
             for n in 1...3 { results.append(await w.share.send(.init(url: nil, text: "sheet \(n)"), to: [w.ben])) }
             return results
-        }()
+        }
+        async let fromPlain: Void = plain()
+        async let fromSheet = sheet()
         _ = await fromPlain
-        #expect(await fromSheet.allSatisfy { $0.failed.isEmpty })
+        let shared = await fromSheet
+        #expect(shared.allSatisfy { $0.failed.isEmpty })
         let expected = Set((1...5).map { "plain \($0)" } + (1...3).map { "sheet \($0)" })
         try await eventually("Ben has all eight, once each") {
             let got = await w.pair.ben.texts(in: w.pair.conversation)
@@ -388,13 +391,8 @@ import Testing
         await w.pair.ana.engine.setActive(false)
         await w.pair.server.restoreList(of: "ben")
         let posted = await w.pair.server.count("POST /v1/bundles")
-        var target: ShareTarget?
-        try await eventually("Ben is a target") {
-            guard case .ready(let targets) = w.share.state(), let first = targets.first(where: { $0.id == w.ben.id }) else { return false }
-            target = first
-            return true
-        }
-        let result = await w.share.send(Self.link, to: [try #require(target)])
+        let target = try #require(try await Self.targets(w.share, count: 1).first { $0.id == w.ben.id })
+        let result = await w.share.send(Self.link, to: [target])
         #expect(result.failed.map(\.reason) == [.needsPlain])
         #expect(ShareTargets.outcome(result) == "Couldn't send to ben from here.")
         #expect(await w.pair.server.count("POST /v1/bundles") == posted)
@@ -468,14 +466,9 @@ import Testing
         let share = ShareSession(
             environment: ShareSendTests.environment(files, api: url), secrets: ana.secrets.view(as: .appExtension), transport: URLSessionTransport()
         )
-        var target: ShareTarget?
-        try await eventually("Ben is a target", seconds: 10) {
-            guard case .ready(let targets) = share.state(), let first = targets.first(where: { $0.id.uuidString == conversation }) else { return false }
-            target = first
-            return true
-        }
+        let target = try #require(try await ShareSendTests.targets(share, count: 1).first { $0.id.uuidString == conversation })
         let content = HandoffRecord.Content(url: URL(string: "https://example.com/share-\(run)"), title: "Shared", text: "from the sheet")
-        let result = await share.send(content, to: [try #require(target)])
+        let result = await share.send(content, to: [target])
         #expect(result.failed.isEmpty, "\(result.failed.map(\.reason))")
         try await eventually("Ben gets it, with Plain closed on Ana's phone", seconds: 20) {
             await ben.texts(in: conversation).last == "card:https://example.com/share-\(run):from the sheet"

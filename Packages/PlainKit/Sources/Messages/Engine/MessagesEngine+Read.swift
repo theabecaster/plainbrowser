@@ -158,7 +158,9 @@ extension MessagesEngine {
                     )
                     // A link's card shows as a card, its picture with it once fetched (owner,
                     // 2026-12-07: a request's card shows its picture before the accept).
-                    if (r["m_kind"] as Int64?) == StoredMessageKind.card.rawValue, (r["m_state"] as Int64?) != StoredMessageState.unsent.rawValue,
+                    // A DM's only: its one message is the request's, while a group invite's
+                    // latest message is anyone's in the group, and stays a line of text.
+                    if !isGroup, (r["m_kind"] as Int64?) == StoredMessageKind.card.rawValue, (r["m_state"] as Int64?) != StoredMessageState.unsent.rawValue,
                        let messageID = r["m_id"] as Int64?, let url = (r["card_url"] as String?).flatMap(URL.init(string:)) {
                         let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
                         let file = try Row.fetchOne(db, sql: "SELECT file_name, state FROM attachment WHERE kind = 2 AND message_id = ?", arguments: [messageID])

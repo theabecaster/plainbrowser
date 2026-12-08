@@ -93,13 +93,15 @@ final class AutoFillTests: XCTestCase {
         number.tap()
         XCTAssertTrue(bar.waitFor(timeout: 5), "the suggestion did not show")
         assertClear(bar, of: number, and: next, in: app, for: 1.5, "at its first show")
+        // The window as it was: the Duo's inner screen is wide in portrait too.
+        let size = app.windows.firstMatch.frame.size
         XCUIDevice.shared.orientation = .landscapeLeft
         pause(1.5)
         // In landscape the field still has the keyboard and the capsule stays off it.
         XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left in landscape")
         assertClear(bar, of: number, and: [], in: app, for: 0.5, "in landscape")
         XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width })
+        XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.size == size }, "the window did not turn back")
         pause(1)
         XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left after a turn")
         assertClear(bar, of: number, and: next, in: app, for: 0.5, "after a turn")

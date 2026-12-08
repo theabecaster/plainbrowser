@@ -253,7 +253,8 @@ enum AutoFillScripts {
           // Typing into the field puts the suggestion away; an emptied field offers it again.
           addEventListener('input', (event) => {
             const el = target(event);
-            if (!(event.isTrusted || SYNTHETIC) || !isField(el)) return;
+            // Plain's own fill is not the user typing.
+            if (filling || !(event.isTrusted || SYNTHETIC) || !isField(el)) return;
             filled.delete(el);
             if (el === focused) post({ t: 'edit', doc, empty: el.value === '' });
             if (!CAPTURES) return;
@@ -264,6 +265,7 @@ enum AutoFillScripts {
 
           // Fields Plain filled: sending them again is not something new to save.
           const filled = new WeakSet();
+          let filling = false;
 
           const normalized = (text) => String(text).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
 
@@ -332,19 +334,24 @@ enum AutoFillScripts {
               const entry = forms.get(key);
               if (!entry) return { filled: 0, refused: 'form' };
               let count = 0, skipped = 0;
-              for (const instruction of instructions) {
-                const el = entry.els[instruction.i];
-                if (!el || !isField(el) || !el.isConnected || el.disabled || el.readOnly || !visible(el) || covered(el)) {
-                  skipped++;
-                  continue;
+              filling = true;
+              try {
+                for (const instruction of instructions) {
+                  const el = entry.els[instruction.i];
+                  if (!el || !isField(el) || !el.isConnected || el.disabled || el.readOnly || !visible(el) || covered(el)) {
+                    skipped++;
+                    continue;
+                  }
+                  if (put(el, instruction.v)) {
+                    count++;
+                    filled.add(el);
+                    try { if ('autofilled' in el) el.autofilled = true; } catch (e) {}
+                  } else {
+                    skipped++;
+                  }
                 }
-                if (put(el, instruction.v)) {
-                  count++;
-                  filled.add(el);
-                  try { if ('autofilled' in el) el.autofilled = true; } catch (e) {}
-                } else {
-                  skipped++;
-                }
+              } finally {
+                filling = false;
               }
               const after = next >= 0 ? entry.els[next] : null;
               let moved = false;

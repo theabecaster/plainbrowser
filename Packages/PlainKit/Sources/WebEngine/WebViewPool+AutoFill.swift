@@ -116,6 +116,10 @@ struct SlotAutoFill {
 
     /// Bumped by every focus, blur and new page: an answer for an older one is dropped.
     var serial = 0
+    /// Main-frame documents committed so far, and when the last one did: a sent form whose page
+    /// has already moved on by the time it is read needs no more waiting.
+    var commits = 0
+    var lastCommit: ContinuousClock.Instant?
     /// The forms described lately, by document and key, oldest first.
     var known: [(id: String, form: Known)] = []
     /// The focused field's form and the offer made for it.
@@ -169,6 +173,8 @@ extension WebViewPool {
     /// has been taken somewhere, which is the sign the shell waits for before it offers to save.
     func autoFillPageDidCommit(_ slot: Slot, isFormResult: Bool) {
         slot.autoFill.serial += 1
+        slot.autoFill.commits += 1
+        slot.autoFill.lastCommit = .now
         slot.autoFill.frames = [:]
         slot.autoFill.held = nil
         if slot.autoFill.active != nil {
@@ -330,15 +336,25 @@ extension WebViewPool {
         let frame = known.frame
         let id = known.document + "/" + known.key
         let sent = form
+        // The page may move on before the values are read (a fast server), or have moved on
+        // just before its last words arrived (a cross-site navigation speaks from another process).
+        let commits = slot.autoFill.commits
+        let justCommitted = slot.autoFill.lastCommit.map { ContinuousClock.now - $0 < .seconds(2) } ?? false
         Task { [weak self, weak slot] in
             let captures = await Task.detached(priority: .utility) { AutoFillCapture.captures(from: sent) }.value
             guard let self, let slot, !captures.isEmpty else { return }
+            let movedOn = frame.isMainFrame && (justCommitted || slot.autoFill.commits != commits)
             switch how {
             case "gone":
                 self.deliverAutoFill(captures, in: slot)
             case "hide" where !frame.isMainFrame:
                 // A provider's frame going away: its page took the payment or took the frame down.
                 self.deliverAutoFill(captures, in: slot)
+            case "submit" where movedOn:
+                self.deliverAutoFill(captures, in: slot)
+            case "hide" where movedOn:
+                // The page left with typed fields in it: only a form's own navigation is a send.
+                if slot.tab?.isFormResult == true { self.deliverAutoFill(captures, in: slot) }
             default:
                 slot.autoFill.pending.removeAll { entry in
                     if entry.id == id { entry.expiry.cancel() }

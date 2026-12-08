@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PerfSignposts
 import PlainSQLite
 
 /// The one writer of history. Buffers changes from page loads and writes them in batches, and
@@ -151,14 +152,26 @@ public actor HistoryRecorder {
         pending = []
         let previous = lastWrite
         let writer = writer
+        let started = generation
         lastWrite = Task {
             await previous?.value
             do {
                 try await AppDatabase.apply(batch, to: writer)
             } catch {
                 self.lastError = error
+                WriteFailures.note("history.batch", error)
+                self.keepFailed(batch, from: started)
             }
         }
+    }
+
+    /// A batch that did not commit (it rolled back whole) goes back to the front of the buffer,
+    /// and is written with the next batch or `flush()`, so a visit is not lost to a full disk or
+    /// a lock held too long. Not after a delete or clear since it was taken: what it held may be
+    /// what the person deleted.
+    private func keepFailed(_ batch: [HistoryChange], from started: Int) {
+        guard generation == started else { return }
+        pending.insert(contentsOf: batch, at: 0)
     }
 
     /// Writes the buffer, then runs `operation` after it and every write already started, in the

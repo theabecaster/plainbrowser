@@ -33,6 +33,8 @@ public final class TabSessionWriter: TabPersistence {
         /// compares with the rows instead.
         var written: TabSession?
         var lastError: (any Error)?
+        /// Counts the batches started, so a failed one knows whether a newer one is on its way.
+        var started = 0
     }
 
     private let state = Mutex(State())
@@ -109,15 +111,17 @@ public final class TabSessionWriter: TabPersistence {
             guard !state.pending.isEmpty else { return }
             let batch = state.pending
             state.pending = []
+            state.started += 1
+            let number = state.started
             let previous = state.lastWrite
             state.lastWrite = Task.detached(priority: .utility) { [self] in
                 await previous?.value
-                await write(batch)
+                await write(batch, number: number)
             }
         }
     }
 
-    private func write(_ batch: [TabChange]) async {
+    private func write(_ batch: [TabChange], number: Int) async {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSave, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.tabSave, interval) }
@@ -139,8 +143,21 @@ public final class TabSessionWriter: TabPersistence {
                 state.withLock { $0.lastError = error }
                 if attempt < FixedChoices.tabWriteAttempts {
                     try? await Task.sleep(for: FixedChoices.tabWriteRetryDelay)
+                } else {
+                    WriteFailures.note("tabs.session", error)
                 }
             }
+        }
+        // Every try rolled back: the batch goes back to the front of the buffer and is written
+        // with the next change or `flush()`, so an archive or a session is not lost to a full
+        // disk. A session a newer one in the buffer replaces is left out. When a newer batch has
+        // already started, putting this one after it would undo that one's changes: it is
+        // dropped (the session in the newer batch is the whole open session anyway).
+        state.withLock { state in
+            guard state.started == number else { return }
+            let newerSession = state.pending.contains { if case .session = $0 { true } else { false } }
+            let kept = newerSession ? batch.filter { if case .session = $0 { false } else { true } } : batch
+            state.pending.insert(contentsOf: kept, at: 0)
         }
     }
 

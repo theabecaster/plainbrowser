@@ -111,8 +111,10 @@ public enum AutoFillRules {
         return [count(addresses, "address", "addresses"), count(cards, "card", "cards")].compactMap { $0 }.joined(separator: ", ")
     }
 
-    public static let settingsFooter = "Plain fills forms with a tap. Cards need Face ID or your passcode every time."
+    // The footers never name Face ID or the iPhone: the same words are right on a phone with
+    // Touch ID and on an iPad.
+    public static let settingsFooter = "Plain fills addresses and cards into forms with a tap."
     public static let addressesFooter = "Addresses sync with iCloud Keychain."
-    public static let cardsFooter = "Cards stay on this iPhone, behind Face ID or your passcode. Plain never saves the security code."
-    public static let noPasscodeFooter = "Set a passcode on this iPhone to save cards."
+    public static let cardsFooter = "Cards stay on this device. iOS confirms it’s you before one is filled or shown, and Plain never saves the security code."
+    public static let noPasscodeFooter = "Set a passcode on this device to save cards."
 }

@@ -226,8 +226,11 @@ final class TabGalleryViewTests: XCTestCase {
             tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: page,
             pageFrame: gallery.view.bounds, contentTop: 60, from: .page, crossfades: false
         ) { _ in }
+        defer { transition.cancel() }
         let moving = page.superview!
         var worst: CGFloat = 0
+        var samples = 0
+        var widths = Set<Int>()
         for step in 0..<60 {
             transition.track(translation: CGPoint(x: CGFloat(step % 3), y: -CGFloat(step) * 6))
             XCTAssertEqual(page.transform, .identity, "the picture has no scale of its own")
@@ -239,9 +242,12 @@ final class TabGalleryViewTests: XCTestCase {
             let frame = shown.convert(shown.bounds, to: root)
             let covered = picture.convert(picture.bounds, to: root)
             worst = max(worst, covered.minX - frame.minX, frame.maxX - covered.maxX)
+            samples += 1
+            widths.insert(Int(frame.width.rounded()))
         }
+        XCTAssertGreaterThan(samples, 50, "the drag's frames were sampled")
+        XCTAssertGreaterThan(widths.count, 20, "the page moved between samples")
         XCTAssertLessThan(worst, 0.01, "the paper showed past the picture by \(worst) pt mid-drag")
-        transition.cancel()
     }
 
     /// The grid's selection ring: the page draws it for the run, and the card has it back after,

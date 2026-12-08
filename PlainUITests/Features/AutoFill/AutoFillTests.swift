@@ -92,17 +92,17 @@ final class AutoFillTests: XCTestCase {
         let bar = app.otherElements["autoFill.bar"]
         number.tap()
         XCTAssertTrue(bar.waitFor(timeout: 5), "the suggestion did not show")
-        assertClear(bar, of: number, and: next, for: 1.5, "at its first show")
+        assertClear(bar, of: number, and: next, in: app, for: 1.5, "at its first show")
         XCUIDevice.shared.orientation = .landscapeLeft
         pause(1.5)
         // In landscape the field still has the keyboard and the capsule stays off it.
         XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left in landscape")
-        assertClear(bar, of: number, and: [], for: 0.5, "in landscape")
+        assertClear(bar, of: number, and: [], in: app, for: 0.5, "in landscape")
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width })
         pause(1)
         XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left after a turn")
-        assertClear(bar, of: number, and: next, for: 0.5, "after a turn")
+        assertClear(bar, of: number, and: next, in: app, for: 0.5, "after a turn")
     }
 
     /// Samples the capsule's place for `seconds`: never on `focused`; never on a control of
@@ -110,9 +110,9 @@ final class AutoFillTests: XCTestCase {
     /// screen with the focused field (docs/decisions.md: past that the focused field wins and the
     /// keyboard's own Next reaches the rest).
     private func assertClear(
-        _ bar: XCUIElement, of focused: XCUIElement, and next: [XCUIElement], for seconds: TimeInterval, _ when: String
+        _ bar: XCUIElement, of focused: XCUIElement, and next: [XCUIElement], in app: XCUIApplication,
+        for seconds: TimeInterval, _ when: String
     ) {
-        let app = XCUIApplication()
         let window = app.windows.firstMatch.frame
         // A wide window has the bar on top (docs/state-rules.md): the page starts under it.
         let pageTop = app.webViews.firstMatch.frame.minY + (window.width > window.height ? 70 : 0)

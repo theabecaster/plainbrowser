@@ -198,12 +198,15 @@ final class NativeConnection {
     /// Resets the statements this operation stepped, delivers what is still pending, and ends the
     /// `Database`'s life for this operation.
     private func endOperation() {
-        resetActiveStatements()
         // A reset can end an autocommit statement's transaction (an `INSERT … RETURNING` read
         // only to its first row commits there). Deliver it now, not with some later statement.
-        if registry != nil { deliverIfNeeded(wasInTransaction: false, outcome: .succeeded) }
-        deliverDeferred()
-        resetActiveStatements()
+        // The callbacks that delivery runs can end one the same way (their own reset, or a
+        // statement they leave active), so repeat until nothing is left to deliver.
+        repeat {
+            resetActiveStatements()
+            if registry != nil { deliverIfNeeded(wasInTransaction: false, outcome: .succeeded) }
+            deliverDeferred()
+        } while !active.isEmpty || hasUndeliveredEnd
         database.isLive = false
         cancellation = nil
         #if DEBUG
@@ -213,6 +216,12 @@ final class NativeConnection {
             statement = sqlite3_next_stmt(handle, current)
         }
         #endif
+    }
+
+    /// A transaction ended outside a transaction block and was not delivered yet.
+    private var hasUndeliveredEnd: Bool {
+        guard let registry, !isInsideTransaction else { return false }
+        return registry.completion != .none
     }
 
     private func resetActiveStatements() {

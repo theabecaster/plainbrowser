@@ -29,6 +29,10 @@ public final class FeatureSheets {
     /// read back) before anything the next visit does.
     private var settingsModel: SettingsModel?
     private var favoritesModel: FavoritesModel?
+    #if os(iOS)
+    /// Settings > AutoFill, over the app's one store; the shell sets it.
+    var autoFillModel: AutoFillSettingsModel?
+    #endif
     /// The window's import, kept so leaving its screen never stops it (docs/research/import.md).
     private var importModel: ImportModel?
     /// The database the running (or last) import writes into, fixed as Import is tapped.
@@ -160,8 +164,19 @@ public final class FeatureSheets {
         guard let model = makeSettingsModel() else { return nil }
         model.isTabLayoutAvailable = isTabLayoutAvailable
         let view = SettingsView(
-            model: model, importModel: makeImportModel(), privacyReport: makePrivacyReportStore(), onDone: onDone)
+            model: model, importModel: makeImportModel(), privacyReport: makePrivacyReportStore(),
+            autoFill: autoFillModel, onDone: onDone)
         return Self.sheet(view, identifier: "settingsSheet")
+    }
+
+    /// The suggestion bar's Add Card: the card editor alone, with the camera up where the device
+    /// has one that reads text. `onSaved` gets the card once it is in the Keychain.
+    func addCard(startsScanning: Bool, onSaved: @escaping (PaymentCard) -> Void) -> UIViewController? {
+        guard let autoFillModel else { return nil }
+        return Self.sheet(
+            AutoFillAddCardSheet(model: autoFillModel, startsScanning: startsScanning, onSaved: onSaved),
+            identifier: "autoFillAddCardSheet"
+        )
     }
 
     /// The window's profile's Privacy Report, after the trackers the shell has queued are written.

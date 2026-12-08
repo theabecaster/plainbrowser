@@ -192,6 +192,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             slot.beginTrackerDocument(rules: pool.contentRules)
             slot.receiveDarkPagesState(.inactive)
             pool.translationPageDidCommit(slot)
+            pool.autoFillPageDidCommit(slot, isFormResult: tab.isFormResult)
             pool.applyRememberedZoom(to: webView, in: tab)
             pool.loadRememberedPermissions(for: tab, url: webView.url)
         }

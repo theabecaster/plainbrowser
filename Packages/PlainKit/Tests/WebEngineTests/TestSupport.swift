@@ -173,6 +173,17 @@ final class FakeHost: EngineHost {
         return true
     }
 
+    /// AutoFill: every offer the shell was told of (nil: put it away), and what sent forms held.
+    var autoFillOffers: [AutoFillOffer?] = []
+    var sentCaptures: [AutoFillCapture] = []
+    func tab(_ tab: Tab, offersAutoFill offer: AutoFillOffer?) {
+        autoFillOffers.append(offer)
+    }
+
+    func tab(_ tab: Tab, sent captures: [AutoFillCapture]) {
+        sentCaptures += captures
+    }
+
     /// Requests for features iOS has off for Plain, as the shell is told of them.
     var deniedRequests: [(features: [SystemFeature], site: String)] = []
     func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String) {

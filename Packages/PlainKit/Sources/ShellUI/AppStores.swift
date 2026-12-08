@@ -28,6 +28,8 @@ public final class AppStores {
     public let profileData: ProfileDatabases
     /// The private tabs' lock: one for the app, as the private tabs are (`PrivateLock`).
     public let privateLock = PrivateLock()
+    /// Saved addresses and cards (the Keychain; in memory in an isolated test run).
+    public let autoFill: any AutoFillStoring = KeychainAutoFillStore.make()
     /// Frees the open databases' memory on a memory warning and on entering the background.
     private let memoryRelease: DatabaseMemoryRelease
     private var loading: Task<Bool, Never>?

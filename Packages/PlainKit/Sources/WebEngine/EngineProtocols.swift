@@ -362,9 +362,9 @@ extension LinkMenuPresenter {
     public func tab(_ tab: Tab, didComplete action: LinkMenuItem, succeeded: Bool) {}
 }
 
-/// Everything the shell implements for the engine. `LinkMenuPresenter`, `SignInPresenter` and
-/// `SystemAccessPresenter` have defaults for every requirement.
+/// Everything the shell implements for the engine. `LinkMenuPresenter`, `SignInPresenter`,
+/// `SystemAccessPresenter` and `AutoFillPresenter` have defaults for every requirement.
 public typealias EngineHost = TabPresenter & JavaScriptDialogPresenter & AuthenticationPresenter
     & ExternalAppPresenter & PermissionPresenter & DownloadPresenter & LinkMenuPresenter
-    & SignInPresenter & SystemAccessPresenter
+    & SignInPresenter & SystemAccessPresenter & AutoFillPresenter
 #endif

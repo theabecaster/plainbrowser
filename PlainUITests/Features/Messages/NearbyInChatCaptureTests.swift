@@ -32,6 +32,11 @@ final class NearbyInChatCaptureTests: XCTestCase {
             if name == "nearby-group-5" {
                 title.tap()
                 pause(2)
+                // The sheet opens folded at Mute: up to the members.
+                app.swipeUp()
+                pause(1)
+                app.swipeUp()
+                pause(1.5)
                 shot("nearby-group-info")
             }
             app.terminate()

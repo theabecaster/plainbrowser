@@ -2569,6 +2569,14 @@ extension WebViewPool {
                   item !== visitedItem
             else { return }
             visitedItem = item
+            // Show Website's load of the post Post View already put in History: the same open.
+            if let key = tab.postViewVisited {
+                tab.postViewVisited = nil
+                if let link = SocialLink(url), PostViewRules.websiteKey(link) == key {
+                    postView.quietItem = item
+                    return
+                }
+            }
             tab.onVisit?(url, webView.title)
         }
 
@@ -2588,7 +2596,7 @@ extension WebViewPool {
         /// Titles rename only the page last reported, never an earlier visit to the same address.
         private func reportVisitTitle() {
             guard let tab, let url = webView.url, let title = webView.title, !title.isEmpty,
-                  let item = webView.backForwardList.currentItem, item === visitedItem
+                  let item = webView.backForwardList.currentItem, item === visitedItem, item !== postView.quietItem
             else { return }
             tab.onVisitTitleChange?(url, title)
         }

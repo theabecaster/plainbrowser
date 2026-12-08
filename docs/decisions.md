@@ -2787,9 +2787,15 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
      a small roll (1.8 pt, flattening as the camera closes in) and lies back over the ring,
      showing the paper's underside in the fold's own color (coral; Lagoon blue for Coral). It
      is kept narrow, a third of the ring's band, so the icon's own fold stays the one strong
-     accent (design review: a thicker roll read as an inflated tube). Under the fold that is
-     already there the edge stays down, and the roll tapers to nothing over thirty-four degrees
-     on either side. This is Plain's
+     accent (design review: a thicker roll read as an inflated tube). The roll is the same all
+     along the edge that shows, so the counter keeps its shape as the dawn clears: a circle with
+     the fold's bite (owner, 2026-12-08: a roll that tapered over thirty-four degrees on either
+     side of the fold turned the counter lopsided, a flat shelf at the top and a point at the
+     right). Under the fold that is already there the edge stays down; beside it the fold line
+     stops short of the fold's edge, a transition of about seven degrees (three mesh cells) at each
+     end. Each angle's share of the roll is worked out once, into the mesh
+     (`SplashMesh.shares`), the least of its own and its neighbours', so no cell bends the
+     fold's paper. This is Plain's
      own touch: the brand's one gesture (Brand/identity.md: "its edge folds once as the first
      page loads"), it says the sheet is paper with a back, and the rolled rim is a real lit edge
      that marks the opening against any page, a cream page under the Paper icon included.
@@ -12727,10 +12733,10 @@ policy is used.
   alone instead of the mobile page's "Open App" banners and feed. Supersedes "YouTube on its own
   mobile page" (owner, 2026-12-05) for Post View; a video with embedding off falls back to that
   page by itself. RMF: the header is above the player, never over it.
-- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** Their official embeds load signed
-  out (research, 2026-12-08), but `SocialLink.Platform` is part of the Messages card that
-  friends' apps decode: a new case would fail to decode on older builds. They need their own
-  recognizer outside the card's type, and a device check each. Spotify and Apple Music embeds
+- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** (Superseded the same day by
+  "Post View, more sites" below: the card on the wire never carried the platform.) Their
+  official embeds load signed out (research, 2026-12-08), but `SocialLink.Platform` was thought
+  to be part of the Messages card that friends' apps decode. Spotify and Apple Music embeds
   play 30 s previews only, which their pages already do. They load as pages, as today.
 - **Privacy.** Nothing loads before the user opens the post (a card's tap, or the tab's own
   navigation; the card stays as built). The embed runs in the pool's embed web view: a
@@ -12970,4 +12976,116 @@ keys until the server refused, and a refusal it heard was its own alone.
 - **Not chosen: opening Plain from the sheet.** Share extensions have no supported way to open
   their app (docs/research/messages-placement.md §4); a responder-chain trick may break or fail
   review.
-||||||| 7e4c22f6
+
+
+## Delete for me follows the account (2026-12-08, delete-for-me-account, MS-212)
+
+Owner, 2026-12-08: a message deleted for me stays deleted on every phone of the account, a phone
+that signs in later too (user data follows the account). Before, the delete removed the row on one
+phone only: nothing was recorded, the log kept the words, and a new phone restored the message.
+
+- **Chosen: a deletion record in the history log** (protocol §9C kind 4,
+  docs/messages-account-data.md §4.3b), a forget of the message's records, and a local name list
+  (`message_deleted`) every insert path checks. No new route: the server stores a 256-byte sealed
+  record and opaque forgets, as for an unsend. Shipped builds skip an unknown kind.
+- **Not chosen: a `deleted` list in the settings record.** Tried first in this lane. The record is
+  one 64 KiB blob, so the list needed a count cap (500), and a phone that missed more deletions
+  than that kept the older messages. A larger record would be unreadable to shipped builds, which
+  then write their last copy back over it.
+- **Not chosen: a `sync delete_message` to the own devices.** A shipped build's parser refuses an
+  unknown `sync` op as malformed, and a phone away past the queue's 30 days never gets it.
+- **Forget budget no longer a dead end (server migration 0027).** Past 200,000 forgotten ids an
+  account's every forget answered 507 and deleted nothing, and the app retried the same batch
+  forever, so later unsends kept their words in the log too. Now the server prunes ids forgotten
+  more than 90 days ago at the bound, and if still full deletes the records anyway without
+  remembering the new ids (a late copy may then be stored again; phones forget it again when they
+  see it). The app drops a batch the server refuses as such, instead of retrying it forever.
+## Reporting a summary (2026-12-08, summary-report)
+
+Owner-approved 2026-12-08. App Store 1.2 (and Play's AI-content rule) asks apps that generate
+content for a way to flag it without leaving the app. Summarize Page and Browse for Me write on
+the phone, so the summary sheet gets one quiet Report row (docs/state-rules.md, "Summary →
+Report").
+
+- **Its own route, anonymous.** `POST /v1/ai-reports` (docs/messages-api.md §12a), not
+  `/v1/reports`, which needs reported accounts and signed evidence. No session is read and no
+  account or device id is sent: a report never ties a page or a search to a person, and it works
+  signed out, as summaries do. The design is the Android plan's (06-delivery-roadmap 5.8, SRV-24)
+  so both platforms send one body; Android follows iOS.
+- **What is sent is what the sheet shows.** The answer's text (the owner needs it to judge the
+  report: the model's output is not kept anywhere else), the reason, and the page's address or
+  the search's copy with the cited addresses, after the URL rule (no query, fragment or user
+  info). The page's text is never sent. Reasons are four, no note: a note invites personal data,
+  and a summary has no person to describe.
+- **Differences from the Android plan's wording, chosen for iOS.** A row at the end of the
+  summary, not a sheet menu (the sheet has no menu, and a menu for one item hides it). The
+  failure is the sheet's footer line, not a toast (a toast would sit under the sheet), worded as
+  Site Comments' report: "Couldn't send the report." `page_url` may be `""` when the page's
+  address is not http or https, so such a summary can still be reported. A host that is not ASCII
+  is dropped by the URL rule on both sides. The answer is cut by the query rule at 8,192 bytes.
+- **Abuse.** 10 a day per source address (keyed hash, deleted within two days by the limits' sweep) and 500 a day overall, with the
+  `ai_reports_cap` health code; the same report id twice is stored once. Kept 90 days.
+- **Deploy order.** The server first: a build with the row against a server without the route
+  answers 404, which the sheet shows as "Couldn't send the report." Older builds never call it.
+## Post View, more sites (2026-12-08, post-view-2 lane)
+
+Reddit, Facebook, Threads and Spotify join Post View (`FixedChoices.postFramePlatforms`), with
+the same rules as the first four. Research: `docs/research/post-viewing.md`, "Post View, more
+sites".
+
+- **No card format change.** A sealed card body is its address and its words (`BodyEncoder.Card`:
+  `url`, `title`, `caption`, `author`, `handle`, `video`, `duration_ms`, `image`, `text`); no
+  platform travels. Every build reads the platform from the address (`SocialLink(url)`), so a
+  build already in TestFlight shows a Reddit, Facebook, Threads or Spotify card as that site's
+  card and opens its page, as it always did. `SocialLink.Platform` gains four cases freely.
+- **The one stored record with a platform** is the tab frames store (`PostFrames`, local
+  defaults). Builds before this one decode it as one list, and an unknown platform would fail it
+  all, so the first key (`messages.postFrames`) keeps only the first four platforms' frames for
+  them, and the full list lives under `messages.postFrames.2`, read element by element
+  (`LossyList`): a platform a later build adds costs only its own frame. `SocialLink.scope` is
+  optional, so a frame saved before it existed still decodes.
+- **What each site gets.** Reddit: `embed.reddit.com/r/<community>/comments/<id>/` (the post
+  with its media; height by its `resize.embed` message). Only addresses that name the community
+  are recognized; `/comments/<id>`, `redd.it` and `/s/` share links redirect to one that does.
+  Threads: `threads.com/@<user>/post/<code>/embed/` (height as a bare number from its origin).
+  Facebook: videos and reels only, through `plugins/video.php` (plays signed out). A post's
+  embed refuses most people's posts and says nothing Plain could read, so a Facebook post stays
+  its page. Spotify: `open.spotify.com/embed/<kind>/<id>` for a track, album, playlist or
+  episode: the same preview the page plays, without its sign-in card. Artist and show pages
+  stay pages. Apple Music stays its page: the Music app takes its links.
+- **Facebook's and Threads' refusals fall back by their document.** Facebook's video embed
+  answers a video it will not show with "Video Unavailable", and Threads' embed a post it will
+  not show with "Thread not available", each with the same messages and height as a post it
+  shows. Their documents differ in structure (Facebook's names the video, `videoID` and an
+  `.mp4`, or shows its `_496d` refusal block; Threads' has a `BodyTextContainer` or its
+  `ErrorText` block), in every language. So Post View reads the embed's document once, with its
+  own request (ephemeral: no cookies, nothing of the user's, the embed's Referer), off the main
+  thread and only for these two sites (`EmbedDocumentCheck`, `EmbedDocumentFetch`), and the post
+  shows only when both the embed and its document say so. A refusal falls back to the page with
+  the usual crossfade. A document of another shape, or a failed read, shows the post: the
+  platform changing its markup costs the fallback, never a playable post. Reddit's refusal
+  sends no height, so it falls back without a read.
+- **Facebook's landscape video keeps 16:9 on Plain's ground.** Stretched to the frame, its
+  player letterboxed in black below the video. A reel still fills the frame on black, as
+  TikTok does (`EmbedHostPage.fillsFrame`).
+- **An embed's web view starts at its shown size.** It was made 0 by 0 and placed a moment
+  later; Threads' embed, which lays out once as it loads, sometimes took the width of the web
+  view not yet placed and stayed wider than the frame (clipped on the right, an empty media
+  block; one live run of two). The frame's stage size is now the web view's from the start.
+- **Loads Plain starts get Post View too.** A typed address, a link from another app or a
+  chat: `webView.url` is already the new address when such a load is decided, so the post
+  looked like a tap inside its own site and loaded the website (on dev before this lane too).
+  The page on screen is now the committed history item. The state rules always listed these
+  (`docs/state-rules.md`, "Post View in a tab"). A wrong video address is rare: a
+  shared reel or video is public in the case Post View is for.
+- **One History visit per open.** Post View's visit is recorded when the post shows
+  (`PostFrame.recordsVisit`, `WebViewPool.recordPostViewVisit`), not when it is decided: a post
+  that falls back to its page leaves that page's visit only. Show Website's load of the post
+  Post View already recorded is the same open: it adds no visit and does not rename it
+  (`Tab.postViewVisited`, kept on the tab so a discarded web view loses nothing, and
+  `quietItem`). A post left before it shows records none. Before, both cases recorded two
+  visits.
+- **Links tapped in an embed go to their app first.** The author, another post: iOS offers the
+  link to the app that claims it (`LinkSource.frameExit`), and only then does it load in the
+  tab. A tap on the post itself keeps Post View, as before.
+

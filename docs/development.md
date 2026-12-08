@@ -144,6 +144,19 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
 - A hosted pass counts (nothing is retried). A hosted failure does
   not yet: the 3-core runners fail about 20 Smoke tests a run on timeouts and launches that pass
   on a test Mac. Rerun the listed ones there (`-only-testing:`) before calling them failures.
+  Known (2026-12-08, lane ci-smoke): the Check plan's `DownloadsTests/testAttachmentsAndUnshowableTypesDownload`,
+  `EngineTests/testReaderOpensOnAnArticleAndBackReturnsToThePage`, `PrivateLockTests/testLocksAfterLeavingAndUnlocks`
+  and `PrivateModeTests/testEveryCloseStaysPrivate` (and now and then `GestureTests/testLeadingEdgeSwipeReturnsToTheOpener`)
+  fail on every hosted run since CI began on 2026-12-06 (`7d24ded3`), alone too, and pass on
+  the test Macs. On the runner a WebKit load sometimes never finishes: the attachment stays
+  loading, the reader's web view never finishes its load (the pill already says Reader), the
+  private page or the opener never shows. The runner's spindump shows three of Plain's Swift
+  task threads blocked for minutes in a system call that waits on Plain itself, which on 3
+  cores is the whole cooperative pool. Not reproduced on a test Mac, not even with a one-thread
+  pool (`LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`). Tried with no change: a quiet template clone
+  instead of a fresh simulator, and booting the simulator before the tests. Longer waits do
+  not help: a run either finishes in seconds (the first download's toast in about 7 s) or not
+  at all.
 - Logs and artifacts are public while the run exists. Print and upload only what the repository
   already shows. Failure results are kept 3 days at most.
 - What stays on the test Macs and this Mac: anything that needs Device Hub (the Duo's real inner

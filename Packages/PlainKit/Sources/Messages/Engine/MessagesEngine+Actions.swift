@@ -546,13 +546,27 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
+    /// Delete for me (MS-212): gone from this phone now, from the account's other phones and from
+    /// any phone that signs in later through a deletion record in the history log (§9C kind 4,
+    /// no words), and its words leave the log. The deletion and its record commit together; the
+    /// record goes up with the next history upload, later if this phone is offline.
     func deleteLocally(messageID: String, conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
-        _ = try? await store.write { db in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return }
-            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
-            try Self.recountUnread(ref.conversationRow, in: db)
+        let keys = accountDataKeys()
+        let now = nowMs
+        let deleted = try? await store.write { db -> (forget: ForgetTarget?, deleted: Bool) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (nil, false) }
+            let entry = DeletedEntry(conversation: conversation, author: ref.author, client: ref.clientID, seq: ref.seq ?? 0, at: now)
+            let target = try Self.deleteForMe(entry, in: db)
+            if let keys, let plain = try? entry.record.plaintext() {
+                let id = keys.recordID(of: entry.record)
+                try db.execute(sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)", arguments: [id, plain, Int64(now)])
+                try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
+            }
+            return (target, true)
         }
+        guard let deleted, deleted.deleted else { return }
+        if let target = deleted.forget { await forget([target]) } else { Task { await self.flushHistory() } }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()

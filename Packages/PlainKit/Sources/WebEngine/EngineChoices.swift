@@ -193,6 +193,21 @@ nonisolated public enum EngineChoices {
         return "Version/\(version.majorVersion).\(version.minorVersion) Mobile/15E148 Safari/604.1"
     }
 
+    /// The user agent of an embed document's read (`EmbedDocumentFetch`): Safari on an iPhone,
+    /// what the embed's own web view sends, so the platform answers with the same document.
+    public static var embedDocumentUserAgent: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS \(version.majorVersion)_\(version.minorVersion) like Mac OS X) "
+            + "AppleWebKit/605.1.15 (KHTML, like Gecko) " + applicationNameForUserAgent
+    }
+    /// An embed document's read gives up after this in all (a deadline, not an idle timeout):
+    /// the embed's own signs decide then. Well inside `postFrameLoadWait`, so a slow read never
+    /// turns a shown post into a fallback.
+    static let embedDocumentTimeout: TimeInterval = 6
+    /// The documents read are 40 to 65 KB (Facebook's video embed, Threads' post, 2026-12-08).
+    /// A far larger one is not the page the rules know.
+    static let embedDocumentMaxBytes = 2_000_000
+
     /// The whole user agent in desktop mode: Safari on a Mac. WebKit's desktop mode would append
     /// `applicationNameForUserAgent`, and its `Mobile` token makes some sites serve mobile pages.
     public static var desktopUserAgent: String {

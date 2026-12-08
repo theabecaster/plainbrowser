@@ -117,7 +117,14 @@ public struct PostCard: Hashable, Sendable, Codable {
         switch link.shape {
         case .reel: return "\(platform.displayName) reel"
         case .short: return "\(platform.displayName) Short"
-        case .post: return "\(platform.displayName) \(platform == .youtube || platform == .tiktok ? "video" : "post")"
+        case .post:
+            switch platform {
+            case .youtube, .tiktok, .facebook: return "\(platform.displayName) video"
+            case .spotify:
+                let kind = ["track": "song", "album": "album", "playlist": "playlist", "episode": "episode"][link.scope ?? ""]
+                return kind.map { "Spotify \($0)" } ?? "Spotify"
+            default: return "\(platform.displayName) post"
+            }
         }
     }
 }
@@ -309,7 +316,8 @@ public struct OEmbed: Decodable, Sendable {
         switch link.platform {
         case .youtube: return URL(string: "https://www.youtube.com/oembed?format=json&url=\(encoded)")
         case .x: return URL(string: "https://publish.x.com/oembed?omit_script=1&dnt=true&url=\(encoded)")
-        case .instagram, .tiktok: return nil
+        // Reddit's oEmbed is read by its address (`CardRead.redditOEmbed`), with the community.
+        case .instagram, .tiktok, .reddit, .facebook, .threads, .spotify: return nil
         }
     }
 

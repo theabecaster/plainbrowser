@@ -891,7 +891,7 @@ extension MessagesEngine {
             ) != nil || db.int(
                 "SELECT 1 FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
                 [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
-            ) != nil
+            ) != nil || Self.isDeletedForMe(row.conversationID, row.senderAccount, row.clientID, in: db)
             if placeholder, !suppressed, let conversation = try db.conversationRowID(row.conversationID) {
                 let author = try db.contactID(row.senderAccount, nowMs: now)
                 try db.execute(

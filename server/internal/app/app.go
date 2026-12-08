@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"plainbrowser.com/server/internal/aireports"
 	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/apple"
 	"plainbrowser.com/server/internal/auth"
@@ -73,6 +74,7 @@ type App struct {
 	Devs   *devices.Service
 	Cmts   *comments.Service
 	Near   *nearby.Service
+	AIRep  *aireports.Service
 	Jobs   *jobs.Runner
 
 	apiLn    net.Listener
@@ -487,6 +489,10 @@ func (a *App) buildAuth() error {
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.
 	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth, RateKey: cfg.RateKey}
 	a.Jobs.Add(jobs.Job{Name: "expire_nearby", Interval: 10 * time.Minute, Run: a.Near.Expire})
+	// AI summary reports (docs/privacy.md, "Reporting a summary"): anonymous, 90 days.
+	a.AIRep = &aireports.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, RateKey: cfg.RateKey, OwnerPush: a.Devs.OwnerReportPush}
+	a.Health.Register(a.AIRep.CapCheck())
+	a.Jobs.Add(jobs.Job{Name: "expire_ai_reports", Interval: 24 * time.Hour, Run: a.AIRep.Expire})
 	if _, none := deps.Hooks.(auth.NoHooks); none {
 		// The devices layer is auth's hooks unless a test replaced them.
 		a.Auth.Hooks = a.Devs

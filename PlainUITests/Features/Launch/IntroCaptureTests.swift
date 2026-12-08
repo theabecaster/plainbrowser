@@ -95,8 +95,9 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
         openSettings(app)
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
-        // The last row: the list makes it only once scrolled to.
-        XCTAssertTrue(app.buttons["settings.import"].waitFor(timeout: 3))
+        // Wait for the list, not a row in it: rows below the first screen (About; Import too,
+        // since AutoFill came above it) are made only once scrolled to.
+        XCTAssertTrue(app.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
         XCTAssertTrue(about.waitFor(timeout: 3))
         about.tap()

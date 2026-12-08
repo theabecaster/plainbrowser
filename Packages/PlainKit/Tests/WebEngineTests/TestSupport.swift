@@ -152,6 +152,10 @@ final class FakeHost: EngineHost {
         plainLinks.append(url)
     }
 
+    func tab(_ tab: Tab, leavesPostFrameTo url: URL) {
+        tab.load(url)
+    }
+
     func pool(_ pool: WebViewPool, shouldResubmitFormIn tab: Tab) async -> Bool {
         resubmitAsks += 1
         return resubmitAnswer

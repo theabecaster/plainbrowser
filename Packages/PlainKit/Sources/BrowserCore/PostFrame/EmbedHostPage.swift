@@ -28,6 +28,11 @@ public struct EmbedHostPage: Sendable {
     public let aspectRatio: Double
     /// Whether the embed sizes itself by message (Instagram's `MEASURE`).
     public let measuresItself: Bool
+    /// Whether the embed, in the post frame, fills the frame as a player does (on the frame's
+    /// black ground). False: it keeps its own size at full width on Plain's ground (a post that
+    /// measures itself, Facebook's landscape video, whose player letterboxes in black when
+    /// stretched).
+    public let fillsFrame: Bool
     /// Whether WebKit itself holds the embed's media until a touch in it
     /// (`mediaTypesRequiringUserActionForPlayback`). True for Instagram and YouTube. False for
     /// TikTok: its player starts the video's sound a moment after the tap's event has ended (it
@@ -54,12 +59,14 @@ public struct EmbedHostPage: Sendable {
             // Header, a square picture and a caption block, until `MEASURE` says.
             aspectRatio = 0.62
             measuresItself = true
+            fillsFrame = false
             holdsMediaForTap = true
         case .tiktok:
             embedURL = URL(string: "https://www.tiktok.com/player/v1/\(link.id)")!
             embedOrigin = "https://www.tiktok.com"
             aspectRatio = 9.0 / 16.0
             measuresItself = false
+            fillsFrame = true
             holdsMediaForTap = false
         case .youtube:
             // `playsinline`: else iOS plays it full screen. `enablejsapi` + `origin`: the IFrame
@@ -71,6 +78,7 @@ public struct EmbedHostPage: Sendable {
             embedOrigin = "https://www.youtube-nocookie.com"
             aspectRatio = link.shape == .short ? 9.0 / 16.0 : 16.0 / 9.0
             measuresItself = false
+            fillsFrame = true
             holdsMediaForTap = true
         case .x:
             // The frame `widgets.js` itself makes for a post, loaded directly: no script of X's
@@ -80,6 +88,46 @@ public struct EmbedHostPage: Sendable {
             // A post with a picture, until its resize message says.
             aspectRatio = 0.8
             measuresItself = true
+            fillsFrame = false
+            holdsMediaForTap = true
+        case .reddit:
+            // Reddit's embed (`widgets.js` makes the same frame): the post with its media, and
+            // its height in a `resize.embed` message. It needs the community (`scope`).
+            let community = link.scope ?? ""
+            embedURL = URL(string: "https://embed.reddit.com/r/\(community)/comments/\(link.id)/?embed=true&showmedia=true")!
+            embedOrigin = "https://embed.reddit.com"
+            aspectRatio = 0.8
+            measuresItself = true
+            fillsFrame = false
+            holdsMediaForTap = true
+        case .facebook:
+            // Facebook's video embed: a public video or reel plays signed out. It says no height
+            // of its own worth taking (its resize message is the size it was asked for). A reel
+            // fills the frame as a player does; a landscape video keeps 16:9 at full width, since
+            // stretched its player letterboxes in black (live runs, 2026-12-08).
+            let href = link.canonicalURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            embedURL = URL(string: "https://www.facebook.com/plugins/video.php?href=\(href)&show_text=false")!
+            embedOrigin = "https://www.facebook.com"
+            aspectRatio = link.shape == .reel ? 9.0 / 16.0 : 16.0 / 9.0
+            measuresItself = false
+            fillsFrame = link.shape == .reel
+            holdsMediaForTap = true
+        case .threads:
+            // The frame Threads' `embed.js` makes: the post, and its height as a bare number.
+            embedURL = URL(string: "https://www.threads.com/@\(link.handle ?? "")/post/\(link.id)/embed/")!
+            embedOrigin = "https://www.threads.com"
+            aspectRatio = 0.8
+            measuresItself = true
+            fillsFrame = false
+            holdsMediaForTap = true
+        case .spotify:
+            // Spotify's embed player: the same preview its page plays to a signed-out visitor,
+            // without the sign-in card over it.
+            embedURL = URL(string: "https://open.spotify.com/embed/\(link.scope ?? "track")/\(link.id)")!
+            embedOrigin = "https://open.spotify.com"
+            aspectRatio = 1
+            measuresItself = false
+            fillsFrame = true
             holdsMediaForTap = true
         }
         #if DEBUG
@@ -90,19 +138,32 @@ public struct EmbedHostPage: Sendable {
         #endif
     }
 
-    /// The iframe's address: X's embed takes its light or dark look from the address.
-    func source(dark: Bool) -> String {
-        link.platform == .x ? embedURL.absoluteString + "&theme=\(dark ? "dark" : "light")" : embedURL.absoluteString
+    /// The iframe's address: X's, Reddit's and Threads' embeds take their light or dark look
+    /// from the address.
+    public func source(dark: Bool) -> String {
+        #if DEBUG
+        if PostViewTestSite.origin != nil { return embedURL.absoluteString }
+        #endif
+        switch link.platform {
+        case .x: return embedURL.absoluteString + "&theme=\(dark ? "dark" : "light")"
+        case .reddit: return dark ? embedURL.absoluteString + "&theme=dark" : embedURL.absoluteString
+        case .threads: return dark ? embedURL.absoluteString + "?theme=dark" : embedURL.absoluteString
+        default: return embedURL.absoluteString
+        }
     }
 
     /// The page's HTML. `dark`: the black ground for video, else paper. `framed` (the post
     /// frame): the ground is the frame's own, seen through the page, and an embed that does not
     /// size itself (a player) fills the page instead of keeping its ratio at full width, so the
-    /// whole player and its controls are on screen without a scroll.
+    /// whole player and its controls are on screen without a scroll (`fillsFrame`).
     public func html(dark: Bool, framed: Bool = false) -> String {
         let ground = framed ? "transparent" : dark ? "#000000" : "#FFF6E6"
-        let size = framed && !measuresItself
-            ? "height:100vh;" : "aspect-ratio:\(String(format: "%.4f", aspectRatio));"
+        let ratio = String(format: "%.4f", aspectRatio)
+        // A player that keeps its shape in the frame fits both ways: full width, or as tall as
+        // the frame (a short landscape stage) with its controls on screen, centered.
+        let size = framed && fillsFrame ? "height:100vh;"
+            : framed && !measuresItself ? "aspect-ratio:\(ratio);width:min(100vw,calc(100vh * \(ratio)));margin:0 auto;"
+            : "aspect-ratio:\(ratio);"
         // The iframe may use autoplay (after the user's tap), encrypted media, picture in picture
         // and full screen; never the camera, microphone or location.
         return """
@@ -152,10 +213,24 @@ public struct EmbedHostPage: Sendable {
               if (data.length > 20000) return;
               try { data = JSON.parse(data); } catch (e) { return; }
             }
+            const clampHeight = (h) => Math.min(4000, Math.max(200, h));
+            if (platform === "threads" && typeof data === "number" && isFinite(data)) {
+              // Threads' embed tells its height as a bare number (its `embed.js` sets it as is).
+              const height = clampHeight(data);
+              frame.style.aspectRatio = "auto";
+              frame.style.height = height + "px";
+              send({kind: "measure", height: height, ms: performance.now()});
+              return;
+            }
             if (!data || typeof data !== "object") return;
             heard = true;
-            const clampHeight = (h) => Math.min(4000, Math.max(200, h));
-            if (platform === "instagram" && data.type === "MEASURE" && data.details && typeof data.details.height === "number") {
+            if (platform === "reddit" && data.type === "resize.embed" && typeof data.data === "number" && isFinite(data.data)) {
+              // Reddit's embed tells its height as `widgets.js` would hear it.
+              const height = clampHeight(data.data);
+              frame.style.aspectRatio = "auto";
+              frame.style.height = height + "px";
+              send({kind: "measure", height: height, ms: performance.now()});
+            } else if (platform === "instagram" && data.type === "MEASURE" && data.details && typeof data.details.height === "number") {
               const height = clampHeight(data.details.height);
               frame.style.aspectRatio = "auto";
               frame.style.height = height + "px";

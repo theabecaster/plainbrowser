@@ -267,7 +267,7 @@ public struct HandoffStore: Sendable {
         let fd: Int32
 
         init?(_ url: URL) {
-            let fd = open(url.path, O_RDWR)
+            let fd = Darwin.open(url.path, O_RDWR)
             guard fd >= 0 else { return nil }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
                 close(fd)
@@ -330,13 +330,26 @@ public final class OpenHandoff: @unchecked Sendable {
         }
     }
 
-    /// Deletes the record, still under its lock: it is never sent.
-    public func discard() {
+    /// Deletes the record, still under its lock: it is never sent. First it loses its name (one
+    /// atomic rename to a `.tmp-` name, which no import ever reads and the app sweeps after an
+    /// hour), so a process ended before the files are gone still sends nothing. False when
+    /// neither worked: the lock is kept, so nothing sends while this process lives.
+    @discardableResult
+    public func discard() -> Bool {
         guarded.withLock {
-            guard let held = lock else { return }
-            try? FileManager.default.removeItem(at: folder)
+            guard let held = lock else { return true }
+            let parent = folder.deletingLastPathComponent()
+            let gone = parent.appending(path: HandoffStore.tmpPrefix + UUID().uuidString.lowercased(), directoryHint: .isDirectory)
+            var target = folder
+            if rename(folder.path, gone.path) == 0 {
+                try? DurableFile.sync(directory: parent)
+                target = gone
+            }
+            let removed = (try? FileManager.default.removeItem(at: target)) != nil
+            guard removed || target == gone else { return false }
             held.release()
             lock = nil
+            return true
         }
     }
 }

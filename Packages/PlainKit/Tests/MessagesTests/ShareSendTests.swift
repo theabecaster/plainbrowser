@@ -400,6 +400,78 @@ import Testing
         await w.stop()
     }
 
+    /// The server shows a list two versions past the pinned one and then no history between
+    /// them. The pin cannot reach the list the server showed, so nothing is sealed on the old
+    /// devices either (Codex security round, 2026-12-07).
+    @Test func aListWhoseHistoryIsWithheldSendsNothing() async throws {
+        let w = try await Self.world()
+        await w.pair.ana.engine.setActive(false)
+        _ = try await w.pair.replaceKey(of: "ben")
+        _ = try await w.pair.replaceKey(of: "ben")
+        await w.pair.server.withholdListHistory("ben")
+        let posted = await w.pair.server.count("POST /v1/bundles")
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.needsPlain])
+        #expect(await w.pair.server.count("POST /v1/bundles") == posted)
+        #expect(w.waiting == 1)
+        w.share.discardKept()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: w.files.handoff.path).isEmpty)
+        await w.stop()
+    }
+
+    /// The snapshot's pin is the head list alone. A device the snapshot says left stays left: a
+    /// pin made from it refuses a list that brings the id back, as the app's full pin does.
+    @Test func aDeviceThatLeftIsStillRemovedInTheSnapshotsPin() async throws {
+        let w = try await Self.world()
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let snapshot = try #require(w.files.snapshot(secrets: w.pair.ana.secrets, session: session))
+        let ben = try #require(snapshot.contacts.first { $0.handle == "ben" })
+        let gone = ID16.random()
+        let pin = try ContactTrust(snapshotHead: ben.list, state: ben.keyState, removed: [gone])
+        #expect(pin.removed[gone] != nil)
+        // The older init kept only ids a list in its chain names: with one list, none.
+        #expect(try ContactTrust(storedChain: [ben.list], state: ben.keyState, removed: [gone]).removed[gone] == nil)
+        // A snapshot that names a live device as removed is not one of ours.
+        let live = try #require(ben.list.list.devices.first?.deviceID)
+        #expect(throws: (any Error).self) { try ContactTrust(snapshotHead: ben.list, state: ben.keyState, removed: [live]) }
+        await w.stop()
+    }
+
+    /// Someone Ana blocked is in a group: the sheet seals nothing to them and leaves the group's
+    /// send to Plain.
+    @Test func aGroupWithSomeoneBlockedIsPlainsToSend() async throws {
+        let w = try await Self.world()
+        let benID = await w.pair.ben.accountID
+        _ = try await w.pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
+        let group = try #require(try await Self.targets(w.share, count: 2).first { $0.isGroup })
+        try await w.pair.ana.engine.setBlocked(true, accountID: benID)
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let ben = try #require(ID16(uuidString: benID))
+        try await eventually("the snapshot has the block") {
+            w.files.snapshot(secrets: w.pair.ana.secrets, session: session)?.contact(ben)?.blocked == true
+        }
+        let posted = await w.pair.server.count("POST /v1/bundles")
+        let result = await w.share.send(.init(url: nil, text: "to the group"), to: [group])
+        #expect(result.failed.map(\.reason) == [.needsPlain])
+        #expect(await w.pair.server.count("POST /v1/bundles") == posted)
+        w.share.discardKept()
+        await w.stop()
+    }
+
+    /// A snapshot that cannot be read says nothing about the chat: the pick is not "gone", and
+    /// its record is kept for Plain.
+    @Test func anUnreadableSnapshotKeepsTheRecord() async throws {
+        let w = try await Self.world()
+        await w.pair.ana.engine.setActive(false)
+        try Data("not a snapshot".utf8).write(to: w.files.trustSnapshot)
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.needsPlain])
+        #expect(w.waiting == 1)
+        w.share.sendLater()
+        #expect(await w.importRecords() == 1)
+        await w.stop()
+    }
+
     /// The extension's Keychain view cannot read the account key, and the send never asks for it.
     @Test func theExtensionNeverReadsTheAccountKey() async throws {
         let w = try await Self.world()

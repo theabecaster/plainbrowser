@@ -434,10 +434,14 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// Cancel. After a send that did not go, what was kept for another try is dropped: Cancel
     /// never sends later.
     private func cancel() {
-        if notSent != nil, let source {
-            Task.detached(priority: .userInitiated) { source.discardKept() }
+        guard notSent != nil, let source else { return close(false) }
+        // The sheet closes only once the records are gone: the extension may be ended the moment
+        // it closes, and a record still there would go to Plain.
+        view.isUserInteractionEnabled = false
+        sendTask = Task { [weak self] in
+            await Task.detached(priority: .userInitiated) { source.discardKept() }.value
+            self?.close(false)
         }
-        close(false)
     }
 
     private func primaryAction() {

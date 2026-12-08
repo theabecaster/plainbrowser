@@ -83,8 +83,11 @@ struct ShareSender: Sendable {
     /// The bundle for one record: the audience is the conversation's members as the snapshot has
     /// them, each account's devices from the server's current list, checked against the pin.
     private func seal(_ record: HandoffRecord, session: MessagesSessionFile, token: Data) async throws -> (bundle: Wire.BundleRequest, generation: UInt64) {
-        guard let snapshot = files.snapshot(secrets: secrets, session: session), let conversation = snapshot.conversation(record.conversationID),
-              conversation.state == .accepted, conversation.members.contains(where: { $0.account == snapshot.accountID })
+        // No snapshot to judge by (missing, unreadable, or full and this chat left out): that is
+        // not "gone". Nothing is sealed and the record stays for the app (protocol §14).
+        guard let snapshot = files.snapshot(secrets: secrets, session: session), let conversation = snapshot.conversation(record.conversationID)
+        else { throw Refusal.failed(.needsPlain) }
+        guard conversation.state == .accepted, conversation.members.contains(where: { $0.account == snapshot.accountID })
         else { throw Refusal.failed(.conversationGone) }
         // This device's key is the one the account's accepted list names for it.
         guard let key = try? secrets.deviceKey(), snapshot.selfList.list.device(snapshot.deviceID)?.deviceKey == key.publicKey
@@ -99,14 +102,18 @@ struct ShareSender: Sendable {
             let own = member == snapshot.accountID
             var pin: ContactTrust
             if own {
-                guard let mine = try? ContactTrust(storedChain: [snapshot.selfList], state: .tofu, removed: []) else { throw Refusal.failed(.needsPlain) }
+                // The snapshot keeps no removal history for the own list: a list that changes it
+                // needs the account key's signature, which only the app holds.
+                guard let mine = try? ContactTrust(snapshotHead: snapshot.selfList, state: .tofu, removed: []) else { throw Refusal.failed(.needsPlain) }
                 pin = mine
             } else {
                 // Fail closed (protocol §14): a member the snapshot does not vouch for sends nothing.
                 guard let contact = snapshot.contact(member) else { throw Refusal.failed(.needsPlain) }
                 guard contact.keyState != .changed else { throw Refusal.failed(.keyChanged) }
-                if conversation.kind == .dm, contact.blocked { throw Refusal.failed(.conversationGone) }
-                guard let theirs = try? ContactTrust(storedChain: [contact.list], state: contact.keyState, removed: Set(contact.removed))
+                // A blocked person: a DM with them is not a target any more; a group they are in
+                // is the app's to send (the extension seals to no one it blocked, protocol §14).
+                if contact.blocked { throw Refusal.failed(conversation.kind == .dm ? .conversationGone : .needsPlain) }
+                guard let theirs = try? ContactTrust(snapshotHead: contact.list, state: contact.keyState, removed: Set(contact.removed))
                 else { throw Refusal.failed(.needsPlain) }
                 pin = theirs
             }
@@ -125,7 +132,10 @@ struct ShareSender: Sendable {
                 outcome = pin.offer(page.lists.compactMap { try? $0.parsed() }, source: .outOfBand(nowMs: nowMs))
             }
             switch outcome {
-            case .unchanged, .accepted: break
+            case .unchanged, .accepted:
+                // The pin now ends at the very list the server showed: a short or empty page of
+                // history (which would leave the old devices in use) is not taken for an answer.
+                guard pin.head.listHash == list.listHash, pin.state != .changed else { throw Refusal.failed(.needsPlain) }
             // A new key or a list that needs the person's say: the app asks, the extension never.
             case .changed: throw Refusal.failed(own ? .needsPlain : .keyChanged)
             // Another key, an older or forked list, a removed device back: nothing is sent on it.

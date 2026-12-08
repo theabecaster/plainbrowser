@@ -730,6 +730,18 @@ extension ContactTrust {
     }
 }
 
+extension ContactTrust {
+    /// A pin as the trust snapshot holds it (protocol §14): the accepted head alone, and the ids
+    /// of the devices that left. The lists those devices were in are not in the snapshot, so
+    /// every id given counts as removed whether or not a list here names it: a later list that
+    /// brings one back is refused (`removedDeviceReturned`), as the app's full pin refuses it.
+    public init(snapshotHead head: SignedDeviceList, state: KeyState, removed: Set<ID16>) throws {
+        guard removed.isDisjoint(with: head.list.devices.map(\.deviceID)) else { throw TrustRecordError.malformed }
+        try self.init(storedChain: [head], state: state, removed: removed)
+        for device in removed where self.removed[device] == nil { self.removed[device] = .pending(learnedAtMs: 0) }
+    }
+}
+
 public enum DeviceListBuildError: Error, Equatable, Sendable {
     /// More than 5: the user picks a device to replace (§5 "Adding a device").
     case tooManyDevices([ID16])

@@ -465,8 +465,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertEqual(app.buttons["tabs"].label, "Tabs", "two tabs now")
     }
 
-    /// One page tab: swiping its card up closes it and lands in the search field, never an empty
-    /// switcher. With no tab left, the swipe up bumps.
+    /// One page tab: swiping its card up closes it and lands on the start screen with no tabs, at
+    /// rest (owner, 2026-12-07; until then the search field), never an empty switcher. With no
+    /// tab left, the swipe up bumps.
     func testOneTabCardSwipedAwayGoesToSearch() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -477,12 +478,13 @@ final class StateRulesTests: XCTestCase {
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitFor(timeout: 2))
         card.swipeUp(velocity: .fast)
-        let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "straight to search")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the start screen with no tabs")
+        let field = app.textFields["searchField"]
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "at rest, keyboard down")
 
         // No tab left: nothing to show, the swipe up bumps.
-        closeSearch(app)
         XCTAssertFalse(app.buttons["tabs"].exists)
         swipeUpOpensNothing(app, "no tab")
     }
@@ -570,7 +572,7 @@ final class StateRulesTests: XCTestCase {
     }
 
     /// Closing a private tab never offers a regular Reopen, and closing the last private tab stays
-    /// private: a fresh empty private tab with its field, never the regular tab (owner D3 = A,
+    /// private: a fresh private start screen with no tabs, at rest, never the regular tab (owner D3 = A,
     /// 2026-11-30; until then it went back to the regular tab that was open).
     func testLastPrivateCloseStaysPrivateWithNoReopen() throws {
         let app = try launch()
@@ -590,9 +592,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
         tabsMenu(app, pick: "Close Tab")
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "a fresh private tab's field")
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 3), "the private start screen, no tabs")
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "at rest, keyboard down")
         XCTAssertFalse(app.buttons["toastButton"].exists, "a private close offers no Reopen")
-        closeSearch(app)
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "still private")
         XCTAssertTrue(app.otherElements["emptyTab"].exists || app.staticTexts["start.privateTitle"].exists, "its start screen")
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "not back on the regular page")

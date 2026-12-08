@@ -802,6 +802,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // crossfade's picture would no longer fit the page.
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
+        dropModeCrossfades()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
         // A new size is laid out with the status items showing: they come back first.

@@ -64,6 +64,9 @@ extension BrowserViewController {
     /// The scene stops being active: the private tabs are covered now, before the system takes
     /// the app switcher's snapshot.
     public func privateSceneWillResignActive() {
+        // A mode crossfade's picture may still show a private page just left: gone before the
+        // system's snapshot.
+        dropModeCrossfades()
         privateLockUI.isInactive = true
         updatePrivateShield(animated: false)
     }

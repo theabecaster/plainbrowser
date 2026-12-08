@@ -189,6 +189,11 @@ final class GalleryTabs: TabGalleryDataSource {
         !isShowingPrivateTabs && shownProfile != engineTabs.activeProfile
     }
 
+    var selectedIsListFallback: Bool {
+        guard let selected = engineTabs.selectedID else { return false }
+        return engineTabs.loneFallback(private: isShowingPrivateTabs, profile: shownProfile) == selected
+    }
+
     var listHoldsOnlyFallback: Bool {
         let entries = engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile)
         return entries.count == 1 && engineTabs.isFallback(entries[0].id)
@@ -236,6 +241,8 @@ final class GalleryTabs: TabGalleryDataSource {
     /// card, one tab in the strip and one row in the sidebar (owner, 2026-12-01); elsewhere each
     /// tab is a card.
     func cardCount(private isPrivate: Bool) -> Int {
+        // A list holding only its fallback has no tab (principle 1): its side reads none.
+        if engineTabs.loneFallback(private: isPrivate, profile: shownProfile) != nil { return 0 }
         guard host?.galleryCanOpenInOtherPane == true else {
             return engineTabs.entries(private: isPrivate, profile: shownProfile).count
         }

@@ -153,6 +153,15 @@ final class SavedPages: URLProtocol, @unchecked Sendable {
         let build = await CardBuilder(protocols: [SavedPages.self]).build(URL(string: post)!)
         #expect(build.source == "oembed" && build.card.title == "ENOUGH SETTERS!?!?" && build.card.authorName == "r/thespikegame")
         #expect(SavedPages.requested.map(\.path) == ["/oembed"])
+
+        // Its short link ends on the post; the check page there is not read, the oEmbed is.
+        SavedPages.serve([
+            "https://redd.it/1h8z1kd": .init(redirect: post),
+            post: .init(body: try Self.fixture("reddit-botcheck.html")),
+            "https://www.reddit.com/oembed": .init(body: try Self.fixture("reddit-post.oembed.json")),
+        ])
+        let short = await CardBuilder(protocols: [SavedPages.self]).build(URL(string: "https://redd.it/1h8z1kd")!)
+        #expect(short.card.title == "ENOUGH SETTERS!?!?" && short.card.authorName == "r/thespikegame" && short.card.site?.key == .reddit)
     }
 
     @Test func xIsReadFromItsPageAndElseItsOEmbed() async throws {

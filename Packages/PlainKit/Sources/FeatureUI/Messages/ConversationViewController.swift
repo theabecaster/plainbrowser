@@ -297,6 +297,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         super.viewDidAppear(animated)
         #if DEBUG
         startMediaWalkIfAsked()
+        startHiddenWalkIfAsked()
         #endif
     }
 
@@ -488,6 +489,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// leave the view on the same message, and a change in place only updates the rows on screen.
     private func apply(_ new: [ChatRowLayout]) {
         let old = rows
+        // Covers that move with this layout (Hide, Show): only a change in place animates them.
+        let moves = coverMoves
+        coverMoves = [:]
         let oldIDs = old.map(\.id)
         let newIDs = new.map(\.id)
         let wasAtEnd = isNearEnd
@@ -542,8 +546,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
             } || animateNextLayout
             animateNextLayout = false
-            let moves = coverMoves
-            coverMoves = [:]
             if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
                 // Reduce Motion: Hide covers in one frame, nothing fades.
                 collectionView.layoutIfNeeded()

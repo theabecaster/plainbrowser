@@ -251,6 +251,43 @@ extension ConversationViewController {
         unhide.accessibilityIdentifier = "chat.menu.unhide"
         return unhide
     }
+
+    #if DEBUG
+    /// `-PlainHiddenWalk`: Debug builds only. Hidden messages' motions run by themselves on a
+    /// schedule (XCUITest can't sample frames mid-animation), with the window's animations at
+    /// `-PlainAnimationSpeed` of their speed and `-PlainMediaWalkLead <s>` before the start, for the
+    /// frame strips of `HiddenMessagesCaptureTests`: at 2 s Hide covers the newest shown text, at
+    /// 8 s the newest cover is shown (the ask answers by `-PlainPrivateLockAnswer`), at 15 s Hide
+    /// Again covers everything.
+    func startHiddenWalkIfAsked() {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("-PlainHiddenWalk"), !Self.hiddenWalked else { return }
+        Self.hiddenWalked = true
+        func value(_ flag: String) -> Double? {
+            arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? Double(arguments[$0 + 1]) : nil }
+        }
+        let lead = max(0, value("-PlainMediaWalkLead") ?? 0)
+        let speed = value("-PlainAnimationSpeed")
+        view.accessibilityValue = String(Date().timeIntervalSince1970 + lead)
+        func at(_ seconds: Double, _ step: @escaping @MainActor (ConversationViewController) -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + lead + seconds) { [weak self] in
+                guard let self else { return }
+                step(self)
+            }
+        }
+        at(0) { if let speed, speed > 0 { $0.view.window?.layer.speed = Float(speed) } }
+        at(2) { controller in
+            let shown = controller.shownMessages().last { !$0.isCovered && $0.kind == .message && $0.media.isEmpty && !$0.text.isEmpty }
+            if let shown { controller.hide(shown) }
+        }
+        at(8) { controller in
+            if let cover = controller.shownMessages().last(where: \.isCovered) { controller.showHidden(cover.id) }
+        }
+        at(15) { $0.endHiddenVisit("hideAgain") }
+    }
+
+    private static var hiddenWalked = false
+    #endif
 }
 
 #endif

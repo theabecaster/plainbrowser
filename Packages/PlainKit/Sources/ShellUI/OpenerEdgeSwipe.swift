@@ -11,6 +11,10 @@ import WebEngine
 /// notes). WebKit's own swipe back runs whenever the page has history; this one only when it has
 /// none and the tab has an opener, so the two never compete.
 ///
+/// In Reader it is Back's first step too: the reader slides off with the finger, the page it was
+/// over already under it, and a release past the pop's line closes it (`readerPanned`). The
+/// reader's web view has no swipe of its own, so nothing else wants that edge.
+///
 /// As the swipe begins the opener goes under the page, live (`beginOpenerUnderlay`), so the
 /// finger uncovers the page it returns to, with the pop's parallax and shadow, and a commit hands
 /// the opener the pane with nothing more to move. A summary's source has no tab under it: its
@@ -27,8 +31,16 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     /// A post tab's zoom back into its card, driven by this swipe (`Messages/`, and the proofs').
     private var proofBack: TabGalleryTransition?
 
+    /// Reader's own: a pan from the leading edge's zone (`FixedChoices.readerSwipeEdgeZone`),
+    /// which answers a slow swipe as the system's swipe back does.
+    private let readerPan = UIPanGestureRecognizer()
+
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
+        readerPan.delegate = self
+        readerPan.maximumNumberOfTouches = 1
+        readerPan.addTarget(self, action: #selector(panned(_:)))
+        view.addGestureRecognizer(readerPan)
         // The leading edge, as the system's swipe back: the right one in right-to-left, where the
         // side pane takes the left (`sidePaneEdge`), so the two never share an edge.
         pan.edges = Self.leadingEdge(of: view)
@@ -42,19 +54,63 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
-              browser.presentedViewController == nil, closing == nil else { return false }
+              browser.presentedViewController == nil, closing == nil, reader == nil,
+              !browser.messagesUI.isSurfaceShown else { return false }
+        // Messages over the page owns the edge (its own Back); Reader goes first, as Back does,
+        // with its own pan: toward the trailing edge, from the leading edge's zone.
+        if browser.isShowingReader {
+            // The zone is checked as the touch comes down (`shouldReceive`); here the direction.
+            guard gestureRecognizer === readerPan, let view = readerPan.view else { return false }
+            let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+            let velocity = readerPan.velocity(in: view)
+            return direction * velocity.x > abs(velocity.y)
+        }
+        guard gestureRecognizer === pan else { return false }
         // A source opened from a summary goes back to the summary, as its Back button does.
         var returns = browser.returnsToOpener(tab) || browser.summaryUI.returnTab === tab
         returns = returns || browser.postReturnsToConversation(tab)
         return returns && !tab.canGoBack && !browser.isShowingReader
     }
 
+    /// Reader's pan takes only touches that start in the edge's zone, and the reader page's own
+    /// gestures wait for it there (its scrolling, and the text loupe a slow drag starts, which
+    /// took a slow swipe from the edge before): it fails at once unless the finger goes sideways.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === readerPan else { return true }
+        guard let browser, browser.isShowingReader, let view = readerPan.view else { return false }
+        let x = touch.location(in: view).x
+        let fromEdge = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.width - x : x
+        guard fromEdge <= CGFloat(FixedChoices.readerSwipeEdgeZone) else { return false }
+        // A finger held still at the edge is a press, not a swipe: the pan steps aside before a
+        // long press is due (0.5 s), so the page's text selection and link menus still come.
+        readerTouch += 1
+        let token = readerTouch
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.readerSwipeHoldLimit) { [weak self] in
+            guard let self, token == self.readerTouch, self.readerPan.state == .possible else { return }
+            self.readerPan.isEnabled = false
+            self.readerPan.isEnabled = true
+        }
+        return true
+    }
+
+    /// Counts the touches Reader's pan took, so a late step-aside never cancels a newer one.
+    private var readerTouch = 0
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === readerPan, !(other is UITapGestureRecognizer),
+              let reader = browser?.engineUI.reader.webView, let view = other.view else { return false }
+        return view.isDescendant(of: reader)
+    }
+
     static func leadingEdge(of view: UIView) -> UIRectEdge {
         view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
     }
 
-    @objc private func panned(_ pan: UIScreenEdgePanGestureRecognizer) {
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
         guard let browser, let view = pan.view else { return }
+        if readerPanned(pan, browser: browser, view: view) { return }
         if proofPanned(pan, browser: browser, view: view) { return }
         if pan.state == .began { movedPage = browser.webContainer }
         guard let page = movedPage else { return }
@@ -121,7 +177,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     /// commits by the pop's own rule (`FixedChoices.openerSwipeCommit`, the flick speed); a page
     /// that changed meanwhile (navigated, Reader, another tab) goes back to its place instead.
     /// - Returns: whether the swipe was the proof's.
-    private func proofPanned(_ pan: UIScreenEdgePanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
+    private func proofPanned(_ pan: UIPanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
         if pan.state == .began {
             guard let tab = browser.currentTab, browser.postReturnsToConversation(tab) else {
                 isProofSwipe = false
@@ -164,5 +220,81 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     /// The swipe under way is a post tab's.
     private var isProofSwipe = false
+
+    // MARK: Reader
+
+    /// The reader web view the swipe under way moves, and the pop's shadow under it.
+    private weak var reader: UIView?
+    private var readerShade: UIView?
+
+    /// Reader over the page: the reader follows the finger toward the trailing edge, casting the
+    /// pop's shadow on the page under it, and a release past the pop's line (or a flick) slides it
+    /// off and closes it as Back does; a short one springs back. A reader that closed or changed
+    /// meanwhile is left to whatever closed it.
+    /// - Returns: whether the swipe was Reader's.
+    private func readerPanned(_ pan: UIPanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
+        if pan.state == .began {
+            guard browser.isShowingReader, let webView = browser.engineUI.reader.webView, let container = webView.superview else {
+                return false
+            }
+            reader = webView
+            let shade = UIView()
+            shade.isUserInteractionEnabled = false
+            shade.bounds = webView.bounds
+            shade.center = webView.center
+            shade.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: view.traitCollection).cgColor
+            shade.layer.shadowOpacity = 0.18
+            shade.layer.shadowRadius = 12
+            shade.layer.shadowOffset = .zero
+            shade.layer.shadowPath = UIBezierPath(rect: shade.bounds).cgPath
+            container.insertSubview(shade, belowSubview: webView)
+            readerShade = shade
+            Signposts.signposter.emitEvent(Signposts.readerSwipe, "began")
+            return true
+        }
+        guard let webView = reader else {
+            if readerShade != nil, pan.state != .changed { endReader() }
+            return readerShade != nil
+        }
+        let width = max(webView.bounds.width, 1)
+        let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+        let travel = max(0, direction * pan.translation(in: view).x)
+        let move = { (offset: CGFloat) in
+            let shift = CGAffineTransform(translationX: direction * offset, y: 0)
+            webView.transform = shift
+            self.readerShade?.transform = shift
+        }
+        switch pan.state {
+        case .changed:
+            move(travel)
+        case .ended, .cancelled, .failed:
+            let velocity = direction * pan.velocity(in: view).x
+            let commits = pan.state == .ended
+                && (travel > width * CGFloat(FixedChoices.openerSwipeCommit) || velocity > CGFloat(FixedChoices.openerSwipeFlickSpeed))
+            guard commits else {
+                Motion.animate(Motion.tabSwitch, changes: { move(0) }, completion: { [weak self] in self?.endReader() })
+                Signposts.signposter.emitEvent(Signposts.readerSwipe, "cancelled")
+                return true
+            }
+            Signposts.signposter.emitEvent(Signposts.navBack, "closes reader")
+            Motion.animate(Motion.backToOpener, changes: { move(width + 24) }, completion: { [weak self, weak browser, weak webView] in
+                defer { self?.endReader() }
+                guard let browser, let webView else { return }
+                // Still the same reader: Back's own close, with nothing more to move.
+                if browser.engineUI.reader.webView === webView { browser.closeReader(animated: false) }
+                webView.transform = .identity
+            })
+        default:
+            break
+        }
+        return true
+    }
+
+    private func endReader() {
+        reader?.transform = .identity
+        readerShade?.removeFromSuperview()
+        readerShade = nil
+        reader = nil
+    }
 }
 #endif

@@ -67,6 +67,52 @@ import Testing
         #expect(store.fallbackTabIDs.isEmpty)
     }
 
+    /// Closing the last private tab leaves the private list with no tabs (owner, 2026-12-07): its
+    /// fallback is all it holds, so it counts none, while the regular list keeps its own.
+    @Test func theLastPrivateCloseLeavesNoPrivateTabs() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        _ = store.open(url("a"))
+        let p = store.open(url("p"), isPrivate: true)
+        store.close(p)
+        let fallback = store.openFallback(in: window, private: true)
+        #expect(store.loneFallback(in: window, private: true) == fallback)
+        #expect(store.userTabCount(in: window, private: true) == 0)
+        #expect(store.tabs(in: window, private: true).map(\.id) == [fallback], "the window still shows a tab")
+        #expect(store.loneFallback(in: window, private: false) == nil)
+        #expect(store.userTabCount(in: window, private: false) == 1)
+    }
+
+    /// The same for the regular list beside private tabs: closing its last tab leaves no tabs.
+    @Test func theLastRegularCloseLeavesNoTabsBesidePrivateOnes() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        _ = store.open(url("p"), isPrivate: true)
+        let a = store.open(url("a"))
+        store.close(a)
+        let fallback = store.openFallback(in: window, private: false)
+        #expect(store.loneFallback(in: window, private: false) == fallback)
+        #expect(store.userTabCount(in: window, private: false) == 0)
+        #expect(store.userTabCount(in: window, private: true) == 1)
+    }
+
+    /// A fallback stops standing for "no tabs" once its list has another tab, or once it loads.
+    @Test func aFallbackWithCompanyOrAPageIsATab() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let fallback = store.openFallback(in: window, private: true)
+        let other = store.open(nil, isPrivate: true)
+        #expect(store.loneFallback(in: window, private: true) == nil)
+        #expect(store.userTabCount(in: window, private: true) == 2)
+        store.discard(other)
+        let alone = store.openFallback(in: window, private: false)
+        #expect(store.loneFallback(in: window, private: false) == alone)
+        store.updatePage(alone, url: url("a"), title: nil)
+        #expect(store.loneFallback(in: window, private: false) == nil)
+        #expect(store.userTabCount(in: window, private: false) == 1)
+        _ = fallback
+    }
+
     @Test func onlyAnEmptyTabCanBeMarked() {
         let store = makeStore()
         let a = store.open(url("a"))

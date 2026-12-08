@@ -16,7 +16,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   server stops pushing once the sign-out reaches it.
 
 - **URL pill on the iPhone SE: a long site name still fades at its head ("overflow.com" for
-  stackoverflow.com) (2026-12-08, followups):** not changed; options for the owner. The pill
+  stackoverflow.com) (2026-12-08, followups):** done (titles-hosts, 2026-12-08). Owner's pick:
+  Reload yields on a narrow pill. On a pill narrower than 176 pt (the SE's and the mini's) Reload
+  and Stop are not there; the site's name gets their room, so stackoverflow.com shows whole on
+  the SE. Reload and Stop stay in the page sheet, and pull to refresh still reloads. Wider phones
+  keep the button. docs/decisions.md, "Reload yields on a narrow pill". What was there: The pill
   already gives the site every room docs/state-rules.md lets go (the subdomain, Messages, Site
   Comments, Page Appearance, the word "Private", then 90% size). What is left beside the host is
   Reload, which the rules say never yields. Options: (a) Reload yields on a narrow pill only when

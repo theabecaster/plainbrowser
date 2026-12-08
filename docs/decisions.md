@@ -12163,8 +12163,10 @@ mapping": the URL Standard's domain to ASCII) and the shared vectors
 - **Not taken:** linking ICU's `uidna_*` directly (not public API on iOS) or a bundled UTS 46
   table (a second source of truth to keep current). Foundation passes 63 of the 65 vectors on its
   own; the two others (`xn--a.com`, two trailing dots) are the checks above.
-- **Known difference.** The server also accepts `xn--` labels its earlier NFKC rule accepted; the
-  app checks the browser rule only, so a link to such a host (none a browser loads) opens no thread.
+- **Known difference (closed 2026-12-08, titles-hosts).** The server also accepts `xn--` labels its
+  earlier NFKC rule accepted; the app checked the browser rule only, so a link to such a host
+  opened no thread. The key steps now take both rules, as the server's do ("Old-style `xn--`
+  labels" below); the domain-to-ASCII result stays the browser's.
 - Test: `SiteCommentsRulesTests/unicodeHostsMapAsTheServerDoes` (ascii, key, and through a URL).
 ## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
 
@@ -12328,6 +12330,8 @@ the bar, a 393 pt phone's pill read "…loper.apple.com". The survey is
     changes from site to site reads as a fault. It is only the step before the fade.
   - *Reload giving its room on the SE:* it would free 34 pt (four characters), but a control
     that comes and goes by the site's length is worse than a faded head. Open to the lead.
+    (Owner, 2026-12-08: it yields on a narrow pill, by the pill's width: "Reload yields on a
+    narrow pill" below.)
   - *A private page that is not secure dropping its warning triangle for the site* (Codex's
     security round asked for it): the triangle stays while ten characters of the host show, as
     before. A warning is worth more than the faded head of a name, and the fade is not silent.
@@ -12518,7 +12522,7 @@ ids. The app's side:
   `AddFriendsWording.nearbyFailed`.
 ## Short tab titles (2026-12-08, short-titles)
 
-- **Where.** Only rows that show a page's title and cut it: the tab gallery's cards and the sidebar's titled rows. Never the address pill: it shows the true host, for trust. The tab strip is next (same binding), not in this lane.
+- **Where.** Only rows that show a page's title and cut it: the tab gallery's cards, the sidebar's titled rows and, since 2026-12-08 (titles-hosts), the tab strip's tabs and split entries ("Short titles in the tab strip" below). Never the address pill: it shows the true host, for trust.
 - **What a row shows.** The full title when it fits. Else the longest short form that fits: "core – site" ("AirPods Pro – Amazon"), then "core" (the row's icon already shows the site). Else the shortest, cut by the label. The full title stays the truth everywhere else: history, search, share, the drag's name and VoiceOver read it.
 - **Two writers.** `TitleShortener` (BrowserCore, rules, no model): site names and separators off the ends, store and news labels, unread counts, authors, issue numbers, keyword lists and selling parentheses dropped, a front page called by its site's name, an over-long title cut to its first clause. Measured on 130 real titles: 78% exactly what a person would write (docs/research/notes.md, "Short tab titles"). Apple's on-device model (`FoundationTitleWriter`, Intelligence) only for a title the rules left cut and at 4+ words, outside Low Power Mode and heat, once per title, one request at a time. Its answer passes `ShortTitleGuard` or the rules' result stands: one line, shorter, one or two runs of the title's own words in order, cut cleanly. No invented word can pass.
 - **No setting.** Plain decides when a title is cut; every value is in `FixedChoices+ShortTitles.swift` with its reason.
@@ -12828,4 +12832,88 @@ Reload never yields. No rule was invented; the options, for the owner:
 - **(b) A smaller minimum size (85% instead of 90%).** About one letter more; still the same text
   to the eye, barely.
 - **(c) Keep the fade.** The site's end, which says whose page it is, always shows.
+- **Owner's choice (2026-12-08): (a), by the pill's width.** Built in titles-hosts: "Reload
+  yields on a narrow pill" below.
 
+## Reload yields on a narrow pill (2026-12-08, titles-hosts)
+
+Owner, 2026-12-08: on the SE a long site name still faded ("overflow.com"); Reload gives way on a
+narrow pill so the name gets its room, and stays in the page sheet.
+
+- **Narrow is the pill's own width** under `FixedChoices.pillReloadMinWidth` (176 pt), never the
+  device, screen or orientation. The SE's and the mini's phone-bar pill is about 163 pt, the 402 pt
+  phones' about 190 pt, so the standard phone keeps Reload. A pill made that narrow some other way
+  (Forward in the row of a 393 pt phone, a side pane beside the inner screen's top bar) gives way
+  the same way. Through the search sheet's morph the resting width decides, as for the glyphs.
+- **Always on a narrow pill, not only for a long name.** The earlier option (a) said "only when the
+  site would otherwise fade"; a button that comes and goes from site to site reads as a fault
+  (Page Appearance did that on a 6.3" phone in 2026-11 and was made steady). On a narrow pill
+  Reload is simply not there; the host keeps its 50 pt and stays centred.
+- **Stop goes with it.** Reload and Stop are one slot. The page sheet's address row keeps Reload
+  and Stop (`stop.circle`), pull to refresh reloads, ⌘R and ⌘. work with a keyboard, and the
+  progress bar still runs along the pill's bottom while a page loads. VoiceOver's list drops it
+  while it is not there.
+- **Motion.** The change happens only when the pill's width crosses the threshold (a rotation, a
+  resize, Forward or a pane arriving): Reload's alpha and the host's room change inside that width
+  change's own animation, as the leading glyphs' yields do. The bar's collapse keeps the resting
+  choice: its compact pill is the host alone at any width, so a scroll never moves the host.
+- **Cost.** One comparison per layout pass of the pill; only a change touches the views.
+- **Tests:** `AddressPillSiteFitTests/reloadYieldsOnANarrowPill` (every width 110 to 430 pt,
+  Reload and Stop: hidden, not touchable and not in VoiceOver's list exactly below the threshold;
+  the SE's 163 pt shows stackoverflow.com whole; the collapse keeps the choice). Captures: the
+  quick matrix's `se` rows.
+
+## Short titles in the tab strip (2026-12-08, titles-hosts)
+
+- **The strip's tabs and split entries show the gallery's and the sidebar's short title**, from the
+  window's one `ShortTitles` (`BrowserSession.shortTitles`), through the same `ShortTitleBinding`:
+  the full title while it fits, else the longest short form that fits, else the shortest, cut. No
+  second computation: the strip reads the cache, and a title it shows first asks the rules once,
+  off the main thread, as any row does.
+- **The room is the tab's, not the label's.** A strip tab centres its tile and title as one group
+  and sizes the label to its text, so the binding fits against the widest the title can be
+  (`StripTabContent.titleRoom`: the tab less its pads, the tile, and the close button's room on
+  the tab on screen), then the group centres on what it shows. Every width the strip takes (the
+  row's share, down to `FixedChoices.tabStripItemWidth`) is tested, on screen and off, and a
+  split's entry the same way.
+- **Per frame: nothing new.** The fit runs in the cell's layout pass, only when its width, font,
+  text or short form changed (the binding remembers its last inputs), never on a scroll.
+- **A late short form** crossfades in (`Motion.crossfade`) and the group recentres on
+  `Motion.quick`, never under a finger (the strip's scroll, a drag to reorder or combine, a
+  separate pinch: `ShortTitleRefresh`). A combine's drop lands on the split's right icon where the
+  entry will draw it, measured with the text it will show.
+
+## Old-style `xn--` labels and international hosts in the pill (2026-12-08, titles-hosts)
+
+Closes the "Known difference" of "The app maps Unicode hosts as the server does".
+
+- **Site Comments keys take old-style labels, as the server does.** An `xn--` label is accepted
+  under the browser's rule (it is what the URL Standard's mapping makes of its own Unicode form)
+  or under the server's rule before 2026-12-08 (`legacyPunyLabel`: NFKC, lowercase, Punycode,
+  close to IDNA 2003): every character outside ASCII a letter, mark, number, symbol or
+  punctuation, lowercase and NFKC change nothing, the encoding gives the label back. Examples a
+  browser refuses but the server keys: Cherokee small letters (UTS 46 maps them to the capitals),
+  a leading combining mark, a bidi mix. `CommentHost.ascii(forHost:)` stays the browser's rule
+  (the shared vectors' `ascii` column); `key(forHost:)` takes both, so the app and the server key
+  the same set of names. A character newer than the server's Unicode tables (Go 1.27: 17.0) is
+  refused, as the server refuses it (`CommentHost.legacyUnicodeVersion`; raise it with the
+  server's Go). `Punycode.encode` (RFC 3492) is new for the round trip.
+- **Invalid Punycode has no key in any label** (`xn--a`, a delimiter with nothing after it,
+  digits past the last code point), and a name mixing a good label with a bad one has none.
+- **Safe to accept:** a key is shown only in its ASCII form, so an old-style label can never show
+  a look-alike letter, and the server already accepts these keys (the set never shrinks).
+- **The pill never decodes a host.** International names show in their ASCII form, valid,
+  old-style or invalid, whole-script or mixed-script look-alikes alike ("аpple.com" in Cyrillic
+  reads `xn--pple-43d.com`), split by the Public Suffix List like any ASCII name. The one gap was
+  a URL Foundation made from Unicode text (a typed "bücher.de" before WebKit commits it): its
+  `host()` is percent-escaped ("b%C3%BCcher.de"), so the pill showed the escapes. It now shows
+  the ASCII form WebKit loads (`HostDisplay.host(of:)`). Escapes it never decodes: an escaped
+  ASCII character ("exa%2Emple.com" is another name unescaped) and escapes typed by hand (they
+  decode to raw Unicode): both show whole, as escapes, with no site vouched for.
+- **Not taken:** showing Unicode for "safe" scripts (Chrome's IDN policy). It needs a script and
+  confusable table kept current, and the decision of 2026-12 stands: no look-alike letters.
+- **Tests:** shared vectors `comment-host-idna.json` (13 new: old-style, upper case, `www` folded,
+  mixed with a valid or an invalid label, invalid Punycode), run by the server's
+  `TestHostIDNAFixture` and the app's `SiteCommentsRulesTests`; `oldStyleLabels` and
+  `punycodeRoundTrips` there; `HostDisplayTests/internationalHostsShowInASCII` and
+  `escapesStayEscaped` (the pill's table).

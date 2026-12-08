@@ -12836,9 +12836,15 @@ and the top of Pay, and the page never moved).
 - **The form's submit button counts too.** Besides the first control after the field that the
   capsule covers, the reveal clears the form's submit button when the move would leave it under
   the capsule, when it fits on screen with the focused field (`__plainAutoFill.reveal`).
-- **Gaps that let the field and Pay fit on the SE.** The reveal keeps 4 pt between what it
-  clears and the capsule, and 4 pt above the focused field (16 and 8 before): on the SE the card
-  number and Pay are 284 pt apart in a 292 pt space, and the old gaps made Pay "not fit".
+- **Gaps that let the field and Pay fit on small screens.** The reveal keeps 4 pt between what
+  it clears and the capsule, and lets the focused field's top reach the visible top when that is
+  what it takes (16 and 8 pt before): on the SE field-to-Pay is 284 pt in 292 pt, on the Duo's
+  outer screen 284 in 285. Where they still don't fit (the Duo's inner screen with the keyboard
+  up), the focused field wins, as before.
+- **Where things are comes from the shell, in the page's own coordinates.** The script no longer
+  reads the visual viewport for the capsule's place: the shell gives the visible top (under a
+  top bar too, `obscuredContentInsets`), a 4 pt gap above the capsule and the keyboard's top, and
+  the script compares them with the fields in document coordinates.
 - **A short page gets the room to move.** A checkout's last step can be shorter than the screen:
   the move is no longer held to the scroll range's end, and the shell adds what is missing to
   the room under the page while the capsule shows (never less while it shows, none after).

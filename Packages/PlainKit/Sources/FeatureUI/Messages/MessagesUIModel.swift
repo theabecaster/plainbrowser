@@ -70,6 +70,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// A DM the user asked for that the other person has not accepted: the header says so once,
     /// and what can't go until then waits on its bubble ("Sends when Ana accepts").
     public var isWaitingForAccept = false
+    /// The people typing here now, the first to start first. Empty when nobody is. Live state:
+    /// never stored, and gone with the connection.
+    public var typing: [ChatPerson] = []
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -443,6 +446,10 @@ public protocol MessagesUIModel: AnyObject {
 
     func draft(in conversation: UUID) -> String
     func setDraft(_ text: String, in conversation: UUID)
+    /// The user is writing in the conversation's field (true, on every change that leaves text
+    /// in it) or cleared it (false). Sending, and the conversation leaving the screen, end it by
+    /// themselves. The model decides what the other side is told, and when.
+    func setTyping(_ typing: Bool, in conversation: UUID)
 
     /// Sends text, a card, or both. Returns the new message's id; it shows at once as `sending`.
     @discardableResult

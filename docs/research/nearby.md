@@ -196,7 +196,7 @@ and main-actor.
 
 | What | Where | Meaning |
 |---|---|---|
-| Run it | `nearby.setShown(true/false)` from a screen's appear/disappear; `setActive` follows the app | The radio and the server asks run only while some screen shows it and Plain is in front. The Passport's drop-down uses `toggle()` and `setVisible` |
+| Run it | `nearby.setShown(true/false)` from a screen's appear/disappear, and false while Plain is in the background (Add Friends does both) | The radio and the server asks run only while some screen shows it and Plain is in front. The Passport's drop-down (`toggle()`, `setVisible`, `setActive`) was removed 2026-12-08: Add Friends is the one place |
 | Permission | `session.phase` | `.explaining` (never asked: show one line and Continue, which calls `session.allow()`), `.starting`, `.looking`, `.denied` (Local Network off: Open Settings; people on the same Wi-Fi still show), `.wifiOff`, `.unsupported`, `.failed(.offline/.busy/.other)` (`retry()` for `.other`) |
 | Nobody yet | `session.isQuiet` | Looking 20 s with nobody: say so with what to try, stop the pulse |
 | The live list | `session.people` | In the order first found. `Person`: `accountID`, `handle`, `name` (empty when matched by network only), `k`, `via` (`.radio`, `.network`), `meetCode` |

@@ -666,7 +666,7 @@ so two clients never read one signed body two ways:
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
 | `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
-| `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay |
+| `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay, so a recipient also drops one whose `sender_ts` is not above the last it took from that device in that conversation. **[app]** Sent only to the other members' devices (not the account's own), only in an accepted conversation that is not a request either way, never to or from a blocked account, never to an account whose key change waits, and only while Read Receipts is on; a recipient applies the same rules before showing it. A recipient ends "typing" 10 s after the last `on`, at a `message` envelope from that account, and when its stream ends. Every failure is dropped silently: no failure record, no resend request (decisions.md, "Messages: typing indicators") |
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
 whole encrypted object, base64url), `size` (encrypted bytes), `type` (`image/heic`,
@@ -1238,9 +1238,11 @@ UTF-8 JSON:
 
 ### Handoff records [ext, app]
 
-The Share extension sends only one-to-one (UX plan §4), so it needs no commit handling beyond
-creating a DM with a contact already in the snapshot. Its sends follow these steps, and the app's
-own outbox follows the same rules:
+The Share extension sends to any accepted conversation in the snapshot, groups too, at the
+membership version the snapshot holds; it creates no conversation and handles no commit (a
+`membership_stale` leaves the record to the app). Built 2026-12-07 (docs/decisions.md, "Share
+sheet: Send sends"); before that the extension only wrote the record. Its sends follow these
+steps, and the app's own outbox follows the same rules:
 
 The record's files and the app's import transaction are storage S6.20 to S6.22. The rules:
 
@@ -1263,6 +1265,8 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    resends a stored bundle unchanged, so the server's dedup key answers with the first `seq`; a
    record without a stored bundle was never sent, so the app seals it fresh with the same client
    id. A dormant sending device gets no `self` copy, so the record is the app's only source.
+   When the extension had the server's answer it stores it in the record too (`sent.json`:
+   `seq`, `accepted_at`), and the import settles the message with it instead of posting again.
 5. Because every send of a client id carries the stored bundle, `id_reused` (same id, other hash)
    cannot happen in an honest flow. If it does, a bundle from this device with this id is
    committed (the dedup key includes the device), so the app treats the message as sent with the

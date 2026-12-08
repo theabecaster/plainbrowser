@@ -54,6 +54,9 @@ struct MessagesAPI: Sendable {
     let baseURL: URL
     let clientHeader: String
     let transport: any MessagesTransport
+    /// A shorter wait for an answer than the transport's own, where someone watches the request
+    /// (the Share extension's send).
+    var timeout: TimeInterval? = nil
 
     private struct ErrorHead: Decodable {
         let error: String
@@ -66,6 +69,7 @@ struct MessagesAPI: Sendable {
         // `path` starts with "/v1" and may carry a query.
         var request = URLRequest(url: URL(string: baseURL.absoluteString + path)!)
         request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }

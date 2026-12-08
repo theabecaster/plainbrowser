@@ -1,0 +1,162 @@
+// Real page titles as the sites write them (checked against each site's title format, 2026-12),
+// with the short title a person would write for a narrow row: the page's own words, no site name
+// (the row's icon shows the site). `rules` is what `TitleShortener` gives today; a change to the
+// rules that moves a row must update it on purpose. docs/research/notes.md, "Short tab titles".
+enum TitleShortenerCorpus {
+    struct Entry {
+        let title: String
+        let host: String
+        /// What a person would write.
+        let ideal: String
+        /// What the rules give (locked by `TitleShortenerTests`).
+        let rules: String
+        /// The page is the site's front page.
+        var root = false
+    }
+
+    static let entries: [Entry] = [
+        // Stores
+        Entry(title: "Amazon.com: Apple AirPods Pro (2nd Generation) Wireless Ear Buds with USB-C Charging, Up to 2X More Active Noise Cancelling Bluetooth Headphones, Transparency Mode, Adaptive Audio : Electronics", host: "www.amazon.com", ideal: "AirPods Pro (2nd Generation)", rules: "Apple AirPods Pro (2nd Generation) Wireless Ear Buds"),
+        Entry(title: "Amazon.com: Kindle Paperwhite (16 GB) – Our fastest Kindle ever, with new 7\" glare-free display and weeks of battery life – Black : Amazon Devices & Accessories", host: "www.amazon.com", ideal: "Kindle Paperwhite (16 GB)", rules: "Kindle Paperwhite (16 GB)"),
+        Entry(title: "Amazon.com : Keurig K-Mini Single Serve Coffee Maker, Black : Everything Else", host: "www.amazon.com", ideal: "Keurig K-Mini Coffee Maker", rules: "Keurig K-Mini Single Serve Coffee Maker, Black"),
+        Entry(title: "Amazon.co.uk: Low Prices in Electronics, Books, Sports Equipment & more", host: "www.amazon.co.uk", ideal: "Amazon", rules: "Amazon", root: true),
+        Entry(title: "Your Account", host: "www.amazon.com", ideal: "Your Account", rules: "Your Account"),
+        Entry(title: "Apple 2025 MacBook Air 13-inch Laptop with M4 chip - Best Buy", host: "www.bestbuy.com", ideal: "Apple 2025 MacBook Air 13-inch Laptop", rules: "Apple 2025 MacBook Air 13-inch Laptop with M4 chip"),
+        Entry(title: "Ninja AF101 Air Fryer, 4 Qt, Black/Gray - Walmart.com", host: "www.walmart.com", ideal: "Ninja AF101 Air Fryer", rules: "Ninja AF101 Air Fryer, 4 Qt, Black/Gray"),
+        Entry(title: "LEGO Star Wars Millennium Falcon 75375 Building Set : Target", host: "www.target.com", ideal: "LEGO Star Wars Millennium Falcon 75375", rules: "LEGO Star Wars Millennium Falcon 75375 Building Set"),
+        Entry(title: "Handmade Ceramic Mug, Speckled Stoneware Coffee Cup - Etsy", host: "www.etsy.com", ideal: "Handmade Ceramic Mug", rules: "Handmade Ceramic Mug, Speckled Stoneware Coffee Cup"),
+        Entry(title: "Apple iPhone 15 Pro 128GB Natural Titanium Unlocked Very Good | eBay", host: "www.ebay.com", ideal: "iPhone 15 Pro 128GB Natural Titanium", rules: "Apple iPhone 15 Pro 128GB Natural Titanium Unlocked Very Good"),
+        Entry(title: "iPhone 17 Pro and iPhone 17 Pro Max - Apple", host: "www.apple.com", ideal: "iPhone 17 Pro and iPhone 17 Pro Max", rules: "iPhone 17 Pro and iPhone 17 Pro Max"),
+        Entry(title: "Buy AirPods Pro 3 - Apple", host: "www.apple.com", ideal: "Buy AirPods Pro 3", rules: "Buy AirPods Pro 3"),
+        Entry(title: "IKEA KALLAX Shelf unit, white, 30 3/8x57 7/8 \" - IKEA", host: "www.ikea.com", ideal: "KALLAX Shelf unit", rules: "IKEA KALLAX Shelf unit, white, 30 3/8x57 7/8 \""),
+        Entry(title: "Patagonia Men's Better Sweater Fleece Jacket | REI Co-op", host: "www.rei.com", ideal: "Patagonia Men's Better Sweater Fleece Jacket", rules: "Patagonia Men's Better Sweater Fleece Jacket"),
+        Entry(title: "Nike Air Force 1 '07 Men's Shoes. Nike.com", host: "www.nike.com", ideal: "Nike Air Force 1 '07 Men's Shoes", rules: "Nike Air Force 1 '07 Men's Shoes"),
+        Entry(title: "Costco Wholesale", host: "www.costco.com", ideal: "Costco Wholesale", rules: "Costco Wholesale", root: true),
+        Entry(title: "Wireless Earbuds - AliExpress", host: "www.aliexpress.com", ideal: "Wireless Earbuds", rules: "Wireless Earbuds"),
+
+        // Encyclopedias and references
+        Entry(title: "Swift (programming language) - Wikipedia", host: "en.wikipedia.org", ideal: "Swift (programming language)", rules: "Swift (programming language)"),
+        Entry(title: "Ada Lovelace - Wikipedia", host: "en.wikipedia.org", ideal: "Ada Lovelace", rules: "Ada Lovelace"),
+        Entry(title: "Wikipedia, the free encyclopedia", host: "en.wikipedia.org", ideal: "Wikipedia, the free encyclopedia", rules: "Wikipedia, the free encyclopedia"),
+        Entry(title: "Liste der Städte in Deutschland – Wikipedia", host: "de.wikipedia.org", ideal: "Liste der Städte in Deutschland", rules: "Liste der Städte in Deutschland"),
+        Entry(title: "Revolución mexicana - Wikipedia, la enciclopedia libre", host: "es.wikipedia.org", ideal: "Revolución mexicana", rules: "Revolución mexicana"),
+        Entry(title: "SERENDIPITY Definition & Meaning - Merriam-Webster", host: "www.merriam-webster.com", ideal: "Serendipity Definition & Meaning", rules: "SERENDIPITY Definition & Meaning"),
+        Entry(title: "Photosynthesis | Definition, Formula, Process, Diagram, Reactants, Products, & Facts | Britannica", host: "www.britannica.com", ideal: "Photosynthesis", rules: "Photosynthesis"),
+        Entry(title: "Array.prototype.map() - JavaScript | MDN", host: "developer.mozilla.org", ideal: "Array.prototype.map()", rules: "Array.prototype.map()"),
+        Entry(title: "UICollectionView | Apple Developer Documentation", host: "developer.apple.com", ideal: "UICollectionView", rules: "UICollectionView"),
+        Entry(title: "Foundation Models | Apple Developer Documentation", host: "developer.apple.com", ideal: "Foundation Models", rules: "Foundation Models"),
+        Entry(title: "The Swift Programming Language: Documentation", host: "docs.swift.org", ideal: "The Swift Programming Language: Documentation", rules: "The Swift Programming Language: Documentation"),
+        Entry(title: "Python 3.13 documentation", host: "docs.python.org", ideal: "Python 3.13 documentation", rules: "Python 3.13 documentation"),
+        Entry(title: "pandas.DataFrame.merge — pandas 2.2.3 documentation", host: "pandas.pydata.org", ideal: "pandas.DataFrame.merge", rules: "pandas.DataFrame.merge"),
+
+        // Developer sites
+        Entry(title: "GitHub - apple/swift: The Swift Programming Language", host: "github.com", ideal: "apple/swift: The Swift Programming Language", rules: "apple/swift: The Swift Programming Language"),
+        Entry(title: "GitHub - ghostty-org/ghostty: 👻 Ghostty is a fast, feature-rich, and cross-platform terminal emulator that uses platform-native UI and GPU acceleration.", host: "github.com", ideal: "ghostty-org/ghostty", rules: "ghostty-org/ghostty"),
+        Entry(title: "Crash when opening settings on iOS 27 · Issue #4821 · example/app", host: "github.com", ideal: "Crash when opening settings on iOS 27", rules: "Crash when opening settings on iOS 27"),
+        Entry(title: "Add short tab titles by abe · Pull Request #212 · example/plain", host: "github.com", ideal: "Add short tab titles", rules: "Add short tab titles by abe"),
+        Entry(title: "swift - How do I convert a String to an Int in Swift? - Stack Overflow", host: "stackoverflow.com", ideal: "How do I convert a String to an Int in Swift?", rules: "How do I convert a String to an Int in Swift?"),
+        Entry(title: "ios - UICollectionView cell not resizing after rotation - Stack Overflow", host: "stackoverflow.com", ideal: "UICollectionView cell not resizing after rotation", rules: "UICollectionView cell not resizing after rotation"),
+        Entry(title: "Why is processing a sorted array faster than processing an unsorted array? - Stack Overflow", host: "stackoverflow.com", ideal: "Why is processing a sorted array faster than an unsorted array?", rules: "Why is processing a sorted array faster than processing an unsorted array?"),
+        Entry(title: "bash - How to check if a directory exists? - Unix & Linux Stack Exchange", host: "unix.stackexchange.com", ideal: "How to check if a directory exists?", rules: "How to check if a directory exists?"),
+        Entry(title: "Show HN: A terminal that renders at 120 fps | Hacker News", host: "news.ycombinator.com", ideal: "Show HN: A terminal that renders at 120 fps", rules: "Show HN: A terminal that renders at 120 fps"),
+        Entry(title: "Hacker News", host: "news.ycombinator.com", ideal: "Hacker News", rules: "Hacker News", root: true),
+        Entry(title: "Hey Siri, open the pod bay doors · Discussion #88 · example/assistant", host: "github.com", ideal: "Hey Siri, open the pod bay doors", rules: "Hey Siri, open the pod bay doors"),
+        Entry(title: "npm: react", host: "www.npmjs.com", ideal: "react", rules: "npm: react"),
+        Entry(title: "Releases · swiftlang/swift", host: "github.com", ideal: "Releases", rules: "Releases"),
+        Entry(title: "Pricing | Vercel", host: "vercel.com", ideal: "Pricing", rules: "Pricing"),
+        Entry(title: "Railway | Deploy apps, databases, and more", host: "railway.com", ideal: "Railway", rules: "Railway", root: true),
+
+        // News
+        Entry(title: "Apple unveils iPhone 17 lineup with thinner Air model | Reuters", host: "www.reuters.com", ideal: "Apple unveils iPhone 17 lineup with thinner Air model", rules: "Apple unveils iPhone 17 lineup with thinner Air model"),
+        Entry(title: "Fed holds rates steady, signals two cuts later this year as inflation cools - The New York Times", host: "www.nytimes.com", ideal: "Fed holds rates steady", rules: "Fed holds rates steady"),
+        Entry(title: "The Morning: A busy week in Washington - The New York Times", host: "www.nytimes.com", ideal: "The Morning: A busy week in Washington", rules: "The Morning: A busy week in Washington"),
+        Entry(title: "Storm Darragh: Thousands without power as winds hit 90mph - BBC News", host: "www.bbc.com", ideal: "Storm Darragh: Thousands without power", rules: "Storm Darragh: Thousands without power as winds hit 90mph"),
+        Entry(title: "Home - BBC News", host: "www.bbc.co.uk", ideal: "BBC News", rules: "BBC News", root: true),
+        Entry(title: "Scientists map the entire brain of a fruit fly | Science | The Guardian", host: "www.theguardian.com", ideal: "Scientists map the entire brain of a fruit fly", rules: "Scientists map the entire brain of a fruit fly"),
+        Entry(title: "Opinion | Why cities should ban cars from downtown - The Washington Post", host: "www.washingtonpost.com", ideal: "Why cities should ban cars from downtown", rules: "Why cities should ban cars from downtown"),
+        Entry(title: "Nvidia Shares Rise After Earnings Beat Expectations - WSJ", host: "www.wsj.com", ideal: "Nvidia Shares Rise After Earnings Beat Expectations", rules: "Nvidia Shares Rise After Earnings Beat Expectations"),
+        Entry(title: "Markets live: Stocks slip as investors weigh jobs data - The Wall Street Journal", host: "www.wsj.com", ideal: "Stocks slip as investors weigh jobs data", rules: "Stocks slip as investors weigh jobs data"),
+        Entry(title: "The iPhone 17 Pro review: a camera with a phone attached | The Verge", host: "www.theverge.com", ideal: "The iPhone 17 Pro review", rules: "The iPhone 17 Pro review"),
+        Entry(title: "Apple's M5 chip benchmarks leak ahead of launch - Ars Technica", host: "arstechnica.com", ideal: "Apple's M5 chip benchmarks leak ahead of launch", rules: "Apple's M5 chip benchmarks leak ahead of launch"),
+        Entry(title: "Hurricane season 2025: What to know about the forecast | CNN", host: "www.cnn.com", ideal: "Hurricane season 2025", rules: "Hurricane season 2025: What to know about the forecast"),
+        Entry(title: "Live updates: Election results 2024 | AP News", host: "apnews.com", ideal: "Election results 2024", rules: "Election results 2024"),
+        Entry(title: "How a tiny startup built the fastest browser on the iPhone | TechCrunch", host: "techcrunch.com", ideal: "How a tiny startup built the fastest browser on the iPhone", rules: "How a tiny startup built the fastest browser on the iPhone"),
+        Entry(title: "El Gobierno aprueba la reforma de las pensiones | Economía | EL PAÍS", host: "elpais.com", ideal: "El Gobierno aprueba la reforma de las pensiones", rules: "El Gobierno aprueba la reforma de las pensiones"),
+        Entry(title: "Bundestag beschließt Haushalt für 2025 | tagesschau.de", host: "www.tagesschau.de", ideal: "Bundestag beschließt Haushalt für 2025", rules: "Bundestag beschließt Haushalt für 2025"),
+        Entry(title: "Le Monde.fr - Actualités et Infos en France et dans le monde", host: "www.lemonde.fr", ideal: "Le Monde", rules: "Le Monde", root: true),
+        Entry(title: "The best laptops of 2025, tested and reviewed | Engadget", host: "www.engadget.com", ideal: "The best laptops of 2025", rules: "The best laptops of 2025, tested and reviewed"),
+        Entry(title: "Apple Event - September 9 - Apple Newsroom", host: "www.apple.com", ideal: "Apple Event – September 9", rules: "Apple Event – September 9"),
+        Entry(title: "Bloomberg - Are you a robot?", host: "www.bloomberg.com", ideal: "Are you a robot?", rules: "Are you a robot?"),
+        Entry(title: "What we know about the outage that took down half the internet : NPR", host: "www.npr.org", ideal: "What we know about the outage that took down half the internet", rules: "What we know about the outage that took down half the internet"),
+        Entry(title: "NFL Week 14 scores, highlights, news: Chiefs clinch playoff spot - ESPN", host: "www.espn.com", ideal: "NFL Week 14 scores, highlights, news", rules: "NFL Week 14 scores, highlights, news: Chiefs clinch playoff spot"),
+        Entry(title: "Premier League table, fixtures and results - BBC Sport", host: "www.bbc.com", ideal: "Premier League table, fixtures and results", rules: "Premier League table, fixtures and results"),
+
+        // Social, video, forums
+        Entry(title: "(3) Never Gonna Give You Up - Rick Astley (Official Music Video) - YouTube", host: "www.youtube.com", ideal: "Never Gonna Give You Up – Rick Astley", rules: "Never Gonna Give You Up"),
+        Entry(title: "How to Make Perfect Pizza at Home | Gordon Ramsay - YouTube", host: "www.youtube.com", ideal: "How to Make Perfect Pizza at Home", rules: "How to Make Perfect Pizza at Home"),
+        Entry(title: "YouTube", host: "m.youtube.com", ideal: "YouTube", rules: "YouTube"),
+        Entry(title: "r/swift on Reddit: Is SwiftUI ready for production in 2025?", host: "www.reddit.com", ideal: "Is SwiftUI ready for production in 2025?", rules: "Is SwiftUI ready for production in 2025?"),
+        Entry(title: "What's the best budget mechanical keyboard? : r/MechanicalKeyboards", host: "www.reddit.com", ideal: "What's the best budget mechanical keyboard?", rules: "What's the best budget mechanical keyboard?"),
+        Entry(title: "Reddit - Dive into anything", host: "www.reddit.com", ideal: "Reddit", rules: "Reddit", root: true),
+        Entry(title: "Tim Cook on X: \"Today we're introducing the most powerful iPhone ever.\" / X", host: "x.com", ideal: "Tim Cook: \"Today we're introducing the most powerful iPhone ever.\"", rules: "Tim Cook: \"Today we're introducing the most powerful iPhone ever.\""),
+        Entry(title: "Home / X", host: "x.com", ideal: "X", rules: "X", root: true),
+        Entry(title: "NASA (@nasa) • Instagram photos and videos", host: "www.instagram.com", ideal: "NASA (@nasa)", rules: "NASA (@nasa)"),
+        Entry(title: "(20+) Facebook", host: "www.facebook.com", ideal: "Facebook", rules: "Facebook"),
+        Entry(title: "Satya Nadella | LinkedIn", host: "www.linkedin.com", ideal: "Satya Nadella", rules: "Satya Nadella"),
+        Entry(title: "(5) Feed | LinkedIn", host: "www.linkedin.com", ideal: "Feed", rules: "Feed"),
+        Entry(title: "Watch Stranger Things | Netflix Official Site", host: "www.netflix.com", ideal: "Watch Stranger Things", rules: "Watch Stranger Things"),
+        Entry(title: "Twitch", host: "www.twitch.tv", ideal: "Twitch", rules: "Twitch"),
+        Entry(title: "Lofi Girl - Twitch", host: "www.twitch.tv", ideal: "Lofi Girl", rules: "Lofi Girl"),
+        Entry(title: "Bohemian Rhapsody - song and lyrics by Queen | Spotify", host: "open.spotify.com", ideal: "Bohemian Rhapsody – Queen", rules: "Bohemian Rhapsody – song and lyrics by Queen"),
+        Entry(title: "Dune: Part Two (2024) - IMDb", host: "www.imdb.com", ideal: "Dune: Part Two (2024)", rules: "Dune: Part Two (2024)"),
+        Entry(title: "Dune: Part Two | Rotten Tomatoes", host: "www.rottentomatoes.com", ideal: "Dune: Part Two", rules: "Dune: Part Two"),
+        Entry(title: "Pinterest", host: "www.pinterest.com", ideal: "Pinterest", rules: "Pinterest"),
+        Entry(title: "Medium – Where good ideas find you.", host: "medium.com", ideal: "Medium", rules: "Medium", root: true),
+        Entry(title: "Building a Browser in Swift: Lessons Learned | by Jane Doe | Medium", host: "medium.com", ideal: "Building a Browser in Swift: Lessons Learned", rules: "Building a Browser in Swift: Lessons Learned"),
+        Entry(title: "The Case for Slow Software - by Sam Writer - Notes", host: "samwriter.substack.com", ideal: "The Case for Slow Software", rules: "The Case for Slow Software"),
+
+        // Search, mail, tools
+        Entry(title: "swift async let - Google Search", host: "www.google.com", ideal: "swift async let", rules: "swift async let"),
+        Entry(title: "Google", host: "www.google.com", ideal: "Google", rules: "Google"),
+        Entry(title: "best ramen near me at DuckDuckGo", host: "duckduckgo.com", ideal: "best ramen near me", rules: "best ramen near me"),
+        Entry(title: "Inbox (3) - abe@example.com - Gmail", host: "mail.google.com", ideal: "Inbox (3)", rules: "Inbox (3)"),
+        Entry(title: "Untitled document - Google Docs", host: "docs.google.com", ideal: "Untitled document", rules: "Untitled document"),
+        Entry(title: "Q3 Budget Plan - Google Sheets", host: "docs.google.com", ideal: "Q3 Budget Plan", rules: "Q3 Budget Plan"),
+        Entry(title: "Google Maps", host: "www.google.com", ideal: "Google Maps", rules: "Google Maps"),
+        Entry(title: "Mail - Abraham - Outlook", host: "outlook.live.com", ideal: "Mail", rules: "Mail"),
+        Entry(title: "Notion – The all-in-one workspace for your notes, tasks, wikis, and databases.", host: "www.notion.so", ideal: "Notion", rules: "Notion", root: true),
+        Entry(title: "Sprint Planning | Notion", host: "www.notion.so", ideal: "Sprint Planning", rules: "Sprint Planning"),
+        Entry(title: "Figma: The Collaborative Interface Design Tool", host: "www.figma.com", ideal: "Figma", rules: "Figma", root: true),
+        Entry(title: "ChatGPT", host: "chatgpt.com", ideal: "ChatGPT", rules: "ChatGPT"),
+        Entry(title: "DeepL Translate: The world's most accurate translator", host: "www.deepl.com", ideal: "DeepL Translate", rules: "DeepL Translate", root: true),
+        Entry(title: "Weather Forecast and Conditions for Mexico City - The Weather Channel | Weather.com", host: "weather.com", ideal: "Weather for Mexico City", rules: "Weather Forecast and Conditions for Mexico City"),
+        Entry(title: "Flights from New York to London | Google Flights", host: "www.google.com", ideal: "Flights from New York to London", rules: "Flights from New York to London"),
+        Entry(title: "Sign in - Google Accounts", host: "accounts.google.com", ideal: "Sign in", rules: "Sign in"),
+        Entry(title: "Sign In | Bank of America", host: "secure.bankofamerica.com", ideal: "Sign In", rules: "Sign In"),
+        Entry(title: "Booking.com | Official site | The best hotels, flights, car rentals & accommodations", host: "www.booking.com", ideal: "Booking.com", rules: "Booking", root: true),
+        Entry(title: "Hotel Arts Barcelona, Barcelona (updated prices 2025)", host: "www.booking.com", ideal: "Hotel Arts Barcelona", rules: "Hotel Arts Barcelona, Barcelona"),
+        Entry(title: "Airbnb | Vacation rentals, cabins, beach houses, & more", host: "www.airbnb.com", ideal: "Airbnb", rules: "Airbnb", root: true),
+        Entry(title: "Joe's Pizza - New York, NY - Yelp", host: "www.yelp.com", ideal: "Joe's Pizza – New York, NY", rules: "Joe's Pizza – New York, NY"),
+        Entry(title: "THE 10 BEST Things to Do in Lisbon (2025) - Must-See Attractions", host: "www.tripadvisor.com", ideal: "THE 10 BEST Things to Do in Lisbon (2025)", rules: "THE 10 BEST Things to Do in Lisbon (2025)"),
+
+        // Recipes, health, how-to, government
+        Entry(title: "Easy Banana Bread Recipe (Moist and Delicious!) | Allrecipes", host: "www.allrecipes.com", ideal: "Easy Banana Bread Recipe", rules: "Easy Banana Bread Recipe"),
+        Entry(title: "Classic Chocolate Chip Cookies Recipe - NYT Cooking", host: "cooking.nytimes.com", ideal: "Classic Chocolate Chip Cookies Recipe", rules: "Classic Chocolate Chip Cookies Recipe"),
+        Entry(title: "Migraine - Symptoms and causes - Mayo Clinic", host: "www.mayoclinic.org", ideal: "Migraine – Symptoms and causes", rules: "Migraine – Symptoms and causes"),
+        Entry(title: "Flu (Influenza): Symptoms, Causes & Treatment | Cleveland Clinic", host: "my.clevelandclinic.org", ideal: "Flu (Influenza)", rules: "Flu (Influenza): Symptoms, Causes & Treatment"),
+        Entry(title: "How to Change a Car Tire (with Pictures) - wikiHow", host: "www.wikihow.com", ideal: "How to Change a Car Tire", rules: "How to Change a Car Tire"),
+        Entry(title: "Apply for a Passport | Travel.State.Gov", host: "travel.state.gov", ideal: "Apply for a Passport", rules: "Apply for a Passport"),
+        Entry(title: "Free File: Do your Federal Taxes for Free | Internal Revenue Service", host: "www.irs.gov", ideal: "Free File", rules: "Free File: Do your Federal Taxes for Free"),
+        Entry(title: "Renew your driving licence - GOV.UK", host: "www.gov.uk", ideal: "Renew your driving licence", rules: "Renew your driving licence"),
+        Entry(title: "Mortgage Calculator - Free Home Loan Calculator | Zillow", host: "www.zillow.com", ideal: "Mortgage Calculator", rules: "Mortgage Calculator – Free Home Loan Calculator"),
+        Entry(title: "123 Main St, Springfield, IL 62701 | MLS #12345 | Zillow", host: "www.zillow.com", ideal: "123 Main St, Springfield, IL 62701", rules: "123 Main St, Springfield, IL 62701"),
+        Entry(title: "Course: Introduction to Computer Science | Harvard University", host: "pll.harvard.edu", ideal: "Introduction to Computer Science", rules: "Course: Introduction to Computer Science"),
+        Entry(title: "MIT OpenCourseWare | Free Online Course Materials", host: "ocw.mit.edu", ideal: "MIT OpenCourseWare", rules: "MIT OpenCourseWare", root: true),
+        Entry(title: "localhost:3000", host: "localhost", ideal: "localhost:3000", rules: "localhost:3000"),
+        Entry(title: "Index of /pub/", host: "ftp.example.org", ideal: "Index of /pub/", rules: "Index of /pub/"),
+        Entry(title: "404 Not Found", host: "example.com", ideal: "404 Not Found", rules: "404 Not Found"),
+        Entry(title: "Example Domain", host: "example.com", ideal: "Example Domain", rules: "Example Domain"),
+        Entry(title: "東京の天気 - Yahoo!天気・災害", host: "weather.yahoo.co.jp", ideal: "東京の天気", rules: "東京の天気"),
+        Entry(title: "Apple (日本)", host: "www.apple.com", ideal: "Apple (日本)", rules: "Apple (日本)"),
+    ]
+}

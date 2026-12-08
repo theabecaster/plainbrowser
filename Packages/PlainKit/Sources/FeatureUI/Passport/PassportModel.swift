@@ -393,12 +393,19 @@ public final class PassportFixtureService: PassportService {
         #endif
         service.signInMethod = .apple
         service.friends = [Friend(id: "00000000-0000-7000-8000-000000000002", handle: "ana", name: "Ana", conversationID: "conversation-ana")]
+        // Leo's request is a link's card with its picture (owner, 2026-12-07).
+        var leo = FriendRequest(
+            id: "00000000-0000-7000-8000-000000000101", direction: .incoming,
+            from: Friend(id: "00000000-0000-7000-8000-000000000004", handle: "leo"), preview: "Hey, it's Leo from the climbing gym.",
+            receivedAt: created.addingTimeInterval(3600)
+        )
+        leo.text = "Hey, it's Leo from the climbing gym. This is the trail."
+        leo.card = MessageCard(
+            url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, title: "Mist Trail to Vernal Fall",
+            imageAspect: 16.0 / 9.0, imageFile: fixtureCardPicture()
+        )
         service.requests = [
-            FriendRequest(
-                id: "00000000-0000-7000-8000-000000000101", direction: .incoming,
-                from: Friend(id: "00000000-0000-7000-8000-000000000004", handle: "leo"), preview: "Hey, it's Leo from the climbing gym.",
-                receivedAt: created.addingTimeInterval(3600)
-            ),
+            leo,
             FriendRequest(
                 id: "00000000-0000-7000-8000-000000000102", direction: .incoming,
                 from: Friend(id: "00000000-0000-7000-8000-000000000006", handle: "sam", name: "Sam"), preview: nil,
@@ -406,6 +413,14 @@ public final class PassportFixtureService: PassportService {
             ),
         ]
         return service
+    }
+
+    /// The fixture card's picture, written once to a temporary file as a received one is kept.
+    private static func fixtureCardPicture() -> URL? {
+        let file = FileManager.default.temporaryDirectory.appending(path: "plain-fixture-request-card.jpg")
+        if FileManager.default.fileExists(atPath: file.path()) { return file }
+        guard let jpeg = FixturePictures.jpeg(index: 1, aspect: 16.0 / 9.0, width: 720), (try? jpeg.write(to: file, options: .atomic)) != nil else { return nil }
+        return file
     }
 
     /// A banned account, as the ban notice's captures show it.

@@ -87,6 +87,8 @@ final class MessagesServiceModel: MessagesUIModel {
             case nil: summary.isReadOnly ? .removed : nil
             }
             row.keyChanged = summary.keyChanged.map(Self.person)
+            // Live, from the engine: nobody shows as typing in a chat nothing can be sent in.
+            if !summary.isReadOnly, let typing = service.typing[summary.id] { row.typing = typing.map(Self.person) }
             return row
         }
     }
@@ -146,10 +148,16 @@ final class MessagesServiceModel: MessagesUIModel {
     func setVisible(_ visible: Bool, conversation: UUID) {
         if visible { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
         service.setVisible(visible, conversationID: Self.string(conversation))
+        // Off screen, nothing is being written here (the engine ends it too).
+        if !visible { service.setTyping(false, conversationID: Self.string(conversation)) }
         if visible {
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
         }
+    }
+
+    func setTyping(_ typing: Bool, in conversation: UUID) {
+        service.setTyping(typing, conversationID: Self.string(conversation))
     }
 
     private func thread(_ conversation: UUID) -> MessagesThread {

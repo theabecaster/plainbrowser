@@ -209,6 +209,7 @@ extension BrowserViewController: GalleryHost {
     /// A new gallery, a child of the browser with its view in the hierarchy, hidden.
     private func makeGallery(_ tabs: GalleryTabs) -> TabGalleryViewController {
         let gallery = TabGalleryViewController(dataSource: tabs)
+        gallery.shortTitles = session.shortTitles
         gallery.onLastTabClosed = { [weak self] in self?.galleryLastTabClosed() }
         addChild(gallery)
         gallery.view.frame = view.bounds

@@ -12,8 +12,8 @@ import UIKit
 /// (`session.people`), where each person stands with you (`relation`), the people who added you
 /// from People Nearby (`incoming`), and Add, Accept and Message in place. Add sends the request and
 /// the other phone shows it at once; Add on someone who already added you accepts, so two people
-/// who both tap Add are friends. The radio runs only while a screen shows it (`setShown`) and Plain
-/// is in front.
+/// who both tap Add are friends. The radio runs only while a screen shows it (`setShown`): Add
+/// Friends, which also stops showing it while Plain is in the background.
 @MainActor
 @Observable
 public final class PassportNearby {
@@ -42,12 +42,6 @@ public final class PassportNearby {
         public var requestID: String
     }
 
-    /// Kept for the Passport's row (`AddState` in the first build): Add's progress or its line.
-    public enum AddState: Equatable, Sendable {
-        case adding
-        case failed(String)
-    }
-
     private enum Step: Equatable {
         case adding, accepting
         case sent(conversationID: String)
@@ -56,14 +50,11 @@ public final class PassportNearby {
     }
 
     public let session: NearbySession
-    public private(set) var isExpanded = false
     /// People who added you from People Nearby while it was shown, newest last. One stays until
     /// you accept, or their request is gone.
     public private(set) var incoming: [Incoming] = []
 
-    @ObservationIgnored private var isVisible = false
-    @ObservationIgnored private var isActive = true
-    @ObservationIgnored private var shownElsewhere = 0
+    @ObservationIgnored private var shownCount = 0
     @ObservationIgnored private weak var service: (any PassportService)?
     @ObservationIgnored private var listeners: [Task<Void, Never>] = []
     private var steps: [String: Step] = [:]
@@ -93,34 +84,15 @@ public final class PassportNearby {
 
     // MARK: When it runs
 
-    /// The Passport's drop-down row.
-    public func toggle() {
-        isExpanded.toggle()
-        Haptic.selection.play()
-        apply()
-    }
-
-    /// The Passport's home came on screen or left it (a pushed screen, the sheet closing).
-    public func setVisible(_ visible: Bool) {
-        isVisible = visible
-        apply()
-    }
-
-    /// Any other screen that shows People Nearby (Add a Friend, a presence line): true while it is
-    /// on screen. Counted, so two screens can each say so.
+    /// A screen that shows People Nearby (Add Friends) says true while it is on screen and Plain is
+    /// in front. Counted, so two screens can each say so.
     public func setShown(_ shown: Bool) {
-        shownElsewhere = max(0, shownElsewhere + (shown ? 1 : -1))
-        apply()
-    }
-
-    /// Plain went to the background or came back.
-    public func setActive(_ active: Bool) {
-        isActive = active
+        shownCount = max(0, shownCount + (shown ? 1 : -1))
         apply()
     }
 
     private func apply() {
-        if isActive && ((isExpanded && isVisible) || shownElsewhere > 0) {
+        if shownCount > 0 {
             session.open()
             listen()
         } else {
@@ -129,12 +101,10 @@ public final class PassportNearby {
             for listener in listeners { listener.cancel() }
             listeners = []
             incoming = []
-            if !isExpanded && shownElsewhere == 0 {
-                steps = [:]
-                confirmed = [:]
-                confirming = []
-                confirmFailed = [:]
-            }
+            steps = [:]
+            confirmed = [:]
+            confirming = []
+            confirmFailed = [:]
         }
     }
 
@@ -229,17 +199,6 @@ public final class PassportNearby {
             return .wantsYou(requestID: request.id)
         }
         return incoming.first { $0.from.id.lowercased() == account }.map { .wantsYou(requestID: $0.requestID) }
-    }
-
-    /// The first build's per-row state, for the Passport's row.
-    public var adds: [String: AddState] {
-        steps.compactMapValues { step in
-            switch step {
-            case .adding, .accepting: .adding
-            case .failed(let line): .failed(line)
-            default: nil
-            }
-        }
     }
 
     // MARK: Add, Accept, Message

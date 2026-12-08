@@ -291,7 +291,7 @@ extension MessagesEngine {
         }) ?? false
     }
 
-    private func settle(_ item: OutboxItem, _ outcome: SendOutcome) async {
+    func settle(_ item: OutboxItem, _ outcome: SendOutcome) async {
         guard let store else { return }
         let now = nowMs
         var changed = true
@@ -527,53 +527,13 @@ extension MessagesEngine {
         }
         guard !audience.targets.isEmpty else { throw SealRefusal.cannotSend("no_devices") }
 
-        guard let senderTs = Identifiers.clientIDTimestamp(item.clientID),
-              let envelopeClass = EnvelopeClass(rawValue: content.envelopeClass)
-        else { throw SealRefusal.cannotSend("bad_item") }
-        let reply: ReplyTarget? = {
-            guard let c = content.replyClientID.flatMap(ID16.init(uuidString:)), let a = content.replyAuthor.flatMap(ID16.init(uuidString:))
-            else { return nil }
-            return ReplyTarget(clientID: c, senderAccount: a)
-        }()
-        let bodyHash = Crypto.sha256(content.body)
-        let isMessageKind = item.kind == .message
-        var envelopes = [BundleHashInput.Envelope]()
-        for target in audience.targets {
-            let isOwn = target.account == own.account
-            // The own devices get a `self` copy; the others the bundle's class (protocol §8).
-            let cls: EnvelopeClass = isOwn ? .selfCopy : envelopeClass
-            var notify = Notify.none
-            if !isOwn {
-                if content.retractSeq != nil {
-                    notify = .retract
-                } else if item.kind == .reaction {
-                    notify = content.quietAccount == target.account.uuidString ? .quiet : .none
-                } else if isMessageKind, envelopeClass == .message, BodyEncoder.metNonce(content.body) == nil {
-                    let pinged = content.pingAccounts.contains(target.account.uuidString) || reply?.senderAccount == target.account
-                    notify = pinged ? .ping : .normal
-                }
-            }
-            let header = EnvelopeHeader(
-                envelopeClass: cls, notify: notify, conversationID: item.conversation, membershipVersion: state.version,
-                membershipHash: state.hash, senderAccount: own.account, senderDevice: own.device, recipientAccount: target.account,
-                recipientDevice: target.device, prekeyID: target.prekey.prekey.prekeyID, clientID: item.clientID, senderTs: senderTs,
-                reply: reply, bodyLen: UInt32(content.body.count), bodyHash: bodyHash
+        do {
+            return try BundleSealer.seal(
+                content, kind: item.kind, clientID: item.clientID, conversation: item.conversation, version: state.version, hash: state.hash,
+                sender: .init(account: own.account, device: own.device, key: deviceKey), targets: audience.targets,
+                excluded: content.audience == .everyone ? audience.excluded : copyTo != nil ? Array(Set(others + audience.excluded)).sorted() : []
             )
-            let sealed: SealedEnvelope
-            do {
-                sealed = try Envelope.seal(header: header, body: content.body, deviceKey: deviceKey, recipientPrekey: target.prekey.prekey.prekeyPub)
-            } catch { throw SealRefusal.cannotSend("seal") }
-            envelopes.append(.init(
-                deviceID: target.device, prekeyID: target.prekey.prekey.prekeyID, envelopeClass: cls, notify: notify, enc: sealed.enc, ct: sealed.ct
-            ))
-        }
-        let input = BundleHashInput(
-            clientID: item.clientID, conversationID: item.conversation, membershipVersion: state.version, membershipHash: state.hash,
-            retractSeq: content.retractSeq,
-            excluded: content.audience == .everyone ? audience.excluded : copyTo != nil ? Array(Set(others + audience.excluded)).sorted() : [],
-            envelopes: envelopes
-        )
-        do { return try Wire.BundleRequest(input) } catch { throw SealRefusal.cannotSend("bundle") }
+        } catch { throw SealRefusal.cannotSend(error.reason) }
     }
 
     /// What an item seals at a membership state. A group name describes the commit its envelope

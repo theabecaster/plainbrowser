@@ -49,6 +49,22 @@ nonisolated enum MessagesWording {
     static let sentALink = String(localized: "Sent a link")
     static let youName = String(localized: "You")
     static let draft = String(localized: "Draft")
+    /// A row's line while someone writes there, in place of the last message. A DM names nobody
+    /// (the row is the person); a group says who, by first name, up to two.
+    static func typing(_ people: [ChatPerson], isGroup: Bool) -> String? {
+        guard !people.isEmpty else { return nil }
+        guard isGroup else { return String(localized: "Typing…") }
+        let names = people.map { $0.name.split(separator: " ").first.map(String.init) ?? $0.name }
+        switch names.count {
+        case 1: return String(localized: "\(names[0]) is typing…")
+        case 2: return String(localized: "\(names[0]) and \(names[1]) are typing…")
+        default: return String(localized: "\(names.count) people are typing…")
+        }
+    }
+    /// VoiceOver's words for the typing bubble: who, also in a DM.
+    static func typingSpoken(_ people: [ChatPerson]) -> String? {
+        typing(people, isGroup: true)
+    }
     static let waitingToSend = String(localized: "Waiting to send")
     /// Under a message held until the other person accepts the request. It goes by itself then:
     /// nothing failed and nothing is asked (owner 2026-12-07). Without a name: a held message

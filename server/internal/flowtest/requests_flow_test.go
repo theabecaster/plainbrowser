@@ -115,6 +115,45 @@ func (e *env) unread(token string) (badge float64, byConv map[string]map[string]
 	return r.Body["badge"].(float64), byConv
 }
 
+// Wire §10: typing is relayed neither to nor from a member whose
+// conversation is still a request; after the accept it is, both ways.
+func TestTypingInRequests(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	c := e.dmChat(ana, ad, ben)
+	c.say(ana, atok, protocol.NotifyNormal)
+	if s := e.stateOf(btok, c.id); s != "request" {
+		t.Fatalf("before the accept: %s", s)
+	}
+	path := "/v1/conversations/" + c.id.String()
+	typing := func(tok string, to ids.ID) {
+		t.Helper()
+		e.clock.Advance(4 * time.Second)
+		e.want(e.call("POST", path+"/typing", tok, map[string]any{"membership_version": c.version,
+			"envelopes": []any{map[string]any{"device_id": to, "prekey_id": b(make([]byte, 16)), "class": "ephemeral",
+				"enc": b(make([]byte, 32)), "ct": b(make([]byte, 528))}}}), 202, "")
+	}
+	as := e.open(atok, int64(e.count(`SELECT last_q FROM device_queues WHERE device_id = $1`, ad.id)), true)
+	as.want("meta")
+	bs := e.open(btok, int64(e.count(`SELECT last_q FROM device_queues WHERE device_id = $1`, bd.id)), true)
+	bs.want("meta")
+	typing(atok, bd.id)
+	bs.quiet(150 * time.Millisecond)
+	typing(btok, ad.id)
+	as.quiet(150 * time.Millisecond)
+
+	e.want(e.call("POST", path+"/accept", btok, nil), 204, "")
+	as.want("row") // request_accepted
+	typing(atok, bd.id)
+	bs.want("typing")
+	typing(btok, ad.id)
+	as.want("typing")
+}
+
 // Wire §8: the DM request lifecycle: one pending message, accept, reply
 // accepts, delete by generation, a new generation with a fresh allowance.
 func TestDMRequests(t *testing.T) {

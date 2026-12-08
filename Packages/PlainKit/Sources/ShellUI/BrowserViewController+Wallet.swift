@@ -1,6 +1,5 @@
 #if canImport(UIKit)
 import DesignSystem
-import PassKit
 import PerfSignposts
 import UIKit
 import WebEngine
@@ -16,8 +15,8 @@ extension BrowserViewController {
         guard view.window != nil else { return false }
         let sheet: UIViewController
         let watcher = WalletSheetWatcher(done: done)
-        if !passes.passes.isEmpty, let controller = PKAddPassesViewController(passes: passes.passes) {
-            controller.delegate = watcher
+        // PassKit's own sheet, made by name: PassKit is loaded by then and never linked (`WalletPassKit`).
+        if !passes.passes.isEmpty, let controller = WalletPassKit.addSheet(for: passes.passes, delegate: watcher) {
             sheet = controller
         } else {
             #if DEBUG
@@ -40,8 +39,9 @@ extension BrowserViewController {
 
 /// Dismisses the Add sheet when PassKit says it is finished (Add or Cancel) and runs `done` once,
 /// whichever way the sheet went.
-private final class WalletSheetWatcher: NSObject, PKAddPassesViewControllerDelegate,
-    UIAdaptivePresentationControllerDelegate {
+/// The sheet's delegate (`PKAddPassesViewControllerDelegate`, by its selector: PassKit is not
+/// linked) and its presentation's.
+private final class WalletSheetWatcher: NSObject, UIAdaptivePresentationControllerDelegate {
     private var done: (() -> Void)?
     nonisolated(unsafe) private static var key: UInt8 = 0
 
@@ -53,7 +53,8 @@ private final class WalletSheetWatcher: NSObject, PKAddPassesViewControllerDeleg
         objc_setAssociatedObject(sheet, &Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    func addPassesViewControllerDidFinish(_ controller: PKAddPassesViewController) {
+    @objc(addPassesViewControllerDidFinish:)
+    func addPassesViewControllerDidFinish(_ controller: UIViewController) {
         finish(controller)
     }
 

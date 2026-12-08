@@ -103,11 +103,49 @@ Captures: section 5. "Signed out" means the embed's and the page's own cookie ja
 store is not persistent and holds nothing of the user's; a page in the viewer uses the profile's
 store, as a tab does, so a user signed in to a site in Plain is signed in there too.
 
-PLATFORM_TABLE
+| Platform | Before (a new tab) | After (the viewer) | Plays signed out? | Seen on the simulator (iPhone 17, 2026-12-07) |
+|---|---|---|---|---|
+| Instagram post | Post frame in a tab: Instagram's embed | The same post frame, in the viewer | Photo: yes. A carousel: the embed shows the first picture and its own arrows | The picture, caption and likes show. A tap on the picture is the embed's own link to instagram.com, which then shows "See this post in the app" (Instagram's wall); Back in the header returns to the post |
+| Instagram reel | Post frame in a tab | The same, in the viewer | Yes, in the embed, after the user's tap, with sound | Plays after one tap; keeps playing through "Open as Tab" |
+| Instagram story, profile | A tab on instagram.com | The page, in the viewer | No: instagram.com asks to sign in for a story; a profile shows a few posts, then the wall | Not captured (no stable public story) |
+| TikTok | Post frame in a tab: TikTok's player (`/player/v1/<id>`) | The same, in the viewer | Yes, in TikTok's player, after the user's tap | The player and its poster show with TikTok's own play glyph. The simulator's tap did not start it (the frame after the tap is the same); on the Duo the same player started on the tap (`docs/decisions.md`, 2026-12-05). To confirm on the test iPhone |
+| YouTube video | A tab on m.youtube.com | The same page, in the viewer | Yes: YouTube's own page plays, muted first, with its "Open App" button | Played by itself, muted; kept playing through "Open as Tab" |
+| YouTube Short | A tab on m.youtube.com | The same page | Yes | m.youtube.com turned the Short's address into its watch page and played it |
+| X | Post frame in a tab: X's `Tweet.html` embed | The same, in the viewer | Text and pictures: yes. Video: X's embed plays it in place | The post, its picture and counts show |
+| Reddit | A tab on reddit.com | The page, in the viewer | Text and pictures: yes. Video: Reddit's own player on the page. Reddit sometimes serves a bot check to a signed-out phone (seen with curl from the owner's network, not in this run) | The thread shows, under Reddit's "Sign in with Google" sheet, which closes |
+| Facebook | A tab on facebook.com | The page, in the viewer | A public Page: yes, with "Log in" and "Open app" banners. A post or reel of a person: mostly the login wall | The Page shows. Facebook's page asked to open its app at once: Plain's "Open this link in another app?" came up over the viewer (the app-links lane's to settle) |
+| Threads | A tab on threads.com | The page, in the viewer | A public profile or post: readable for a moment, then Threads' "Log in" sheet covers it | As described; the same "Open this link in another app?" first |
+| Spotify | A tab on open.spotify.com | The page, in the viewer | No full track: "Sign in to see lyrics and listen to the full track". Spotify's page may play a short preview for some tracks | The track's page shows, with its Play button and the sign-in card |
+| Apple Music | A tab on music.apple.com | The page, in the viewer | A 30 to 90 second preview: yes ("Preview"). The full song needs an Apple Music subscription and sign-in | The song's page with Preview shows |
+| Any article | A tab | The page, in the viewer | Yes | Loads as in a tab |
+
+Not changed here: which platforms use the post frame (`FixedChoices.postFramePlatforms`). Reddit,
+Facebook and Threads have official embeds too (Reddit's `embed.reddit.com`, Facebook's
+`plugins/post.php` and `plugins/video.php`, Threads' `threads.net/.../embed`); moving them into
+the post frame would spare the user their sign-in sheets and app prompts for a public post. Each
+needs `SocialLink` to recognize its post addresses and an `EmbedHostPage` template checked on the
+device, as the first three were: a follow-up, listed in "Left to do".
 
 ## 4. What cannot play without the user's login
 
-LIMITS
+- **Instagram:** private accounts, stories, age-gated posts, and anything past the first post of a
+  profile. The embed shows the fallback ("Instagram can't show this post here.") with the way to
+  the full site, where Instagram asks to sign in. Following the embed's own links (the picture,
+  "View more on Instagram") lands on instagram.com's "See this post in the app" wall.
+- **TikTok:** private videos, videos whose owner turned embedding off, and age-restricted ones:
+  the player says so, and the fallback takes its place.
+- **X:** posts of protected accounts, deleted posts, and "sensitive" media (the embed hides it
+  behind X's own notice, which needs a signed-in X to lift).
+- **YouTube:** age-restricted and members-only videos, and private ones: YouTube's page asks to
+  sign in.
+- **Reddit:** NSFW and quarantined communities, and private ones.
+- **Facebook:** most posts and reels of people (not Pages), groups, and anything not public.
+- **Threads:** everything after the first moments: the "Log in" sheet returns on scroll.
+- **Spotify:** full tracks and podcasts. **Apple Music:** full songs.
+
+In all of these the viewer shows the platform's own sign-in page. A user who signs in there is
+signed in for that site in Plain (the viewer's page uses the profile's website data, as a tab
+does); the post frame's embeds never are (their store keeps nothing).
 
 ## 5. Proof
 

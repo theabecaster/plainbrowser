@@ -173,3 +173,5 @@ before the rest of the device pass). No regression; every difference is within n
 | Search field ready (ms) | 192.1 | 191.4 |
 | Last tab restored (ms) | 235.3 | 231.1 |
 | Memory after launch (MB) | 67.2 | 67.9 |
+| 2026-12-08 14:49 | ba3dfd42 | sim-ab | 506.9 | 245.6 | n/a | 300 | 303 | 353.7 | 452.8 | 4.2 | 50 | 305.5 | 454.5 | 66.3 | n/a | iOS 27.2 (24B91016s) | A/B base for 6c3043bc (scripts/perf-ab.sh, 7 rounds on one test Mac, load 2.42-8.95) |
+| 2026-12-08 14:49 | 6c3043bc | sim-ab | 501.4 | 244.6 | n/a | 300.2 | 296.3 | 351.1 | 453 | 4.2 | 50 | 305.6 | 454.8 | 67.3 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.42-8.95) |

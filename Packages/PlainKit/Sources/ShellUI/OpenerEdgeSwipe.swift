@@ -59,12 +59,11 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         // Messages over the page owns the edge (its own Back); Reader goes first, as Back does,
         // with its own pan: toward the trailing edge, from the leading edge's zone.
         if browser.isShowingReader {
+            // The zone is checked as the touch comes down (`shouldReceive`); here the direction.
             guard gestureRecognizer === readerPan, let view = readerPan.view else { return false }
             let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
             let velocity = readerPan.velocity(in: view)
-            let start = readerPan.location(in: view).x - readerPan.translation(in: view).x
-            let fromEdge = direction > 0 ? start : view.bounds.width - start
-            return fromEdge <= CGFloat(FixedChoices.readerSwipeEdgeZone) && direction * velocity.x > abs(velocity.y)
+            return direction * velocity.x > abs(velocity.y)
         }
         guard gestureRecognizer === pan else { return false }
         // A source opened from a summary goes back to the summary, as its Back button does.
@@ -81,8 +80,21 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let browser, browser.isShowingReader, let view = readerPan.view else { return false }
         let x = touch.location(in: view).x
         let fromEdge = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.width - x : x
-        return fromEdge <= CGFloat(FixedChoices.readerSwipeEdgeZone)
+        guard fromEdge <= CGFloat(FixedChoices.readerSwipeEdgeZone) else { return false }
+        // A finger held still at the edge is a press, not a swipe: the pan steps aside before a
+        // long press is due (0.5 s), so the page's text selection and link menus still come.
+        readerTouch += 1
+        let token = readerTouch
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.readerSwipeHoldLimit) { [weak self] in
+            guard let self, token == self.readerTouch, self.readerPan.state == .possible else { return }
+            self.readerPan.isEnabled = false
+            self.readerPan.isEnabled = true
+        }
+        return true
     }
+
+    /// Counts the touches Reader's pan took, so a late step-aside never cancels a newer one.
+    private var readerTouch = 0
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer

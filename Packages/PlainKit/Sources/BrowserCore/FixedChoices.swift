@@ -1349,6 +1349,9 @@ public enum FixedChoices {
     /// system's own edge for its swipe back, kept as a zone of a plain pan so a slow, deliberate
     /// swipe answers too (the screen-edge recognizer let a slow one pass, tested 2026-12-07).
     public static let readerSwipeEdgeZone: Double = 24
+    /// A finger held this long at Reader's edge without moving is a press: the swipe steps aside
+    /// before a long press is due (0.5 s), so text selection and link menus there still work.
+    public static let readerSwipeHoldLimit: Double = 0.3
 
     // MARK: Chrome while reading (docs/state-rules.md, "Chrome while reading")
 

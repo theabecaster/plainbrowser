@@ -228,6 +228,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         tap.delegate = self
         collectionView.addGestureRecognizer(tap)
         pan.addTarget(self, action: #selector(panned(_:)))
+        // One finger: its touch-down point decides reply or Back (`panTouchDown`).
+        pan.maximumNumberOfTouches = 1
         pan.delegate = self
         collectionView.addGestureRecognizer(pan)
 
@@ -1455,8 +1457,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let travel = pan.translation(in: collectionView).x * (rtl ? -1 : 1)
         switch pan.state {
         case .began:
-            // Toward the trailing edge on a message: a reply. The other way: the times.
-            let point = pan.location(in: collectionView)
+            // Toward the trailing edge on a message: a reply. The other way: the times. Where the
+            // finger came down, as `gestureRecognizerShouldBegin` decided.
+            let point = panTouchDown ?? pan.location(in: collectionView)
             // On a pile of photos: through the pile, either way (Messages' stack).
             if let indexPath = collectionView.indexPathForItem(at: point),
                let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,

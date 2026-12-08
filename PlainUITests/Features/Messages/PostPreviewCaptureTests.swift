@@ -14,7 +14,7 @@ final class PostPreviewCaptureTests: XCTestCase {
 
     func testCaptureEveryPlatformsCard() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "previews", "-PlainMessagesOpen", "conversation:1"]
+        app.launchArguments += ["-PlainMessagesDesign", "previews", "-PlainMessagesOpen", "conversation:0"]
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }

@@ -11817,6 +11817,162 @@ and didn't add it to my wallet at all."
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
 
+## AutoFill for addresses and cards (2026-12-07, autofill)
+
+Owner: "Google and safari have very nice credit card or card info auto fill as well as name and
+address… so it just works everywhere possible and it does so with little to no friction… obvs
+max security." Research, sources and what iOS does and does not give a third-party browser:
+docs/research/autofill.md.
+
+**What the user gets.** A recognized field takes the keyboard and a glass capsule rises over the
+keyboard's top edge with one suggestion per saved address or card ("Ada Lovelace", "•••• 4242").
+One tap fills the form. A card asks for Face ID first, fills everything but its security code,
+and moves the keyboard to that field. After a checkout the user filled by hand, one toast offers
+to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No switch, no setup.
+
+- **Why Plain keeps its own cards.** iOS offers saved cards to no other app's web view: WebKit maps
+  no `cc-*` token to a content type and no public API returns Safari's or Wallet's cards. Contact
+  details do reach the keyboard's own suggestions for free (one field at a time), and Plain leaves
+  those alone.
+- **Cards: the Keychain, behind user presence, on this device.** Each card is a generic-password
+  item with `SecAccessControl(.userPresence)` and `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`
+  (`KeychainAutoFillStore`). The Secure Enclave releases it only after Face ID, Touch ID or the
+  passcode, every time, so no code path in Plain can read a number without the ask; it is never in
+  a backup or in iCloud, and it goes if the passcode is removed. What lists and the bar show
+  (brand, last four, expiry) is a second, plain device-only item, so nothing asks until the user
+  taps. A device with no passcode keeps no cards and is offered none
+  (`FixedChoices.autoFillCardsNeedUserPresence`, `autoFillCardsStayOnDevice`).
+- **The security code is never stored and never filled** (`autoFillNeverStoresSecurityCode`):
+  `PaymentCard` has no place for it, the script never reads that field, and Settings has no field
+  for it. PCI DSS 3.3.1 forbids keeping it; a stolen number without it is worth far less.
+- **Sync: addresses yes, cards no.** The Keychain can guard an item with Face ID or sync it, never
+  both. Cards take the guard. Addresses need none and are synchronizable items: iCloud Keychain
+  carries them to the user's other devices and back after a reinstall, end-to-end encrypted, with
+  no server and no CloudKit schema of Plain's ("account data, not device", as far as it can go
+  without weakening the cards). The alternative for cards (a synced item, Face ID asked by the app
+  instead of enforced by the Keychain) was rejected: any code running as Plain could then read
+  them. Adding a card on a new phone is one camera scan.
+  **Owner decision (2026-12-07):** cards stay on this phone only, behind Face ID or the passcode
+  as the Keychain enforces it; addresses sync. Confirmed as proposed.
+- **The bar floats; it is not an input accessory.** A `WKWebView` subclass may override
+  `inputAccessoryView` (Firefox and Chrome do), but that replaces WebKit's Previous, Next and Done
+  and sits where the system's password AutoFill lives, which the engine promised never to touch
+  (docs/research/sign-in.md). Plain's capsule rides `keyboardLayoutGuide` like the Hide Items bar,
+  and the page scrolls the focused field clear of it.
+- **The page's script describes and fills; Swift decides.** One script in every frame, in a
+  content world made with iOS 27's `WKContentWorld.Configuration` (`autofillScriptingEnabled`: the
+  system's filled tint; `allowAccessingClosedShadowRoots`: fields
+  inside web components). On focus it posts what the site wrote about each field of the form
+  (never a value). `AutoFillClassifier` (BrowserCore, off the main thread) reads the
+  `autocomplete` token first, then words in the name, id, label and placeholder in English and the
+  common European languages, backed by the form (Chromium's three-field rule for contact fields; a
+  card number beside card fields). The word lists are Plain's own, written from Chromium's
+  (BSD-3-Clause) and Firefox's (MPL-2.0) approach, with none of their code or pattern text, so
+  there is no notice to carry. Values reach the page only at fill time, as the arguments of one
+  `callAsyncJavaScript` into the one frame; nothing is kept in JavaScript. The isolated world's own
+  wrapper of each element makes `value =` the native setter, so React, Vue and Angular see the
+  `input` event's change.
+- **Not `willSubmitForm`.** iOS 27's `WKFormInfo` gives a submitted form's values natively, but it
+  holds the submission until its handler runs and never fires for a checkout sent by script. The
+  script already sees both, so there is one path and nothing that can delay a submit.
+- **Safety, each rule decided natively and checked again by the script as it fills:**
+  - Only on the user's tap on a suggestion. Nothing fills on load or on focus.
+  - Only the focused field's block (one address, one card), never the whole page; a card never
+    goes into address fields, nor an address into card fields.
+  - Only fields a person can see and edit: `display:none`, `visibility:hidden`, transparent
+    (under 10% with its ancestors), smaller than 8 px, pushed off the page, clipped away by an
+    ancestor, `aria-hidden`, covered by another element, disabled or read-only fields get nothing.
+    A cover is anything a tap on the field's middle would land on, except the field's own label
+    and see-through text beside it (a placeholder a site draws itself). See-through means no
+    background, border, outline or shadow, on it or its `::before` and `::after`. So is a field more than
+    1500 px above or below the focused one, or off to the side of the screen: a page made tall or
+    wide to park fields where nobody looked. This is the hidden-field phishing attack answered.
+    Two holes stay, as in every browser: a cover drawn with `pointer-events:none` hides a field
+    from the user but not from hit testing, and a field within those 1500 px but scrolled out of
+    view is filled (a form taller than the screen is normal). The block rule bounds both: such a
+    page gets at most the rest of the address the user chose to fill, never a card.
+  - A snapshot never changes. Every focus makes a new one with its own key, and keeps each
+    field's own words (tag, type, `autocomplete`, name, id, label, placeholder). At the fill, a
+    field whose words changed since gets nothing, and if the focused field changed nothing fills
+    at all: a page can't swap fields under an offer while Face ID is up. The same holds for a
+    field moved to another form or another component, and each field is checked once more after the `keydown` the fill
+    sends, the one moment the page's code runs before a value is written.
+  - Fields the user already typed in are left (the focused one is replaced).
+  - Cards only on HTTPS pages, in HTTPS frames (`autoFillCardsNeedHTTPS`); the offer is not made
+    and a fill asked for anyway is refused.
+  - A frame of another site (a payment provider's card fields) gets a card only, never an
+    address, and the suggestion names that site ("•••• 4242 js.stripe.com") before the tap. A fill
+    goes to the focused frame and to frames of that same origin (a provider's one-frame-per-field
+    form), never to another origin: Chromium's rule. Those frames are the ones known when the
+    user tapped; each gets only the kinds of field not placed yet, so the number is written once;
+    and they get nothing when the focused form took nothing.
+  - A frame must itself be something a person can see. A frame laid transparent over the page's
+    own fields would take the tap meant for them, and the card with it; so when a field inside a
+    frame takes the keyboard, the page's own document is asked whether that frame is visible, of
+    a real size and not covered (`frameShown`), at the offer and again at the fill (the same
+    frame element, remembered). A frame that is not gets no offer and no fill. And a frame can't
+    take the bar by focusing a field itself: it is offered something only when it is the page's
+    direct frame (not a frame inside a frame), holds the keyboard, and the user has tapped inside
+    it (`navigator.userActivation.hasBeenActive`). A checkout that nests its card fields two
+    frames deep gets no suggestion; the frames known when the user tapped are the only siblings
+    filled.
+  - The fill is for one document and one form: a page or frame that navigated since the offer
+    gets nothing (the script instance's id and its origin are both checked).
+  - Private tabs fill and never save: their script is built without the part that reports a sent
+    form, and the bar never offers to add a card there.
+  - Nothing of a card is logged, signposted or written to defaults. What Plain remembers of a
+    save offer for the launch is brand, last four and expiry. The pasteboard is never used.
+- **The ask can take the keyboard.** The passcode sheet takes first responder from the page, and
+  the focus the offer stood on with it. The engine keeps the tapped offer's form for 90 seconds
+  (`Tab.holdAutoFill`, `autoFillHold`); the fill still goes only to that document and form, and a
+  new page drops it.
+- **Saving.** The script reports a form's values (only the classified fields the engine marked,
+  never the security code) once the form was sent: a `submit`, the fields gone after a button
+  press (a checkout sent by script), or the page leaving on a form navigation. Only what the user
+  put in a field themselves is reported (a trusted `input` on that field, and the field still
+  holds what it held then, spacing aside: a value the page wrote there later is not reported),
+  only from a field that
+  still says what it said when the engine read it (a name field turned into a code field reports
+  nothing), and only on events the browser made itself. Typing a page dispatches counts in Debug
+  builds only, for the tests. What a field said about itself when the user typed in it must be
+  what it says when the form is read (a code typed into a code field that then calls itself a ZIP
+  field is not reported). A field whose own words say "security code" is one whatever its
+  `autocomplete` token says, a part of a card's name with no letter in it is dropped, and a card
+  number typed into an address field is never kept (addresses sync).
+  An offer waits at most 30 seconds behind a sheet and is dropped when
+  its tab is no longer on screen (`autoFillSaveOfferWait`). A card open in Settings closes when
+  the app goes to the background. The shell asks in
+  one toast, 8 seconds, with Save ("Save Visa •••• 4242 and this address?"), once per set of
+  details per launch, never for what Plain itself filled, never for an expired or invalid card or
+  an address already saved. A renewed card (same brand and last four, new expiry) takes the old
+  one's place. Three offers let pass in a row and Plain stops offering
+  (`autoFillSaveOffersBeforeQuiet`), which is the off switch nobody has to find; a Save starts
+  them again, and Settings always adds by hand.
+- **No off switch in Settings.** With nothing saved, nothing is offered; nothing ever fills
+  without a tap (`autoFillHasNoSwitch`).
+- **Add a card:** typing, the offer after a checkout, or Scan Card. iOS has no public card
+  scanner, so Scan Card is VisionKit's live text scanner with Plain's reader on its text
+  (`CardScan`): a number must pass its brand's length and check digit in two looks in a row; the
+  expiry is the latest date printed that is not past. No picture is kept. The card form's fields
+  carry the system's card content types, and the address form's the contact ones, so the
+  keyboard's own suggestions fill Plain's forms from the user's contact card.
+- **Clear History and Data leaves AutoFill alone**, as Safari's does: it is not browsing data.
+- **Limits.** Payment providers' frames work where Plain's script runs in them (Stripe's card and
+  payment elements, one-frame-per-field forms of one origin); the name on the card in the shop's
+  own page is not filled from the provider's frame, nor the reverse. An offer to save from inside
+  a provider's frame depends on WebKit delivering the frame's last message. A form with fewer
+  than three contact fields and no `autocomplete` is offered an email only. Languages beyond
+  English, German, French, Spanish, Italian, Portuguese and Dutch are read by `autocomplete` only.
+- **Signposts:** `autoFill.offer`, `autoFill.bar`, `autoFill.tap` (interval, the ask included),
+  `autoFill.fill` (interval), `autoFill.sent`, `autoFill.save`, `autoFill.store` (interval, off
+  main), `autoFill.settings`, `autoFill.scan` (interval).
+- **Tests.** The classifier, plan, capture, card and scan rules in BrowserCoreTests; the store's
+  rules in StorageTests; the engine against real pages in a web view, with a corpus of 16 forms in
+  the shape of real checkouts (`Fixtures/AutoFill`) and the safety cases (hidden fields, HTTP,
+  another site's frame, a stale offer, a private tab) in WebEngineTests; the flows on local pages
+  in PlainUITests (`AutoFillTests`, `AutoFillCaptureTests`). The simulator's Keychain skips access
+  control, so the Keychain's ask itself is checked on the phone.
+
 ## Every reply accepts a DM request, whatever it carries (2026-12-08, messages-audit)
 
 Owner question OQ-55, decided by the lead: fix the media path, do not keep the quirk.

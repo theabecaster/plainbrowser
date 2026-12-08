@@ -1128,3 +1128,22 @@ A card of Instagram, TikTok or X opens in Plain's post frame in its tab (`FixedC
 | Back | The frame's first page: the conversation, as every post tab. The full site's first page: the frame again (`postFrame.return`), then the conversation | |
 | Share, Copy Link, Send in Plain, Favorite, Read Later | As on a page, with the post's real address | |
 | Reader, Find on Page, Translate, Zoom, Hide Distracting Items, Page Appearance, Desktop Site, Cookie Banners, Print, Summarize Page | Never in the frame (`ChromeState.isPostFrame`): they act on a web page, and the frame is Plain's own. They return on the full site | |
+
+## AutoFill (2026-12-07, autofill lane)
+
+Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRules`,
+`WebViewPool+AutoFill`, `BrowserViewController+AutoFill`.
+
+| What | Shows when | Never |
+|---|---|---|
+| The suggestion bar (a glass capsule over the keyboard's top edge) | A page's field that Plain recognizes has the keyboard, the field is on screen and editable, and something is saved for it. It leaves when the field loses the keyboard, when the user types in the field (an emptied field brings it back), after a fill, with the page, and when the page is no longer what is on screen (another tab, the switcher, the search field, a sheet, the private lock) | Before a field is focused; over the search field; on the security code field; with nothing saved (but see Scan Card) |
+| An address suggestion (the address glyph, the name) | A contact field of the page's own origin; one per saved address, the street added where two share a name | In a frame of another site; with no address saved (the keyboard's own suggestions are there) |
+| A card suggestion (the card glyph, "•••• 4242"; the brand too with more than one card) | A card field on an HTTPS page in an HTTPS frame, on a device with a passcode. In another site's frame the suggestion adds that site's host | On HTTP; with no passcode; filling the security code |
+| Scan Card (Add Card where the device has no camera that reads text) | A card field, no card saved, a regular tab | In a private tab (it saves nothing); once a card is saved |
+| The system's Face ID, Touch ID or passcode ask | Every tap on a card suggestion and every card opened in Settings. While it asks, the suggestions dim and take no second tap. Cancel leaves the suggestion; a failure says "Couldn’t confirm it’s you. Card not filled." in the bar for a toast's time | A fill without it; a stored answer |
+| After a card fill | The keyboard is on the security code field, when the form has one | The code filled or stored |
+| The offer to save (one toast with Save, 8 s) | A form the user filled by hand was sent and its page moved on, in a regular tab on screen, and what it held is new: a valid card that is not expired, an address with a street and a place. A checkout's card and address are one question | In a private tab; for what Plain filled; twice for the same details in a launch; after three offers in a row were let pass; over a sheet or the switcher (it waits) |
+| "Saved to AutoFill" (toast, `success`) | After Save | A confirmation for an offer let pass |
+| Settings > AutoFill (row valued "1 address, 2 cards", empty with nothing saved) | Always | A switch |
+| Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed, and the footer says "Set a passcode on this device to save cards." | |
+| A card's row | Brand, last four, "Expires 03/29" or "Expired 03/24". A tap asks, then opens the card | The number in the list |

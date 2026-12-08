@@ -618,6 +618,24 @@
         "MessagesMediaPerfTests"
       ]
     },
+    "autofill": {
+      "about": "AutoFill for addresses and cards: the suggestion bar, the fill, the offer to save, Settings > AutoFill (docs/decisions.md, \"AutoFill\").",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserCore/AutoFill/**",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+AutoFill.swift",
+        "Packages/PlainKit/Sources/Storage/AutoFillStore.swift",
+        "Packages/PlainKit/Sources/WebEngine/AutoFillScripts.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+AutoFill.swift",
+        "Packages/PlainKit/Sources/ShellUI/AutoFillBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+AutoFill.swift",
+        "Packages/PlainKit/Sources/FeatureUI/AutoFill/**"
+      ],
+      "classes": [
+        "AutoFillTests",
+        "AutoFillCaptureTests",
+        "AutoFillDeviceTests"
+      ]
+    },
     "store-listing": {
       "about": "The App Store screenshots: their captures, frames and copy (docs/app-store-submission.md). Captures run on request only.",
       "paths": [

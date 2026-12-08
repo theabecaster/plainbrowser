@@ -1,0 +1,483 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import SwiftUI
+import UIKit
+
+/// Settings > AutoFill: saved addresses and cards, each list with its Add row and one footer
+/// (docs/ui-reference.md, "AutoFill"). No switch: with nothing saved, nothing is ever offered.
+/// A card's row shows its brand, last four digits and expiry; opening it asks for Face ID.
+public struct AutoFillSettingsView: View {
+    @Bindable var model: AutoFillSettingsModel
+
+    /// A card the Keychain released: its editor is on screen.
+    @State private var openedCard: PaymentCard?
+
+    public init(model: AutoFillSettingsModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        List {
+            Group {
+                Section {
+                    ForEach(model.addresses) { address in
+                        NavigationLink {
+                            AutoFillAddressEditor(model: model, address: address, isNew: false)
+                        } label: {
+                            AutoFillRow(glyph: .address, title: address.title, detail: address.summary)
+                        }
+                        .accessibilityIdentifier("autoFill.address.\(address.title)")
+                        .swipeActions {
+                            Button("Delete", role: .destructive) { Task { await model.deleteAddress(address.id) } }
+                                .tint(Style.destructive)
+                        }
+                    }
+                    NavigationLink {
+                        AutoFillAddressEditor(model: model, address: newAddress, isNew: true)
+                    } label: {
+                        Text("Add Address").foregroundStyle(model.canAddAddress ? Style.accent : Style.inkSecondary)
+                    }
+                    .disabled(!model.canAddAddress)
+                    .accessibilityIdentifier("autoFill.addAddress")
+                } header: {
+                    Text("Addresses")
+                } footer: {
+                    SettingsFooter(AutoFillRules.addressesFooter)
+                }
+
+                Section {
+                    ForEach(model.cards) { card in
+                        AutoFillCardRow(model: model, card: card) { openedCard = $0 }
+                            .swipeActions {
+                                Button("Delete", role: .destructive) { Task { await model.deleteCard(card.id) } }
+                                    .tint(Style.destructive)
+                            }
+                    }
+                    NavigationLink {
+                        AutoFillCardEditor(model: model, card: nil)
+                    } label: {
+                        Text("Add Card").foregroundStyle(model.canAddCard ? Style.accent : Style.inkSecondary)
+                    }
+                    .disabled(!model.canAddCard)
+                    .accessibilityIdentifier("autoFill.addCard")
+                } header: {
+                    Text("Cards")
+                } footer: {
+                    SettingsFooter(model.canKeepCards ? AutoFillRules.cardsFooter : AutoFillRules.noPasscodeFooter)
+                }
+
+                if let error = model.errorMessage {
+                    Section {
+                        Text(error).foregroundStyle(.secondary).accessibilityIdentifier("autoFill.error")
+                    }
+                }
+            }
+            .paperRows()
+        }
+        .paperSheet()
+        .sheetTitle(AutoFillRules.settingsTitle)
+        // On the list, not a row: a destination inside a lazy row is dropped when the row is.
+        .navigationDestination(item: $openedCard) { card in
+            AutoFillCardEditor(model: model, card: card)
+        }
+        // A card on screen was released by Face ID for this look at it: leaving the app ends the
+        // look, and the next one asks again.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            openedCard = nil
+        }
+        .task { await model.load() }
+    }
+
+    /// A new address starts with the name Plain already knows (the Passport's), when there is one.
+    private var newAddress: AutoFillAddress {
+        var address = AutoFillAddress()
+        if model.addresses.isEmpty, let name = model.suggestedName {
+            let parts = name.split(separator: " ")
+            address.givenName = parts.dropLast(parts.count > 1 ? 1 : 0).joined(separator: " ")
+            address.familyName = parts.count > 1 ? String(parts[parts.count - 1]) : ""
+        }
+        return address
+    }
+}
+
+/// A saved address or card in the list: its glyph, what it is, and one quieter line.
+struct AutoFillRow: View {
+    let glyph: Glyph
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: Spacing.m) {
+            Image(systemName: glyph.rawValue)
+                .foregroundStyle(Style.accent)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(title).foregroundStyle(.primary)
+                if !detail.isEmpty {
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A card's row: a tap asks for Face ID, Touch ID or the passcode, then opens the card.
+private struct AutoFillCardRow: View {
+    @Bindable var model: AutoFillSettingsModel
+    let card: PaymentCardSummary
+    let onOpen: (PaymentCard) -> Void
+    @State private var isAsking = false
+
+    var body: some View {
+        Button {
+            guard !isAsking else { return }
+            isAsking = true
+            Task {
+                if let opened = await model.open(card) { onOpen(opened) }
+                isAsking = false
+            }
+        } label: {
+            HStack {
+                AutoFillRow(glyph: .card, title: card.title, detail: card.expiryLine())
+                Spacer()
+                if isAsking {
+                    ProgressView()
+                } else {
+                    Image(systemName: Glyph.disclosure.rawValue)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .tint(.primary)
+        .accessibilityIdentifier("autoFill.card.\(card.lastFour)")
+    }
+}
+
+/// One address: every field with the content type iOS fills from the user's own contact card, so
+/// adding the first address is a tap on the keyboard's suggestion.
+struct AutoFillAddressEditor: View {
+    @Bindable var model: AutoFillSettingsModel
+    @State var address: AutoFillAddress
+    let isNew: Bool
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focus: Field?
+    @State private var country = ""
+
+    enum Field: Int, CaseIterable {
+        case givenName, familyName, organization, line1, line2, city, state, postalCode, country, phone, email
+    }
+
+    var body: some View {
+        List {
+            Group {
+                Section {
+                    field("First Name", \.givenName, .givenName, content: .givenName)
+                    field("Last Name", \.familyName, .familyName, content: .familyName)
+                    field("Company", \.organization, .organization, content: .organizationName)
+                }
+                Section {
+                    field("Street", \.line1, .line1, content: .streetAddressLine1)
+                    field("Apartment, Suite", \.line2, .line2, content: .streetAddressLine2)
+                    field("City", \.city, .city, content: .addressCity)
+                    field("State", \.state, .state, content: .addressState)
+                    field("ZIP", \.postalCode, .postalCode, content: .postalCode, capitals: .characters)
+                    TextField("Country", text: $country)
+                        .textContentType(.countryName)
+                        .focused($focus, equals: .country)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .phone }
+                        .accessibilityIdentifier("autoFill.field.country")
+                }
+                Section {
+                    field("Phone", \.phone, .phone, content: .telephoneNumber, keyboard: .phonePad)
+                    field("Email", \.email, .email, content: .emailAddress, keyboard: .emailAddress, capitals: .never)
+                } footer: {
+                    // A save that failed says so here; what was typed stays.
+                    if let problem { SettingsFooter(problem) }
+                }
+                if !isNew {
+                    Section {
+                        Button("Delete Address", role: .destructive) {
+                            Task {
+                                await model.deleteAddress(address.id)
+                                dismiss()
+                            }
+                        }
+                        .foregroundStyle(Style.destructive)
+                        .accessibilityIdentifier("autoFill.deleteAddress")
+                    }
+                }
+            }
+            .paperRows()
+        }
+        .paperSheet()
+        .scrollDismissesKeyboard(.interactively)
+        .sheetTitle(isNew ? "Add Address" : "Address", leading: { EditorBack() }, trailing: {
+            Button("Save") { save() }
+                .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
+                .disabled(edited.isEmpty)
+                .accessibilityIdentifier("autoFill.save")
+        })
+        .onAppear {
+            country = address.country.isEmpty ? "" : AutoFillCountry.name(address.country)
+            if isNew, address.givenName.isEmpty { focus = .givenName }
+        }
+    }
+
+    private var edited: AutoFillAddress {
+        var out = address
+        out.country = AutoFillCountry.code(country)
+        return out
+    }
+
+    @State private var problem: String?
+
+    private func save() {
+        let address = edited
+        Task {
+            if await model.save(address) { dismiss() } else { problem = model.errorMessage }
+        }
+    }
+
+    private func field(
+        _ title: String, _ path: WritableKeyPath<AutoFillAddress, String>, _ which: Field, content: UITextContentType,
+        keyboard: UIKeyboardType = .default, capitals: TextInputAutocapitalization = .words
+    ) -> some View {
+        TextField(title, text: Binding(get: { address[keyPath: path] }, set: { address[keyPath: path] = $0 }))
+            .textContentType(content)
+            .keyboardType(keyboard)
+            .textInputAutocapitalization(capitals)
+            .autocorrectionDisabled()
+            .focused($focus, equals: which)
+            // Next moves on; the last field's Done saves (docs/ui-reference.md, "The Return key").
+            .submitLabel(which == .email ? .done : .next)
+            .onSubmit {
+                if which == .email {
+                    if !edited.isEmpty { save() }
+                } else {
+                    focus = Field(rawValue: which.rawValue + 1)
+                }
+            }
+            .accessibilityIdentifier("autoFill.field.\(which)")
+    }
+}
+
+/// One card: number, expiry and the name on it. Never a security code: there is no field for it.
+/// A saved card shows here only after the Keychain released it.
+struct AutoFillCardEditor: View {
+    @Bindable var model: AutoFillSettingsModel
+    /// Nil for a new card.
+    let card: PaymentCard?
+    /// Opens with the camera up (the suggestion bar's Scan Card).
+    var startsScanning = false
+    /// Runs with the saved card (the bar's Add Card fills it at once).
+    var onSaved: ((PaymentCard) -> Void)?
+    /// The editor is a sheet's only screen: its way out is Cancel, not Back.
+    var isSheetRoot = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var number = ""
+    @State private var expiry = ""
+    @State private var name = ""
+    @State private var isScanning = false
+    @State private var didAppear = false
+    /// The app is not in front: the card is not drawn, so the app switcher's picture has none.
+    @State private var isCovered = false
+    @FocusState private var focus: Field?
+
+    enum Field { case number, expiry, name }
+
+    var body: some View {
+        List {
+            Group {
+                if card == nil, CardScannerView.isSupported {
+                    Section {
+                        Button {
+                            focus = nil
+                            isScanning = true
+                        } label: {
+                            Label(AutoFillRules.scanCardTitle, systemImage: Glyph.scanCard.rawValue)
+                                .foregroundStyle(Style.accent)
+                        }
+                        .accessibilityIdentifier("autoFill.scanCard")
+                    }
+                }
+                Section {
+                    TextField("Card Number", text: $number)
+                        .textContentType(.creditCardNumber)
+                        .keyboardType(.numberPad)
+                        .focused($focus, equals: .number)
+                        .onChange(of: number) { _, typed in
+                            let grouped = CardNumber.grouped(String(typed.filter(\.isNumber).prefix(19)))
+                            if grouped != typed { number = grouped }
+                        }
+                        .accessibilityIdentifier("autoFill.field.number")
+                    TextField("Expires MM/YY", text: $expiry)
+                        .textContentType(.creditCardExpiration)
+                        .keyboardType(.numberPad)
+                        .focused($focus, equals: .expiry)
+                        .onChange(of: expiry) { old, typed in
+                            let shaped = Self.shapedExpiry(typed, was: old)
+                            if shaped != typed { expiry = shaped }
+                        }
+                        .accessibilityIdentifier("autoFill.field.expiry")
+                    TextField("Name on Card", text: $name)
+                        .textContentType(.creditCardName)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .focused($focus, equals: .name)
+                        .submitLabel(.done)
+                        .onSubmit { if edited != nil { save() } }
+                        .accessibilityIdentifier("autoFill.field.name")
+                } footer: {
+                    SettingsFooter(problem ?? AutoFillRules.cardEditorFooter)
+                }
+                if let card {
+                    Section {
+                        Button("Delete Card", role: .destructive) {
+                            Task {
+                                await model.deleteCard(card.id)
+                                dismiss()
+                            }
+                        }
+                        .foregroundStyle(Style.destructive)
+                        .accessibilityIdentifier("autoFill.deleteCard")
+                    }
+                }
+            }
+            .paperRows()
+        }
+        .opacity(isCovered ? 0 : 1)
+        .paperSheet()
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in isCovered = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in isCovered = false }
+        .scrollDismissesKeyboard(.interactively)
+        .sheetTitle(card == nil ? AutoFillRules.addCardTitle : "Card", leading: { EditorBack(isSheetRoot: isSheetRoot) }, trailing: {
+            Button("Save") { save() }
+                .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
+                .disabled(edited == nil)
+                .accessibilityIdentifier("autoFill.save")
+        })
+        .fullScreenCover(isPresented: $isScanning) {
+            CardScannerScreen { reading in
+                isScanning = false
+                guard let reading else { return }
+                number = CardNumber.grouped(reading.number)
+                if let month = reading.expiryMonth, let year = reading.expiryYear {
+                    expiry = String(format: "%02d/%02d", month, year % 100)
+                }
+                // What the camera can't read reliably is asked for next.
+                focus = expiry.isEmpty ? .expiry : .name
+            }
+        }
+        .onAppear {
+            guard !didAppear else { return }
+            didAppear = true
+            if let card {
+                number = CardNumber.grouped(card.number)
+                expiry = String(format: "%02d/%02d", card.expiryMonth, card.expiryYear % 100)
+                name = card.holderName
+            } else if startsScanning, CardScannerView.isSupported {
+                isScanning = true
+            } else {
+                focus = .number
+            }
+        }
+    }
+
+    /// The card as typed, once it is one a bank could have issued.
+    private var edited: PaymentCard? {
+        guard let date = CardNumber.expiry(from: expiry) else { return nil }
+        let card = PaymentCard(
+            id: card?.id ?? UUID(), number: number, expiryMonth: date.month, expiryYear: date.year,
+            holderName: name.trimmingCharacters(in: .whitespaces)
+        )
+        return card.isValid ? card : nil
+    }
+
+    /// One line under the fields while what is typed can't be a card, said only once the field
+    /// is complete enough to judge (never while the user is still typing the number).
+    private var problem: String? {
+        let digits = number.filter(\.isNumber)
+        if digits.count >= 15, focus != .number, !CardNumber.isValid(digits) { return "Check the card number." }
+        if expiry.count >= 5, CardNumber.expiry(from: expiry) == nil { return "Check the expiry date." }
+        return model.errorMessage
+    }
+
+    private func save() {
+        guard let card = edited else { return }
+        Task {
+            guard await model.save(card) else { return }
+            onSaved?(card)
+            dismiss()
+        }
+    }
+
+    /// "0329" becomes "03/29" as it is typed; deleting back over the slash takes it too.
+    static func shapedExpiry(_ typed: String, was old: String) -> String {
+        let digits = String(typed.filter(\.isNumber).prefix(4))
+        if typed.count < old.count, old.hasSuffix("/") { return String(digits.dropLast()) }
+        if digits.count >= 2 { return String(digits.prefix(2)) + "/" + String(digits.dropFirst(2)) }
+        // A first digit over 1 can only be a one-digit month.
+        if let first = digits.first, digits.count == 1, first > "1" { return "0\(first)/" }
+        return digits
+    }
+}
+
+/// The editor's way out, in its pinned header: Back on a pushed screen, Cancel where the editor
+/// is the sheet's only screen. Either leaves without saving.
+private struct EditorBack: View {
+    var isSheetRoot = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if isSheetRoot {
+            Button("Cancel") { dismiss() }
+                .buttonStyle(SheetHeaderButtonStyle(font: .body, alignment: .leading))
+                .accessibilityIdentifier("autoFill.cancel")
+        } else {
+            Button { dismiss() } label: {
+                Label("Back", systemImage: Glyph.back.rawValue).labelStyle(.iconOnly)
+            }
+            .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
+            .accessibilityIdentifier("BackButton")
+        }
+    }
+}
+
+/// The country as the user reads it, and as Plain keeps it (a two-letter code where it knows one).
+enum AutoFillCountry {
+    static func name(_ stored: String) -> String { AutoFillAddress.countryName(stored) }
+    static func code(_ typed: String) -> String { AutoFillAddress.countryCode(typed) }
+}
+
+/// The sheet the suggestion bar's Add Card opens: the card editor alone, with Cancel.
+public struct AutoFillAddCardSheet: View {
+    @Bindable var model: AutoFillSettingsModel
+    let startsScanning: Bool
+    let onSaved: (PaymentCard) -> Void
+
+    public init(model: AutoFillSettingsModel, startsScanning: Bool, onSaved: @escaping (PaymentCard) -> Void) {
+        self.model = model
+        self.startsScanning = startsScanning
+        self.onSaved = onSaved
+    }
+
+    /// The device has a camera that reads text (never the simulator): the bar's suggestion says
+    /// Scan Card and the sheet opens with the camera up.
+    public static var canScan: Bool { CardScannerView.isSupported }
+
+    public var body: some View {
+        NavigationStack {
+            AutoFillCardEditor(model: model, card: nil, startsScanning: startsScanning, onSaved: onSaved, isSheetRoot: true)
+        }
+        .tint(Style.accent)
+    }
+}
+#endif

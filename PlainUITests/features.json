@@ -66,6 +66,7 @@
         "ShellTests/testSuggestionTap",
         "PillReloadTests",
         "PillFitCaptureTests",
+        "UrlFitCaptureTests",
         "PillCommentsCaptureTests"
       ]
     },
@@ -142,10 +143,15 @@
         "Packages/PlainKit/Sources/FeatureUI/TabSearch.swift",
         "Packages/PlainKit/Sources/BrowserCore/TabModel.swift",
         "Packages/PlainKit/Sources/BrowserCore/TabStore.swift",
-        "Packages/PlainKit/Sources/BrowserCore/OpenTabSearch.swift"
+        "Packages/PlainKit/Sources/BrowserCore/OpenTabSearch.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/ShortTitleBinding.swift",
+        "Packages/PlainKit/Sources/BrowserCore/ShortTitles/**",
+        "Packages/PlainKit/Sources/Intelligence/FoundationTitleWriter.swift",
+        "Packages/PlainKit/Sources/Intelligence/ShortTitlePrompt.swift"
       ],
       "classes": [
         "TabsTests",
+        "ShortTitleCaptureTests",
         "TabCloseTests",
         "NewTabTests",
         "EmptyTabCardTests",
@@ -609,6 +615,7 @@
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",
         "PostViewerCaptureTests",
+        "MessagesTypingCaptureTests",
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests"
       ]

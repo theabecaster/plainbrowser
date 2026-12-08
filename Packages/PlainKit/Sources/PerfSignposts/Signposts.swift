@@ -546,6 +546,9 @@ public enum Signposts {
     public static let downloadDelete: StaticString = "download.delete"
     /// Event: Clear List in the Downloads sheet (the rows go, the files stay).
     public static let downloadsClear: StaticString = "downloads.clear"
+    /// Interval: PassKit loaded, off the main thread, the first time a page serves a Wallet pass
+    /// (once per process; it is never loaded at launch); the message is "loaded" or "missing".
+    public static let walletLoad: StaticString = "wallet.load"
     /// Interval: a downloaded Wallet pass (or bundle) read off the main thread, from the finished
     /// download to the passes PassKit read; the message is "read" or "unreadable".
     public static let walletRead: StaticString = "wallet.read"

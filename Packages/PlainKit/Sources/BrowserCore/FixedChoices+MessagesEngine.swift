@@ -112,6 +112,11 @@ extension FixedChoices {
     /// or lost the network mid-upload): a card picture is a few hundred KB, a minute covers a
     /// slow link, and a person never waits longer to see their own message leave.
     public static let messagesCardUploadWait: TimeInterval = 60
+    /// How long a share the extension already had accepted waits in the outbox before it may
+    /// be posted again: the import settles the row with the server's answer in the next
+    /// moment, and only if the app dies in between does the post happen (the server answers
+    /// it as a duplicate). Seconds, not a minute: the bubble must never look stuck.
+    public static let messagesHandoffSettleWait: TimeInterval = 10
 }
 
 extension FixedChoices {
@@ -200,4 +205,21 @@ extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
+}
+
+// Typing indicators (docs/decisions.md, "Messages: typing indicators").
+extension FixedChoices {
+    /// While the person keeps typing, "typing" is sent again at most this often: the first
+    /// keystroke sends one, and a keystroke this long after the last one sent sends the next.
+    /// Half the receiver's wait, so one lost signal never drops the bubble mid-sentence, and 12
+    /// small requests a minute at most.
+    public static let messagesTypingRefresh: TimeInterval = 5
+    /// The bubble leaves this long after the last "typing" when nothing else ends it (a "stopped"
+    /// that never came: the app was closed, the network dropped). Two refreshes: a pause to think
+    /// keeps the bubble no longer than a person would believe it.
+    public static let messagesTypingTimeout: TimeInterval = 10
+    /// Two typing signals of one conversation are never closer than this. The server takes one
+    /// per 3 s per device per conversation (api §10); half a second more covers two requests
+    /// that arrive closer together than they left. A "stopped" inside the gap waits for its end.
+    public static let messagesTypingMinGap: TimeInterval = 3.5
 }

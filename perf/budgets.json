@@ -57,10 +57,10 @@
       "test": "PerfTests/testGalleryOpen()",
       "filter": ".identifier | endswith(\"OSSignpost-gallery.show.duration\")",
       "scale": 1000,
-      "target": 610,
-      "fail": 750,
+      "target": 330,
+      "fail": 410,
       "slack": 8.3,
-      "why": "Ends when the page is within 0.5 pt of its card (TabGalleryTransition), not at Core Animation's settle, and starts at the tap (getting the gallery ready counts, since 2026-11-27). The 0.3 s spring with bounce 0.1 (2026-11-28, docs/research/motion-audit.md) comes within 0.5 pt in ~0.3 s (simulator 333 ms, was 499 with the 0.42 s / 0.06 spring). Target 610, fail 750, set for the old spring; the lead tightens them from the first device row."
+      "why": "Ends when the page is within 0.5 pt of its card (TabGalleryTransition), not at Core Animation's settle, and starts at the tap (getting the gallery ready counts, since 2026-11-27). The 0.3 s spring with bounce 0.1 (2026-11-28, docs/research/motion-audit.md) comes within 0.5 pt in ~0.3 s, the floor. On it the Duo read 323.9-332.8 ms over 15 device rows (2026-11-30 to 12-04, median ~324.5) and the simulator A/Bs ~300-317. Target 330: the Duo's best plus under one 120 Hz frame. Fail 410: ~25% over the Duo's median, room for a slower phone (the 14 Pro) getting the gallery ready, still far under the 499+ the old spring read. Was 610/750, set for the old 0.42 s spring (device 574-680). Tightened 2026-12-08 from the perf log; the device pass confirms them."
     },
     "swipeMs": {
       "label": "Bar swipe: finger lift to page settled (ms)",
@@ -124,10 +124,10 @@
       "test": "PerfTests/testGalleryTabOpen()",
       "filter": ".identifier | endswith(\"OSSignpost-gallery.openTab.duration\")",
       "scale": 1000,
-      "target": 610,
-      "fail": 750,
+      "target": 315,
+      "fail": 390,
       "slack": 8.3,
-      "why": "The gallery's open in reverse: the same spring (0.3 s, bounce 0.1 since 2026-11-28; was 0.42 s), which visibly rests (within 0.5 pt) at ~0.3 s (simulator 346 ms, was 514). Target 610, fail 750, as the gallery's open; set for the old spring."
+      "why": "The gallery's open in reverse: the same spring (0.3 s, bounce 0.1 since 2026-11-28; was 0.42 s), which visibly rests (within 0.5 pt) at ~0.3 s. On it the Duo read 306.4-313.4 ms over 15 device rows (2026-11-30 to 12-04, median ~308.5) and the simulator A/Bs ~300-305. Target 315: the Duo's best plus under one 120 Hz frame. Fail 390: ~25% over the Duo's median, as the gallery's open. Was 610/750, set for the old spring (device 555). Tightened 2026-12-08 from the perf log; the device pass confirms them."
     },
     "newTabMs": {
       "label": "New Tab to keyboard at rest (ms)",

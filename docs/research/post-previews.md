@@ -88,7 +88,12 @@ The extension now reads every provider of every item: the URL, the item's title
 (`attributedTitle`, else `attributedContentText`, else a short plain text beside the link), and
 a picture when the app offers one that is not itself the link (`public.image`). The picture is
 decoded through ImageIO at a card's size (1,080 px, JPEG) off the main thread and kept beside
-the handoff record as `picture.jpg`, never in its JSON. The types each provider offers are
+the handoff record as `picture.jpg`, never in its JSON. Since the merge with share-send
+(2026-12-08) the extension also builds the link's card itself, before it seals: the card's
+words go in the record, its picture (the page's, else the sharing app's) in `picture.jpg`, and
+the extension uploads that picture and seals the whole card. Plain's import shows the same
+card and never builds another for a record that was sealed (decisions, "A shared post is one
+card, whoever sends it"). The types each provider offers are
 logged by name only (`share item types: …`, Debug level), so what a given app hands over can be
 read from the device's log without guessing.
 

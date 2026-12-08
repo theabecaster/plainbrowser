@@ -45,6 +45,15 @@ public final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
         return Self.mayPop(navigation)
     }
 
+    /// A touch the top screen keeps for its own swipe (a message's reply) never reaches the
+    /// full-width pop; every other touch does, and Back follows it with no wait. The edge pop is
+    /// never asked: the edge always goes back.
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let navigation, gestureRecognizer === navigation.interactiveContentPopGestureRecognizer,
+              let content = navigation.topViewController as? SwipeBackContent else { return true }
+        return !content.keepsContentSwipe(for: touch)
+    }
+
     /// The edge goes to the edge pop: the full-width swipe waits for it to fail.
     public func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer
@@ -53,6 +62,15 @@ public final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
         return gestureRecognizer === navigation.interactiveContentPopGestureRecognizer
             && other === navigation.interactivePopGestureRecognizer
     }
+}
+
+/// A screen with its own swipe toward the trailing edge on some of its content (a conversation's
+/// reply on a message): the full-width swipe back leaves those touches to it (`SwipeBack`).
+@MainActor
+protocol SwipeBackContent: AnyObject {
+    /// Whether the swipe that starts with `touch` is the screen's, not Back's. Asked as the finger
+    /// comes down, so it must be cheap (frames only).
+    func keepsContentSwipe(for touch: UITouch) -> Bool
 }
 
 extension View {

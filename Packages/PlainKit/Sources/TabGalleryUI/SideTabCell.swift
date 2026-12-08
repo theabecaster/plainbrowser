@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import UIKit
 
@@ -102,6 +103,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     private let mark = UIView()
     private let tile = SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize)
     private let titleLabel = UILabel()
+    /// The title's text when it doesn't fit the row (`ShortTitleBinding`).
+    private lazy var titleBinding = ShortTitleBinding(label: titleLabel)
     private let closeButton = UIButton(type: .system)
     var closeControls: [UIView] { [closeButton] }
 
@@ -165,12 +168,15 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     /// split's other pane does (a quiet outline); `visibleWidth`: how much of the row the sidebar
     /// shows now.
     func configure(
-        item: TabGalleryItem, isFocused: Bool, isInOtherPane: Bool, visibleWidth: CGFloat, icons: any SideTabsDataSource
+        item: TabGalleryItem, isFocused: Bool, isInOtherPane: Bool, visibleWidth: CGFloat, icons: any SideTabsDataSource,
+        shortTitles: ShortTitles? = nil
     ) {
         let sameTab = shownID == item.id
         shownID = item.id
-        titleLabel.text = item.compactTitle
         titleLabel.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(isFocused ? .semibold : .regular)
+        titleBinding.show(
+            full: item.compactTitle, title: item.title, url: item.url, isPrivate: item.isPrivate, shortTitles: shortTitles
+        )
         tile.show(item, from: icons)
 
         let state: Mark = isFocused ? .focused : (isInOtherPane ? .otherPane : .none)
@@ -365,6 +371,12 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         closeButton.frame = contentView.sideRowPlaced(close)
         let titleX = SideTabMetrics.rail
         titleLabel.frame = contentView.sideRowPlaced(CGRect(x: titleX, y: 0, width: max(0, close.minX - titleX), height: bounds.height))
+        titleBinding.fit(animated: false)
+    }
+
+    /// A short title changed somewhere: the row refits, crossfading when its text changes.
+    func refitTitle() {
+        titleBinding.fit(animated: true)
     }
 }
 

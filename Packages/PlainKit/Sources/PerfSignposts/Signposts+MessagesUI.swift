@@ -119,4 +119,11 @@ extension Signposts {
     public static let proofCardImage: StaticString = "proof.cardImage"
     /// Event: a card's text is ready to show (the picture follows).
     public static let proofCardText: StaticString = "proof.cardText"
+    /// Interval: one typing signal sealed and posted (off the main thread).
+    public static let messagesTypingSend: StaticString = "messages.typingSend"
+    /// Event: a typing signal from someone else opened and applied.
+    public static let messagesTypingReceive: StaticString = "messages.typingReceive"
+    /// Interval: the typing bubble arriving in the conversation on screen, or leaving it
+    /// (message: "in", "out", or "message" when the person's message takes its place).
+    public static let messagesTypingBubble: StaticString = "messages.typingBubble"
 }

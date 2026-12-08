@@ -133,8 +133,74 @@ extension MessagesEngine: HandoffOutbox {
 
     /// Imports one Share extension record under the record's own client id: the message and its
     /// outbox row commit together, and a second import of the same id changes nothing.
-    nonisolated func enqueueHandoff(clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date) async -> Bool {
-        await store(message, id: clientID, conversationID: conversationID)
+    ///
+    /// A record the extension sealed carries its bundle: the outbox row starts with those exact
+    /// bytes, so whatever the extension's post did, the next one is the same bundle and the
+    /// server answers once (protocol §14 "Handoff records" rules 3 and 4). A record the extension
+    /// saw accepted also carries the server's answer, and the message is sent from the start.
+    nonisolated func enqueueHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
+    ) async -> Bool {
+        await importHandoff(clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: nil)
+    }
+
+    nonisolated func enqueueHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
+        picture: HandoffRecord.Picture?
+    ) async -> Bool {
+        await importHandoff(clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: picture)
+    }
+
+    private func importHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
+    ) async -> Bool {
+        guard let client = ID16(uuidString: clientID), let conversation = ID16(uuidString: conversationID) else { return false }
+        // Only a bundle that is this record's own, from this device, whole: any other is left out
+        // and the outbox seals afresh under the same id (`id_reused` then says it had gone).
+        let bundle = sealed.flatMap { data -> Wire.BundleRequest? in
+            guard let request = try? Wire.decode(Wire.BundleRequest.self, from: data), request.clientID == client,
+                  request.conversationID == conversation, let hash = try? request.hashInput().hash(), hash.raw == request.hash.data
+            else { return nil }
+            return request
+        }
+        let answered = bundle != nil && (sent?.seq ?? 0) > 0
+        var message = message
+        var uploaded: HandoffRecord.Picture?
+        if sealed != nil {
+            // The extension sealed this record: its card is settled, the picture in it only if
+            // the extension uploaded one. That holds whatever becomes of the bundle here (it
+            // goes as it is, or it does not check out and the outbox seals afresh): the bubble
+            // and any seal made here carry that card, and nothing is uploaded for it again.
+            uploaded = message.cardImage == nil ? nil : picture.flatMap { $0.uploaded == nil || $0.ref == nil ? nil : $0 }
+            if uploaded == nil {
+                message.cardImage = nil
+                message.card?.imageAspect = nil
+                message.card?.imageThumb = nil
+            }
+        }
+        guard await store(message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded)
+        else { return false }
+        guard let bundle, let sent, sent.seq > 0, let store else { return true }
+        // The extension has the server's answer: the row this import just made (and only that
+        // one: a message that was already here has no sealed row of this id) is settled with it.
+        let item = try? await store.read { db -> OutboxItem? in
+            guard let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT o.id, o.conversation_id, o.message_id, o.content, o.attempts, o.created_at, o.bundle, m.client_id AS message_client
+                    FROM outbox o LEFT JOIN message m ON m.id = o.message_id WHERE o.client_id = ? AND o.kind = 0 AND o.state = 2
+                    """,
+                arguments: [client.bytes]
+            ), let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data), (row["bundle"] as Data?) == sealed
+            else { return nil }
+            return OutboxItem(
+                id: row["id"], clientID: client, conversation: conversation, conversationRow: row["conversation_id"], messageID: row["message_id"],
+                kind: .message, content: content, state: .sealed, attempts: Int(row["attempts"] as Int64),
+                createdAt: UInt64(row["created_at"] as Int64), bundle: sealed, messageClient: row["message_client"]
+            )
+        }
+        if let item { await settle(item, .sent(seq: sent.seq, at: sent.acceptedAt, excluded: bundle.excluded)) }
+        return true
     }
 }
 

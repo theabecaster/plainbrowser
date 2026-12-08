@@ -109,9 +109,31 @@ public final class TabGalleryViewController: UIViewController {
         didSet { if pageTopInset != oldValue, isViewLoaded { view.setNeedsLayout() } }
     }
 
+    /// Short forms for the titles cards cut (docs/decisions.md, "Short tab titles"); nil shows
+    /// every title cut. Set by the shell before the gallery shows.
+    public var shortTitles: ShortTitles? {
+        didSet {
+            if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+            shortTitleObserver = shortTitles.map { titles in
+                NotificationCenter.default.addObserver(forName: ShortTitles.didChange, object: titles, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.shortTitleRefresh.changed() }
+                }
+            }
+        }
+    }
+    private var shortTitleObserver: (any NSObjectProtocol)?
+    /// Refits the cards' titles when a short title arrives, never under a finger.
+    private lazy var shortTitleRefresh = ShortTitleRefresh(isTouching: { [weak self] in self?.isTouching ?? false }) { [weak self] in
+        self?.cards.values.forEach { $0.refitTitle() }
+    }
+
     public init(dataSource: any TabGalleryDataSource) {
         self.dataSource = dataSource
         super.init(nibName: nil, bundle: nil)
+    }
+
+    isolated deinit {
+        if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
     }
 
     @available(*, unavailable)
@@ -766,7 +788,7 @@ public final class TabGalleryViewController: UIViewController {
         let hidden = hiddenThumbnailID.map { $0 == id || pairs[$0]?.partner == id } ?? false
         card.configure(
             item: item, isSelected: id == selectedID || half?.split.isOnScreen == true, hidesThumbnail: hidden,
-            marksSelection: selectionRingWidth > 0
+            marksSelection: selectionRingWidth > 0, shortTitles: shortTitles
         )
         card.onOpen = { [weak self] in self?.open(id) }
         if let half {

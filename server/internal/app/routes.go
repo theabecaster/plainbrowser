@@ -111,6 +111,7 @@ func (a *App) routes() http.Handler {
 	app("DELETE /v1/comments/{id}", cm.HandleDelete)
 	app("PUT /v1/comments/{id}/like", cm.HandleLike)
 	app("DELETE /v1/comments/{id}/like", cm.HandleUnlike)
+	app("GET /v1/comments/liked", cm.HandleLiked)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))

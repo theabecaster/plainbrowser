@@ -1,6 +1,8 @@
 #if canImport(UIKit)
+import BrowserCore
 import ContentBlocking
 import Foundation
+import Intelligence
 import PerfSignposts
 import Reader
 import Storage
@@ -25,6 +27,8 @@ public final class BrowserSession {
     let translator: any PageTranslator
     /// Browse for Me and Summarize Page: Apple's on-device model and the hidden pages.
     let summaries: SummaryService
+    /// Short forms of titles the tab lists cut (docs/decisions.md, "Short tab titles").
+    let shortTitles: ShortTitles
     private let readerScripts: ReaderPageScripts
     /// Each profile's history database (Personal's is the main one): the app's, so two windows
     /// never open the same files twice.
@@ -76,6 +80,7 @@ public final class BrowserSession {
             iconDatabases: { [profileData = stores.profileData] profile in await profileData.database(for: profile) }
         )
         summaries = SummaryService(pool: pool)
+        shortTitles = ShortTitles(writer: Self.shortTitleWriter())
         tabs = EngineTabs(
             pool: pool, app: stores.tabs, database: database, tabStates: tabStates, windowID: windowID,
             isNewWindow: isNewWindow
@@ -101,6 +106,7 @@ public final class BrowserSession {
                 // Private downloads are listed only while the private session lasts.
                 self.stores.downloads.endPrivateSession()
             }
+            self?.shortTitles.removePrivate()
             self?.privateSessionDidEnd?()
         }
         // Clear History and Data: blocking is back on every site, and cookie banners' private
@@ -112,7 +118,18 @@ public final class BrowserSession {
             self?.pool.siteSettingsWereCleared()
             // The Downloads list is history too: its rows go, the files stay in Files.
             self?.stores.downloads.forgetEnded()
+            // Short titles are made from pages' titles: they go with history.
+            self?.shortTitles.removeAll()
         }
+    }
+
+    /// Apple's model for short titles. UI tests and captures use the rules only, so a screenshot
+    /// never depends on the Mac's model the simulator would run.
+    private static func shortTitleWriter() -> (any ShortTitleWriter)? {
+        #if DEBUG
+        if TestIsolation.mode != .off || ProcessInfo.processInfo.arguments.contains("-PlainTestSummaries") { return nil }
+        #endif
+        return FoundationTitleWriter()
     }
 
     isolated deinit {

@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Screenshot every active display of the device (the Duo has two) into build/shots/.
 # Files: build/shots/<name>-<display name>.png. Inactive (dark) displays are skipped.
+# A single-display iPhone (the 14 Pro) reports no `active` and no `uniqueId`: its backlight
+# state says whether it is on, and its primary display is captured without a display id.
 # The device comes from PLAIN_DEVICE or scripts/local.env.
 # Usage: scripts/shot.sh <name>
 set -euo pipefail
@@ -17,10 +19,19 @@ while IFS=$'\t' read -r uid label active primary; do
     echo "skipped $label (inactive)"
     continue
   fi
+  # No unique id: only the primary display can be named, by leaving the id out.
+  if [[ "$uid" == - && "$primary" != true ]]; then
+    echo "skipped $label (no display id)"
+    continue
+  fi
   out=build/shots/$NAME-$label.png
   xcrun devicectl device capture screenshot --device "$PLAIN_DEVICE" --timeout 30 -q \
-    --display-unique-id "$uid" --destination "$out"
+    ${${uid:#-}:+--display-unique-id} ${uid:#-} --destination "$out"
   echo "$out$([[ $primary == true ]] && echo " (primary)")"
   count=$((count + 1))
-done < <(jq -r '.result.displays[] | [.uniqueId, .name, .active, .primary] | @tsv' <<<"$displays")
+# Tabs are whitespace to `read`, so an empty field would shift the rest: a missing id reads "-".
+done < <(jq -r '.result.displays[]
+  | [(.uniqueId // "-"), (.name // "display"),
+     (if .active == null then .backlightState == "activeOn" else .active end), (.primary == true)]
+  | @tsv' <<<"$displays")
 (( count > 0 )) || { print -u2 "error: no active display (is the device asleep?)"; exit 2; }

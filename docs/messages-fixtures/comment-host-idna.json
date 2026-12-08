@@ -1,0 +1,392 @@
+[
+ {
+  "host": "bücher.de",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "non-ASCII label to xn--"
+ },
+ {
+  "host": "BÜCHER.DE",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "Unicode upper case maps down"
+ },
+ {
+  "host": "Bücher.De",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "mixed case"
+ },
+ {
+  "host": "bücher.de.",
+  "ascii": "xn--bcher-kva.de.",
+  "key": "xn--bcher-kva.de",
+  "why": "one trailing dot: ascii keeps it, the key drops it"
+ },
+ {
+  "host": "www.bücher.de",
+  "ascii": "www.xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "leading www folds after the mapping"
+ },
+ {
+  "host": "XN--BCHER-KVA.DE",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "upper-case ASCII xn-- form"
+ },
+ {
+  "host": "xn--bcher-kva.de.",
+  "ascii": "xn--bcher-kva.de.",
+  "key": "xn--bcher-kva.de",
+  "why": "ASCII form with a trailing dot"
+ },
+ {
+  "host": "faß.de",
+  "ascii": "xn--fa-hia.de",
+  "key": "xn--fa-hia.de",
+  "why": "sharp s is kept (nontransitional), never ss"
+ },
+ {
+  "host": "FASS.de",
+  "ascii": "fass.de",
+  "key": "fass.de",
+  "why": "ASCII ss stays ss: a different site from faß.de"
+ },
+ {
+  "host": "straẞe.de",
+  "ascii": "xn--strae-oqa.de",
+  "key": "xn--strae-oqa.de",
+  "why": "capital sharp s maps to sharp s"
+ },
+ {
+  "host": "βόλος.com",
+  "ascii": "xn--nxasmm1c.com",
+  "key": "xn--nxasmm1c.com",
+  "why": "final sigma kept (nontransitional)"
+ },
+ {
+  "host": "ΒΌΛΟΣ.com",
+  "ascii": "xn--nxasmq6b.com",
+  "key": "xn--nxasmq6b.com",
+  "why": "capital sigma maps to medial sigma: another name than βόλος.com"
+ },
+ {
+  "host": "a\u200db.com",
+  "ascii": null,
+  "key": null,
+  "why": "ZWJ outside its context (CheckJoiners): refused"
+ },
+ {
+  "host": "a\u200cb.com",
+  "ascii": null,
+  "key": null,
+  "why": "ZWNJ outside its context (CheckJoiners): refused"
+ },
+ {
+  "host": "क\u094d\u200dष.com",
+  "ascii": "xn--11b2ezcw70k.com",
+  "key": "xn--11b2ezcw70k.com",
+  "why": "ZWJ after a virama is valid (CheckJoiners)"
+ },
+ {
+  "host": "ｅｘａｍｐｌｅ.com",
+  "ascii": "example.com",
+  "key": "example.com",
+  "why": "full-width letters map to ASCII"
+ },
+ {
+  "host": "example。com",
+  "ascii": "example.com",
+  "key": "example.com",
+  "why": "ideographic full stop separates labels"
+ },
+ {
+  "host": "example．com",
+  "ascii": "example.com",
+  "key": "example.com",
+  "why": "full-width full stop separates labels"
+ },
+ {
+  "host": "example｡com",
+  "ascii": "example.com",
+  "key": "example.com",
+  "why": "half-width ideographic full stop separates labels"
+ },
+ {
+  "host": "ＢÜＣＨＥＲ.de",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "full-width upper case"
+ },
+ {
+  "host": "bü\u00adcher.de",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "soft hyphen is ignored (mapped to nothing)"
+ },
+ {
+  "host": "bü\u200bcher.de",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "zero width space is ignored (mapped to nothing)"
+ },
+ {
+  "host": "☃.com",
+  "ascii": "xn--n3h.com",
+  "key": "xn--n3h.com",
+  "why": "a symbol label is valid in UTS 46"
+ },
+ {
+  "host": "İstanbul.com",
+  "ascii": "xn--istanbul-o0e.com",
+  "key": "xn--istanbul-o0e.com",
+  "why": "dotted capital I maps to i + U+0307, not to i"
+ },
+ {
+  "host": "ﬁle.com",
+  "ascii": "file.com",
+  "key": "file.com",
+  "why": "ligature maps to fi"
+ },
+ {
+  "host": "\u0301a.com",
+  "ascii": null,
+  "key": null,
+  "why": "a label may not start with a combining mark"
+ },
+ {
+  "host": "ab--c.com",
+  "ascii": "ab--c.com",
+  "key": null,
+  "why": "ASCII key rule: -- in places 3 and 4 only in a valid xn-- label"
+ },
+ {
+  "host": "-a.com",
+  "ascii": "-a.com",
+  "key": null,
+  "why": "ASCII key rule: no leading hyphen"
+ },
+ {
+  "host": "a-.com",
+  "ascii": "a-.com",
+  "key": null,
+  "why": "ASCII key rule: no trailing hyphen"
+ },
+ {
+  "host": "münchen.de",
+  "ascii": "xn--mnchen-3ya.de",
+  "key": "xn--mnchen-3ya.de",
+  "why": "non-ASCII label"
+ },
+ {
+  "host": "пример.рф",
+  "ascii": "xn--e1afmkfd.xn--p1ai",
+  "key": "xn--e1afmkfd.xn--p1ai",
+  "why": "non-ASCII top-level domain"
+ },
+ {
+  "host": "例え.jp",
+  "ascii": "xn--r8jz45g.jp",
+  "key": "xn--r8jz45g.jp",
+  "why": "CJK label"
+ },
+ {
+  "host": "xn--fa-hia.de",
+  "ascii": "xn--fa-hia.de",
+  "key": "xn--fa-hia.de",
+  "why": "ASCII form of faß.de"
+ },
+ {
+  "host": "xn--a.com",
+  "ascii": null,
+  "key": null,
+  "why": "an xn-- label that is not valid Punycode"
+ },
+ {
+  "host": "EXAMPLE.COM",
+  "ascii": "example.com",
+  "key": "example.com",
+  "why": "ASCII upper case"
+ },
+ {
+  "host": "Example.Com.",
+  "ascii": "example.com.",
+  "key": "example.com",
+  "why": "ASCII mixed case and a trailing dot"
+ },
+ {
+  "host": "www.Example.com",
+  "ascii": "www.example.com",
+  "key": "example.com",
+  "why": "ASCII www folds"
+ },
+ {
+  "host": "mañana.com",
+  "ascii": "xn--maana-pta.com",
+  "key": "xn--maana-pta.com",
+  "why": "precomposed (NFC) input"
+ },
+ {
+  "host": "man\u0303ana.com",
+  "ascii": "xn--maana-pta.com",
+  "key": "xn--maana-pta.com",
+  "why": "decomposed (NFD) input maps like NFC"
+ },
+ {
+  "host": "ⓑücher.de",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "circled letter maps to its letter"
+ },
+ {
+  "host": "bücher.ｄｅ",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "full-width top-level domain"
+ },
+ {
+  "host": "éxample.com",
+  "ascii": "xn--xample-9ua.com",
+  "key": "xn--xample-9ua.com",
+  "why": "precomposed e acute"
+ },
+ {
+  "host": "e\u0301xample.com",
+  "ascii": "xn--xample-9ua.com",
+  "key": "xn--xample-9ua.com",
+  "why": "decomposed e acute"
+ },
+ {
+  "host": "a․b.com",
+  "ascii": null,
+  "key": null,
+  "why": "one dot leader is disallowed, not a dot"
+ },
+ {
+  "host": "xn--nxasmq6b.com",
+  "ascii": "xn--nxasmq6b.com",
+  "key": "xn--nxasmq6b.com",
+  "why": "ASCII form with medial sigma"
+ },
+ {
+  "host": "xn--nxasmm1c.com",
+  "ascii": "xn--nxasmm1c.com",
+  "key": "xn--nxasmm1c.com",
+  "why": "ASCII form with final sigma"
+ },
+ {
+  "host": "bücher.de..",
+  "ascii": "xn--bcher-kva.de..",
+  "key": null,
+  "why": "two trailing dots: an empty label"
+ },
+ {
+  "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+  "ascii": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+  "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+  "why": "a 63-byte label is the longest"
+ },
+ {
+  "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+  "ascii": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+  "key": null,
+  "why": "a 64-byte label is too long for a key"
+ },
+ {
+  "host": "xn--11b2ezcw70k.com",
+  "ascii": "xn--11b2ezcw70k.com",
+  "key": "xn--11b2ezcw70k.com",
+  "why": "ASCII form of the ZWJ-after-virama name (accepted since 2026-12-08)"
+ },
+ {
+  "host": "xn--istanbul-o0e.com",
+  "ascii": "xn--istanbul-o0e.com",
+  "key": "xn--istanbul-o0e.com",
+  "why": "ASCII form of İstanbul.com"
+ },
+ {
+  "host": "istanbul.com",
+  "ascii": "istanbul.com",
+  "key": "istanbul.com",
+  "why": "plain ASCII: a different site from İstanbul.com"
+ },
+ {
+  "host": "fass.de",
+  "ascii": "fass.de",
+  "key": "fass.de",
+  "why": "plain ASCII"
+ },
+ {
+  "host": "ΒΌΛΟΣ.COM.",
+  "ascii": "xn--nxasmq6b.com.",
+  "key": "xn--nxasmq6b.com",
+  "why": "Unicode upper case, ASCII upper case and a trailing dot"
+ },
+ {
+  "host": "www.www.bücher.de",
+  "ascii": "www.www.xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "every leading www folds while two labels remain"
+ },
+ {
+  "host": "bücher.example",
+  "ascii": "xn--bcher-kva.example",
+  "key": null,
+  "why": "a private suffix has no thread"
+ },
+ {
+  "host": "bücher.local",
+  "ascii": "xn--bcher-kva.local",
+  "key": null,
+  "why": "a private suffix has no thread"
+ },
+ {
+  "host": "bücher",
+  "ascii": "xn--bcher-kva",
+  "key": null,
+  "why": "a single label has no thread"
+ },
+ {
+  "host": "exa_mple.com",
+  "ascii": "exa_mple.com",
+  "key": null,
+  "why": "ASCII key rule: letters, digits and hyphens only"
+ },
+ {
+  "host": "\ufeffbücher.de",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "byte order mark is ignored (mapped to nothing)"
+ },
+ {
+  "host": "bücher\u200d.de",
+  "ascii": null,
+  "key": null,
+  "why": "ZWJ after a letter: refused (CheckJoiners)"
+ },
+ {
+  "host": "العربية.com",
+  "ascii": "xn--mgbcd4a2b0d2b.com",
+  "key": "xn--mgbcd4a2b0d2b.com",
+  "why": "right-to-left label (CheckBidi)"
+ },
+ {
+  "host": "aא.com",
+  "ascii": null,
+  "key": null,
+  "why": "LTR and RTL in one label: refused (CheckBidi)"
+ },
+ {
+  "host": "עברית.com",
+  "ascii": "xn--5dbqzzl.com",
+  "key": "xn--5dbqzzl.com",
+  "why": "Hebrew label"
+ },
+ {
+  "host": "1א.com",
+  "ascii": null,
+  "key": null,
+  "why": "RTL label starting with a digit: refused (CheckBidi)"
+ }
+]

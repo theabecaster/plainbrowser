@@ -27,6 +27,59 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (private Instagram posts, TikTok captions, Facebook videos) and the per-platform table:
   `docs/research/post-previews.md`. docs/decisions.md, "Post previews: every shared link gets
   its card".
+- **Site Comment hearts were per phone (2026-12-08, audit FE-136):** fixed on branch
+  messages-audit, not on dev yet. After a reinstall or on a new phone, comments the account liked
+  showed empty hearts. The hearts now come from the account (`GET /v1/comments/liked`), fetched
+  after launch, at sign-in and hourly at most when Plain comes to the front; a tap still fills at
+  once.
+- **A photo, video or file reply to a message request never went (2026-12-08, audit):** fixed on
+  branch messages-audit, not on dev yet. Found by the Android audit (OQ-55), not by a tester. A
+  text reply in a DM request accepted it; a reply with photos, a video or a file did not, and the
+  server refused its upload while the request stood, so it waited "for Ana to accept" a request
+  Ana had sent, for good. Every reply now accepts the request through one path, as text does
+  (`ReplyAcceptsTests`).
+- **A card's picture could be lost to a kill right after it arrived (2026-12-08, audit):** fixed
+  on branch messages-audit, not on dev yet. The picture's key lived in memory until it was
+  fetched, and the queue row was already acknowledged: Plain killed in that moment kept the card
+  without its picture for good, and one the network failed never tried again. The key is now
+  stored with the message, and each run fetches what still waits (`AckDurabilityTests`).
+- **A friend request's link card shows its picture (2026-12-07):** built on branch
+  `request-card-picture` (server and app; the server deploys first). Owner, asked "should that
+  card show its picture before you accept?" with the trade-off (anyone who has your username can
+  show you an image), chose "Show the picture". A link sent as the request's one message now goes
+  with its picture: the person asked sees it in Add Friends, on the request itself, and in the
+  conversation, before accepting. Only that one picture: a photo, a file or a second card's
+  picture still waits for the accept. Report and Block work as before. Until the server is
+  deployed, the card goes as its title and text, as today. docs/decisions.md, "A request's link
+  card shows its picture".
+- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
+  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
+  gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
+  paths change, what to test): docs/research/messages-notifications.md §13, "When the filtering
+  entitlement arrives (N86APMPNY9): checklist".
+- **Reactions quote the message like iMessage (2026-12-07):** in progress on branch
+  `reaction-quote`. Owner: "make reactions quote the message like iMessage does". The wording is
+  built and tested (`Reacted ❤️ to “see you at 8”`, "your photo", the file's name); the
+  notification extension has no copy of the reacted-to message, so rows still say "your
+  message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
+  quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
+  message no longer says "your message".
+- **The address is cut oddly on regular phones (2026-12-07):** built on branch `url-fit`, for
+  the next TestFlight. Owner: "in regular devices like the 14 pro the url gets truncated weird,
+  see if you have a more elegant way to make it fit, see what's out there". The pill now shows
+  the whole host while it fits (the subdomain dimmed) and the site alone where it does not:
+  "developer.apple.com" reads "apple.com", not "…loper.apple.com". A site's name is never cut
+  while a glyph can give it room, and a trusted name in a subdomain can never stand beside a
+  cut. On the narrowest phones a name still too long is drawn a little smaller, then fades at
+  its head; there is no ellipsis any more. What other browsers do:
+  `docs/research/url-display.md`. Open to your veto: regular phones keep both history buttons.
+  docs/decisions.md, "The pill shows the site".
+- **Build 2612071923 launched slower (2026-12-07):** fixed on branch `perf-launch`, for the
+  next TestFlight. The batch perf A/B against `perf-baseline` failed: first frame +14%, search
+  field +10%, last-tab launch +15%, memory +4 MB. The cause was the Add to Wallet fix:
+  importing PassKit linked it into the app, so every launch loaded it. PassKit now loads the
+  first time a page serves a pass, off the main thread; Add to Wallet works as before.
+  docs/decisions.md, "PassKit loads on the first pass".
 - **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
   audit and ensure gestures like swiping right going back work in the whole app and all of its
   features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
@@ -146,6 +199,72 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   wake, after a block and when the chats' order changes, one write at a time. An empty sheet now
   says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
   sheet: the extensions' snapshot is always this run's".
+- **Reply swipe only on the bubble (2026-12-07, build 2612072254):** fixed on branch
+  `reply-swipe-bubble`. Owner: "for the reply gesture, it should only happen if I swipe the bubble
+  of that message. Right now it gets in the way of the navigation back gesture from any message
+  thread." In a conversation (one-to-one and groups; Site Comments has no reply swipe) a swipe
+  right starts a reply only when your finger comes down on the message itself: its bubble, card,
+  photos or quote, with a 4 pt margin (`FixedChoices.messagesReplySwipeSlop`). Anywhere else
+  (beside a bubble, between messages, a name, an avatar, a time, a day line) the swipe goes back
+  at once: Back no longer waits for the reply gesture to decide (`ChatSwipeStart`). The screen-edge
+  swipe still goes back even over a bubble; a swipe left still shows the times; scrolling and the
+  reply's own motion are unchanged. To check on the device.
+
+- **Typing indicators (2026-12-07):** built on branch `typing`, for the next TestFlight once
+  merged. Owner: "can you add typing indicators for single chats and for group chats. note how
+  iMessage does it to show who is typing in a group chat", and "ensure the ui is smooth and
+  elegant like the rest of the app". A bubble with three dots shows under the last message
+  while the other person writes; in a group the faces of who is writing stand beside it. The
+  list says "Typing…" or "Ana is typing…" on the row. It is end-to-end encrypted, never stored,
+  never a notification, and never counts as unread. Nothing goes to or from a request or a
+  blocked person. No new setting: it follows Read Receipts (off: you neither send nor see
+  typing). Older builds show nothing and are not disturbed. A message takes the bubble's place
+  without a jump. docs/decisions.md, "Messages: typing indicators".
+- **Hardware-keyboard Return in the Messages composer was never checked (2026-12-08, inventory
+  review):** checked on branch small-fixes; no fix needed. The rule (docs/ui-reference.md,
+  "Composers"): on a hardware keyboard Return sends, Shift-Return makes a new line, and text still
+  being composed keeps Return. `ComposerTextView` already does this. The UI tests
+  (`KeyboardReturnTests/testComposerReturn`, `testCommentsComposerReturn`) skip on the test Macs'
+  simulators, which give the typed key to no text view (both skipped again on macdesk, 2026-12-08).
+  `ComposerReturnKeyTests` (FeatureUITests, iOS simulator) now reads the composer's key commands
+  and performs them as UIKit does: Return sends, Shift- and Option-Return add a line, composed
+  text and a read-only chat take no Return. It always runs.
+- **People Nearby on the Passport home looked dead (2026-12-08, inventory FE-120):** removed on
+  branch small-fixes. The Passport's home already showed no People Nearby since Add Friends took it
+  over (2026-12-07); what remained was the old drop-down's code, never shown, and the state it
+  drove. It is gone, and Add Friends' Nearby section is the one live place (docs/decisions.md,
+  "People Nearby lives in Add Friends only").
+- **Gallery perf budgets were set for the old spring (2026-12-08, inventory review):** changed on
+  branch small-fixes, the device pass must confirm them. `galleryMs` and `galleryTabMs` were 610
+  target / 750 fail, set for the 0.42 s spring; the spring has been 0.3 s since 2026-11-28. The
+  Duo's 15 device rows since then read 323.9-332.8 ms (gallery) and 306.4-313.4 ms (gallery tab).
+  Now 330/410 and 315/390 (perf/budgets.json, docs/research/perf-goals.md): target the Duo's best
+  plus under a frame, fail about 25% over its median for a slower phone.
+- **Sidebar and side pane flicks disagreed (2026-12-08, inventory review):** fixed on branch
+  small-fixes. `FixedChoices.sidePaneFlickVelocity` (500 pt/s) said it was the sidebar's flick
+  speed too, but the sidebar's drag hard-coded 600 pt/s. The sidebar now reads the same constant,
+  so a flick between 500 and 600 pt/s gets the sidebar's settle bounce (0.12) as it does on the
+  side pane's edge. `sidePaneDividerSlop` (6 pt) was never read: the divider's pan is a plain
+  `UIPanGestureRecognizer`, whose own start distance is larger and can't be set, so the value
+  could not act. It is gone, and decisions.md no longer claims a 6 pt start.
+- **`scripts/shot.sh` failed on the test iPhone 14 Pro (2026-12-08):** fixed on branch
+  small-fixes. It stopped with "no active display": a single-display iPhone reports neither
+  `active` nor `uniqueId` in `devicectl device info displays`, only `backlightState`. The script
+  now reads a missing `active` from the backlight (`activeOn`) and captures a primary display
+  without a display id. The Duo's two displays still report both fields and work as before.
+  Checked on the 14 Pro through the device queue (one LCD capture).
+- **The share sheet sends by itself (2026-12-07):** built on branch `share-send`, for the next
+  TestFlight once merged. Owner: "the share extension should send the message not have me open
+  the browser to send it that's a silly design". "Plain" in another app's share sheet now sends
+  from the sheet: pick people, add a note, tap Send; the button shows "Sending", then a check and
+  "Sent", and you are back in the app you were in. Plain never opens. The message is in the
+  chat, as sent, the next time you look. With no connection (or a request not accepted yet, or a
+  new key to check) the sheet says so in one line and offers Try Again and "Send Later from
+  Plain"; Cancel then sends nothing. Links and text; photos and a link's picture from the sheet
+  are a follow-up. The account key still never leaves the app; the extension uses only what it
+  could already read. Guarded by `ShareSendTests` (with Plain's engine running beside the
+  sheet's send), `LiveShareSendTests` (dev server) and `ShareSheetTests`. docs/decisions.md,
+  "Share sheet: Send sends".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's
@@ -176,12 +295,45 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   where it moved. Guarded by four more `SavedTabTests` (`leavingTheScreenDuringANavigation…`,
   `closingDuringANavigationKeepsThePage…`, `closingDuringANavigationKeepsWhereThePageMovedItself`,
   `discardingDuringANavigation…`).
-- **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
-  tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations
-  complete" (it gives up after 60 s, every step), so something in the link menu or its preview
-  animates without end.
-  `DuoTests/testOpenInOtherPaneFromTheLinkMenu` is quarantined until the fix; take it off the
-  list then.
+- **The app never goes idle while a link menu is open on the iPad (2026-12-06):** closed
+  2026-12-07, not an app bug. The idle probe (`-PlainIdleProbe`) names one open animation state
+  under the menu: UIKit's drag lift (`_UIDragSourceLiftEffect`), paused at 0 while the menu is up
+  so the link can still be dragged out of it. It draws nothing and costs no frames; the link
+  preview and Plain animate nothing. This is the known cause in docs/decisions.md, "UI test idle
+  stalls", and users keep the drag. The test now passes `-PlainUITestNoMenuDrag`, as the other
+  menu-only tests do: 13 to 24 s instead of 145 s, and off the quarantine list.
+- **The test debt handed over on 2026-12-07 (tests-debt lane):** the quarantine list is empty.
+  - `DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip`: neither the test
+    nor the suggestion is wrong on dev. It passed 5 of 5 on the iPad Pro 13" simulator (4 on
+    template clones, 1 on a simulator made from scratch, the last under heavy load). The failing
+    run of 2026-12-06 took 358 s: every step waited 60 s for the app to idle, so the card's 8 s
+    were over before the test looked. That run could not be made to happen again.
+  - `AppLinkTests/testALinkAnAppClaimsOpensTheAppAndMakesNoTab`: Maps did take the link; three
+    faults in the tests hid it. The fast waits slept the main thread between looks, and XCTest
+    brings `XCUIApplication.state` to the main queue, so a wait for Plain to leave the foreground
+    never saw it leave when the other app came up after the wait began. `waitUntil` now runs the
+    main run loop between looks. Back in Plain, the tap on Tabs was aimed while the window still
+    zoomed in and landed beside the button, on Messages; the tap now waits until the button
+    stands still. And Maps' first launches on a new simulator ask for location, then contacts,
+    system alerts that stay over Plain when the test comes back. The tests now use a link the
+    simulator's Shortcuts claims (`TestServer.appLink`), which asks the system for nothing. The
+    two redirect tests failed the same ways in turn and are covered by the same fixes.
+  - `ContentModeTests` (`foldSwitchesToMobileAndBackKeepingTheParagraph`,
+    `unfoldKeepsThePlaceReadBeforeTheFirstReflow`): two races in the tests, none in the app. They
+    scrolled by script 100 ms before they read the place. On a busy simulator the load ends
+    before the scroll view has the page's height (518 pt of a page many screens long), it answers
+    the script's scroll with the top, and the page goes back there. The tests now wait for the
+    page's height in the scroll view, scroll, and wait until the scroll view is where the page
+    says it is. The unfold test also waited a fixed 150 ms, then on the page's answer, between
+    the fold's first notice and its resize; past the 450 ms settle delay the app checks, forgets
+    the place and reads it again after the reflow. That wait is now for the page's new width,
+    with the settle delay held longer meanwhile (`ContentModeCoordinator.settleDelay`, the app's
+    value unchanged).
+  - `DarkPagesTests/lightAppLeavesPagesAloneAndDarkensLiveWithoutReload`: it expected `.inactive`
+    200 ms after the load, but that is only the state before the engine's check, which runs
+    250 ms (`darkPagesCheckDelay`) after the page's load event and answers `.native` for a light
+    page in a light app. Under load the 50 ms between the two went. The test now waits for
+    `.native`, the answer that stays.
 
 - **An Instagram ad link said "This site is restricted on this iPhone" (2026-12-05):** fixed on
   dev, ships in the next release. Owner: "I got a page that says the site is restricted on this
@@ -363,6 +515,126 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Swipe back everywhere Back is (2026-12-07):** fixed in TestFlight 2612072254 (branch `swipe-back`). Owner: "we should
+  audit and ensure gestures like swiping right going back work in the whole app and all of its
+  features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
+  did nothing on Settings' pages, the Passport's Add Friends and Name and Photo, a conversation
+  (where a swipe from the edge over a message started a reply instead), and Reader. Now every
+  screen with a Back goes back with a swipe from the edge or, as in iMessage, a swipe across from
+  anywhere; it follows the finger and a short swipe let go stays. In a conversation a swipe right
+  on a message is still a reply. Reader slides away to the page under it. In the Duo's side pane
+  a conversation goes back to the list before the swipe closes the pane. Sheets close with a swipe
+  down, as before. The audit, surface by surface: docs/research/gestures-audit.md.
+- **What can't go until a friend accepts looked failed (2026-12-07):** fixed in
+  TestFlight 2612071923 (branch `pending-ux`). Owner, build 2612071607: "cant send messages they aren't
+  going through to Gabriela". The hotfix made held messages go; this is what the person sees
+  meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
+  itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
+  header says "Hasn't accepted yet" under her name until she does. A link sent as the request
+  goes as its title and text, without the picture, on both phones (reversed the same day: see
+  "A friend request's link card shows its picture"). A tap on a message that
+  really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
+  `LivePendingRequestTests` (dev server), `MessagesUITests` and
+  `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an
+  accept says so, and goes by itself".
+- **Friends showed by username after a request was accepted (2026-12-07):** fixed in TestFlight
+  2612071923 (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
+  they accept or we both accept and in the profile show the persons name always". The person who
+  asked never sent their name: names travel end-to-end encrypted with a message or an accept,
+  and Add sends no message. Now both sides send their name and photo when the request is
+  accepted (and group members when they join), the name shows in the list, the chat header,
+  Send in Plain, notifications and Info (large, with the username under it), and a stranger still
+  sees only the username until they accept. See decisions.md, "Friends get each other's name when
+  a request is accepted".
+- **Friend requests get a notification (2026-12-07):** built in TestFlight 2612071923
+  (branch `request-push`, server and app). Owner: "yes build the request notification". A
+  request now gets one quiet notification, "Ana wants to add you" ("@ana wants to add you" when
+  the phone doesn't know the name yet), never the message itself. A tap opens Add Friends, where
+  the request is answered. One per person, ever; never from someone you blocked or reported; at
+  most 10 a day. Older TestFlight builds show "New friend request". The row goes once the request
+  is answered. (docs/decisions.md, "Friend-request notifications")
+- **No Messages in the side pane on the Duo (2026-12-07):** fixed in TestFlight 2612071923
+  (branch `fix-pane-messages`). Owner, build 2612070846, inner screen, signed in: "I don't see messages tab
+  at all in the side lane in the iPhone Duo". The pane's picker decided its sections once, when it
+  was built, from whether Messages' service existed. The pane left open comes back with the window
+  at a cold launch, before the service (made after the first frame), so it was built without
+  Messages, and nothing added it later in that run. Now the segment is there wherever the app
+  offers Messages, from the first frame, as the pill's glyph and the start screen's shortcut
+  already were; a pane built without it gains it on the picker's spring when the service arrives,
+  and a Messages section shown before the service fills when it comes. Guarded by
+  `SidePaneMessagesArrivalTests` (ShellUITests) and `SidePaneMessagesLaunchTests` (UI, the cold
+  launch with the pane open). docs/decisions.md, "The side pane offers Messages from the first
+  frame".
+- **A typed address that can't be found ends on "can't open" (2026-12-07):** fixed in
+  TestFlight 2612071923 (branch `did-you-mean`). Owner: "when a website isn't
+  available like for example I typed in developer.apple.clm have the engine search it or maybe we
+  can use the browse for me to search it and give us something like did you mean with a properly
+  styled screen and navigation to the actual page … fix it we just can't open or something like
+  that. which is wrong". Now an address typed or pasted whose site can't be found goes straight
+  to the site meant when Plain is sure (a mistyped ending such as `.clm`, or a site from your
+  history one key away), with a note saying so; offers the likely sites on a "Did you mean" page
+  when it is not sure (`.co`, a big site one key away), with Search and Try Again; and otherwise
+  searches for what was typed, as Safari does. Offline it says "You're offline." and loads the
+  page again once back online. Links and redirects are never changed. (docs/decisions.md, "An
+  address that can't be found: correct, suggest or search")
+- **Messages to Gabriela stopped going (2026-12-07):** fixed in TestFlight 2612071757
+  (branch `fix-pending-outbox`). Owner, build 2612071607: "sent a link to a comment to Gabriela from my prod account and
+  it failed getting does nothing", then "cant send messages they aren't going through to
+  Gabriela". Cause: Plain had been installed again on his phone. The DM with Gabriela was made by
+  the old install's device, which the new install's sign-in removed from his list. The new phone
+  learned that old list when it first rebuilt the DM, but kept it in memory only; after Plain
+  started again it could not check the DM's first commit, so every send there failed on the phone
+  ("Not sent"), with no request to the server, and Retry failed the same way. Now the earlier
+  lists are kept, a phone that lacks them fetches them when it needs them, and messages that
+  failed this way within the last day go again at the next connect by themselves (Retry works
+  too). Reproduced and guarded by `NewPhoneSendTests`. Retry now answers at once (owner: "the
+  ui for retry needs to feel more responsive"): a light haptic and "Sending…" with a spinner, then
+  Sent, or "Couldn't send · Try Again" if it fails again. Also hardened on the same branch: sends
+  held while a DM request waits for its accept now ask again at each connect, and an accept during
+  a send lets it go at once (`HeldSendTests`). docs/decisions.md, "A reinstalled phone keeps the
+  old phone's lists" and "Held sends ask again at each connect".
+- **Leave Private was abrupt; closing the last private tab opened a new one (2026-12-07):** fixed
+  in TestFlight 2612072254 (branch `private-polish`). Owner: "the transition when I tap leave
+  private is too abrupt make it smoother. also if in private and I close the last tab it just
+  opens a new one, I know leaving private closes that last one if empty but I should be able to go
+  to the no tabs state by closing the last tab in both regular and private mode". Leaving (and
+  entering) private is now one 0.35 s crossfade of the whole screen, Night to paper and back, the
+  field rising inside it (`Motion.modeChange`). Closing the last tab of a list, regular or
+  private, leaves that list with no tabs whatever the other list holds, at rest with the keyboard down: no Close Tab, "+" or New
+  Tab card, no card and 0 on its side of the switcher, which shows its empty state; Private stays
+  Night with Leave Private and Search. Leaving Private still drops an empty private tab. See
+  docs/decisions.md, "No tabs in either list; the mode changes in one crossfade".
+- **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed in
+  TestFlight 2612071923 (branch `wallet-passes`). Owner: "I pressed the add to wallet button on a page and it
+  just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,
+  `.pkpasses`) like any file WebKit can't show. Now a pass, known by its type or by its name
+  behind a generic type, downloads in the page's session, is read off the main thread and opens
+  the system's Add to Wallet sheet, as in Safari; the page stays, nothing goes to Downloads, and a
+  tab opened only for the pass closes after the sheet. A pass Wallet can't read is saved with a
+  toast that says so. Guarded by `WalletPassTests` (WebEngineTests and UI). The system sheet with
+  a real signed pass is left for the device pass: PassKit reads only passes Apple signed.
+  docs/decisions.md, "Wallet passes from pages".
+- **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed in
+  TestFlight 2612071607 (branch `keep-logins`). Owner: "when I leave it in the background for a while
+  and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps
+  session cookies (no expiry, which most sign-ins use) only in its network process's memory, so
+  they were lost whenever iOS ended Plain, or that process, in the background. Reproduced on the
+  simulator: after the app was ended, a test page's session cookie was gone while its persistent
+  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. A cookie with an expiry set
+  seconds before the end could be lost too (WebKit writes those to disk late). Plain now saves
+  each store's cookies as it leaves (protected file, no backup, never private tabs)
+  and puts them back before any page loads when WebKit lost them. Guarded by
+  `SessionCookieTests` (WebEngineTests) and `StaySignedInTests` (UI). docs/decisions.md, "Logins
+  survive the app being ended".
+- **Sharing from Instagram showed "No conversations yet" (2026-12-07):** fixed in TestFlight
+  2612071607 (branch `fix-share-ext`). Owner, build 2612070846: "I tried to share an instagram
+  post when I clicked the share extension got this ... cant send anything should show all my
+  friends". The sheet verified Plain's list of friends for the extensions and found it empty: the
+  list was written only on some changes, an older write could land last, and nothing rewrote it
+  when Plain came back. Now Plain rewrites it at every return to the front, in its background
+  wake, after a block and when the chats' order changes, one write at a time. An empty sheet now
+  says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
+  sheet: the extensions' snapshot is always this run's".
 - **The empty tab offered "Set as Default Browser" when Plain already was the default
   (2026-12-07):** fixed on branch `fix-default-card`, ships in the hotfix with `pill-comments`.
   Owner: "I got the set default in the empty tabs but plain was already default, when the button

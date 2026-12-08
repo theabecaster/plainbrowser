@@ -2,8 +2,9 @@ import XCTest
 
 /// Links that belong to an app (docs/research/app-links.md): a link from another app goes to the
 /// app that claims it before Plain makes a tab, a redirect that ends in an app closes the tab
-/// Plain made, and custom schemes ask (mail does not, on a real tap). The simulator's Maps claims
-/// `maps.apple.com/?q=`; it stands in for Spotify, Instagram and YouTube, which need the device.
+/// Plain made, and custom schemes ask (mail does not, on a real tap). The simulator's Shortcuts
+/// claims `www.icloud.com/shortcuts/` (`TestServer.appLink`); it stands in for Spotify, Instagram
+/// and YouTube, which need the device.
 @MainActor
 final class AppLinkTests: XCTestCase {
     private var server: TestServer!
@@ -55,6 +56,10 @@ final class AppLinkTests: XCTestCase {
     private func expectTabCount(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
         let tabs = app.buttons["tabs"]
         XCTAssertTrue(tabs.waitFor(timeout: 4), file: file, line: line)
+        // Back from another app, Plain's window zooms in for a moment and the button's frame
+        // moves with it: a tap aimed during that lands beside the button (on Messages, seen in
+        // the recordings). The tap waits until the button stands still.
+        XCTAssertTrue(tabs.waitForStableFrame(), "the tabs button never stood still", file: file, line: line)
         tabs.tap()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), file: file, line: line)
@@ -79,7 +84,7 @@ final class AppLinkTests: XCTestCase {
     func testALinkAnAppClaimsOpensTheAppAndMakesNoTab() {
         let app = launch()
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
-        openFromAnotherApp(TestServer.mapsLink)
+        openFromAnotherApp(TestServer.appLink)
         waitUntilAnAppTookOver(app)
         // Coming back, Plain is as it was.
         app.activate()
@@ -121,7 +126,7 @@ final class AppLinkTests: XCTestCase {
     func testARedirectToAnAppsLinkOpensTheAppAndClosesTheTabPlainMade() {
         let app = launch()
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
-        openFromAnotherApp(page("/to-maps"))
+        openFromAnotherApp(page("/to-app"))
         waitUntilAnAppTookOver(app)
         app.activate()
         // The tab before it shows again, and the tab made for the link is gone.
@@ -133,7 +138,7 @@ final class AppLinkTests: XCTestCase {
     func testATwoHopChainToAnAppsLinkOpensTheApp() {
         let app = launch()
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
-        openFromAnotherApp(page("/hop-maps"))
+        openFromAnotherApp(page("/hop-app"))
         waitUntilAnAppTookOver(app)
         app.activate()
         app.waitForPage("Page A", timeout: 15)
@@ -150,18 +155,17 @@ final class AppLinkTests: XCTestCase {
     }
 
     /// A widget's link is the user's ask for Plain: the same chain stays in Plain (WebKit loads
-    /// the Maps page; whatever it shows, Plain stays in front with its new tab).
+    /// the link's web page; whatever it shows, Plain stays in front with its new tab).
     func testAWidgetsLinkIsNeverOfferedToAnApp() {
         let app = launch()
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
         var components = URLComponents(string: "\(Self.scheme)://open")!
-        components.queryItems = [URLQueryItem(name: "url", value: page("/to-maps"))]
+        components.queryItems = [URLQueryItem(name: "url", value: page("/to-app"))]
         XCUIDevice.shared.system.open(components.url!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
         if confirm.waitFor(timeout: 3) { confirm.tap() }
-        // Proves no app takes the link: nothing to wait for.
-        pause(6)
-        XCTAssertEqual(app.state, .runningForeground, "a link the user asked Plain for went to an app")
+        // Proves no app takes the link: Plain stays in front the whole time.
+        XCTAssertFalse(waitUntil(timeout: 6) { app.state != .runningForeground }, "a link the user asked Plain for went to an app")
         expectTabCount(app, 2)
     }
 

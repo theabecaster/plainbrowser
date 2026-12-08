@@ -501,6 +501,11 @@ re-authentication with a method the account already has.
 
 ### 5.6 The review page's passkey
 
+Not built in phase 1. There is no review page and no `/ops/` route: the owner reviews with the
+`plain-server` command inside the service container (`server/internal/ops`), which is not
+reachable over HTTP (moderation §1, §14). The rules below are the spec for when the page is
+built, before the first public build.
+
 The moderation spec's review page signs in with a passkey on origin
 `https://api.plainbrowser.com` (prod only; `dev` uses `https://api.dev.plainbrowser.com` and its
 own RP id). Origins come from configuration (§3), never constants.
@@ -677,8 +682,10 @@ The gate's numbers are moderation's (§2). The mechanics here:
   identity exists before the passkey, only the address applies. Failures are counted in their own
   committed transaction (§6.6), so a rollback never erases them; passkey begin counts before any
   challenge exists.
-- **Links.** A friend's invite arrives as `https://plainbrowser.com/join/<code>` (Plain
-  recognises it when it loads it) or `plainbrowser://join/<code>` from the web page. Plain keeps
+- **Links.** A friend's invite arrives as `https://plainbrowser.com/join#<code>` (Plain
+  recognises it when it loads it) or `plainbrowser://join#<code>` from the web page (the code
+  stays in the fragment, which no log sees; `POST /v1/invites` mints this form since
+  2026-12-08). Plain keeps
   the code in memory as a pending intent (UX plan) and fills the invite field. It is never
   redeemed without the user's tap.
 - **Redeeming** follows moderation's attempt limits; a wrong code answers `invite_invalid`,

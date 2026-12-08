@@ -35,7 +35,7 @@ func TestInviteMintListDelete(t *testing.T) {
 	id := r.Body["id"].(string)
 	raw, _ := enc.DecodeString(id)
 	if len(r.Body) != 4 || len(code) != 12 || strings.Trim(code, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") != "" || len(raw) != 16 ||
-		r.Body["url"] != "https://plainbrowser.com/join/"+code || r.Body["expires_at"] != float64(e.clock.Now().Add(7*24*time.Hour).UnixMilli()) {
+		r.Body["url"] != "https://plainbrowser.com/join#"+code || r.Body["expires_at"] != float64(e.clock.Now().Add(7*24*time.Hour).UnixMilli()) {
 		t.Fatalf("%v", r.Body)
 	}
 	// The same key again: the same code, minted once.
@@ -493,6 +493,71 @@ func TestReportEditedMessage(t *testing.T) {
 	}
 	// A ban can rest on the edit alone.
 	only := reportBody(ben, bd, c.id, 2, "", []ids.ID{ana.account}, []map[string]any{item("chosen", he, edit, se)}, now.Add(time.Millisecond))
+	e.want(e.call("POST", "/v1/reports", btok, only), 202, "")
+	if out := e.mustOps("ban", "@ana", "--rule", "2", "--report", only["report_id"].(ids.ID).String()); !strings.Contains(out, "banned (rule 2)") {
+		t.Fatal(out)
+	}
+}
+
+// Audit 2026-12-08: every kind a client can report verifies, each on its
+// own as the chosen item, and can support a ban: text, card, media and file
+// (class message) and edit (class control). A file once printed "Could not
+// be verified" whatever its signature.
+func TestReportEveryKind(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	own, _, otok := e.signUp("owner")
+	own.first(otok)
+	e.mustOps("moderators", "add", "@owner")
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+
+	ref := `"id":"018f2f6e-0000-7000-8000-000000000001","key":"` + strings.Repeat("A", 43) + `","sha256":"` + strings.Repeat("A", 43) + `","size":10,"expires_at":5`
+	target := ids.NewV7(e.clock.Now().Add(-time.Hour))
+	kinds := []struct {
+		name  string
+		class uint8
+		body  string
+		shows []string
+	}{
+		{"text", protocol.ClassMessage, `{"t":"text","text":"plain words"}`, []string{"plain words"}},
+		{"card", protocol.ClassMessage, `{"t":"card","url":"https://example.com/a","title":"A title","text":"look"}`, []string{"title: A title", "look"}},
+		{"media", protocol.ClassMessage, `{"t":"media","items":[{` + ref + `,"type":"image/jpeg","w":1,"h":1}],"text":"a caption"}`,
+			[]string{"Attachment (not shown): media", "a caption"}},
+		{"file", protocol.ClassMessage, `{"t":"file","file":{` + ref + `,"type":"application/pdf","name":"Q3 report.pdf"},"text":"numbers"}`,
+			[]string{"Attachment (not shown): file application/pdf", "File name: Q3 report.pdf", "numbers"}},
+		{"edit", protocol.ClassControl, `{"t":"edit","target":"` + target.String() + `","mode":"text","text":"edited words"}`, []string{"Edit: edited words"}},
+	}
+	for i, k := range kinds {
+		now := e.clock.Now()
+		body := []byte(k.body)
+		notify := protocol.NotifyNormal
+		if k.class == protocol.ClassControl {
+			notify = protocol.NotifyNone
+		}
+		h, sig := headerOf(k.class, uint8(notify), ana, ad, ben.account, c.id, now.Add(-time.Duration(i+1)*time.Second), body)
+		req := reportBody(ben, bd, c.id, 2, "", []ids.ID{ana.account}, []map[string]any{item("chosen", h, body, sig)}, now.Add(time.Duration(i)*time.Millisecond))
+		id := req["report_id"].(ids.ID)
+		e.want(e.call("POST", "/v1/reports", btok, req), 202, "")
+		out := e.mustOps("reports", "show", id.String())
+		if strings.Contains(out, "Could not be verified") {
+			t.Fatalf("%s: did not verify:\n%s", k.name, out)
+		}
+		for _, want := range k.shows {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s: show lacks %q:\n%s", k.name, want, out)
+			}
+		}
+	}
+	// The file alone supports a ban.
+	now := e.clock.Now()
+	file := []byte(kinds[3].body)
+	h, sig := header(ana, ad, ben.account, c.id, now.Add(-time.Minute), file)
+	only := reportBody(ben, bd, c.id, 2, "", []ids.ID{ana.account}, []map[string]any{item("chosen", h, file, sig)}, now.Add(time.Second))
 	e.want(e.call("POST", "/v1/reports", btok, only), 202, "")
 	if out := e.mustOps("ban", "@ana", "--rule", "2", "--report", only["report_id"].(ids.ID).String()); !strings.Contains(out, "banned (rule 2)") {
 		t.Fatal(out)

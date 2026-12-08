@@ -158,6 +158,9 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 		if own.State != "accepted" {
 			return nil, errRequestPending
 		}
+		// The one exception (owner, 2026-12-07): the request's one message may
+		// carry its link card's picture, one card_image per request generation.
+		var requestGen *int64
 		if kind == "dm" {
 			for other := range members {
 				if other == sess.Account {
@@ -168,7 +171,11 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 					return nil, err
 				}
 				if !acc {
-					return nil, errRequestPending
+					gen, err := requestCardGeneration(ctx, tx, req.Kind, req.ConversationID, sess.Account, other, members[other])
+					if err != nil {
+						return nil, err
+					}
+					requestGen = &gen
 				}
 			}
 		}
@@ -206,9 +213,9 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 			return nil, err
 		}
 		staging := stagingPrefix + hex.EncodeToString(random)
-		if _, err := tx.Exec(ctx, `INSERT INTO attachments (id, account_id, device_id, conversation_id, kind, size, sha256, staging_key, state, reserved_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', $9)`, id, sess.Account, *sess.Device, req.ConversationID, req.Kind,
-			req.Size, sum, staging, now); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO attachments (id, account_id, device_id, conversation_id, kind, size, sha256, staging_key, state, reserved_at, request_generation)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', $9, $10)`, id, sess.Account, *sess.Device, req.ConversationID, req.Kind,
+			req.Size, sum, staging, now, requestGen); err != nil {
 			return nil, err
 		}
 		url, headers, err := s.Bucket.PresignPut(staging, req.Size, sum, uploadURLLife)
@@ -218,6 +225,57 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 		return map[string]any{"attachment_id": id, "upload": map[string]any{"url": url, "method": "PUT", "headers": headers,
 			"expires_at": now.Add(uploadURLLife).UnixMilli()}}, nil
 	})
+}
+
+// requestCardGeneration decides a reserve in a DM that is, or would be, a
+// request for other (api §8, §9; owner, 2026-12-07): only the picture of the
+// request's one message goes. That is one card_image per request generation,
+// reserved before the generation's message, in the size class every
+// card_image has. Anything else is 403 request_pending, as before: other
+// kinds, a second card picture, any reserve after the message, and a pair
+// whose bundles reach nobody (a block, or a request deleted dmRequestMax
+// times). It returns the generation the reserve belongs to: the current one
+// while the DM is a request, else the one the next message starts.
+//
+// The server can't see which message carries the picture (bodies are
+// sealed): the bound is the count, one picture beside the one message.
+func requestCardGeneration(ctx context.Context, tx pgx.Tx, kind string, conv, sender, other ids.ID, st memberRow) (int64, error) {
+	if kind != "card_image" {
+		return 0, errRequestPending
+	}
+	blocked, err := blockedWith(ctx, tx, sender, []ids.ID{other})
+	if err != nil {
+		return 0, err
+	}
+	if blocked[other] {
+		return 0, errRequestPending
+	}
+	var gen int64 = 1
+	switch {
+	case st.State == "request" && st.Generation != nil:
+		gen = *st.Generation
+		var sent bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM request_messages WHERE conversation_id = $1 AND sender = $2 AND generation = $3)`,
+			conv, sender, gen).Scan(&sent); err != nil {
+			return 0, err
+		}
+		if sent {
+			return 0, errRequestPending
+		}
+	case st.State == "deleted" && st.Generation != nil && *st.Generation >= dmRequestMax:
+		return 0, errRequestPending
+	case st.Generation != nil:
+		gen = *st.Generation + 1
+	}
+	var taken bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM attachments WHERE conversation_id = $1 AND account_id = $2 AND request_generation = $3)`,
+		conv, sender, gen).Scan(&taken); err != nil {
+		return 0, err
+	}
+	if taken {
+		return 0, errRequestPending
+	}
+	return gen, nil
 }
 
 // attachment is a row of the table, as finalize and download read it.

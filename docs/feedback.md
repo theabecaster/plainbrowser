@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A shared post opens over the chat and plays there (2026-12-07):** built on branch
+  `post-previews` (with the `post-viewer` lane's work). Owner: "the way we show them should also
+  be improved I should be able to watch the media on the browser tab", then "actually the media
+  should open in a sort of web view that gives me the option to make it into a tab in the
+  browser. this will prevent users from having a bunch of open tabs etc." A card's tap used to
+  make a new tab every time. Now the post opens in a viewer over the chat: it grows out of the
+  card, plays there (Instagram, TikTok and X in their official embeds, YouTube on its page),
+  and Close or a swipe down puts it back. "Open as Tab" turns the same page into a tab with no
+  reload; Share and Copy Link are in its menu. Nothing reaches History before "Open as Tab".
+  The last post closed stays ready for a minute. What needs the person's own login, per
+  platform: `docs/research/post-viewing.md`. docs/decisions.md, "The post viewer".
 - **Shared links had no preview (2026-12-07):** fixed on branch `post-previews`. Owner: "the
   experience needs to be improved for instagram links I don't even see the preview in the thread
   like I was on instagram does. probably needs to be reviewed for other platforms too". A link

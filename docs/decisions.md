@@ -11970,6 +11970,12 @@ elegantly". Research and the per-platform table: `docs/research/post-viewing.md`
   (`Glyph.open`, the glyph "Open in a tab" already has), and a menu with Share and Copy Link.
   A swipe down on the header drives the closing zoom under the finger, by the opener swipe's
   commit share and flick speed.
+- **Gestures agree with the swipe-back rules** (`docs/research/gestures-audit.md`). The viewer
+  is a look at one thing, like the photo viewer: it has no Back of its own and closes with a
+  swipe down on its header (the page under the header scrolls). The leading edge is the page's
+  own Back when the page went on from the post (WebKit's swipe). The browser's own edge swipes
+  (the opener's, the sidebar's, the side pane's) stand down while the viewer is up, as they do
+  under Messages: beside the side pane they would have acted on the tab hidden under it.
 - **A window the page opens** (`window.open`, `target=_blank`) promotes the viewer first, so the
   new tab has an opener in the list; while the viewer is still opening or closing, the window
   is refused. `window.close()` closes the viewer.

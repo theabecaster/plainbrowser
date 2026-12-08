@@ -229,7 +229,10 @@ actor FakeServer: MessagesTransport {
     /// A hostile server: the account's list history comes back in reverse order.
     func reverseListHistory(_ name: String) { reversedHistory.insert(name) }
     /// A server that shows an account's current list and none of the lists before it.
-    func withholdListHistory(_ name: String) { listLog[name] = [] }
+    func withholdListHistory(_ name: String) {
+        lists[name] = []
+        listLog[name] = []
+    }
     private var reversedHistory: Set<String> = []
 
     private func logList(_ name: String, _ list: [String: Any]?) {

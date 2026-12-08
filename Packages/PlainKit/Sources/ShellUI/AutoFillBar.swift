@@ -154,15 +154,19 @@ final class AutoFillBar: UIView {
         UIAccessibility.post(notification: .announcement, argument: message)
     }
 
-    func show() {
+    /// Arrives as the toast does, rising into place. `alongside` runs in the same animation (the
+    /// page moving up clear of the bar): the bar then rises by as much as the page moves, out
+    /// from behind the keyboard, so it never passes over what the page moved clear of it.
+    func show(rising lift: CGFloat = 0, alongside: (() -> Void)? = nil) {
         guard !isShowing else { return }
         isShowing = true
         isHidden = false
         Signposts.signposter.emitEvent(Signposts.autoFillBar, "show")
-        if !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
+        if !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: max(12, lift)) }
         Motion.animate(Motion.reflow) {
             self.alpha = 1
             self.transform = .identity
+            alongside?()
         }
     }
 
@@ -179,7 +183,11 @@ final class AutoFillBar: UIView {
             alpha = 0
             return finish()
         }
-        Motion.animate(Motion.quick, changes: { self.alpha = 0 }, completion: finish)
+        // Leaves as the toast does: a fade with a short drop toward the keyboard.
+        Motion.animate(Motion.quick, changes: {
+            self.alpha = 0
+            if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
+        }, completion: finish)
     }
 }
 #endif

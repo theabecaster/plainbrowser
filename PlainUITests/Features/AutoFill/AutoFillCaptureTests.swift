@@ -55,6 +55,25 @@ final class AutoFillCaptureTests: XCTestCase {
         attachEveryScreen("autofill-card-filled")
     }
 
+    /// The capsule as it first shows, still arriving with the page moving clear of it, and the
+    /// name on card's capsule beside the Pay button.
+    func testCaptureFirstShow() throws {
+        let app = try launch()
+        open("/checkout-card", in: app)
+        app.webViews.textFields["Card number"].firstMatch.tap()
+        XCTAssertTrue(app.otherElements["autoFill.bar"].waitFor(timeout: 5))
+        attachEveryScreen("autofill-first-show")
+        pause(0.8)
+        attachEveryScreen("autofill-first-show-rest")
+        // At its leading edge: where field and Pay can't both fit (the Duo's inner screen), the
+        // capsule may sit on the field's middle.
+        app.webViews.textFields["Name on card"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        // A shot, not a check: the focus move is AutoFillTests' to check.
+        _ = waitUntil(timeout: 3) { app.webViews.textFields["Name on card"].firstMatch.hasKeyboardFocus }
+        pause(0.8)
+        attachEveryScreen("autofill-name-pay")
+    }
+
     func testCaptureProviderFrame() throws {
         let app = try launch(seed: "card")
         open("/checkout-frame", in: app)

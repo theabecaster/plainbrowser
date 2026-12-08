@@ -562,6 +562,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **AutoFill's capsule still covered the Pay button when it first showed (2026-12-08,
+  autofill-polish):** the page was measured while the keyboard was still rising, so nothing
+  moved. The capsule now waits for the keyboard to rest, then the page moves up and the capsule
+  rises with it in one motion, clear of the focused field, the next field and the Pay button;
+  a rotation or another keyboard measures again. docs/decisions.md, "AutoFill's capsule at its
+  first show".
 - **AutoFill's suggestion capsule covered the page's Pay button or next field (2026-12-08,
   followups):** on the SE and the Duo's outer screen the capsule over the keyboard sat on the
   field after the focused one, or on a checkout's Pay button. While the capsule shows, the page

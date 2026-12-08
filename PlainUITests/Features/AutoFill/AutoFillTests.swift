@@ -79,6 +79,60 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 
+    /// From the moment the capsule first shows (the keyboard still rising, the page still moving)
+    /// it never sits on the focused field, on the field after it or on the form's Pay button,
+    /// and it is clear again after a turn to landscape and back (docs/decisions.md, "AutoFill's
+    /// capsule at its first show"). On the SE the card number's capsule used to land on the name
+    /// on card and on Pay.
+    func testTheCapsuleLeavesTheFieldAndPayClearFromItsFirstShow() throws {
+        let app = try launch(seed: "card")
+        open("/checkout-card", in: app)
+        let number = field("Card number", in: app)
+        let next = [field("Name on card", in: app), app.webViews.buttons["Pay $42.00"]]
+        let bar = app.otherElements["autoFill.bar"]
+        number.tap()
+        XCTAssertTrue(bar.waitFor(timeout: 5), "the suggestion did not show")
+        assertClear(bar, of: number, and: next, in: app, for: 1.5, "at its first show")
+        // The window as it was: the Duo's inner screen is wide in portrait too.
+        let size = app.windows.firstMatch.frame.size
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(1.5)
+        // In landscape the field still has the keyboard and the capsule stays off it.
+        XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left in landscape")
+        assertClear(bar, of: number, and: [], in: app, for: 0.5, "in landscape")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.size == size }, "the window did not turn back")
+        pause(1)
+        XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left after a turn")
+        assertClear(bar, of: number, and: next, in: app, for: 0.5, "after a turn")
+    }
+
+    /// Samples the capsule's place for `seconds`: never on `focused`; never on a control of
+    /// `next` that is above the keyboard's top (the capsule's bottom plus its margin) and fits on
+    /// screen with the focused field (docs/decisions.md: past that the focused field wins and the
+    /// keyboard's own Next reaches the rest).
+    private func assertClear(
+        _ bar: XCUIElement, of focused: XCUIElement, and next: [XCUIElement], in app: XCUIApplication,
+        for seconds: TimeInterval, _ when: String
+    ) {
+        let window = app.windows.firstMatch.frame
+        // A wide window has the bar on top with the tab strip under it (docs/state-rules.md): the
+        // page rests under both, about 118 pt down on the Duo's inner screen.
+        let pageTop = app.webViews.firstMatch.frame.minY + (window.width > window.height ? 120 : 0)
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            let capsule = bar.frame
+            XCTAssertFalse(capsule.isEmpty, "the capsule has no place \(when)")
+            let field = focused.frame
+            XCTAssertFalse(capsule.intersects(field), "the capsule covers the focused field \(when): \(capsule) \(field)")
+            for control in next {
+                let frame = control.frame
+                guard frame.minY < capsule.maxY + 8, frame.maxY - field.minY <= capsule.minY - 4 - pageTop else { continue }
+                XCTAssertFalse(capsule.intersects(frame), "the capsule covers \(control.label) \(when): \(capsule) \(frame)")
+            }
+        } while Date() < end
+    }
+
     func testACancelledAskFillsNothingAndKeepsTheSuggestion() throws {
         let app = try launch(auth: "cancel")
         open("/checkout-card", in: app)

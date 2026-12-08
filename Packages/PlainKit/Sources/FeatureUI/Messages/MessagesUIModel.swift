@@ -67,6 +67,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// People here whose key change waits for the user's Accept: the list shows a mark, and in a
     /// DM the composer says what sending waits for.
     public var keyChanged: [ChatPerson] = []
+    /// A DM the user asked for that the other person has not accepted: the header says so once,
+    /// and what can't go until then waits on its bubble ("Sends when Ana accepts").
+    public var isWaitingForAccept = false
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,

@@ -30,7 +30,7 @@ final class PillFitCaptureTests: XCTestCase {
             app.submit(address)
             app.waitForPage("The Quiet Page")
             // The glyph may give the host its room on the narrowest pill; the capture shows which.
-            _ = app.buttons["pill.messages"].firstMatch.waitFor(timeout: 10)
+            _ = app.buttons["bar.messages"].firstMatch.waitFor(timeout: 10)
             pause(2)
             shot("\(prefix)-not-secure")
             var opened = false

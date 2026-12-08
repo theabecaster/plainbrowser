@@ -66,12 +66,39 @@ struct AddressPillPrivateFitTests {
             #expect(pill.restingHostFits, "cut by the label at \(width): \(text)")
             #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
             #expect(text.hasSuffix("p.io"), "the host's end at \(width): \(text)")
-            // The private mark and the warning's symbol are both attachments.
-            #expect(text.filter { $0 == "\u{FFFC}" }.count == 2, "mark and warning at \(width): \(text)")
+            // The private mark and the warning's symbol are both attachments, until the pill is so
+            // narrow that the host would keep fewer than ten characters behind the symbol: then the
+            // symbol gives its room to the host (the SE's phone bar; Not Secure stays in the page
+            // sheet), and the mark stays.
+            let attachments = text.filter { $0 == "\u{FFFC}" }.count
+            #expect(attachments >= 1, "the private mark at \(width): \(text)")
+            if attachments == 1 {
+                #expect(!text.contains("Private"), "the word went before the symbol at \(width): \(text)")
+            }
         }
         // Wide enough: "Not Secure —" in words.
         let wide = pill(width: 900, url: url, notSecure: true)
         #expect(try #require(wide.restingHostText).string.contains("Not Secure"))
+    }
+
+    /// On the SE's narrow pill a private page that is not secure keeps more of its host by
+    /// dropping the warning's symbol (it was "✋ ⚠ …lhost"); a pill that is not private never drops it.
+    @Test func onlyAPrivatePillDropsTheWarningSymbolToKeepTheHost() throws {
+        let url = try #require(URL(string: "http://localhost:8080/a"))
+        let narrow = pill(width: 150, url: url, notSecure: true)
+        let text = try #require(narrow.restingHostText).string
+        #expect(text.filter { $0 == "\u{FFFC}" }.count == 1, "the mark alone: \(text)")
+        #expect(text.hasSuffix("alhost"), "more of the host than beside the symbol (it kept \"lhost\"): \(text)")
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 190, height: 200))
+        let regular = AddressPill(frame: CGRect(x: 20, y: 80, width: 150, height: ChromeGeometry.pillHeight))
+        window.addSubview(regular)
+        regular.fitsNarrowRow = true
+        regular.display(url: url, notSecure: true)
+        regular.setReload(.reload)
+        regular.layoutIfNeeded()
+        let shown = try #require(regular.restingHostText).string
+        #expect(shown.contains("\u{FFFC}") || shown.contains("Not Secure"), "never without Not Secure: \(shown)")
     }
 
     /// The short local host the design review saw as "Pr…lhost".

@@ -786,7 +786,7 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 | 403 | `device_required` | any | Enroll the device (§4) |
 | 403 | `forbidden`, `not_allowed` | any | Show the action failed ("Couldn't add @ana.") |
 | 403 | `not_member` | §5, §9 | Process the queue; if removed, "You were removed." |
-| 403 | `request_pending` | §5, §8, §9 | Hold the item until a `request_accepted` row; show "Waiting for Ana to accept." |
+| 403 | `request_pending` | §5, §8, §9 | Hold the item (a message, or a message's photos and files at their reserve) until a `request_accepted` row or a connect that finds the request accepted; show "Sends when Ana accepts" on it, never a failure |
 | 403 | `reauth_required` | §4 | Re-authenticate (auth spec), then retry |
 | 403 | `account_banned` | any | Moderation's notice (moderation §7.4). `send_banned` is reserved, unused in phase 1 |
 | 404 | `not_found` | any | Item gone or never visible. For a send to a conversation the device holds: protocol §10 rule 9 (a DM is created again; a group shows "Can't verify this group.") |

@@ -630,13 +630,15 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE message SET state = 0 WHERE state = 2 AND id = (SELECT message_id FROM outbox WHERE id = ? AND kind = 0)", arguments: [id])
             }
             // Photos and files that stopped for want of a network go up again from where they
-            // stopped, and every transfer waiting on its ladder tries now.
+            // stopped, and every transfer waiting on its ladder tries now. So do those an
+            // earlier build failed because the request was not accepted yet (`request_pending`
+            // on a failed item): they wait for the accept now (`holdUpload`).
             var count = ids.count
             for message in try Int64.fetchAll(
                 db,
                 sql: """
                     SELECT m.id FROM outbox o JOIN message m ON m.id = o.message_id
-                    WHERE o.state = 3 AND o.kind = 0 AND o.last_error = 'upload_no_answer' AND m.sent_at >= ?
+                    WHERE o.state = 3 AND o.kind = 0 AND o.last_error IN ('upload_no_answer', 'request_pending') AND m.sent_at >= ?
                     """,
                 arguments: [since]
             ) {
@@ -664,6 +666,8 @@ extension MessagesEngine {
             return count + db.changesCount
         }) ?? 0
         kickTransfers()
+        // Photos and files held the same way: off this call, the connect does not wait for it.
+        Task { await self.recheckHeldUploads() }
         guard moved > 0 else { return }
         await publishAll()
         for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {

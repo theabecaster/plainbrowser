@@ -14,6 +14,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   on a message is still a reply. Reader slides away to the page under it. In the Duo's side pane
   a conversation goes back to the list before the swipe closes the pane. Sheets close with a swipe
   down, as before. The audit, surface by surface: docs/research/gestures-audit.md.
+- **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
+  `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
+  going through to Gabriela". The hotfix made held messages go; this is what the person sees
+  meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
+  itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
+  header says "Hasn't accepted yet" under her name until she does. A link sent as the request
+  goes as its title and text, without the picture, on both phones. A tap on a message that
+  really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
+  `LivePendingRequestTests` (dev server), `MessagesUITests` and
+  `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an
+  accept says so, and goes by itself".
 - **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
   (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
   they accept or we both accept and in the profile show the persons name always". The person who
@@ -122,6 +133,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `SavedTabTests/aNavigationThatBecameADownloadIsNotWhatARestoredTabLoads` and
   `DownloadsTests/testListIsKeptAcrossRelaunchAndClearListKeepsFiles`, which is off the
   quarantine list.
+  Follow-up (2026-12-07, from the review): three paths still wrote the navigation in flight, or
+  nothing. Leaving the screen before the page's own save had run wrote no file; closing a tab
+  (Reopen Closed Tab) and a memory-pressure discard wrote the web view's state as it was. The pool
+  now keeps each tab's page as it was when its last navigation ended or it was last saved, and
+  all three write that while a navigation has not committed. The tab's record keeps the page's
+  address until the commit too (`Tab.savedURL`). A page that moved itself (`pushState`) is kept
+  where it moved. Guarded by four more `SavedTabTests` (`leavingTheScreenDuringANavigation…`,
+  `closingDuringANavigationKeepsThePage…`, `closingDuringANavigationKeepsWhereThePageMovedItself`,
+  `discardingDuringANavigation…`).
 - **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
   tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations
   complete" (it gives up after 60 s, every step), so something in the link menu or its preview

@@ -38,15 +38,37 @@ extension BrowserViewController {
     /// page has history that way: Back to an opener or out of the reader has no list.
     private func updateHistoryMenus() {
         let tab = currentTab
-        let back = tab?.canGoBack == true && rules.back.isEnabled
         let forward = tab?.canGoForward == true && rules.forward.isEnabled
-        guard back != gestureUI.historyMenus.back || forward != gestureUI.historyMenus.forward else { return }
-        gestureUI.historyMenus = (back, forward)
+        // A narrow phone's bar has no Forward: Back's long press lists the pages forward too.
+        let forwardInBack = forward && usesSingleRow && !rules.forwardInPhoneBar
+        let back = (tab?.canGoBack == true && rules.back.isEnabled) || forwardInBack
+        let state = (back: back, forward: forward, forwardInBack: forwardInBack)
+        guard state != gestureUI.historyMenus else { return }
+        gestureUI.historyMenus = state
         for (kind, hasList) in [(PageButton.back, back), (.forward, forward)] {
-            let menu = hasList ? historyMenu(forward: kind == .forward) : nil
+            let menu = hasList ? (kind == .forward ? historyMenu(forward: true) : backMenu(withForward: forwardInBack)) : nil
             buttonBar.button(kind).menu = menu
             barItems[kind]?.menu = menu
         }
+    }
+
+    /// Back's long press: the pages back, nearest first; with Forward off the bar, the pages
+    /// forward too, in their own section after them, each with Forward's chevron.
+    private func backMenu(withForward: Bool) -> UIMenu {
+        guard withForward else { return historyMenu(forward: false) }
+        return UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, let tab = currentTab else { return completion([]) }
+                Signposts.signposter.emitEvent(Signposts.historyMenu, "back+forward")
+                let back = tab.historySteps(forward: false).map { historyAction($0, in: tab) }
+                let forward = tab.historySteps(forward: true).map { step in
+                    let action = historyAction(step, in: tab)
+                    action.image = UIImage(systemName: "chevron.forward")
+                    return action
+                }
+                completion(back + [UIMenu(title: String(localized: "Forward"), options: .displayInline, children: forward)])
+            },
+        ])
     }
 
     /// Built when it opens, from the tab on screen then: nearest page first, which UIKit puts next

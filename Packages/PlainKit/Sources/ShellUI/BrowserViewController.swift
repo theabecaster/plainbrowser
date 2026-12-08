@@ -309,6 +309,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         )
 
         buildButtons()
+        // The bar's Messages button follows Messages' full-screen surface coming and going.
+        messagesUI.onSurfaceChange = { [weak self] in self?.updateButtons() }
         installGestures()
         updateButtons()
         layOut()
@@ -551,6 +553,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 button.menu = newTabButtonMenu()
                 button.showsMenuAsPrimaryAction = false
                 item = UIBarButtonItem(primaryAction: action, menu: newTabButtonMenu())
+            case .messages:
+                // Messages, beside the page where the side pane can show, full screen elsewhere
+                // (the Passport signed out); while it is on screen, back to the page.
+                let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
+                    self?.messagesEntryTapped(source: "bar")
+                }
+                button.addAction(action, for: .primaryActionTriggered)
+                item = UIBarButtonItem(primaryAction: action)
             case .back, .forward:
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
                     kind == .back ? self?.goBack() : self?.goForward()
@@ -2087,10 +2097,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         let tabPlaces = newTabItemForMore(rules) + tabItems
         if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
-        // Messages leads the app's places, for everyone (`messages-placement.md`, Option A).
-        let messages = messagesMenuItem()
-        if !sheets.isReady { messages?.attributes = .disabled }
-        tail.append(.chips((messages.map { [$0] } ?? []) + [history, readingList, favorites, settings]))
+        // Messages is the bar's own button now (owner, 2026-12-07: "take messages out from in the
+        // three dots menu").
+        tail.append(.chips([history, readingList, favorites, settings]))
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {
             // An empty pane of a split can still be swapped or closed, and the side pane opened.

@@ -74,6 +74,9 @@ extension FixedChoices {
     /// within milliseconds; this keeps "Sending…" readable, never a flicker, and never leaves the
     /// tap without an answer (owner 2026-12-07). A send that goes shows Sent at once.
     public static let messagesRetrySettle: Double = 1.2
+    /// Between a footer's clock ("Sends when Ana accepts") and its words: a caption's word space,
+    /// so the clock reads as the line's first word, not a mark beside it.
+    public static let messagesFooterGlyphGap: Double = 3
     /// The page sheet's Send row shows this many recent people (placement, "up to four").
     public static let messagesSendRowPeople = 4
     /// A key change row's card ("Ana's identity changed." with Accept) on a wide screen: about a

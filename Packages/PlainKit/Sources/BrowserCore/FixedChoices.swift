@@ -1464,6 +1464,12 @@ public enum FixedChoices {
     /// glyph yields only when fewer characters than this would be left (2026-11-29: it came and
     /// went by site on a 6.3" phone, where whole hosts rarely fit beside it).
     public static let privatePillKeepsHostCharacters = 10
+    /// The phone bar keeps Forward in its row only from this window width (points): narrower (the
+    /// SE and the mini, 375 pt), Back, the pill, Messages, Tabs and More already fill it, and with
+    /// Forward too the pill was about 119 pt, a host cut to a few letters. There Forward is in
+    /// Back's long press and the page sheet's address row (the lead's call, 2026-12-07, open to
+    /// the owner's veto; docs/decisions.md, "The SE's phone bar").
+    public static let phoneBarForwardMinWidth: Double = 390
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

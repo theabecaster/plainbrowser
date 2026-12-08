@@ -344,6 +344,26 @@ Each entry: what was chosen, and why. Newest last.
   the page. One that became a download after the save was downloaded again by the relaunch
   (docs/feedback.md, 2026-12-06). The save waits and runs when the navigation commits, fails,
   stops or becomes a download. A tab killed mid-navigation comes back on the page it showed.
+- **The page a tab shows is kept while a navigation is provisional** (2026-12-07): the pool reads
+  `interactionState` and the address when a main-frame navigation ends (commit, failure, stop,
+  download) and at each save, and keeps them per slot. WebKit puts the provisional URL into
+  `interactionState` before `didStartProvisionalNavigation`, so the copy cannot be taken when a
+  navigation starts. While one is provisional, every writer (the save on leaving the screen,
+  close with saved state, discard, the private tabs keeper) gets the kept page; the save writes
+  it only when the file does not hold it yet. The tab's record takes `Tab.savedURL`, the page's
+  address until the commit. Cost: one `interactionState` read per navigation on the main thread
+  (UI-process data). `pushState`, `replaceState` or a move within the document ends no
+  navigation, so a change of address that way schedules the tab's save (`saveDebounce`, one
+  second after the last of a burst), and the save reads the kept page again; a private tab,
+  which is never saved, has only the kept page read then. Not read on each change: the read
+  encodes the whole back-forward list on the main thread, and feeds and maps move many times a
+  second. The address and `interactionState` are always read together, so they cannot name
+  different pages. When the second ends during a provisional navigation, nothing is read and
+  the older kept page stands. Limits: a tab closed, discarded or killed mid-navigation within
+  that second after a `pushState` comes back on the page before it; so do scroll since the
+  last save and a `pushState` that keeps the address. A tab with no page yet (a fresh tab's first
+  navigation) has nothing kept, so its provisional address is saved, on purpose: a slow typed
+  address comes back after a relaunch.
 - **Every WebKit reply has a 400 ms timeout** (`fetchData`, `restoreData`, `takeSnapshot`): a
   frozen or killed process may never answer. A memory-warning discard skips the sessionStorage
   fetch so it wakes no suspended process.
@@ -11574,6 +11594,49 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   - **On the Duo's inner screen** (Device Hub): the side pane's Back, the Passport's pops on its
     centered sheet, Reader and the reply all pass. The pane's leading edge stays the divider's;
     Back in the pane is the swipe across.
+## Messages is a button of Plain's own bar (2026-12-07, messages-bar)
+
+- **Owner:** "the side button in the duo outer screen should change when in messages also I want
+  to add the messages button to the side bar and equivalent in other screens and take messages out
+  from in the three dots menu. this will make it more accessible and that other navigation will be
+  pointless at that point. really ensure it fits in well in all screens and phones we support".
+- **Chosen:** `PageButton.messages` (`Glyph.messages`) in every bar: the phone bar's trailing
+  capsule by the pill (Messages, Tabs, More), the start screen's capsule beside the pill, the top
+  bar's trailing group (Messages, Tabs, New Tab, More), the skinny bar, the Duo's vertical bar
+  after Back and Forward. Red dot with unread; selected (`messagesShown`, accent) while Messages is
+  on screen, where a tap goes back to the page. Beside the Duo's vertical bar (the outer screen,
+  where Messages fills the window and the system's bar stays), the page's buttons rest and the
+  selected Messages button is the way back.
+- **Removed:** the pill's Messages glyph (Site Comments stays), More's dot and the page sheet's
+  Messages chip, and the start screen's Messages shortcut. One way in, always in the same place:
+  a second way that is sometimes there taught the user nothing (the pill's glyph came and went
+  with unread). The start screen's bar has the button, so the shortcut under the mark would only
+  repeat it.
+- **Private tabs keep it:** Messages is a place, not a page; nothing of the private tab reaches it.
+- **Fit:** the phone bar's pill gives the button its 44 pt (the SE's pill is the tightest; captures
+  in the lane). Every target stays 44 pt.
+
+## The SE's phone bar: Forward leaves the row, a private pill may drop Not Secure's symbol (2026-12-07)
+
+The lead's call, open to the owner's veto. With the bar's Messages button the SE's pill gave up
+44 pt: about 119 pt with Forward showing, and a private page that is not secure read "…lhost".
+
+- **Forward on a narrow phone:** below `FixedChoices.phoneBarForwardMinWidth` (390 pt: the SE and
+  the mini, upright) the phone bar has one place for history. Back has it while it can act; then
+  Back's long press lists the pages forward in a section of their own after the pages back, and
+  the page sheet's address row keeps Forward. With nowhere back (one Back from a tab's second
+  page) Forward takes Back's place, so going forward again is still one tap.
+  Landscape and every wider phone keep it in the row. Forward is the least used of the bar's
+  buttons (Safari 26 hides it until Back is used); the address is used on every page.
+- **Not Secure on a private narrow pill:** only on a private page, only when keeping the warning's
+  symbol would leave the host fewer than `FixedChoices.privatePillKeepsHostCharacters` (10)
+  characters, the symbol goes and the host keeps that room. Acceptable because the warning
+  protects the user from typing into an unprotected page they think is someone else's; a host cut
+  to five letters is itself the bigger risk (the user can no longer tell where they are). Not
+  Secure is still in the page sheet's address row (VoiceOver hears the address itself, http://),
+  and the private glass and mark stay. A pill that is not private never drops it: there the symbol stays
+  and the host is cut, as before.
+
 ## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
 
 - **Why:** owner, TestFlight 2612071607: messages to a friend who had not accepted his request
@@ -11599,6 +11662,60 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
 - **Kept:** a failed message (state 3) never held the ones after it; `HeldSendTests` guards that
   too. An identity change's hold (`waitForKey`, also state 0) in a conversation that waits for an
   accept is resealed at the connect and held again without a POST.
+
+## What waits for an accept says so, and goes by itself (2026-12-07, pending-ux)
+
+- **Why:** owner, TestFlight 2612071607: "cant send messages they aren't going through to
+  Gabriela". The hotfix above made held sends go. What was left is what the person sees. A DM
+  request takes one message and no attachment until the other side accepts (api §8, §9). A photo
+  or a file sent into one was refused at its reserve and shown as "Not sent" with Retry, which
+  could only fail again. A link's card kept the room of a picture that never came. A held text
+  said "Waiting for them to accept" under the last message only, and nothing in the conversation
+  said the request was pending.
+- **Photos and files wait, whole.** A reserve refused `request_pending` holds the message: its
+  outbox item stays `uploading` (6) with the mark `upload_request_pending`, so the messages sent
+  after it wait behind it and the order holds. No upload starts while the mark stands. The
+  `request_accepted` row lets it go; so does a connect, after one `GET /v1/conversations/{id}`
+  per conversation that holds some shows the other side is no longer `request` (an accept this
+  phone missed). The conversation is asked first so a video is not sealed again at every connect
+  only to be refused. An accept that lands while a reserve is on its way makes the refusal older
+  than it (`acceptCounts`): the item asks again at once. A photo an earlier build failed this way
+  (`request_pending` on a failed item, within a day) waits now, with no tap.
+- **A link's card into a request goes without its picture, and stays that way.** Its title, host
+  and text are the request's message; the recipient sees the request with the link. The picture
+  does not follow after the accept. An edit can't add one (an edit carries text only, protocol
+  §9), and a second bundle would be a second message, or a new body kind that every earlier build
+  shows as "Update Plain". The card opens the page with one tap either way. The sender's own
+  bubble drops the picture's room when the upload did not happen (`card_data` loses the aspect and
+  the stand-in), so both sides see the same card. This also covers a card whose picture failed for
+  want of a network.
+- **Not chosen:** keeping the picture on the phone to upload after the accept for a card that was
+  itself held (a second link before the accept). It needs the picture stored across launches and
+  the body rewritten at release; a link sent while a request is pending is text-only, whichever
+  place it has.
+- **On the bubble:** a held message shows the clock (`Glyph.waiting`: in Messages the clock means
+  waiting to send) under it, and the last held one the words, "Sends when Gabriela accepts". Never
+  "Not sent", never Coral, no Retry: nothing failed and nothing is for the person to do. One line,
+  not one per bubble (every string earns its place); the clock alone carries the earlier ones, and
+  VoiceOver reads the words on each.
+- **In the conversation:** "Hasn't accepted yet" under the person's name in the header, where a
+  group has its member count. Once, no banner, no button, nothing to dismiss. Not in the
+  composer's field: the bubble's line sits right above it and would say the same thing twice.
+- **At the accept:** the header's line folds away and the rows close up on `Motion.content`; each
+  footer crossfades to its new state (`Motion.crossfadeDuration`). Reduce Motion: a crossfade,
+  nothing moves. No haptic: the person did nothing, and the change is on screen.
+- **A failed message's tap:** a tap anywhere on a message that did not go (its text, card or
+  photo) opens a menu on it with Retry and Delete (`UIEditMenuInteraction`; "Try Again" after a
+  Retry that failed, the footer's own word). Before, only the footer's Retry and a long press
+  answered, and a tap on a failed card opened its page. The footer's Retry stays one tap.
+- **Recommendation, not built: should the server take one card picture with a request?** No, for
+  now. A request is the one message a stranger can put in front of someone; today it can only be
+  text, so it can't carry an image the recipient did not ask for (the reason attachments wait for
+  the accept). A card's picture is whatever the sender's phone uploads, not what the page shows:
+  the server can't check it, it is sealed. If the owner wants request cards with pictures later,
+  the safe form is: the server takes one `card_image` reserve per request generation (the size
+  class it already has), and the recipient's phone does not fetch or show it until the accept.
+  That is a server rule, a client rule and a fake-server rule; nothing here blocks it.
 
 ## A reinstalled phone keeps the old phone's lists (2026-12-07, fix-pending-outbox, hotfix)
 

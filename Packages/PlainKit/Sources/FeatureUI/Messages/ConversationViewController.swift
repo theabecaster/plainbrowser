@@ -96,6 +96,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// responsive"): messages whose Retry was tapped show "Sending…" until the send settles
     /// (`sawSending`: the engine took it up), and those that failed again say so.
     private var retrying: [UUID: Date] = [:]
+    /// A tap on a message that did not go offers what can be done about it, on the message.
+    private lazy var failedMenu = UIEditMenuInteraction(delegate: self)
     private var retrySawSending: Set<UUID> = []
     private var failedAgain: Set<UUID> = []
     /// A quoted message being loaded from further back: the view goes to it once its row is in.
@@ -227,6 +229,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.delegate = self
         collectionView.addGestureRecognizer(tap)
+        collectionView.addInteraction(failedMenu)
         pan.addTarget(self, action: #selector(panned(_:)))
         // One finger: its touch-down point decides reply or Back (`panTouchDown`).
         pan.maximumNumberOfTouches = 1
@@ -331,7 +334,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if viewIfLoaded?.window != nil { host?.conversationGoBack(self) }
             return
         }
-        titleButton.show(summary)
+        titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
         // A DM whose other side's key change waits: what is sent waits too, and the field says
@@ -415,11 +418,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let fonts = fonts
         let now = Date()
         let retrying = Set(retrying.keys), failedAgain = failedAgain
+        // Who a held message waits for: a DM's other person, by first name (the header has the
+        // whole one), as the notifications line names them.
+        let acceptName = group ? nil : summary.map { $0.title.split(separator: " ").first.map(String.init) ?? $0.title }
         let window = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows || messages.count <= window {
             let recent = Array(messages.suffix(window))
-            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain)
+            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
             apply(ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown))
             if messages.count <= window { return }
         }
@@ -427,7 +433,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let measured = await Task.detached(priority: .userInitiated) {
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
-                let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain)
+                let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
                 return ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown)
             }.value
             guard let self, generation == self.measureGeneration else { return }
@@ -481,7 +487,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         } else if newIDs == oldIDs {
             layout.setHeights(heights, width: width)
             // A key change accepted: its card folds into one line and what is below follows it.
-            let settles = zip(old, new).contains { $0.keyChange?.isPending == true && $1.keyChange?.isPending == false } || animateNextLayout
+            // The same for an accepted request: what waited goes, its clocks leave and the rows
+            // close up.
+            let settles = zip(old, new).contains {
+                ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
+            } || animateNextLayout
             animateNextLayout = false
             if settles, Motion.prefersCrossfade {
                 // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
@@ -1007,6 +1017,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return out
     }
 
+    /// What the footer of a failed message calls its action: Retry, and Try Again after a Retry
+    /// that failed too. A menu says the same word.
+    private func retryTitle(for message: ChatMessage) -> String {
+        failedAgain.contains(message.id) ? MessagesWording.tryAgain : MessagesWording.retry
+    }
+
+    private func showFailedMenu(for message: ChatMessage, at point: CGPoint) {
+        // Going again already (Retry was just tapped): nothing to offer until it settles.
+        guard retrying[message.id] == nil else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesFailedMenu)
+        failedMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: message.id, sourcePoint: point))
+    }
+
     private func menu(for message: ChatMessage) -> UIMenu {
         var sections: [UIMenuElement] = []
         let failed = message.delivery == .failed
@@ -1024,7 +1047,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         var actions: [UIMenuElement] = []
         if failed {
-            actions.append(UIAction(title: MessagesWording.retry, image: UIImage(glyph: .retry)) { [weak self] _ in
+            actions.append(UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in
                 self?.retry(message)
             })
         }
@@ -1068,10 +1091,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             actions.append(edit)
         }
         sections.append(UIMenu(options: .displayInline, children: actions))
-        if failed {
+        // Held until the other person accepts the request: it has not left, so it can be taken
+        // back for as long as it waits (Undo Send's two minutes are for a message that went).
+        let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
+        if failed || held {
             sections.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesDiscard)
                     self.model.discard(message.id, in: self.conversationID)
                 },
             ]))
@@ -1239,7 +1266,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let point = tap.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message else { return }
-        switch cell.part(at: collectionView.convert(point, to: cell)) {
+        let part = cell.part(at: collectionView.convert(point, to: cell))
+        // A message that did not go: a tap anywhere on it offers Retry and Delete, whatever it
+        // holds (a card, a photo, a link). Its footer's Retry stays one tap.
+        if message.isOwn, message.delivery == .failed {
+            switch part {
+            case .footer, .none: break
+            default: return showFailedMenu(for: message, at: point)
+            }
+        }
+        switch part {
         case .card:
             host?.conversation(self, openPost: message)
         case .quote:
@@ -1763,6 +1799,35 @@ extension ConversationViewController: MediaViewerSource, QLPreviewControllerData
     }
 }
 
+extension ConversationViewController: UIEditMenuInteractionDelegate {
+    /// The failed message's two actions, and nothing of the system's (there is no selection).
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
+              let message = model.messages(in: conversationID).first(where: { $0.id == id }), message.delivery == .failed
+        else { return nil }
+        let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }
+        retry.accessibilityIdentifier = "chat.failed.retry"
+        let delete = UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesDiscard)
+            self.model.discard(message.id, in: self.conversationID)
+        }
+        delete.accessibilityIdentifier = "chat.failed.delete"
+        return UIMenu(children: [retry, delete])
+    }
+
+    /// The menu points at the message itself (its bubble, card or photos), not at the finger.
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
+              let index = indexByMessage[id],
+              let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, let focus = cell.focusFrame
+        else { return CGRect(origin: configuration.sourcePoint, size: .zero) }
+        return cell.convert(focus, to: collectionView)
+    }
+}
+
 /// The conversation's title: the avatar, the name, and for a group how many are in it. A button:
 /// it opens the info sheet.
 final class ConversationTitleButton: UIControl {
@@ -1816,13 +1881,30 @@ final class ConversationTitleButton: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ summary: ChatSummary) {
+    /// - Parameter animated: the line under the name arrives or leaves in place (`Motion.content`;
+    ///   Reduce Motion: a crossfade), as when the other person accepts while the user looks.
+    func show(_ summary: ChatSummary, animated: Bool = false) {
         avatar.show(summary)
         name.text = summary.title
-        detail.text = summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : nil
-        detail.isHidden = detail.text == nil
+        // A DM the other person has not accepted says so here, once: no banner, nothing to do.
+        let line = summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.isWaitingForAccept ? MessagesWording.hasNotAccepted : nil
+        if animated, (line == nil) != detail.isHidden, window != nil {
+            if line != nil { detail.text = line }
+            Motion.animate(Motion.content, crossfading: self) {
+                self.detail.isHidden = line == nil
+                self.detail.alpha = line == nil ? 0 : 1
+                self.layoutIfNeeded()
+            } completion: {
+                // A newer state may have come meanwhile: only a line still gone loses its words.
+                if self.detail.isHidden { self.detail.text = nil }
+            }
+        } else {
+            detail.text = line
+            detail.isHidden = line == nil
+            detail.alpha = line == nil ? 0 : 1
+        }
         mutedGlyph.isHidden = !summary.isMuted()
-        accessibilityLabel = [summary.title, detail.text, summary.isMuted() ? MessagesWording.muted : nil].compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [summary.title, line, summary.isMuted() ? MessagesWording.muted : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     override var isHighlighted: Bool {

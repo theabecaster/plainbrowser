@@ -87,7 +87,12 @@ public enum MessagesEntry {
 final class MessagesShellState {
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
-    var isSurfaceShown = false
+    var isSurfaceShown = false {
+        didSet { if isSurfaceShown != oldValue { onSurfaceChange() } }
+    }
+    /// The bar follows (its Messages button selected; beside the Duo's vertical bar, the page's
+    /// buttons resting): set by the window.
+    var onSurfaceChange: () -> Void = {}
     /// The card-to-tab zoom running now.
     var zoom: TabGalleryTransition?
     var zoomSource: MessagesZoomSource?

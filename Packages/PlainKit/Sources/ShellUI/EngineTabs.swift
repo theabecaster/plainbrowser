@@ -690,7 +690,7 @@ final class EngineTabs {
     /// thumbnail's revision.
     private func pageChanged(_ tab: Tab) {
         guard store.tabs[tab.id] != nil else { return }
-        store.updatePage(tab.id, url: tab.url, title: tab.title.isEmpty ? nil : tab.title)
+        store.updatePage(tab.id, url: tab.savedURL, title: tab.title.isEmpty ? nil : tab.title)
         app.pageChanged(from: self)
         if tab.isPrivate { app.privateTabs.scheduleSave() }
         // A private tab's entry is never written, so its revision only reaches the gallery.
@@ -780,7 +780,7 @@ private final class TabWatch {
     private func track() {
         guard !isCancelled, let tab else { return }
         let value = withObservationTracking {
-            (tab.url, tab.title, tab.thumbnailRevision)
+            (tab.savedURL, tab.title, tab.thumbnailRevision)
         } onChange: { [weak self] in
             Task { @MainActor in self?.track() }
         }

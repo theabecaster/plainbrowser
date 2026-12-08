@@ -184,6 +184,7 @@ extension BrowserViewController {
         let source = duo.sideTabs ?? SideTabs(tabs: session.tabs)
         source.host = self
         let sidebar = SideTabsViewController(dataSource: source)
+        sidebar.shortTitles = session.shortTitles
         sidebar.onResize = { [weak self] phase, travel, velocity in
             guard let self else { return }
             // `sidebarResized` reads travel left to right; in right-to-left the column is mirrored.

@@ -457,6 +457,19 @@ final class TestServer: @unchecked Sendable {
             let title = "Field notes \(n): reading a long page title in the tab strip"
             return ("200 OK", html(title, "<h1>Titled \(n)</h1><p>\(title)</p>"))
         }
+        // `/longtitle<n>`: pages with real sites' long title shapes, for short tab titles
+        // (ShortTitleCaptureTests): a store's product line, a Q&A site's tag and name, a headline
+        // with its section and site.
+        if path.hasPrefix("/longtitle"), let n = Int(path.dropFirst(10)) {
+            let titles = [
+                "Shop: Apple AirPods Pro (2nd Generation) Wireless Ear Buds with USB-C Charging, Up to 2X More Active Noise Cancelling : Electronics",
+                "swift - How do I convert a String to an Int in Swift? - Q&A Forum",
+                "Storm Darragh: Thousands without power as winds hit 90mph | World | Daily Example",
+                "Easy Banana Bread Recipe (Moist and Delicious!) | Example Kitchen",
+            ]
+            let title = titles[(n - 1) % titles.count]
+            return ("200 OK", html(title, "<h1>Long title \(n)</h1><p>\(title)</p>"))
+        }
         if path == "/keep" || path == "/keep?set=1" {
             return ("200 OK", html("Plain Keep", Self.keepPage))
         }

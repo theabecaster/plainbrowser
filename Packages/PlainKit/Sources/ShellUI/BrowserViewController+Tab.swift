@@ -680,11 +680,15 @@ extension BrowserViewController {
     /// dropped link, a new window's page): the list's fallback when it is on screen, filled in
     /// place, else a new tab of `isPrivate`'s mode, shown (docs/state-rules.md, principle 1). An
     /// empty tab the user opened is never filled.
+    /// The fallback it fills is the user's tab from then on: content is on its way, so its list
+    /// has a tab even before the load commits (a lone fallback counts as no tabs).
     func tabForArrivingContent(private isPrivate: Bool) -> Tab {
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
+            session.tabs.store.endFallback(current.id)
             return current
         }
         if let fallback = offscreenLoneFallback(private: isPrivate, profile: nil) {
+            session.tabs.store.endFallback(fallback.id)
             show(fallback)
             return fallback
         }

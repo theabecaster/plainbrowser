@@ -694,6 +694,15 @@ A typing envelope has the bundle envelope's members; `notify` is optional and, w
 `none`. The body may also carry `membership_hash`; when present it must be the head's (409
 `membership_stale`). The check, the limit and the fan-out are one transaction under locks 2 and 3 (`FOR SHARE`).
 Nothing is stored or retried. A device without an open stream gets nothing.
+Targets whose member state is not `accepted` are dropped too, and every target when the sender's
+own state is not `accepted`: nothing is relayed into or out of a request (§8). The answer is the
+same 202.
+
+**[app]** "Typing" on the first keystroke, again at most every 5 s while typing continues,
+"stopped" when the field is cleared, the conversation leaves the screen or the app leaves the
+foreground; never two requests of a conversation within 3.5 s (the limit below is 3 s), and no
+retry after any refusal. A message needs no "stopped". The rules for who is addressed are
+protocol §9 `typing`.
 
 ## 11. Invites
 

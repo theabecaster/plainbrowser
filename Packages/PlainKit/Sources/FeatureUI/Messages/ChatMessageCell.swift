@@ -666,9 +666,24 @@ final class ChatCollectionLayout: UICollectionViewLayout {
             tops.append(y)
             y += height
         }
-        total = y + Self.bottomPadding
+        rowsHeight = y
+        total = y + footer + Self.bottomPadding
         invalidateLayout()
     }
+
+    private var rowsHeight: CGFloat = 0
+    /// Room kept under the last row, above the padding: the typing bubble's. Changing it moves
+    /// no row.
+    var footer: CGFloat = 0 {
+        didSet {
+            guard footer != oldValue else { return }
+            total = rowsHeight + footer + Self.bottomPadding
+            invalidateLayout()
+        }
+    }
+
+    /// Where the footer's room is, in the collection view's coordinates.
+    var footerFrame: CGRect { CGRect(x: originX, y: rowsHeight, width: width, height: footer) }
 
     var contentHeight: CGFloat { total }
 

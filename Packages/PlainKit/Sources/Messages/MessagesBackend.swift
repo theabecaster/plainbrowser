@@ -27,6 +27,8 @@ enum MessagesBackendEvent: Sendable {
     case messagesChanged(conversationID: String)
     /// How far a message's upload or download has come (0 to 1), nil once nothing moves.
     case transfer(conversationID: String, messageID: String, fraction: Double?)
+    /// Who is typing in a conversation now, the first to start first; empty when nobody is.
+    case typing(conversationID: String, people: [Friend])
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -164,6 +166,9 @@ protocol MessagesBackend: Sendable {
     func markRead(conversationID: String) async
     /// The conversation is on screen (or left it): reads follow, and the server holds its pushes.
     func setVisible(_ visible: Bool, conversationID: String) async
+    /// The composer has text the person is writing (call on every change), or no longer does.
+    /// The engine decides when a signal goes (`TypingRules`), and to whom.
+    func setTyping(_ typing: Bool, conversationID: String) async
     func setMuted(until: Date?, conversationID: String) async throws
     func deleteConversation(conversationID: String) async throws
     /// Pins and "marked unread" belong to the account (its settings record): every device follows.

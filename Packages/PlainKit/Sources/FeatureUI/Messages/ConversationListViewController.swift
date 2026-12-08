@@ -736,7 +736,12 @@ final class ConversationRowCell: UICollectionViewListCell {
         time.text = MessagesDates.row(summary.date, now: now)
         preview.font = unread ? MessagesDesign.font(.subheadline, weight: .medium) : .preferredFont(forTextStyle: .subheadline)
         preview.textColor = unread ? Palette.ink : Palette.inkSecondary
-        if let draft = summary.draft, !unread {
+        if let typing = MessagesWording.typing(summary.typing, isGroup: summary.isGroup) {
+            // Someone is writing here now: said in place of the last message, while it lasts.
+            preview.attributedText = nil
+            preview.text = typing
+            preview.textColor = Palette.inkSecondary
+        } else if let draft = summary.draft, !unread {
             let text = NSMutableAttributedString(
                 string: "\(MessagesWording.draft): ", attributes: [.foregroundColor: Palette.accentOnPaper]
             )
@@ -1021,7 +1026,9 @@ final class PinnedTile: UIControl {
     func show(_ summary: ChatSummary) {
         avatar.show(summary)
         // The first name is enough under an avatar.
-        name.text = summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title)
+        let typing = MessagesWording.typing(summary.typing, isGroup: false)
+        name.text = typing ?? (summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title))
+        name.textColor = typing == nil ? Palette.ink : Palette.inkSecondary
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
         // The row's two marks that ask something of the user, in the row's order: a send that
@@ -1039,7 +1046,8 @@ final class PinnedTile: UIControl {
         ringDot()
         accessibilityLabel = [
             summary.title, summary.isUnread ? MessagesWording.unread : nil, summary.hasFailed ? MessagesWording.notSent : nil,
-            summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged), summary.preview,
+            summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged),
+            MessagesWording.typing(summary.typing, isGroup: summary.isGroup) ?? summary.preview,
         ].compactMap { $0 }.joined(separator: ", ")
         largeContentTitle = summary.title
     }

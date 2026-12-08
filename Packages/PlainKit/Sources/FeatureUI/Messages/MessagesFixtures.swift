@@ -43,6 +43,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// card, without a picture) went, and a text and a photo wait for her accept. A message
         /// that is exactly "accept" makes her accept.
         case pending
+        /// The standard world with people typing: Ana (pinned), Mia and two of Run club in the
+        /// list. Opening Ana's or Run club's conversation plays the bubble through its states
+        /// (`playTyping`), for the frame strips.
+        case typing
     }
 
     public private(set) var me: ChatPerson
@@ -91,6 +95,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .keychange { buildKeyChange() }
         if scenario == .crowd { buildCrowd() }
         if scenario == .pending { buildPending() }
+        if scenario == .typing { buildTyping() }
         loadPictures()
     }
 
@@ -106,6 +111,61 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func clearFailure() { failure = nil }
     public func setVisible(_ visible: Bool, conversation: UUID) {
         if visible { markRead(conversation) }
+        if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
+    }
+
+    public func setTyping(_ typing: Bool, in conversation: UUID) {}
+
+    // MARK: Typing (the `typing` scenario)
+
+    @ObservationIgnored private var typingPlays = false
+    @ObservationIgnored private var typingPlay: [UUID: Task<Void, Never>] = [:]
+
+    private func buildTyping() {
+        typingPlays = true
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        update(Conversation.ana) { $0.typing = [people["ana"]].compactMap { $0 } }
+        update(Conversation.mia) { $0.typing = [people["mia"]].compactMap { $0 } }
+        update(Conversation.runClub) { $0.typing = [people["sam"], people["ivy"]].compactMap { $0 } }
+    }
+
+    /// The bubble through its states, once per conversation, from the moment it is opened:
+    /// already there; the person's message takes its place; it arrives again; it leaves. In the
+    /// group: a second person joins, the first one's message arrives while the second still
+    /// writes, the second stops, then two start together and stop.
+    private func playTyping(in conversation: UUID) {
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let ana = people["ana"], let sam = people["sam"], let ivy = people["ivy"] else { return }
+        func said(_ person: ChatPerson, _ text: String) {
+            history[conversation, default: []].append(ChatMessage(id: UUID(), sender: person, isOwn: false, text: text, date: self.now))
+            refreshSummary(conversation)
+        }
+        var steps: [(Double, @MainActor () -> Void)] = []
+        if conversation == Conversation.ana {
+            steps = [
+                (2.5, { self.update(conversation) { $0.typing = [] }; said(ana, "Wait for the last minute of it") }),
+                (4.5, { self.update(conversation) { $0.typing = [ana] } }),
+                (7.5, { self.update(conversation) { $0.typing = [] } }),
+            ]
+        } else if conversation == Conversation.runClub {
+            steps = [
+                (0, { self.update(conversation) { $0.typing = [sam] } }),
+                (2.5, { self.update(conversation) { $0.typing = [sam, ivy] } }),
+                (4.5, { self.update(conversation) { $0.typing = [ivy] }; said(sam, "Meet at the bridge, 7 sharp") }),
+                (6.5, { self.update(conversation) { $0.typing = [] } }),
+                (8.5, { self.update(conversation) { $0.typing = [ivy, sam] } }),
+                (11, { self.update(conversation) { $0.typing = [] } }),
+            ]
+        }
+        guard !steps.isEmpty else { return }
+        typingPlay[conversation] = Task { [weak self] in
+            let start = ContinuousClock.now
+            for (at, step) in steps {
+                try? await Task.sleep(until: start + .seconds(at))
+                guard self != nil, !Task.isCancelled else { return }
+                step()
+            }
+        }
     }
     public func hasEarlier(in conversation: UUID) -> Bool { false }
     public func loadEarlier(in conversation: UUID) async {}

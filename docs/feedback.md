@@ -162,6 +162,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   swipe still goes back even over a bubble; a swipe left still shows the times; scrolling and the
   reply's own motion are unchanged. To check on the device.
 
+- **Typing indicators (2026-12-07):** built on branch `typing`, for the next TestFlight once
+  merged. Owner: "can you add typing indicators for single chats and for group chats. note how
+  iMessage does it to show who is typing in a group chat", and "ensure the ui is smooth and
+  elegant like the rest of the app". A bubble with three dots shows under the last message
+  while the other person writes; in a group the faces of who is writing stand beside it. The
+  list says "Typing…" or "Ana is typing…" on the row. It is end-to-end encrypted, never stored,
+  never a notification, and never counts as unread. Nothing goes to or from a request or a
+  blocked person. No new setting: it follows Read Receipts (off: you neither send nor see
+  typing). Older builds show nothing and are not disturbed. A message takes the bubble's place
+  without a jump. docs/decisions.md, "Messages: typing indicators".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

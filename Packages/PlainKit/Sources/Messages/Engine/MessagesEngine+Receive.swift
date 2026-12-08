@@ -153,7 +153,9 @@ extension MessagesEngine {
                     case .resync: return .resync
                     case .replaced: return .replaced
                     case .revoked: return .revoked
-                    case .heartbeat, .typing, .unknown, .malformed: break
+                    case .typing(let typing):
+                        await handleTyping(typing)
+                    case .heartbeat, .unknown, .malformed: break
                     }
                 }
                 if parser.failed { return .dropped }
@@ -264,6 +266,10 @@ extension MessagesEngine {
             // conversation to publish: their copy is written now, not at the next message.
             await writeTrustSnapshotIfNeeded()
         }
+        // After the messages are told: a typing bubble leaves as its person's message arrives.
+        let ended = typingEndedInBatch
+        typingEndedInBatch = []
+        for (conversation, account) in ended { await typingEnded(by: account, in: conversation) }
         return ok
     }
 
@@ -407,6 +413,8 @@ extension MessagesEngine {
                 }
                 try self.commitQueue(r.q, in: db)
             }
+            // Blocked on another of the account's devices: their bubble leaves here too.
+            if r.blocked { await typingEnded(byBlocked: r.accountID) }
             return own.account
         case .void(let r):
             try await store.write { db in try self.commitQueue(r.q, in: db) }
@@ -696,7 +704,7 @@ extension MessagesEngine {
 
     // MARK: Envelope rows (protocol §8 "Opening")
 
-    private struct Context: OpeningContext {
+    struct OpeningState: OpeningContext {
         let pin: ContactTrust?
         let replayed: Bool
         let chain: MembershipChain?
@@ -774,7 +782,7 @@ extension MessagesEngine {
         func check() -> OpenOutcome {
             Opening.check(
                 plaintext, row: row.fields, own: own, prekeyID: prekeyID, nowMs: now,
-                context: Context(pin: trust[sender], replayed: replayed, chain: chain, nowMs: now)
+                context: OpeningState(pin: trust[sender], replayed: replayed, chain: chain, nowMs: now)
             )
         }
         var outcome = check()
@@ -802,6 +810,10 @@ extension MessagesEngine {
         switch outcome {
         case .accepted(let opened):
             try await apply(opened, row: row)
+            // Someone's message: their typing bubble is done (a reaction or an edit is not one).
+            if opened.header.envelopeClass == .message, opened.body.kind != .reaction, typingIn[conversation]?[sender] != nil {
+                typingEndedInBatch.append((conversation, sender))
+            }
             return conversation
         case .unverified, .held:
             try await holdEnvelope(row, plaintext, reason: outcome == .held ? 1 : 0)
@@ -1104,7 +1116,7 @@ extension MessagesEngine {
             func check(_ chain: MembershipChain) -> OpenOutcome {
                 Opening.check(
                     p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own, prekeyID: h.prekeyID, nowMs: now,
-                    context: Context(pin: pin, replayed: replayed, chain: chain, nowMs: now)
+                    context: OpeningState(pin: pin, replayed: replayed, chain: chain, nowMs: now)
                 )
             }
             var outcome = check(chain)

@@ -6,7 +6,7 @@ import Observation
 ///
 /// The UI reads the observable properties and calls the methods; it never sees the store, the
 /// network or a key. Everything below this class runs off the main thread and hands over whole
-/// values. There is no typing indicator in phase 1.
+/// values.
 ///
 /// One instance per app process: `MessagesService.live(…)` in the app, `MessagesService.preview()`
 /// for UI work and UI tests (`-PlainMessagesFixtures`).
@@ -51,10 +51,15 @@ public final class MessagesService {
     public private(set) var sessionEnd: MessagesSessionEnd?
     /// Uploads and downloads under way, by message id: how far each has come (0 to 1).
     public private(set) var transfers: [String: Double] = [:]
+    /// Who is typing now, by conversation id, the first to start first. A conversation nobody
+    /// types in has no entry. Never stored, and gone with the connection.
+    public private(set) var typing: [String: [Friend]] = [:]
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     @ObservationIgnored private var pump: Task<Void, Never>?
+    /// When the engine was last told the person is typing, by conversation.
+    @ObservationIgnored private var typingTold: [String: ContinuousClock.Instant] = [:]
 
     init(backend: any MessagesBackend) {
         self.backend = backend
@@ -109,6 +114,9 @@ public final class MessagesService {
             threads[id]?.thread?.reload()
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
+        case .typing(let id, let people):
+            let value = people.isEmpty ? nil : people
+            if typing[id] != value { typing[id] = value }
         }
     }
 
@@ -416,6 +424,21 @@ public final class MessagesService {
     /// is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
         Task { await backend.setVisible(visible, conversationID: conversationID) }
+    }
+
+    /// The composer's text changed and is not empty (true, on every change), or the field was
+    /// cleared (false). Sending a message and leaving the conversation end it by themselves.
+    public func setTyping(_ typing: Bool, conversationID: String) {
+        // A keystroke costs a lookup here: the engine hears "typing" once a second at most
+        // (it sends one every 5 s), and "stopped" only after a "typing".
+        let now = ContinuousClock.now
+        if typing {
+            if let told = typingTold[conversationID], now - told < .seconds(1) { return }
+            typingTold[conversationID] = now
+        } else {
+            guard typingTold.removeValue(forKey: conversationID) != nil else { return }
+        }
+        Task { await backend.setTyping(typing, conversationID: conversationID) }
     }
 
     public func markRead(_ conversationID: String) {

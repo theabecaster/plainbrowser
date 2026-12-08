@@ -278,6 +278,36 @@ actor FakeServer: MessagesTransport {
         behind[id] = remembered[name]
     }
 
+    // Typing (api §10).
+    private var typingMarks: [String: UInt64] = [:]
+    /// A server that relays typing between blocked accounts (the real one drops it).
+    private var relaysBlockedTyping = false
+    func relayTypingBetweenBlocked(_ on: Bool) { relaysBlockedTyping = on }
+    /// Requests the limit refused.
+    private(set) var typingRefused = 0
+    /// The account name of every envelope a typing request addressed, in order.
+    private(set) var typingTargets: [String] = []
+    /// Every typing event the server relayed, with the device it went to (`to`).
+    private var typingEvents: [[String: Any]] = []
+
+    /// Sends the `index`th relayed typing event to its device again: a server that replays one.
+    func replayTyping(_ index: Int) {
+        guard typingEvents.indices.contains(index), let to = (typingEvents[index]["to"] as? String).flatMap(ID16.init(uuidString:)) else { return }
+        var data = typingEvents[index]
+        data["to"] = nil
+        publish("typing", data, to: [to])
+    }
+
+    /// A typing event with bytes no device can open, to every stream of an account.
+    func sendGarbageTyping(to name: String, in conversation: String, from sender: String) {
+        guard let a = accounts[name], let s = accounts[sender], let device = s.devices.keys.first else { return }
+        publish("typing", [
+            "conversation_id": conversation, "sender_account": s.id.uuidString, "sender_device": device.uuidString,
+            "prekey_id": Base64URL.encode(Data(repeating: 7, count: 16)), "enc": Base64URL.encode(Data(repeating: 1, count: 32)),
+            "ct": Base64URL.encode(Data(repeating: 2, count: 528)),
+        ], to: a.devices.keys)
+    }
+
     /// A never-stored event to the open streams of these devices (api §6 "Event stream").
     private func publish(_ name: String, _ data: [String: Any], to devices: some Sequence<ID16>) {
         for d in devices { for c in streams[d, default: [:]].values { c.yield(event(name, data, id: nil)) } }
@@ -791,6 +821,37 @@ actor FakeServer: MessagesTransport {
         case (_, "conversations") where parts.count >= 3:
             guard let id = ID16(uuidString: parts[2]) else { return error(404, "not_found") }
             let tail = parts.count > 3 ? parts[3] : ""
+            if method == "POST", tail == "typing" {
+                // api §10: `ephemeral` envelopes to the open streams of the addressed devices,
+                // dropped between blocked accounts, 1 per 3 s per device per conversation.
+                guard let device = session.device, let data = request.httpBody, let c = conversations[id] else { return error(404, "not_found") }
+                guard let typing = try? Wire.decode(Wire.TypingRequest.self, from: data), !typing.envelopes.isEmpty,
+                      typing.envelopes.allSatisfy({ $0.envelopeClass == .ephemeral && $0.notify == .none && $0.ct.data.count == 528 })
+                else { return error(400, "malformed") }
+                guard c.members.contains(me.id) else { return error(403, "not_member") }
+                let owners = typing.envelopes.map { e in accounts.first { $0.value.devices[e.deviceID] != nil } }
+                guard owners.allSatisfy({ $0.map { c.members.contains($0.value.id) } ?? false }) else { return error(403, "forbidden") }
+                let now = nowMs(), mark = device.uuidString + id.uuidString
+                if let last = typingMarks[mark], now < last + 3000 {
+                    typingRefused += 1
+                    return (429, ["error": "rate_limited", "message": "", "retry_after_s": 3])
+                }
+                typingMarks[mark] = now
+                for (e, owner) in zip(typing.envelopes, owners) {
+                    guard let owner else { continue }
+                    typingTargets.append(owner.key)
+                    let blocked = blocks[session.name]?.contains(owner.value.id) == true || blocks[owner.key]?.contains(me.id) == true
+                    if blocked, !relaysBlockedTyping { continue }
+                    publish("typing", [
+                        "conversation_id": id.uuidString, "sender_account": me.id.uuidString, "sender_device": device.uuidString,
+                        "prekey_id": Base64URL.encode(e.prekeyID.data), "enc": Base64URL.encode(e.enc.data), "ct": Base64URL.encode(e.ct.data),
+                    ], to: [e.deviceID])
+                    typingEvents.append(["conversation_id": id.uuidString, "sender_account": me.id.uuidString, "sender_device": device.uuidString,
+                        "prekey_id": Base64URL.encode(e.prekeyID.data), "enc": Base64URL.encode(e.enc.data), "ct": Base64URL.encode(e.ct.data),
+                        "to": e.deviceID.uuidString])
+                }
+                return (202, nil)
+            }
             if method == "POST", tail == "commits" {
                 guard let c = (body["commit"] as? String).flatMap(Base64URL.decode), let sig = (body["sig"] as? String).flatMap(Base64URL.decode),
                       let commit = try? SignedCommit(c: c, sig: sig)

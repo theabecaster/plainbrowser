@@ -340,7 +340,7 @@ to the lead per lane. Jump to Latest keeps its 15 pt glyph and 13 pt count: it i
 | `ChatMessageCell.swift:419-422` (flash) | `UIView.animate` 0.18 then 0.3, ease | `pulseScale` on `quick`, back on `zoomReturn` |
 | `MessagesSheets.swift:448, 490` | crossfade or snappy 0.25 | `Motion.orCrossfade(Motion.reflow)` |
 | `MessagesSheets.swift:794` | snappy 0.2 | `Motion.quick` |
-| `SafetyViews.swift:46`, `ReportView.swift:74`, `NearbySection.swift:46-48` | `reduceMotion ? .easeInOut(0.2) : …` (rows still slide under Reduce Motion) | `Motion.crossfadeAnimation` with `.opacity` transitions (§4.4) |
+| `SafetyViews.swift:46`, `ReportView.swift:74`, `NearbySection.swift:46-48` (removed 2026-12-08) | `reduceMotion ? .easeInOut(0.2) : …` (rows still slide under Reduce Motion) | `Motion.crossfadeAnimation` with `.opacity` transitions (§4.4) |
 | `PassportSignUpView.swift:182, 332` (print, stamp) | spring `passportPrintRise`/0.1, 0.32/0.12 | `Motion.celebrate` for the landing |
 | `PassportNotificationsCard.swift:65` | spring 0.5, bounce 0.22 | `Motion.celebrate` (imitates a banner; 0.22 wobbles) |
 | `SiteCommentRow.swift:254` (press) | easeOut 0.15 | `pressScale` on `quick` |

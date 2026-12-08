@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **People Nearby on the Passport home looked dead (2026-12-08, inventory FE-120):** removed on
+  branch small-fixes. The Passport's home already showed no People Nearby since Add Friends took it
+  over (2026-12-07); what remained was the old drop-down's code, never shown, and the state it
+  drove. It is gone, and Add Friends' Nearby section is the one live place (docs/decisions.md,
+  "People Nearby lives in Add Friends only").
 - **Gallery perf budgets were set for the old spring (2026-12-08, inventory review):** changed on
   branch small-fixes, the device pass must confirm them. `galleryMs` and `galleryTabMs` were 610
   target / 750 fail, set for the 0.42 s spring; the spring has been 0.3 s since 2026-11-28. The

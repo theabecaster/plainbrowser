@@ -16,125 +16,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   could already read. Guarded by `ShareSendTests` (with Plain's engine running beside the
   sheet's send), `LiveShareSendTests` (dev server) and `ShareSheetTests`. docs/decisions.md,
   "Share sheet: Send sends".
-- **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
-  audit and ensure gestures like swiping right going back work in the whole app and all of its
-  features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
-  did nothing on Settings' pages, the Passport's Add Friends and Name and Photo, a conversation
-  (where a swipe from the edge over a message started a reply instead), and Reader. Now every
-  screen with a Back goes back with a swipe from the edge or, as in iMessage, a swipe across from
-  anywhere; it follows the finger and a short swipe let go stays. In a conversation a swipe right
-  on a message is still a reply. Reader slides away to the page under it. In the Duo's side pane
-  a conversation goes back to the list before the swipe closes the pane. Sheets close with a swipe
-  down, as before. The audit, surface by surface: docs/research/gestures-audit.md.
-- **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
-  `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
-  going through to Gabriela". The hotfix made held messages go; this is what the person sees
-  meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
-  itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
-  header says "Hasn't accepted yet" under her name until she does. A link sent as the request
-  goes as its title and text, without the picture, on both phones. A tap on a message that
-  really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
-  `LivePendingRequestTests` (dev server), `MessagesUITests` and
-  `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an
-  accept says so, and goes by itself".
-- **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
-  (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
-  they accept or we both accept and in the profile show the persons name always". The person who
-  asked never sent their name: names travel end-to-end encrypted with a message or an accept,
-  and Add sends no message. Now both sides send their name and photo when the request is
-  accepted (and group members when they join), the name shows in the list, the chat header,
-  Send in Plain, notifications and Info (large, with the username under it), and a stranger still
-  sees only the username until they accept. See decisions.md, "Friends get each other's name when
-  a request is accepted".
-- **Friend requests get a notification (2026-12-07):** built on branch `request-push`, ships
-  with Messages once merged (server and app). Owner: "yes build the request notification". A
-  request now gets one quiet notification, "Ana wants to add you" ("@ana wants to add you" when
-  the phone doesn't know the name yet), never the message itself. A tap opens Add Friends, where
-  the request is answered. One per person, ever; never from someone you blocked or reported; at
-  most 10 a day. Older TestFlight builds show "New friend request". The row goes once the request
-  is answered. (docs/decisions.md, "Friend-request notifications")
-- **No Messages in the side pane on the Duo (2026-12-07):** fixed on branch `fix-pane-messages`,
-  a TestFlight hotfix. Owner, build 2612070846, inner screen, signed in: "I don't see messages tab
-  at all in the side lane in the iPhone Duo". The pane's picker decided its sections once, when it
-  was built, from whether Messages' service existed. The pane left open comes back with the window
-  at a cold launch, before the service (made after the first frame), so it was built without
-  Messages, and nothing added it later in that run. Now the segment is there wherever the app
-  offers Messages, from the first frame, as the pill's glyph and the start screen's shortcut
-  already were; a pane built without it gains it on the picker's spring when the service arrives,
-  and a Messages section shown before the service fills when it comes. Guarded by
-  `SidePaneMessagesArrivalTests` (ShellUITests) and `SidePaneMessagesLaunchTests` (UI, the cold
-  launch with the pane open). docs/decisions.md, "The side pane offers Messages from the first
-  frame".
-- **A typed address that can't be found ends on "can't open" (2026-12-07):** fixed on branch
-  `did-you-mean`, ships in the next TestFlight hotfix batch. Owner: "when a website isn't
-  available like for example I typed in developer.apple.clm have the engine search it or maybe we
-  can use the browse for me to search it and give us something like did you mean with a properly
-  styled screen and navigation to the actual page … fix it we just can't open or something like
-  that. which is wrong". Now an address typed or pasted whose site can't be found goes straight
-  to the site meant when Plain is sure (a mistyped ending such as `.clm`, or a site from your
-  history one key away), with a note saying so; offers the likely sites on a "Did you mean" page
-  when it is not sure (`.co`, a big site one key away), with Search and Try Again; and otherwise
-  searches for what was typed, as Safari does. Offline it says "You're offline." and loads the
-  page again once back online. Links and redirects are never changed. (docs/decisions.md, "An
-  address that can't be found: correct, suggest or search")
-- **Messages to Gabriela stopped going (2026-12-07):** fixed on `fix-pending-outbox`, a TestFlight
-  hotfix. Owner, build 2612071607: "sent a link to a comment to Gabriela from my prod account and
-  it failed getting does nothing", then "cant send messages they aren't going through to
-  Gabriela". Cause: Plain had been installed again on his phone. The DM with Gabriela was made by
-  the old install's device, which the new install's sign-in removed from his list. The new phone
-  learned that old list when it first rebuilt the DM, but kept it in memory only; after Plain
-  started again it could not check the DM's first commit, so every send there failed on the phone
-  ("Not sent"), with no request to the server, and Retry failed the same way. Now the earlier
-  lists are kept, a phone that lacks them fetches them when it needs them, and messages that
-  failed this way within the last day go again at the next connect by themselves (Retry works
-  too). Reproduced and guarded by `NewPhoneSendTests`. Retry now answers at once (owner: "the
-  ui for retry needs to feel more responsive"): a light haptic and "Sending…" with a spinner, then
-  Sent, or "Couldn't send · Try Again" if it fails again. Also hardened on the same branch: sends
-  held while a DM request waits for its accept now ask again at each connect, and an accept during
-  a send lets it go at once (`HeldSendTests`). docs/decisions.md, "A reinstalled phone keeps the
-  old phone's lists" and "Held sends ask again at each connect".
-- **Leave Private was abrupt; closing the last private tab opened a new one (2026-12-07):** fixed
-  on branch `private-polish`, ships in the next TestFlight. Owner: "the transition when I tap leave
-  private is too abrupt make it smoother. also if in private and I close the last tab it just
-  opens a new one, I know leaving private closes that last one if empty but I should be able to go
-  to the no tabs state by closing the last tab in both regular and private mode". Leaving (and
-  entering) private is now one 0.35 s crossfade of the whole screen, Night to paper and back, the
-  field rising inside it (`Motion.modeChange`). Closing the last tab of a list, regular or
-  private, leaves that list with no tabs whatever the other list holds, at rest with the keyboard down: no Close Tab, "+" or New
-  Tab card, no card and 0 on its side of the switcher, which shows its empty state; Private stays
-  Night with Leave Private and Search. Leaving Private still drops an empty private tab. See
-  docs/decisions.md, "No tabs in either list; the mode changes in one crossfade".
-- **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed on branch
-  `wallet-passes`, a TestFlight hotfix. Owner: "I pressed the add to wallet button on a page and it
-  just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,
-  `.pkpasses`) like any file WebKit can't show. Now a pass, known by its type or by its name
-  behind a generic type, downloads in the page's session, is read off the main thread and opens
-  the system's Add to Wallet sheet, as in Safari; the page stays, nothing goes to Downloads, and a
-  tab opened only for the pass closes after the sheet. A pass Wallet can't read is saved with a
-  toast that says so. Guarded by `WalletPassTests` (WebEngineTests and UI). The system sheet with
-  a real signed pass is left for the device pass: PassKit reads only passes Apple signed.
-  docs/decisions.md, "Wallet passes from pages".
-- **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
-  branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
-  and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps
-  session cookies (no expiry, which most sign-ins use) only in its network process's memory, so
-  they were lost whenever iOS ended Plain, or that process, in the background. Reproduced on the
-  simulator: after the app was ended, a test page's session cookie was gone while its persistent
-  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. A cookie with an expiry set
-  seconds before the end could be lost too (WebKit writes those to disk late). Plain now saves
-  each store's cookies as it leaves (protected file, no backup, never private tabs)
-  and puts them back before any page loads when WebKit lost them. Guarded by
-  `SessionCookieTests` (WebEngineTests) and `StaySignedInTests` (UI). docs/decisions.md, "Logins
-  survive the app being ended".
-- **Sharing from Instagram showed "No conversations yet" (2026-12-07):** fixed on `fix-share-ext`
-  (hotfix), ships in the next TestFlight. Owner, build 2612070846: "I tried to share an instagram
-  post when I clicked the share extension got this ... cant send anything should show all my
-  friends". The sheet verified Plain's list of friends for the extensions and found it empty: the
-  list was written only on some changes, an older write could land last, and nothing rewrote it
-  when Plain came back. Now Plain rewrites it at every return to the front, in its background
-  wake, after a block and when the chats' order changes, one write at a time. An empty sheet now
-  says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
-  sheet: the extensions' snapshot is always this run's".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's
@@ -352,6 +233,125 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Swipe back everywhere Back is (2026-12-07):** fixed in TestFlight 2612072254 (branch `swipe-back`). Owner: "we should
+  audit and ensure gestures like swiping right going back work in the whole app and all of its
+  features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
+  did nothing on Settings' pages, the Passport's Add Friends and Name and Photo, a conversation
+  (where a swipe from the edge over a message started a reply instead), and Reader. Now every
+  screen with a Back goes back with a swipe from the edge or, as in iMessage, a swipe across from
+  anywhere; it follows the finger and a short swipe let go stays. In a conversation a swipe right
+  on a message is still a reply. Reader slides away to the page under it. In the Duo's side pane
+  a conversation goes back to the list before the swipe closes the pane. Sheets close with a swipe
+  down, as before. The audit, surface by surface: docs/research/gestures-audit.md.
+- **What can't go until a friend accepts looked failed (2026-12-07):** fixed in
+  TestFlight 2612071923 (branch `pending-ux`). Owner, build 2612071607: "cant send messages they aren't
+  going through to Gabriela". The hotfix made held messages go; this is what the person sees
+  meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
+  itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
+  header says "Hasn't accepted yet" under her name until she does. A link sent as the request
+  goes as its title and text, without the picture, on both phones. A tap on a message that
+  really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
+  `LivePendingRequestTests` (dev server), `MessagesUITests` and
+  `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an
+  accept says so, and goes by itself".
+- **Friends showed by username after a request was accepted (2026-12-07):** fixed in TestFlight
+  2612071923 (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
+  they accept or we both accept and in the profile show the persons name always". The person who
+  asked never sent their name: names travel end-to-end encrypted with a message or an accept,
+  and Add sends no message. Now both sides send their name and photo when the request is
+  accepted (and group members when they join), the name shows in the list, the chat header,
+  Send in Plain, notifications and Info (large, with the username under it), and a stranger still
+  sees only the username until they accept. See decisions.md, "Friends get each other's name when
+  a request is accepted".
+- **Friend requests get a notification (2026-12-07):** built in TestFlight 2612071923
+  (branch `request-push`, server and app). Owner: "yes build the request notification". A
+  request now gets one quiet notification, "Ana wants to add you" ("@ana wants to add you" when
+  the phone doesn't know the name yet), never the message itself. A tap opens Add Friends, where
+  the request is answered. One per person, ever; never from someone you blocked or reported; at
+  most 10 a day. Older TestFlight builds show "New friend request". The row goes once the request
+  is answered. (docs/decisions.md, "Friend-request notifications")
+- **No Messages in the side pane on the Duo (2026-12-07):** fixed in TestFlight 2612071923
+  (branch `fix-pane-messages`). Owner, build 2612070846, inner screen, signed in: "I don't see messages tab
+  at all in the side lane in the iPhone Duo". The pane's picker decided its sections once, when it
+  was built, from whether Messages' service existed. The pane left open comes back with the window
+  at a cold launch, before the service (made after the first frame), so it was built without
+  Messages, and nothing added it later in that run. Now the segment is there wherever the app
+  offers Messages, from the first frame, as the pill's glyph and the start screen's shortcut
+  already were; a pane built without it gains it on the picker's spring when the service arrives,
+  and a Messages section shown before the service fills when it comes. Guarded by
+  `SidePaneMessagesArrivalTests` (ShellUITests) and `SidePaneMessagesLaunchTests` (UI, the cold
+  launch with the pane open). docs/decisions.md, "The side pane offers Messages from the first
+  frame".
+- **A typed address that can't be found ends on "can't open" (2026-12-07):** fixed in
+  TestFlight 2612071923 (branch `did-you-mean`). Owner: "when a website isn't
+  available like for example I typed in developer.apple.clm have the engine search it or maybe we
+  can use the browse for me to search it and give us something like did you mean with a properly
+  styled screen and navigation to the actual page … fix it we just can't open or something like
+  that. which is wrong". Now an address typed or pasted whose site can't be found goes straight
+  to the site meant when Plain is sure (a mistyped ending such as `.clm`, or a site from your
+  history one key away), with a note saying so; offers the likely sites on a "Did you mean" page
+  when it is not sure (`.co`, a big site one key away), with Search and Try Again; and otherwise
+  searches for what was typed, as Safari does. Offline it says "You're offline." and loads the
+  page again once back online. Links and redirects are never changed. (docs/decisions.md, "An
+  address that can't be found: correct, suggest or search")
+- **Messages to Gabriela stopped going (2026-12-07):** fixed in TestFlight 2612071757
+  (branch `fix-pending-outbox`). Owner, build 2612071607: "sent a link to a comment to Gabriela from my prod account and
+  it failed getting does nothing", then "cant send messages they aren't going through to
+  Gabriela". Cause: Plain had been installed again on his phone. The DM with Gabriela was made by
+  the old install's device, which the new install's sign-in removed from his list. The new phone
+  learned that old list when it first rebuilt the DM, but kept it in memory only; after Plain
+  started again it could not check the DM's first commit, so every send there failed on the phone
+  ("Not sent"), with no request to the server, and Retry failed the same way. Now the earlier
+  lists are kept, a phone that lacks them fetches them when it needs them, and messages that
+  failed this way within the last day go again at the next connect by themselves (Retry works
+  too). Reproduced and guarded by `NewPhoneSendTests`. Retry now answers at once (owner: "the
+  ui for retry needs to feel more responsive"): a light haptic and "Sending…" with a spinner, then
+  Sent, or "Couldn't send · Try Again" if it fails again. Also hardened on the same branch: sends
+  held while a DM request waits for its accept now ask again at each connect, and an accept during
+  a send lets it go at once (`HeldSendTests`). docs/decisions.md, "A reinstalled phone keeps the
+  old phone's lists" and "Held sends ask again at each connect".
+- **Leave Private was abrupt; closing the last private tab opened a new one (2026-12-07):** fixed
+  in TestFlight 2612072254 (branch `private-polish`). Owner: "the transition when I tap leave
+  private is too abrupt make it smoother. also if in private and I close the last tab it just
+  opens a new one, I know leaving private closes that last one if empty but I should be able to go
+  to the no tabs state by closing the last tab in both regular and private mode". Leaving (and
+  entering) private is now one 0.35 s crossfade of the whole screen, Night to paper and back, the
+  field rising inside it (`Motion.modeChange`). Closing the last tab of a list, regular or
+  private, leaves that list with no tabs whatever the other list holds, at rest with the keyboard down: no Close Tab, "+" or New
+  Tab card, no card and 0 on its side of the switcher, which shows its empty state; Private stays
+  Night with Leave Private and Search. Leaving Private still drops an empty private tab. See
+  docs/decisions.md, "No tabs in either list; the mode changes in one crossfade".
+- **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed in
+  TestFlight 2612071923 (branch `wallet-passes`). Owner: "I pressed the add to wallet button on a page and it
+  just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,
+  `.pkpasses`) like any file WebKit can't show. Now a pass, known by its type or by its name
+  behind a generic type, downloads in the page's session, is read off the main thread and opens
+  the system's Add to Wallet sheet, as in Safari; the page stays, nothing goes to Downloads, and a
+  tab opened only for the pass closes after the sheet. A pass Wallet can't read is saved with a
+  toast that says so. Guarded by `WalletPassTests` (WebEngineTests and UI). The system sheet with
+  a real signed pass is left for the device pass: PassKit reads only passes Apple signed.
+  docs/decisions.md, "Wallet passes from pages".
+- **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed in
+  TestFlight 2612071607 (branch `keep-logins`). Owner: "when I leave it in the background for a while
+  and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps
+  session cookies (no expiry, which most sign-ins use) only in its network process's memory, so
+  they were lost whenever iOS ended Plain, or that process, in the background. Reproduced on the
+  simulator: after the app was ended, a test page's session cookie was gone while its persistent
+  cookie, localStorage, sessionStorage and IndexedDB came back; Safari loses it too. A cookie with an expiry set
+  seconds before the end could be lost too (WebKit writes those to disk late). Plain now saves
+  each store's cookies as it leaves (protected file, no backup, never private tabs)
+  and puts them back before any page loads when WebKit lost them. Guarded by
+  `SessionCookieTests` (WebEngineTests) and `StaySignedInTests` (UI). docs/decisions.md, "Logins
+  survive the app being ended".
+- **Sharing from Instagram showed "No conversations yet" (2026-12-07):** fixed in TestFlight
+  2612071607 (branch `fix-share-ext`). Owner, build 2612070846: "I tried to share an instagram
+  post when I clicked the share extension got this ... cant send anything should show all my
+  friends". The sheet verified Plain's list of friends for the extensions and found it empty: the
+  list was written only on some changes, an older write could land last, and nothing rewrote it
+  when Plain came back. Now Plain rewrites it at every return to the front, in its background
+  wake, after a block and when the chats' order changes, one write at a time. An empty sheet now
+  says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
+  sheet: the extensions' snapshot is always this run's".
 - **The empty tab offered "Set as Default Browser" when Plain already was the default
   (2026-12-07):** fixed on branch `fix-default-card`, ships in the hotfix with `pill-comments`.
   Owner: "I got the set default in the empty tabs but plain was already default, when the button

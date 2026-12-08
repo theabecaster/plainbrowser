@@ -4,6 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Site Comment hearts were per phone (2026-12-08, audit FE-136):** fixed on branch
+  messages-audit, not on dev yet. After a reinstall or on a new phone, comments the account liked
+  showed empty hearts. The hearts now come from the account (`GET /v1/comments/liked`), fetched
+  after launch, at sign-in and hourly at most when Plain comes to the front; a tap still fills at
+  once.
+- **A photo, video or file reply to a message request never went (2026-12-08, audit):** fixed on
+  branch messages-audit, not on dev yet. Found by the Android audit (OQ-55), not by a tester. A
+  text reply in a DM request accepted it; a reply with photos, a video or a file did not, and the
+  server refused its upload while the request stood, so it waited "for Ana to accept" a request
+  Ana had sent, for good. Every reply now accepts the request through one path, as text does
+  (`ReplyAcceptsTests`).
+- **A card's picture could be lost to a kill right after it arrived (2026-12-08, audit):** fixed
+  on branch messages-audit, not on dev yet. The picture's key lived in memory until it was
+  fetched, and the queue row was already acknowledged: Plain killed in that moment kept the card
+  without its picture for good, and one the network failed never tried again. The key is now
+  stored with the message, and each run fetches what still waits (`AckDurabilityTests`).
 - **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
   on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
   gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which

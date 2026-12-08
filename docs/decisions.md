@@ -7954,7 +7954,7 @@ the choices where they were silent, or where phase 1 does less than they describ
   requests for messages that could not be opened (they show as such), the trust snapshot and
   handoff records for the extensions (the push and share lanes), typing, search on the seam (the
   FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
-  failed for lack of network.
+  failed for lack of network (built 2026-12-08: once per run, `resumeCardImages`).
 
 ## Messages: dev sign-in (2026-12-05, msg-core lane)
 
@@ -10660,8 +10660,9 @@ unsent available time frame or however iMessage does this."
   viewer would run as a page (HTML, XML, SVG, scripts) are stored as text, so a name or type can't
   make Quick Look render active content.
 - **Loading.** Photos and videos up to 25 MiB load on arrival after their batch commits; larger
-  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement (S6.4's hold
-  is not built, as for card pictures): a message is never held back by its picture.
+  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement: a message
+  is never held back by its picture. Safe because the commit writes each attachment's ref as a
+  `remote` row first (storage S6.4, 2026-12-08 below).
 - **Permissions.** Photos come from the system picker, which needs no photo library access;
   `NSPhotoLibraryUsageDescription` stays out for good (WebKit's prohibited list). Save to Photos is
   add-only (`NSPhotoLibraryAddUsageDescription`, not on the list, checked against WebKit main
@@ -11778,6 +11779,65 @@ and didn't add it to my wallet at all."
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
 
+## Every reply accepts a DM request, whatever it carries (2026-12-08, messages-audit)
+
+Owner question OQ-55, decided by the lead: fix the media path, do not keep the quirk.
+
+- **The gap.** A text or card reply in a DM request accepted it on this phone and, through its
+  bundle, on the server (api §8). A reply with photos, a video or a file did neither. Worse, its
+  reserve was refused (`request_pending`, the server's rule for a request's own member too), so
+  the reply waited for "Ana to accept" a request Ana had sent: it never went.
+- **One path.** `MessagesEngine.replyAccepts` makes the DM active and its peer accepted in the
+  transaction that stores any reply (`store` for text and cards, `storeMedia` for photos, videos
+  and files). `reserveAttachment` is the one reserve for a reply's photos, files and card
+  picture: on `request_pending` in a DM this phone has not asked (`outgoing_request = 0`) and
+  that is now active, it calls `POST …/accept` (safe to repeat) and reserves once more. Still
+  refused: the other side has not accepted, and the item waits as before. A kill anywhere repeats
+  the accept at the next try. A profile photo is not a reply and never accepts.
+- **Groups** are unchanged: a group request is accepted with Accept, as before.
+- **Wire:** none. Tests: `ReplyAcceptsTests` (text, card with picture, photo, video, file; a
+  profile photo never accepts). The fake server now ends the sender's own request on a `message`
+  bundle, as the server does.
+
+## Attachment bytes never hold the queue acknowledgement (2026-12-08, messages-audit)
+
+MS-052/MS-058: storage S6.4 and S6.8 said photos up to 2 MB and card pictures are fetched before
+their queue row is acknowledged (`queue_hold`); the code acknowledged after the commit without
+waiting. The code's design is the right one, with one fix:
+
+- **Why no hold.** The acknowledgement deletes the queue row only. The sealed object stays on the
+  server until its own `expires_at` whatever the acknowledgement, so what a kill could lose is the
+  ref (id, key, hash), not the object. Photos, videos and files already wrote their ref as a
+  `remote` row in the message's transaction, and the next run's transfer loop fetches it.
+- **The fix.** A card's picture kept its ref in memory until the fetch ended: a kill after the
+  acknowledgement lost the picture for good. Its row (`recordCardImage`) is now written `remote`
+  in the message's transaction too, and each run fetches the card pictures still waiting
+  (`resumeCardImages`), which also retries one a network failure left (it used to wait forever).
+- `queue_hold` stays in the schema, unused. Storage S6.4, S6.7, S6.8 and S12 say so. Test:
+  `AckDurabilityTests` (kill after the acknowledgement with the fetch in flight: the card picture
+  and a photo both arrive on the next run).
+
+## The app maps Unicode hosts as the server does (2026-12-08, messages-audit)
+
+The server-audit lane pinned the Site Comments host mapping (messages-api.md §16a, "Host
+mapping": the URL Standard's domain to ASCII) and the shared vectors
+`messages-fixtures/comment-host-idna.json`. The app's side:
+
+- **`CommentHost.ascii(forHost:)`** maps a name with a character outside ASCII through
+  Foundation's `URL` host on NFC input (ICU UTS 46, as WebKit maps the page's own address), keeps
+  trailing dots as they are, and checks every `xn--` label: it must be valid Punycode
+  (`Punycode.decode`, RFC 3492; Foundation has no public decoder) of a label the mapping gives
+  back unchanged. An ASCII name is only lowercased. `key(forHost:)` now takes Unicode too (a link
+  typed in a comment) and adds the key's label rules: 1 to 63 bytes, no hyphen at either end,
+  `--` in places 3 and 4 only in an `xn--` label.
+- **Cost.** String work only. A page's address from WebKit is already ASCII, so the Foundation
+  step runs only for a Unicode name or an `xn--` label, a few microseconds, once per address.
+- **Not taken:** linking ICU's `uidna_*` directly (not public API on iOS) or a bundled UTS 46
+  table (a second source of truth to keep current). Foundation passes 63 of the 65 vectors on its
+  own; the two others (`xn--a.com`, two trailing dots) are the checks above.
+- **Known difference.** The server also accepts `xn--` labels its earlier NFKC rule accepted; the
+  app checks the browser rule only, so a link to such a host (none a browser loads) opens no thread.
+- Test: `SiteCommentsRulesTests/unicodeHostsMapAsTheServerDoes` (ascii, key, and through a URL).
 ## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
 
 Owner: "make reactions quote the message like iMessage does".
@@ -12065,3 +12125,23 @@ the rest of the app".
   and an unreadable one store nothing. `LiveRoundTripTests/typingReachesTheOtherPhone` (dev
   server). `TestTypingInRequests`, `TestTyping`, `TestBlocks` (server). Captures and strips:
   `MessagesTypingCaptureTests` on the `typing` fixture.
+
+## Site Comment hearts follow the account (2026-12-08, messages-audit; FE-136)
+
+The server's `GET /v1/comments/liked` (api §16a, server-audit lane) gives the account's liked
+ids. The app's side:
+
+- **`CommentLikes` is a cache of it.** `refresh` fetches the pages (1,000 each, newest like
+  first, up to the cache's 5,000) and replaces the stored list. A tap answered while the pages
+  came is kept as answered (each answer carries a generation newer than the refresh's start), so
+  no like is lost to a refresh that began before it. A failed refresh changes nothing. A sign-out
+  or Clear History and Data while it ran keeps nothing. The old per-phone file is the cache's
+  first contents and is replaced at the first refresh: every id in it was a server answer, so the
+  server's list already holds the ones still visible.
+- **When.** 5 s after launch (`commentsLikesLaunchDelay`), at every sign-in, and when Plain comes
+  to the front if the last refresh is an hour old (`commentsLikesRefresh`). Never when a sheet
+  opens, so the call's timing says nothing about which site is read; the reads stay without an
+  account. Off the main thread (actors).
+- The open sheet keeps the hearts it drew; the next page or opening reads the refreshed cache.
+- Tests: `SiteCommentsClientTests` (`theLikedListGoesSignedInAndPages`,
+  `aRefreshReplacesThePhonesHeartsWithTheAccounts`, `aRefreshNeverLosesATapAnsweredMeanwhile`).

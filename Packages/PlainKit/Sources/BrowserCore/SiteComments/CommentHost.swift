@@ -21,7 +21,8 @@ public enum CommentHost {
         // A name or password in the address, or a port that is not the scheme's own: not a site.
         guard url.user(percentEncoded: true) == nil, url.password(percentEncoded: true) == nil,
               url.port == nil || url.port == defaultPort,
-              // Foundation hands the host over in ASCII (IDNA, `xn--…`), however it was typed.
+              // WebKit hands the page's host over in ASCII (`xn--…`); a URL made from typed text
+              // may keep it in Unicode: `key(forHost:)` maps both the same way.
               let host = url.host(percentEncoded: false),
               // An escaped ASCII character in the host (`exa%2Emple.com`) is not a name anyone
               // typed: the server would read it differently, so it has no key.
@@ -29,16 +30,53 @@ public enum CommentHost {
         return key(forHost: host)
     }
 
-    /// The key for a host name alone (a link in a comment, a card's fragment).
+    /// The pinned host mapping (docs/messages-api.md §16a, "Host mapping"): the URL Standard's
+    /// domain to ASCII (UTS 46 ToASCII, nontransitional, CheckBidi and CheckJoiners on,
+    /// CheckHyphens and STD3 rules off), then lowercase; nil when it refuses the name. The server
+    /// runs the same rule, and both pass `comment-host-idna.json`, so a host typed in Unicode
+    /// lands in the thread its page has. A name with a character outside ASCII goes through
+    /// Foundation's URL host (unescaped: the escaped form is UTF-8 percent escapes) on NFC input
+    /// (ICU, as WebKit maps the page's own address); an ASCII
+    /// name is only lowercased, its `xn--` labels checked. String work only, a few microseconds,
+    /// and only for a name outside ASCII or with an `xn--` label: a page's address from WebKit is
+    /// already ASCII.
+    public static func ascii(forHost name: String) -> String? {
+        let mapped: String
+        if name.utf8.allSatisfy({ $0 < 0x80 }) {
+            mapped = name.lowercased()
+        } else {
+            // A URL's host is one label sequence: anything that would end it is not a name.
+            // Trailing dots are kept as they are (Foundation refuses the empty labels a second one
+            // makes; the key steps refuse them after).
+            let body = name.reversed().drop { $0 == "." }.reversed()
+            let dots = String(repeating: ".", count: name.count - body.count)
+            guard !body.isEmpty, !name.unicodeScalars.contains(where: { "/?#@:[]\\%".unicodeScalars.contains($0) || $0.value < 0x21 }),
+                  let host = URL(string: "https://" + String(body).precomposedStringWithCanonicalMapping + "/")?.host(percentEncoded: false),
+                  host.utf8.allSatisfy({ $0 < 0x80 }), !host.contains("%") else { return nil }
+            mapped = host.lowercased() + dots
+        }
+        // Every `xn--` label must be what the mapping makes of its own Unicode form (UTS 46
+        // validity), or it would be a second name for a host, or none.
+        for label in mapped.split(separator: ".", omittingEmptySubsequences: false) where label.hasPrefix("xn--") {
+            guard let unicode = Punycode.decode(label.dropFirst(4)), unicode.unicodeScalars.contains(where: { $0.value >= 0x80 }),
+                  !unicode.unicodeScalars.contains(where: { "./?#@:[]\\%".unicodeScalars.contains($0) || $0.value < 0x21 }),
+                  // In a name of two labels: Foundation leaves a single label as it is.
+                  URL(string: "https://" + unicode + ".com/")?.host(percentEncoded: false)?.lowercased() == label + ".com" else { return nil }
+        }
+        return mapped
+    }
+
+    /// The key for a host name alone (a link in a comment, a card's fragment), typed in ASCII or
+    /// Unicode.
     public static func key(forHost name: String) -> String? {
-        var host = name.lowercased()
+        guard var host = ascii(forHost: name) else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
         guard !host.isEmpty, host.utf8.count <= maxLength,
               // ASCII letters, digits, hyphens and dots only: an IPv6 literal, a percent escape or
               // a name IDNA could not encode has no key.
               host.utf8.allSatisfy({ isNameByte($0) }) else { return nil }
         var labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count >= 2, !labels.contains(where: \.isEmpty), let last = labels.last,
+        guard labels.count >= 2, labels.allSatisfy(isKeyLabel), let last = labels.last,
               delegatedTopLevelDomains.contains(last),
               !privateSuffixes.contains(where: { host.hasSuffix("." + $0) }) else { return nil }
         // `www.` is the same site by convention; nothing else folds.
@@ -63,6 +101,15 @@ public enum CommentHost {
     public static var topLevelDomainCount: Int { delegatedTopLevelDomains.count }
     /// Delegated top-level domains that are refused all the same (`arpa`, `onion` is not one).
     public static var privateNames: Set<String> { Set(privateSuffixes) }
+
+    /// A key's label: 1 to 63 bytes, no hyphen at either end, and hyphens in the third and fourth
+    /// places only in an `xn--` label (checked by `ascii(forHost:)`).
+    private static func isKeyLabel(_ label: Substring) -> Bool {
+        let bytes = label.utf8
+        guard (1...63).contains(bytes.count), bytes.first != UInt8(ascii: "-"), bytes.last != UInt8(ascii: "-") else { return false }
+        if bytes.count >= 4, Array(bytes.dropFirst(2).prefix(2)) == [UInt8(ascii: "-"), UInt8(ascii: "-")] { return label.hasPrefix("xn--") }
+        return true
+    }
 
     private static func hasEscapedASCII(_ host: String) -> Bool {
         let bytes = Array(host.utf8)

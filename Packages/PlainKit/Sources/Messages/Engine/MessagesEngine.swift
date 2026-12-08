@@ -155,6 +155,9 @@ actor MessagesEngine: MessagesBackend {
     /// Uploads running, by message row; downloads running, by attachment row.
     var uploadTasks: [Int64: Task<Void, Never>] = [:]
     var loadTasks: [Int64: Task<Void, Never>] = [:]
+    /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
+    /// fetches one twice.
+    var cardImageLoads: Set<Int64> = []
     /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
     var loadQueue: [Int64] = []
     /// The next retry's wake, when one is set.

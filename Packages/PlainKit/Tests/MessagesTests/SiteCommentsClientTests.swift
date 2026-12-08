@@ -416,4 +416,67 @@ import Testing
         await likes.erase()
         #expect(await CommentLikes(directory: directory).liked(for: "a").isEmpty)
     }
+
+    // MARK: Hearts follow the account (FE-136)
+
+    /// `GET /v1/comments/liked` goes signed in, names no host, and pages with `cursor`.
+    @Test func theLikedListGoesSignedInAndPages() async throws {
+        Stub.reset { _, _ in (500, Data()) }
+        let session = Session()
+        session.answer = { request in
+            let more = request.url?.query == nil
+            let page: [String: Any] = more
+                ? ["liked": [Self.id(2).uuidString.lowercased(), "not-an-id"], "next": "abc"]
+                : ["liked": [Self.id(1).uuidString.lowercased()]]
+            return (200, Self.json(page))
+        }
+        let client = CommentsClient(session: session, readProtocols: [Stub.self])
+        let first = try await client.liked(cursor: nil)
+        #expect(first.ids == [Self.id(2)] && first.next == "abc")
+        let second = try await client.liked(cursor: "abc")
+        #expect(second.ids == [Self.id(1)] && second.next == nil)
+        let sent = session.requests
+        #expect(sent.map(\.httpMethod) == ["GET", "GET"])
+        #expect(sent.allSatisfy { $0.url?.path == "/v1/comments/liked" && $0.httpBody == nil })
+        #expect(sent[1].url?.query == "cursor=abc")
+        #expect(Stub.requests.isEmpty)
+    }
+
+    /// A new phone or a reinstall fills the account's hearts from the server; the old phone-only
+    /// list is replaced, newest like kept last.
+    @Test func aRefreshReplacesThePhonesHeartsWithTheAccounts() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("plain-comments-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let likes = CommentLikes(directory: directory)
+        await likes.set(true, comment: Self.id(9), account: "a")
+        #expect(await likes.isStale(for: "a", interval: 3600))
+        let pages: [String?: ([UUID], String?)] = [nil: ([Self.id(3), Self.id(2)], "p2"), "p2": ([Self.id(1)], nil)]
+        #expect(await likes.refresh(account: "a") { cursor in pages[cursor] ?? ([], nil) })
+        #expect(await likes.liked(for: "a") == [Self.id(1), Self.id(2), Self.id(3)])
+        #expect(await CommentLikes(directory: directory).liked(for: "a") == [Self.id(1), Self.id(2), Self.id(3)])
+        #expect(await !likes.isStale(for: "a", interval: 3600))
+        #expect(await likes.isStale(for: "b", interval: 3600))
+    }
+
+    /// A tap answered while the pages came is kept as answered; a failed refresh changes nothing;
+    /// a sign-out while the pages came keeps nothing.
+    @Test func aRefreshNeverLosesATapAnsweredMeanwhile() async {
+        let likes = CommentLikes(directory: nil)
+        await likes.set(true, comment: Self.id(5), account: "a")
+        // The pages predate both taps: they hold 5 and 6, not 7.
+        #expect(await likes.refresh(account: "a") { _ in
+            await likes.set(true, comment: Self.id(7), account: "a")
+            await likes.set(false, comment: Self.id(6), account: "a")
+            return ([Self.id(6), Self.id(5)], nil)
+        })
+        #expect(await likes.liked(for: "a") == [Self.id(5), Self.id(7)])
+        struct Offline: Error {}
+        #expect(await !likes.refresh(account: "a") { _ in throw Offline() })
+        #expect(await likes.liked(for: "a") == [Self.id(5), Self.id(7)])
+        #expect(await !likes.refresh(account: "a") { _ in
+            await likes.erase()
+            return ([Self.id(1)], nil)
+        })
+        #expect(await likes.liked(for: "a").isEmpty)
+    }
 }

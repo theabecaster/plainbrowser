@@ -41,6 +41,46 @@ struct ContentModeTests {
             """, in: tab) as? String ?? ""
     }
 
+    /// Scrolls paragraph 60 to the top of the page and waits until both sides of WebKit have it
+    /// there: the page (the web process) and the scroll view (the app's).
+    ///
+    /// A script's scroll moves the page in the web process at once, but the scroll view can only
+    /// follow once the page's first layer tree gave it the page's height. The load ends before
+    /// that on a busy simulator, and the scroll view then answers a scroll with its own place,
+    /// the top, which the page takes back. So the page's height comes first, and the scroll
+    /// counts when the scroll view is where the page says it is.
+    private func scrollToParagraph60(_ harness: Harness, _ tab: Tab) async throws {
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        let scrollView = webView.scrollView
+        if scrollView.contentSize.height <= webView.bounds.height {
+            report("the load ended before the scroll view had the page's height (\(scrollView.contentSize.height))")
+        }
+        try await waitUntil("the page's height in the scroll view") {
+            scrollView.contentSize.height > webView.bounds.height * 2
+        }
+        _ = try await harness.evaluate("document.querySelectorAll('p')[59].scrollIntoView(); 1", in: tab)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while true {
+            let scrollY = (try await harness.evaluate("scrollY", in: tab) as? NSNumber)?.doubleValue ?? 0
+            let offset = (scrollView.contentOffset.y + scrollView.adjustedContentInset.top) / max(scrollView.zoomScale, 0.01)
+            if scrollY > webView.bounds.height, abs(offset - scrollY) < 2 { break }
+            if ContinuousClock.now > deadline {
+                throw Timeout(what: "the scroll in the scroll view (page at \(scrollY), scroll view at \(offset))")
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let top = try await topParagraph(harness, tab)
+        #expect(top.hasPrefix("Para 60"), "top paragraph \(top), \(await place(harness, tab))")
+    }
+
+    /// Where the page is, for a failure's message: the page's own scroll and the scroll view's.
+    private func place(_ harness: Harness, _ tab: Tab) async -> String {
+        guard let webView = harness.pool.existingWebView(for: tab) else { return "no web view" }
+        let scrollY = (try? await harness.evaluate("Math.round(scrollY) + ' of ' + document.documentElement.scrollHeight", in: tab)) as? String
+        let scrollView = webView.scrollView
+        return "page at \(scrollY ?? "?"), scroll view at \(Int(scrollView.contentOffset.y)) of \(Int(scrollView.contentSize.height)), zoom \(scrollView.zoomScale)"
+    }
+
     private func settle(_ tab: Tab, _ harness: Harness) async throws {
         try await Task.sleep(for: FixedChoices.contentModeSettleDelay + .milliseconds(150))
         try await waitUntil("switch done", timeout: .seconds(10)) {
@@ -94,10 +134,8 @@ struct ContentModeTests {
         try await harness.load("/long", in: tab)
         #expect(tab.contentMode == .desktop)
         #expect(try await platform(harness, tab) == "MacIntel")
-        _ = try await harness.evaluate("document.querySelectorAll('p')[59].scrollIntoView(); 1", in: tab)
-        try await Task.sleep(for: .milliseconds(100))
+        try await scrollToParagraph60(harness, tab)
         let before = try await topParagraph(harness, tab)
-        #expect(before.hasPrefix("Para 60"))
         try await mark(harness, tab)
 
         fold(harness, to: Self.outer)
@@ -115,7 +153,8 @@ struct ContentModeTests {
         #expect(!(try await isMarked(harness, tab)))
         let afterFold = try await topParagraph(harness, tab)
         report("top paragraph: before \(before), after fold \(afterFold)")
-        #expect(afterFold.hasPrefix("Para 60") || afterFold.hasPrefix("Para 59") || afterFold.hasPrefix("Para 61"))
+        let afterFoldPlace = await place(harness, tab)
+        #expect(afterFold.hasPrefix("Para 60") || afterFold.hasPrefix("Para 59") || afterFold.hasPrefix("Para 61"), "top paragraph \(afterFold), \(afterFoldPlace)")
         #expect(tab.canGoBack == false, "a switch adds no history")
 
         fold(harness, to: Self.inner)
@@ -124,7 +163,8 @@ struct ContentModeTests {
         #expect(try await platform(harness, tab) == "MacIntel")
         let afterUnfold = try await topParagraph(harness, tab)
         report("top paragraph after unfold \(afterUnfold)")
-        #expect(afterUnfold.hasPrefix("Para 60") || afterUnfold.hasPrefix("Para 59") || afterUnfold.hasPrefix("Para 61"))
+        let afterUnfoldPlace = await place(harness, tab)
+        #expect(afterUnfold.hasPrefix("Para 60") || afterUnfold.hasPrefix("Para 59") || afterUnfold.hasPrefix("Para 61"), "top paragraph \(afterUnfold), \(afterUnfoldPlace)")
     }
 
     /// The Duo's unfold: the safe area makes the page wider (and reflows it) a few frames before
@@ -136,22 +176,31 @@ struct ContentModeTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/long", in: tab)
         #expect(tab.contentMode == .mobile)
-        _ = try await harness.evaluate("document.querySelectorAll('p')[59].scrollIntoView(); 1", in: tab)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(try await topParagraph(harness, tab).hasPrefix("Para 60"))
+        try await scrollToParagraph60(harness, tab)
 
-        // The first notice, then the wider page, then the announced resize.
+        // The first notice, then the wider page, then the announced resize. On the device these
+        // are a few frames apart, well inside the settle delay. Here the page's reflow is waited
+        // for, however long a busy simulator takes. With the app's delay a slow answer lets the
+        // check run between the notice and the resize: the place is then forgotten and read
+        // again at the resize, from the page as the reflow left it, which is not what a fold does.
+        harness.pool.modeChecks.settleDelay = .seconds(60)
         harness.pool.panesMayChange()
         harness.container.frame.size = CGSize(width: 520, height: Self.outer.height)
         harness.container.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(150))
+        let deadline = ContinuousClock.now + .seconds(15)
+        while try await harness.evaluate("innerWidth", in: tab) as? Int != 520 {
+            if ContinuousClock.now > deadline { throw Timeout(what: "the page 520 pt wide") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         report("top paragraph after the first reflow \(try await topParagraph(harness, tab))")
+        harness.pool.modeChecks.settleDelay = FixedChoices.contentModeSettleDelay
         fold(harness, to: Self.inner)
         try await waitForMode(.desktop, tab, harness)
         try await settle(tab, harness)
         let after = try await topParagraph(harness, tab)
         report("top paragraph after unfold \(after)")
-        #expect(after.hasPrefix("Para 60") || after.hasPrefix("Para 59") || after.hasPrefix("Para 61"))
+        let afterPlace = await place(harness, tab)
+        #expect(after.hasPrefix("Para 60") || after.hasPrefix("Para 59") || after.hasPrefix("Para 61"), "top paragraph \(after), \(afterPlace)")
     }
 
     @Test func theProbeAnswers() async throws {

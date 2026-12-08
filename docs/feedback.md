@@ -188,6 +188,39 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   blocked person. No new setting: it follows Read Receipts (off: you neither send nor see
   typing). Older builds show nothing and are not disturbed. A message takes the bubble's place
   without a jump. docs/decisions.md, "Messages: typing indicators".
+- **Hardware-keyboard Return in the Messages composer was never checked (2026-12-08, inventory
+  review):** checked on branch small-fixes; no fix needed. The rule (docs/ui-reference.md,
+  "Composers"): on a hardware keyboard Return sends, Shift-Return makes a new line, and text still
+  being composed keeps Return. `ComposerTextView` already does this. The UI tests
+  (`KeyboardReturnTests/testComposerReturn`, `testCommentsComposerReturn`) skip on the test Macs'
+  simulators, which give the typed key to no text view (both skipped again on macdesk, 2026-12-08).
+  `ComposerReturnKeyTests` (FeatureUITests, iOS simulator) now reads the composer's key commands
+  and performs them as UIKit does: Return sends, Shift- and Option-Return add a line, composed
+  text and a read-only chat take no Return. It always runs.
+- **People Nearby on the Passport home looked dead (2026-12-08, inventory FE-120):** removed on
+  branch small-fixes. The Passport's home already showed no People Nearby since Add Friends took it
+  over (2026-12-07); what remained was the old drop-down's code, never shown, and the state it
+  drove. It is gone, and Add Friends' Nearby section is the one live place (docs/decisions.md,
+  "People Nearby lives in Add Friends only").
+- **Gallery perf budgets were set for the old spring (2026-12-08, inventory review):** changed on
+  branch small-fixes, the device pass must confirm them. `galleryMs` and `galleryTabMs` were 610
+  target / 750 fail, set for the 0.42 s spring; the spring has been 0.3 s since 2026-11-28. The
+  Duo's 15 device rows since then read 323.9-332.8 ms (gallery) and 306.4-313.4 ms (gallery tab).
+  Now 330/410 and 315/390 (perf/budgets.json, docs/research/perf-goals.md): target the Duo's best
+  plus under a frame, fail about 25% over its median for a slower phone.
+- **Sidebar and side pane flicks disagreed (2026-12-08, inventory review):** fixed on branch
+  small-fixes. `FixedChoices.sidePaneFlickVelocity` (500 pt/s) said it was the sidebar's flick
+  speed too, but the sidebar's drag hard-coded 600 pt/s. The sidebar now reads the same constant,
+  so a flick between 500 and 600 pt/s gets the sidebar's settle bounce (0.12) as it does on the
+  side pane's edge. `sidePaneDividerSlop` (6 pt) was never read: the divider's pan is a plain
+  `UIPanGestureRecognizer`, whose own start distance is larger and can't be set, so the value
+  could not act. It is gone, and decisions.md no longer claims a 6 pt start.
+- **`scripts/shot.sh` failed on the test iPhone 14 Pro (2026-12-08):** fixed on branch
+  small-fixes. It stopped with "no active display": a single-display iPhone reports neither
+  `active` nor `uniqueId` in `devicectl device info displays`, only `backlightState`. The script
+  now reads a missing `active` from the backlight (`activeOn`) and captures a primary display
+  without a display id. The Duo's two displays still report both fields and work as before.
+  Checked on the 14 Pro through the device queue (one LCD capture).
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

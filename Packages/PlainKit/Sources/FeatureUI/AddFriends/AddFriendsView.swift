@@ -269,7 +269,7 @@ struct AddFriendsView: View {
         case .unsupported:
             EmptyView()
         case .failed(let failure):
-            NearbyLineRow(text: NearbySection.line(failure), button: failure == .other ? AddFriendsWording.tryAgain : nil) {
+            NearbyLineRow(text: AddFriendsWording.nearbyFailed(failure), button: failure == .other ? AddFriendsWording.tryAgain : nil) {
                 model.nearby?.session.retry()
             }
         }

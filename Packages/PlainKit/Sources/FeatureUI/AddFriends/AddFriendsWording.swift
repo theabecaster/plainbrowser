@@ -1,5 +1,6 @@
 import Foundation
 import MessagesCore
+import Nearby
 
 /// Every string of Add Friends (docs/research/add-friends-redesign.md §3.7). "Username" is the
 /// word the user sees; the code keeps `handle`.
@@ -62,6 +63,15 @@ nonisolated enum AddFriendsWording {
     static let wifiOff = String(localized: "Turn on Wi-Fi to find people nearby.")
     static let localNetworkOff = String(localized: "Local Network is off for Plain.")
     static let openSettings = String(localized: "Open Settings")
+
+    /// The line under Nearby when looking failed.
+    static func nearbyFailed(_ failure: NearbySession.Failure) -> String {
+        switch failure {
+        case .offline: String(localized: "You're offline. Looking starts again when you're connected.")
+        case .busy: String(localized: "Too many tries. Try again in a few minutes.")
+        case .other: String(localized: "Couldn't look for people nearby.")
+        }
+    }
 
     /// "Sam invited you to Climbing Saturdays": a group invite names who and what.
     static func invited(_ who: String, to group: String?) -> String {

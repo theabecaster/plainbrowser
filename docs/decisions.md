@@ -2250,7 +2250,7 @@ windows. Research, the full behavior and the measurements: `docs/research/resiza
   Control-Command-S shows or hides the pane. The pointer turns into a short beam held to the seam
   and the handle grows. Keys, the pointer and VoiceOver play no haptics.
 - **Touches:** a 44 pt strip on the seam (on the pane only while it has the whole width, clear of
-  a rail's own drag). A pan there begins only sideways, after 6 pt, so a page or list scrolled near
+  a rail's own drag). A pan there begins only sideways (after UIKit's own start distance), so a page or list scrolled near
   the seam still scrolls; the page's and the pane's own pans that start there wait for it to fail.
   The pane's swipe toward the edge ignores the strip.
 - **Edge cases** (each with its test or check in the research file's table): rotation and fold
@@ -12145,3 +12145,19 @@ ids. The app's side:
 - The open sheet keeps the hearts it drew; the next page or opening reads the refreshed cache.
 - Tests: `SiteCommentsClientTests` (`theLikedListGoesSignedInAndPages`,
   `aRefreshReplacesThePhonesHeartsWithTheAccounts`, `aRefreshNeverLosesATapAnsweredMeanwhile`).
+## People Nearby lives in Add Friends only; the Passport's drop-down code is gone (2026-12-08, small-fixes)
+
+- **What was there:** since Add Friends (fa807475, 2026-12-07) the Passport's home no longer showed
+  the People Nearby drop-down, but its view (`NearbySection`), its lifecycle modifier and the
+  state behind it in `PassportNearby` (`isExpanded`, `toggle()`, `setVisible`, `setActive`,
+  `adds`/`AddState`) stayed, along with a capture test that always skipped. Nothing on screen used
+  them; only the failure wording was read, by Add Friends.
+- **Removed, not rebuilt on the Passport:** the Passport's home is the account and your card; Add
+  Friends already holds every way to add someone, People Nearby included. A second live Nearby
+  section there would show the same people, ask for Local Network from two places and need two
+  owners of when the radio runs. docs/state-rules.md: a control earns its place in the current
+  state, and Add Friends is one tap away from the Passport.
+- **One owner:** `PassportNearby` keeps the shared state (the session, each person's relation,
+  live adds); it runs while a screen says `setShown(true)`. Add Friends says so while it is on
+  screen, uncovered and Plain is in front, and is the only caller. The failure line moved to
+  `AddFriendsWording.nearbyFailed`.

@@ -11958,3 +11958,11 @@ extension writes records and never sends"). This replaces that part.
   app's own sends. A send the person cancelled after a lost answer may still have been accepted;
   the app then shows it from its own queue copy (a dormant sending device gets no copy and would
   not show it).
+- **Security review (Codex, one round).** Five findings, all fixed before merge: the snapshot's
+  pin forgot which devices had been removed, so a removed device could come back
+  (`ContactTrust.init(snapshotHead:state:removed:)`); a fetched page of list history was not
+  checked against the head the server advertised (now the pin's head must equal the list's hash);
+  a group with a blocked member was sealed from the sheet (now the app's to send); an unreadable
+  snapshot was treated as "conversation gone" and dropped the record (now kept for the app); and
+  Cancel after a failure could race the app's import (the sheet now waits for the discard, which
+  renames the record away before it removes it). Each has a test in `ShareSendTests`.

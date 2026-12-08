@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/text/unicode/norm"
 
 	"plainbrowser.com/server/internal/handles"
@@ -125,13 +126,14 @@ func keyOfHost(host string) (string, bool) {
 	return strings.Join(labels, "."), true
 }
 
-// toASCII is IDNA ToASCII in the manner of UTS 46 (nontransitional): the
-// name is mapped (compatibility forms and case), split into labels, and
-// each label with a character outside ASCII becomes its xn-- form. It is
-// written here because the server takes no IDNA dependency. It is stricter
-// than UTS 46 on ASCII labels (letters, digits and inner hyphens only) and
-// looser on which non-ASCII characters a label may hold; a real site's
-// name passes both, and the top-level domain check follows.
+// toASCII is step 3's mapping: the URL Standard's "domain to ASCII" (UTS
+// 46 ToASCII, nontransitional, CheckBidi and CheckJoiners on, CheckHyphens
+// and UseSTD3ASCIIRules off, no DNS length check), which is what a browser
+// does to the host it loads; then the key's own ASCII label rules
+// (labelToASCII). docs/messages-api.md §16a pins it, and the shared
+// vectors in docs/messages-fixtures/comment-host-idna.json hold the app
+// and the server to it. An ASCII host never goes through the Unicode
+// mapping, so every key stored before 2026-12-08 keeps its answer.
 func toASCII(host string) (string, bool) {
 	if !utf8.ValidString(host) {
 		return "", false
@@ -143,12 +145,14 @@ func toASCII(host string) (string, bool) {
 			break
 		}
 	}
-	if !ascii {
-		// The ideographic full stops are label separators (UTS 46 §4).
-		host = strings.NewReplacer("。", ".", "｡", ".").Replace(host)
-		host = norm.NFKC.String(strings.ToLower(norm.NFKC.String(host)))
-	} else {
+	if ascii {
 		host = strings.ToLower(host)
+	} else {
+		a, err := domainToASCII.ToASCII(host)
+		if err != nil {
+			return "", false
+		}
+		host = strings.ToLower(a)
 	}
 	labels := strings.Split(host, ".")
 	for i, l := range labels {
@@ -163,6 +167,13 @@ func toASCII(host string) (string, bool) {
 	}
 	return strings.Join(labels, "."), true
 }
+
+// domainToASCII is the URL Standard's domain to ASCII with beStrict false
+// (https://url.spec.whatwg.org/#concept-domain-to-ascii). Options apply in
+// order: MapForLookup turns CheckHyphens and STD3 on, so they are turned
+// off after it.
+var domainToASCII = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.Transitional(false),
+	idna.CheckHyphens(false), idna.StrictDomainName(false), idna.VerifyDNSLength(false))
 
 // labelToASCII checks one mapped label and returns its ASCII form.
 func labelToASCII(l string) (string, bool) {
@@ -185,13 +196,12 @@ func labelToASCII(l string) (string, bool) {
 		}
 		if strings.HasPrefix(l, "xn--") {
 			// An xn-- label must be the encoding of a mapped non-ASCII
-			// label, or it would be a second name for the same host.
-			u, ok := punyDecode(l[len("xn--"):])
-			if !ok || !unicodeLabelOK(u) || norm.NFKC.String(strings.ToLower(u)) != u {
-				return "", false
-			}
-			back, ok := punyEncode(u)
-			return l, ok && "xn--"+back == l
+			// label, or it would be a second name for the same host. Two
+			// rules, either one enough: the one every key before
+			// 2026-12-08 met (so no stored key is refused now), and the
+			// browser's (so every label a browser loads has a thread, a
+			// ZWJ after a virama among them).
+			return l, legacyPunyLabel(l) || browserPunyLabel(l)
 		}
 		// Hyphens in the third and fourth places are kept for xn--.
 		if len(l) >= 4 && l[2] == '-' && l[3] == '-' {
@@ -207,6 +217,29 @@ func labelToASCII(l string) (string, bool) {
 		return "", false
 	}
 	return "xn--" + p, true
+}
+
+// legacyPunyLabel is the xn-- rule of the server's own mapping before
+// 2026-12-08 (NFKC, lowercase, Punycode): kept so the set of keys the server
+// accepts never shrinks.
+func legacyPunyLabel(l string) bool {
+	u, ok := punyDecode(l[len("xn--"):])
+	if !ok || !unicodeLabelOK(u) || norm.NFKC.String(strings.ToLower(u)) != u {
+		return false
+	}
+	back, ok := punyEncode(u)
+	return ok && "xn--"+back == l
+}
+
+// browserPunyLabel: the label is what domain to ASCII makes of its own
+// Unicode form, so a browser loads it as it is.
+func browserPunyLabel(l string) bool {
+	u, err := domainToASCII.ToUnicode(l)
+	if err != nil || u == l {
+		return false
+	}
+	back, err := domainToASCII.ToASCII(u)
+	return err == nil && back == l
 }
 
 // unicodeLabelOK: the label holds a character outside ASCII, and none that

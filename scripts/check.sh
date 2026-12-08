@@ -72,6 +72,25 @@ if ! python3 scripts/lib/check_select.py --lint; then
   print -u2 "check.sh: fix PlainUITests/features.json, the plans or quarantine.txt first (docs/testing.md)"
   exit 2
 fi
+# Frameworks the app loads on first use, never at launch: an import in any app source links the
+# framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
+# loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`).
+lazy_frameworks=(PassKit)
+lazy_dirs=($ROOT/Packages/PlainKit/Sources $ROOT/Plain $ROOT/PlainShare $ROOT/PlainWidgets $ROOT/PlainNotifications)
+for framework in $lazy_frameworks; do
+  # Any form: `@preconcurrency import X`, `public import X`, `import class X.Y`.
+  found=0
+  grep -rnE --include='*.swift' \
+    "^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|typealias|func|var|let)[[:space:]]+)?$framework([.[:space:]]|\$)" \
+    $lazy_dirs >&2 || found=$?
+  if (( found == 0 )); then
+    print -u2 "check.sh: $framework must not be imported in app code: it would load at every launch (docs/decisions.md, \"PassKit loads on the first pass\")"
+    exit 2
+  elif (( found != 1 )); then
+    print -u2 "check.sh: could not search the app's sources for imports of $framework (grep exit $found)"
+    exit 2
+  fi
+done
 (( lint )) && { print "check lint: ok"; exit 0; }
 
 [[ $host == m6desk || $host == macdesk ]] || { print -u2 "check.sh: --host is m6desk or macdesk (never this Mac)"; exit 2; }

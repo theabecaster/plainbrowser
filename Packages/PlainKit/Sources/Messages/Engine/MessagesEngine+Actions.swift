@@ -165,6 +165,7 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
             }
         }
+        if blocked { await typingEnded(byBlocked: account) }
         await publishAll()
     }
 
@@ -191,6 +192,7 @@ extension MessagesEngine {
         // was here is read before the first try: the stream may store it just after that try, so
         // a look afterwards would find it and give up.
         guard let conversation = ID16(uuidString: conversationID) else { return false }
+        typingEndedBySend(conversation)
         let known = (try? await self.store?.read { db in try db.conversationRowID(conversation) != nil }) ?? false
         if await store(message, id: id, conversationID: conversationID) { return true }
         guard token != nil, !known else { return false }
@@ -200,8 +202,15 @@ extension MessagesEngine {
 
     /// Stores a message and its outbox row in one transaction, under the id given. True once
     /// both are durable, or when this device already holds a message with that id.
+    /// - Parameter sealed: a bundle the Share extension sealed and stored for this id before it
+    ///   posted it (storage S6.21): the outbox row starts `sealed` with those bytes, in the same
+    ///   transaction, so the first post from here is the identical bundle and the server's
+    ///   dedup key answers with the first `seq`.
+    /// - Parameter answered: the caller holds the server's answer for that bundle and settles
+    ///   the row right after this returns: the row waits `messagesHandoffSettleWait` before the
+    ///   outbox may post it, so the two never race into a post nobody needs.
     @discardableResult
-    func store(_ message: OutgoingMessage, id: String, conversationID: String) async -> Bool {
+    func store(_ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
         guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
@@ -259,14 +268,7 @@ extension MessagesEngine {
         let stored = try? await store.write { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
-            // Replying in a DM request accepts it (api §8), as the server does with this bundle.
-            if try db.int("SELECT state FROM conversation WHERE id = ? AND kind = 0", [conversationRow]) == 1 {
-                try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ?", arguments: [conversationRow])
-                try db.execute(
-                    sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE id = ?)",
-                    arguments: [conversationRow]
-                )
-            }
+            try Self.replyAccepts(conversationRow: conversationRow, in: db)
             // The id was used before (a handoff record imported twice, a message already consumed).
             if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
                 || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
@@ -294,6 +296,12 @@ extension MessagesEngine {
             try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
             let replyTarget = reply.map { ($0.client, $0.author) }
             try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
+            if let sealed {
+                try db.execute(
+                    sql: "UPDATE outbox SET bundle = ?, state = 2, next_attempt_at = ? WHERE client_id = ? AND state = 1",
+                    arguments: [sealed, Int64(now + (answered ? UInt64(FixedChoices.messagesHandoffSettleWait * 1000) : 0)), client.bytes]
+                )
+            }
             if hasPicture {
                 // The picture goes up first; if the app dies meanwhile, the card goes without it
                 // once this wait ends.
@@ -319,9 +327,10 @@ extension MessagesEngine {
             let final = content(withPicture, reply: reply)
             let after = nowMs
             _ = try? await store.write { db in
-                // The picture did not go up (a request not accepted yet takes none, api §9; no
-                // network): the card goes as its title, host and text, and this device's own
-                // bubble shows the same, never the room of a picture that is not coming.
+                // The picture did not go up (a request takes only its one message's picture, api
+                // §9, and a server from before 2026-12-07 none; no network): the card goes as its
+                // title, host and text, never failed, and this device's own bubble shows the
+                // same, never the room of a picture that is not coming.
                 if ref == nil, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
                     kept.imageAspect = nil
                     kept.thumb = nil
@@ -341,6 +350,21 @@ extension MessagesEngine {
         await publishUnsent()
         wakeOutbox()
         return true
+    }
+
+    /// Replying in a DM request accepts it (api §8), as the server does with the reply's bundle:
+    /// the conversation becomes active and its peer accepted, in the caller's transaction. Every
+    /// message this account writes goes through here (text and cards in `store`, photos, videos
+    /// and files in `storeMedia`), so no body kind leaves the request behind (OQ-55). A reply
+    /// with photos or files also tells the server first, at its reserve (`reserveAttachment`).
+    nonisolated static func replyAccepts(conversationRow: Int64, in db: Database) throws {
+        guard try db.int("SELECT state FROM conversation WHERE id = ? AND kind = 0", [conversationRow]) == StoredConversationState.request.rawValue
+        else { return }
+        try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ?", arguments: [conversationRow])
+        try db.execute(
+            sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE id = ?)",
+            arguments: [conversationRow]
+        )
     }
 
     /// A card carries only an https address (protocol §9 `card`): any other link goes as text, so
@@ -482,7 +506,10 @@ extension MessagesEngine {
             let content = OutboxContent(
                 body: BodyEncoder.reaction(target: ref.clientID, targetAuthor: ref.author, emoji: wire, remove: one == nil),
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
-                quietAccount: ref.author == own.account ? nil : ref.author.uuidString
+                // Only a reaction that adds tells the author (`quiet`); a removal pushes nothing
+                // (notifications spec §8: a removal never shows, and without the filtering
+                // entitlement the extension could only show "New message" for it).
+                quietAccount: ref.author == own.account || one == nil ? nil : ref.author.uuidString
             )
             try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             return nil
@@ -660,6 +687,8 @@ extension MessagesEngine {
             await markRead(conversationID: conversationID)
             startVisibleSignal()
         } else if visibleConversation == conversation {
+            // Left the conversation: no bubble of this account stays behind.
+            await setTyping(false, conversationID: conversationID)
             visibleConversation = nil
             visibleTask?.cancel()
             visibleTask = nil
@@ -786,7 +815,11 @@ extension MessagesEngine {
     func setReadReceipts(_ on: Bool) async throws {
         guard store != nil else { throw MessagesError.notSignedIn }
         await noteSettings([.readReceipts(on)])
-        if !on { await dropReadReceipts() }
+        if !on {
+            await dropReadReceipts()
+            // Off: this account neither sends nor shows typing.
+            clearTypingIn()
+        }
         await publishAll()
     }
 }

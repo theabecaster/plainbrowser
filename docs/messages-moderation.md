@@ -268,7 +268,9 @@ Only what the reporter's device sent, plus facts the server already holds.
   Verification runs each time the report is shown, from the stored request and the list
   history; nothing about it is stored.
 - A card prints its text fields (platform, author, caption, address) as text. An attachment
-  prints "Attachment (not shown)" with its kind. Nothing is fetched from the bucket or the web.
+  prints "Attachment (not shown)" with its kind. A `file` prints "Attachment (not shown): file"
+  with its type, then its name and caption as text (audit 2026-12-08: a file once never
+  verified). Nothing is fetched from the bucket or the web.
 - Output safety: every C0 and C1 control character, every bidi control (U+061C, U+200E, U+200F,
   U+202A to U+202E, U+2066 to U+2069) and U+FEFF prints as `\u{XXXX}`. The command writes no
   file.
@@ -489,7 +491,7 @@ first public build (section 14).
 
 | Requirement | How Plain meets it | Phase |
 |---|---|---|
-| A method for filtering objectionable material | Requests (one text message until accepted), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
+| A method for filtering objectionable material | Requests (one message until accepted; a link card in it may carry its picture, owner 2026-12-07), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
 | A way to report offensive content with a timely response | In-app Report (section 5); 24 hours (section 10) | 1 |
 | The ability to block abusive users | Block (4.3) | 1 |
 | Published contact information | The support address on `plainbrowser.com/support` (also the App Store Connect support URL), shown on the ban notice | 1 |

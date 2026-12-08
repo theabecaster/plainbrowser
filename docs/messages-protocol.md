@@ -474,7 +474,7 @@ class's allowed set with 400 **[server]**.
 
 `notify` (`u8`): `none` 0, `normal` 1, `quiet` 2, `ping` 3, `retract` 4. The sender sets it per
 recipient: `ping` when the text mentions that account or the reply target is that account's
-message; `quiet` to the author of a reacted-to message and `none` to everyone else; `retract` to
+message; `quiet` to the author of a reacted-to message for a reaction that adds (`remove` false), and `none` to everyone else and for a removal (2026-12-07: a removal never shows); `retract` to
 every recipient of the original that got `normal` or `ping`.
 
 **When `ping` stands [recipient].** A recipient keeps `ping` only if (a) the header's reply target
@@ -666,7 +666,7 @@ so two clients never read one signed body two ways:
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
 | `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
-| `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay |
+| `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay, so a recipient also drops one whose `sender_ts` is not above the last it took from that device in that conversation. **[app]** Sent only to the other members' devices (not the account's own), only in an accepted conversation that is not a request either way, never to or from a blocked account, never to an account whose key change waits, and only while Read Receipts is on; a recipient applies the same rules before showing it. A recipient ends "typing" 10 s after the last `on`, at a `message` envelope from that account, and when its stream ends. Every failure is dropped silently: no failure record, no resend request (decisions.md, "Messages: typing indicators") |
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
 whole encrypted object, base64url), `size` (encrypted bytes), `type` (`image/heic`,
@@ -1141,8 +1141,8 @@ moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length an
 `sender_device`'s key from a list of `sender_account` that verifies with that account's key, from
 the server's list history (`messages-api.md` §4; kept 90 days after an account is deleted,
 `messages-operations.md`); `recipient_account` is the reporter; `conversation_id` is the reported
-conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`
-and `media`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
+conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`,
+`media` and `file`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
 edited message carries the original envelope and each `edit` envelope applied to it, each an item
 checked the same way, so the words shown at the time of the report are proven too. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20
@@ -1238,9 +1238,11 @@ UTF-8 JSON:
 
 ### Handoff records [ext, app]
 
-The Share extension sends only one-to-one (UX plan §4), so it needs no commit handling beyond
-creating a DM with a contact already in the snapshot. Its sends follow these steps, and the app's
-own outbox follows the same rules:
+The Share extension sends to any accepted conversation in the snapshot, groups too, at the
+membership version the snapshot holds; it creates no conversation and handles no commit (a
+`membership_stale` leaves the record to the app). Built 2026-12-07 (docs/decisions.md, "Share
+sheet: Send sends"); before that the extension only wrote the record. Its sends follow these
+steps, and the app's own outbox follows the same rules:
 
 The record's files and the app's import transaction are storage S6.20 to S6.22. The rules:
 
@@ -1263,6 +1265,8 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    resends a stored bundle unchanged, so the server's dedup key answers with the first `seq`; a
    record without a stored bundle was never sent, so the app seals it fresh with the same client
    id. A dormant sending device gets no `self` copy, so the record is the app's only source.
+   When the extension had the server's answer it stores it in the record too (`sent.json`:
+   `seq`, `accepted_at`), and the import settles the message with it instead of posting again.
 5. Because every send of a client id carries the stored bundle, `id_reused` (same id, other hash)
    cannot happen in an honest flow. If it does, a bundle from this device with this id is
    committed (the dedup key includes the device), so the app treats the message as sent with the

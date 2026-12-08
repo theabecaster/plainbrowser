@@ -18,13 +18,34 @@ final class ShareSheetTests: XCTestCase {
         var saveFails = false
         init(_ result: ShareSession.State) { self.result = result }
         func state() -> ShareSession.State { result }
-        func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) -> ShareResult {
-            sent.append((content, targets))
+        /// Held while set: the send waits (the sheet shows "Sending") until `release()`.
+        var holds = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        var later = 0
+        var discarded = 0
+        func release() {
+            holds = false
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+        func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) async -> ShareResult {
+            // The test reads and sets this object on the main actor; so does the send.
+            let failing = await MainActor.run { () -> [String: ShareFailure] in
+                self.sent.append((content, targets))
+                return self.failing
+            }
+            await withCheckedContinuation { waiter in
+                Task { @MainActor in
+                    if self.holds { self.waiters.append(waiter) } else { waiter.resume() }
+                }
+            }
             return ShareResult(
                 sent: targets.filter { failing[$0.title] == nil },
                 failed: targets.compactMap { t in failing[t.title].map { .init(target: t, reason: $0) } }
             )
         }
+        func sendLater() { later += 1 }
+        func discardKept() { discarded += 1 }
         func saveForLater(_ content: HandoffRecord.Content) throws {
             if saveFails { throw CocoaError(.fileWriteOutOfSpace) }
             saved.append(content)
@@ -153,10 +174,124 @@ final class ShareSheetTests: XCTestCase {
         withNote.text = "This one is for Saturday"
         XCTAssertEqual(source.sent.first?.0, withNote, "the link, with the note")
         XCTAssertEqual(source.sent.first?.1.map(\.title), ["Ana Morales", "Leo"])
-        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden && sheet.cancelButton.isHidden, "the outcome stands alone")
-        XCTAssertFalse(sheet.status.isHidden)
+        // Sent: the button says so, in place; nothing else replaces the sheet.
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
+        XCTAssertNotNil(sheet.sendButton.configuration?.image)
+        XCTAssertFalse(sheet.sendButton.isUserInteractionEnabled)
+        XCTAssertTrue(sheet.cancelButton.isHidden && sheet.status.isHidden && !sheet.grid.isHidden)
+        try await Task.sleep(for: .milliseconds(350))
         window?.layoutIfNeeded()
-        capture("share-done")
+        capture("share-sent")
+    }
+
+    /// While the send is on its way the button shows the wait and takes no second tap.
+    func testSendShowsTheWaitThenTheCheckAndCloses() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        var closed: Bool?
+        sheet.close = { closed = $0 }
+        source.holds = true
+        sheet.pick(0)
+        sheet.note.text = "This one is for Saturday"
+        try await Task.sleep(for: .milliseconds(500))
+        sheet.send()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sending")
+        XCTAssertEqual(sheet.sendButton.configuration?.showsActivityIndicator, true)
+        XCTAssertFalse(sheet.sendButton.isUserInteractionEnabled)
+        XCTAssertFalse(sheet.cancelButton.isEnabled)
+        XCTAssertFalse(sheet.grid.allowsSelection)
+        window?.layoutIfNeeded()
+        capture("share-sending")
+        source.release()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
+        XCTAssertNil(closed, "the check is seen before the sheet goes")
+        try await Task.sleep(for: .milliseconds(ShareChoices.sentHoldMs + 400))
+        XCTAssertEqual(closed, true)
+    }
+
+    /// No connection: one line, Try Again and Send Later from Plain. Try Again sends the same
+    /// pick; the sheet never closes on a send that did not go.
+    func testOfflineOffersTryAgainAndSendLater() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        var closed: Bool?
+        sheet.close = { closed = $0 }
+        source.failing = ["Ana Morales": .offline]
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.notice.label.text, "No connection. Not sent to Ana Morales.")
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Try Again")
+        XCTAssertFalse(sheet.laterButton.isHidden)
+        XCTAssertEqual(sheet.laterButton.configuration?.title, "Send Later from Plain")
+        XCTAssertFalse(sheet.cancelButton.isHidden)
+        XCTAssertFalse(sheet.grid.allowsSelection, "the picks are what the kept records hold")
+        XCTAssertNil(closed)
+        window?.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
+        capture("share-failed")
+
+        source.failing = [:]
+        sheet.sendButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.sent.count, 2)
+        XCTAssertEqual(source.sent.last?.1.map(\.title), ["Ana Morales"])
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
+        XCTAssertTrue(sheet.notice.isHidden && sheet.laterButton.isHidden)
+    }
+
+    func testSendLaterHandsItToPlainAndSaysSo() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .offline, "Leo": .offline]
+        sheet.pick(0)
+        sheet.pick(2)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.notice.label.text, "No connection. Not sent to Ana Morales and Leo.")
+        sheet.laterButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.later, 1)
+        XCTAssertEqual(sheet.status.text, "Saved. Open Plain to send it.")
+        XCTAssertTrue(sheet.grid.isHidden && sheet.cancelButton.isHidden)
+        window?.layoutIfNeeded()
+        capture("share-send-later")
+    }
+
+    /// A request not accepted yet: another try cannot work, so the one button hands it to Plain.
+    func testAPendingRequestOffersOnlySendLater() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Leo": .waitingForAccept]
+        sheet.pick(0)
+        sheet.pick(2)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.notice.label.text, "Leo hasn't accepted your request yet.\nSent to Ana Morales.")
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send Later from Plain")
+        XCTAssertTrue(sheet.laterButton.isHidden)
+        window?.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
+        capture("share-failed-request")
+        sheet.sendButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.later, 1)
+        XCTAssertEqual(source.sent.count, 1, "nothing is sent again")
+    }
+
+    /// Cancel after a send that did not go drops what was kept: it never sends later.
+    func testCancelAfterAFailedSendDropsIt() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        var closed: Bool?
+        sheet.close = { closed = $0 }
+        source.failing = ["Ana Morales": .keyChanged]
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.notice.label.text, "Plain needs to check a new key before it sends to Ana Morales.")
+        sheet.cancelButton.sendActions(for: .primaryActionTriggered)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(source.discarded, 1)
+        XCTAssertEqual(source.later, 0)
+        XCTAssertEqual(closed, false)
     }
 
     /// A long note never cuts the shared text's link (review M7): the note gives way, and the
@@ -237,7 +372,8 @@ final class ShareSheetTests: XCTestCase {
         sheet.send()
         await sheet.sendTask?.value
         XCTAssertEqual(source.sent.last?.1.map(\.title), ["Leo"])
-        XCTAssertTrue(sheet.grid.isHidden && sheet.notice.isHidden)
+        XCTAssertTrue(sheet.notice.isHidden)
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Sent")
     }
 
     func testAGoneChatWithTheRestSentClosesOnTheOutcome() async throws {

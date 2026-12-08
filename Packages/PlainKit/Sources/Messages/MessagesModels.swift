@@ -110,8 +110,13 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
     public let id: String
     public var direction: Direction
     public var from: Friend
-    /// The one message a request may carry (text only), when it has arrived and opened.
+    /// The one message a request may carry, as one line, when it has arrived and opened.
     public var preview: String?
+    /// That message's link card, with its picture once fetched (owner, 2026-12-07): the request
+    /// shows it as a card. Nil for a text.
+    public var card: MessageCard?
+    /// The words sent with the card, if any.
+    public var text: String?
     public var receivedAt: Date
     /// A group invite: `from` is the person who added this account.
     public var isGroup: Bool

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import UIKit
 import WebEngine
@@ -43,6 +44,8 @@ final class TabCardView: UIView {
     private var siteHostName: String?
     private let privateIcon = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
     private let titleLabel = UILabel()
+    /// The title row's text when the title doesn't fit (`ShortTitleBinding`).
+    private lazy var titleBinding = ShortTitleBinding(label: titleLabel)
     /// The × in the title row's trailing corner: a 44 pt target around a small plate. It is not
     /// inside the title row (that row is masked and only as tall as the text); the gallery lists
     /// it for VoiceOver next to the card.
@@ -177,8 +180,10 @@ final class TabCardView: UIView {
     /// - Parameter showsPrivateBadge: the private mark before a private card's title (the gallery
     ///   shows it on every private card, so a card says what it is wherever it is seen).
     /// - Parameter marksSelection: whether the active tab gets its ring (the grid only).
+    /// - Parameter shortTitles: short forms for a title the row cuts (nil: the full title, cut).
     func configure(
-        item: TabGalleryItem, isSelected: Bool, hidesThumbnail: Bool, showsPrivateBadge: Bool = true, marksSelection: Bool = true
+        item: TabGalleryItem, isSelected: Bool, hidesThumbnail: Bool, showsPrivateBadge: Bool = true, marksSelection: Bool = true,
+        shortTitles: ShortTitles? = nil
     ) {
         self.marksSelection = marksSelection
         if tabID != item.id {
@@ -189,11 +194,13 @@ final class TabCardView: UIView {
         tabID = item.id
         isSelectedTab = isSelected
         isBlankTab = item.url == nil
-        titleLabel.text = item.displayTitle
         setSite(of: item)
         let font = Self.titleFont(for: traitCollection)
         let fontChanged = titleLabel.font != font
         if fontChanged { titleLabel.font = font }
+        titleBinding.show(
+            full: item.displayTitle, title: item.title, url: item.url, isPrivate: item.isPrivate, shortTitles: shortTitles
+        )
         isPrivateTab = item.isPrivate
         closeButton.accessibilityLabel = String(localized: "Close \(item.displayTitle)")
         let badge = item.isPrivate && showsPrivateBadge
@@ -216,6 +223,11 @@ final class TabCardView: UIView {
                 return true
             },
         ]
+    }
+
+    /// A short title changed somewhere: the row refits, crossfading when its text changes.
+    func refitTitle() {
+        titleBinding.fit(animated: true)
     }
 
     /// Half of a split card (the wide switcher, docs/research/tab-model-2026-11-30.md, section
@@ -536,6 +548,7 @@ final class TabCardView: UIView {
         let plate = TabGalleryMetrics.closePlateSide
         let titleEnd = width - TabGalleryMetrics.closeInset - plate - Spacing.xs
         titleLabel.frame = CGRect(x: titleX, y: (midY - titleHeight / 2).rounded(), width: max(0, titleEnd - titleX), height: titleHeight)
+        titleBinding.fit(animated: false)
         // The target sits inside the card's bounds (touches outside them never reach it); the
         // plate sits at the target's trailing edge, centered on the title row.
         let target = min(Metrics.tapTarget, width)

@@ -72,7 +72,9 @@ struct AddressPillPrivateFitTests {
             // sheet), and the mark stays.
             let attachments = text.filter { $0 == "\u{FFFC}" }.count
             #expect(attachments >= 1, "the private mark at \(width): \(text)")
-            if attachments == 1 {
+            // (One attachment with the words too: the site alone, "nip.io", leaves room for "Not
+            // Secure —" where the whole host did not.)
+            if attachments == 1, !text.contains("Not Secure") {
                 #expect(!text.contains("Private"), "the word went before the symbol at \(width): \(text)")
             }
         }

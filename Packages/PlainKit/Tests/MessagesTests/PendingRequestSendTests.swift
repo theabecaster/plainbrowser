@@ -4,8 +4,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// What can't go into a DM request until the other side accepts (api §8, §9: one message, no
-/// photos, files or card pictures): it waits, calmly, and goes by itself at the accept. Never
+/// What can't go into a DM request until the other side accepts (api §8, §9: one message, its
+/// link card's picture only, no photos or files): it waits, calmly, and goes by itself at the accept. Never
 /// "Not sent" (owner 2026-12-07: "cant send messages they aren't going through to Gabriela").
 @Suite(.serialized) struct PendingRequestSendTests {
     private let media = MediaTests()
@@ -115,11 +115,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A link's card sent as the request's message goes without its picture (a request takes no
-    /// attachment): Ben sees the request with the link's title, and Ana's own bubble shows the
-    /// card the same way, with no room kept for a picture that is not coming.
-    @Test func aLinkCardGoesAsTheRequestsMessageWithoutItsPicture() async throws {
-        let pair = try await Pair.make(requests: true)
+    private func sendCard(_ pair: Pair) async throws -> String {
         let picks = MediaTests.Picks()
         let jpeg = try Data(contentsOf: picks.photo(600, 400))
         let card = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", caption: "A long walk", imageAspect: 1.5)
@@ -128,13 +124,49 @@ import Testing
         try await eventually("Ben's request carries the link") { await pair.ben.texts(in: pair.conversation) == ["card:https://example.com/trail:this one"] }
         try await eventually("the request's preview") { await pair.ben.probe.requests.first { $0.id == pair.conversation }?.direction == .incoming }
         try await eventually("sent") { await [.sent, .delivered, .read].contains(delivery(id, pair)) }
-        func shown(_ device: TestDevice) async -> MessageCard? {
-            if case .card(let card, _)? = await media.item(id, on: device, in: pair.conversation)?.content { card } else { nil }
+        return id
+    }
+
+    private func shown(_ id: String, on device: TestDevice, _ pair: Pair) async -> MessageCard? {
+        if case .card(let card, _)? = await media.item(id, on: device, in: pair.conversation)?.content { card } else { nil }
+    }
+
+    /// A link's card sent as the request's message goes with its picture (owner, 2026-12-07):
+    /// Ben sees it before he accepts, in the conversation and on the request itself, and can
+    /// report it. The server took exactly one card picture.
+    @Test func aLinkCardGoesAsTheRequestsMessageWithItsPicture() async throws {
+        let pair = try await Pair.make(requests: true)
+        let id = try await sendCard(pair)
+        try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
+        let theirs = try #require(await shown(id, on: pair.ben, pair)), mine = try #require(await shown(id, on: pair.ana, pair))
+        #expect(theirs.title == "The trail" && theirs.imageAspect == 1.5)
+        #expect(mine.imageAspect == 1.5 && mine.imageFile != nil)
+        try await eventually("the request shows the card with its picture") {
+            let request = await pair.ben.probe.requests.first { $0.id == pair.conversation }
+            return request?.card?.title == "The trail" && request?.card?.imageFile != nil && request?.text == "this one"
         }
-        let theirs = try #require(await shown(pair.ben)), mine = try #require(await shown(pair.ana))
+        #expect(await pair.server.reservedKinds == ["card_image"])
+        // Reported from the request: its card goes as evidence.
+        let message = try #require(await media.item(id, on: pair.ben, in: pair.conversation))
+        #expect(try await pair.ben.engine.report(
+            conversationID: pair.conversation, category: 1, note: "", reportedAccountIDs: [await pair.ana.accountID], chosenMessageIDs: [message.id],
+            contextMessageIDs: [], seenThroughSeq: nil
+        ))
+        #expect(await pair.server.count("POST /v1/reports") == 1)
+        await pair.stop()
+    }
+
+    /// A server from before 2026-12-07 takes no picture into a request: the card still goes, as
+    /// its title, host and text, never failed, and Ana's own bubble shows it the same way, with
+    /// no room kept for a picture that is not coming.
+    @Test func anOldServerTakesTheCardWithoutItsPicture() async throws {
+        let pair = try await Pair.make(requests: true)
+        await pair.server.setRefusesRequestCardImages(true)
+        let id = try await sendCard(pair)
+        let theirs = try #require(await shown(id, on: pair.ben, pair)), mine = try #require(await shown(id, on: pair.ana, pair))
         #expect(theirs.title == "The trail" && theirs.caption == "A long walk" && theirs.imageAspect == nil && theirs.imageFile == nil)
         #expect(mine.title == "The trail" && mine.imageAspect == nil && mine.imageThumb == nil && mine.imageFile == nil)
-        // The server never got a picture for the request.
+        #expect(await pair.ben.probe.requests.first { $0.id == pair.conversation }?.card?.imageFile == nil)
         #expect(await pair.server.reservedKinds.isEmpty)
         await pair.stop()
     }

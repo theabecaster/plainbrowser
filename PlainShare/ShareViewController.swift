@@ -14,8 +14,10 @@ import UniformTypeIdentifiers
 /// as Send in Plain shows them (owner, 2026-12-07). Once someone is picked, a note and Send rise
 /// from the bottom, above the keyboard.
 ///
-/// It writes one handoff record per recipient to the App Group and stops there: the app's outbox
-/// sends them (docs/decisions.md, "Messages: extensions"). It holds no database and no web view.
+/// Send sends, from here (owner, 2026-12-07; docs/decisions.md, "Share sheet: Send sends"): the
+/// button shows the wait, then a check, and the sheet goes back to the app it came from. Plain
+/// never opens. What could not go says why in one line, with Try Again and Send Later from
+/// Plain (the app's outbox). It holds no database and no web view.
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase { case loading, signedOut, ready, done }
 
@@ -50,6 +52,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private let header = UIView()
     let cancelButton = UIButton(configuration: .plain())
     let sendButton = UIButton(configuration: .borderedProminent())
+    /// "Send Later from Plain", under Try Again, while something was not sent.
+    let laterButton = UIButton(configuration: .plain())
+    /// Something was not sent and its record is kept: the sheet offers Try Again (when another
+    /// try can work) and Send Later from Plain, and Cancel drops it. The picks and the note are
+    /// fixed meanwhile: they are what the kept records hold.
+    private(set) var notSent: (retry: Bool, later: Bool)?
     private let titleLabel = UILabel()
     private let preview = LinkPreviewView()
     let note = UITextField()
@@ -254,7 +262,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         send.buttonSize = .large
         send.baseBackgroundColor = Palette.accentFill
         send.baseForegroundColor = .white
-        send.titleLineBreakMode = .byTruncatingTail
+        // The longest title, "Send Later from Plain", wraps at large text sizes; it is never cut.
+        send.titleLineBreakMode = .byWordWrapping
+        send.titleAlignment = .center
         send.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = UIFont.preferredFont(forTextStyle: .headline)
@@ -262,9 +272,16 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
         sendButton.configuration = send
         sendButton.accessibilityIdentifier = "share.send"
-        sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
+        sendButton.addAction(UIAction { [weak self] _ in self?.primaryAction() }, for: .primaryActionTriggered)
+        laterButton.configuration?.title = Self.sendLaterTitle
+        laterButton.configuration?.titleLineBreakMode = .byWordWrapping
+        laterButton.configuration?.titleAlignment = .center
+        laterButton.configuration?.buttonSize = .large
+        laterButton.accessibilityIdentifier = "share.later"
+        laterButton.isHidden = true
+        laterButton.addAction(UIAction { [weak self] _ in self?.sendLater() }, for: .primaryActionTriggered)
 
-        let stack = UIStackView(arrangedSubviews: [noteRow, noteLine, sendButton])
+        let stack = UIStackView(arrangedSubviews: [noteRow, noteLine, sendButton, laterButton])
         stack.axis = .vertical
         stack.spacing = Spacing.s
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -352,14 +369,41 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let empty = content.isEmpty
         // At accessibility text sizes the header holds Cancel only.
         titleLabel.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        // The outcome is on screen (the check on the button, or the line): nothing redraws it.
+        if phase == .done { return }
         grid.isHidden = phase != .ready || targets.isEmpty || empty
         let picked = picked
         sendButton.isHidden = grid.isHidden
-        sendButton.configuration?.title = ShareTargets.sendTitle(picked)
-        sendButton.isEnabled = !picked.isEmpty && !sending
-        grid.allowsSelection = !sending
+        // One button, one meaning per state: Send, the wait, or what to do about what did not go.
+        var send = sendButton.configuration
+        send?.showsActivityIndicator = sending
+        send?.image = nil
+        if sending {
+            send?.title = "Sending"
+        } else if let notSent {
+            send?.title = notSent.retry ? "Try Again" : Self.sendLaterTitle
+        } else {
+            send?.title = ShareTargets.sendTitle(picked)
+        }
+        sendButton.configuration = send
+        // The wait keeps the button's fill (a grey one would read as "can't"); it takes no taps.
+        sendButton.isEnabled = !picked.isEmpty
+        sendButton.isUserInteractionEnabled = !sending
+        laterButton.isHidden = !(notSent?.retry == true && notSent?.later == true) || sending
+        cancelButton.isEnabled = !sending
+        // While sending, and while something waits for Try Again, the picks are what was sent.
+        let fixed = sending || notSent != nil
+        grid.allowsSelection = !fixed
+        search.isUserInteractionEnabled = !fixed
+        search.alpha = fixed ? Self.fixedAlpha : 1
+        note.isEnabled = !fixed
+        // After a send that did not go the note stays, read-only: it is part of what waits. With no
+        // note there is no field (an "Add a message" that takes none would be a dead control).
+        noteRow.isHidden = search.searchTextField.isFirstResponder || (notSent != nil && (note.text ?? "").isEmpty)
+        if notSent != nil { noteLine.isHidden = true }
+        for case let cell as TargetCell in grid.visibleCells { cell.setLocked(fixed) }
         // The full names, which the button's short title may cut.
-        sendButton.accessibilityLabel = ShareTargets.sendLabel(picked.map(\.title))
+        sendButton.accessibilityLabel = sending || notSent != nil ? nil : ShareTargets.sendLabel(picked.map(\.title))
         showComposer(!grid.isHidden && !picked.isEmpty)
         switch phase {
         case .loading:
@@ -393,10 +437,26 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     // MARK: Actions
 
-    private func cancel() { close(false) }
+    /// Cancel. After a send that did not go, what was kept for another try is dropped: Cancel
+    /// never sends later.
+    private func cancel() {
+        guard notSent != nil, let source else { return close(false) }
+        // The sheet closes only once the records are gone: the extension may be ended the moment
+        // it closes, and a record still there would go to Plain.
+        view.isUserInteractionEnabled = false
+        sendTask = Task { [weak self] in
+            await Task.detached(priority: .userInitiated) { source.discardKept() }.value
+            self?.close(false)
+        }
+    }
+
+    private func primaryAction() {
+        if let notSent, !notSent.retry { return sendLater() }
+        send()
+    }
 
     func send() {
-        guard let source, !picks.isEmpty, !sending else { return }
+        guard let source, !picks.isEmpty, !sending, phase == .ready else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesShareSend)
         var message = content
         let typed = MessagesNote.prefix((note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), scalars: noteRoom)
@@ -406,36 +466,45 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             // The shared text (and any link in it) stays whole; the note gave way (review M7).
             message.text = MessagesNote.join(typed, content.text ?? "").text
         }
-        // The records are written and synced off the main thread; Send is off meanwhile, so a
+        // Sealed and posted off the main thread; Send shows the wait and is off meanwhile, so a
         // second tap sends nothing twice.
         sending = true
+        view.endEditing(true)
+        notice.show(nil)
         render()
+        UIAccessibility.post(notification: .announcement, argument: "Sending")
         let targets = self.picked
         let outgoing = message
         sendTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { source.send(outgoing, to: targets) }.value
+            let result = await Task.detached(priority: .userInitiated) { await source.send(outgoing, to: targets) }.value
             Signposts.signposter.endInterval(Signposts.messagesShareSend, interval)
             self?.sending = false
             self?.show(result)
         }
     }
 
-    /// The outcome of one Send. Every pick sent: the sheet says so and closes. The session ended:
-    /// the signed-out state. Otherwise the sheet names what failed and why: a pick that can be
-    /// tried again stays picked, a gone chat leaves the list, and the sent ones are not sent again.
+    /// The outcome of one Send. Every pick sent: the button says so and the sheet closes. The
+    /// session ended: the signed-out state. Otherwise the sheet names what failed and why. A pick
+    /// whose record is kept can be tried again or handed to Plain; one that could not be saved
+    /// stays picked for Send; a gone chat leaves the list; the sent ones are never sent again.
     private func show(_ result: ShareResult) {
-        if result.failed.isEmpty {
-            return finish(symbol: Glyph.checked.rawValue, text: "It sends the next time you open Plain.")
-        }
+        if result.failed.isEmpty { return sent() }
         if result.isSignedOut {
             picks = SharePicks()
+            notSent = nil
             phase = .signedOut
             notice.show(nil)
             return render()
         }
         let text = ShareTargets.outcome(result)
         let gone = Set(result.failed.filter { $0.reason == .conversationGone }.map(\.target.id))
-        picks = SharePicks(result.failed.filter { $0.reason == .notSaved }.map(\.target.id))
+        let kept = result.failed.filter(\.reason.keepsRecord)
+        picks = SharePicks(result.failed.filter { $0.reason == .notSaved || $0.reason.keepsRecord }.map(\.target.id))
+        // Another try can work when the cause may pass (no connection, a server that was busy,
+        // a full phone); a request not accepted or a key to check only Plain can settle.
+        notSent = kept.isEmpty ? nil : (
+            retry: result.failed.contains { [.offline, .needsPlain, .notSaved].contains($0.reason) }, later: true
+        )
         if picks.isEmpty, !result.sent.isEmpty {
             // Nothing left to try again: the outcome stands alone, as a full send's does.
             return finish(symbol: Glyph.notSent.rawValue, text: text, tinted: false)
@@ -449,6 +518,59 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         grid.scrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
         render()
         UIAccessibility.post(notification: .announcement, argument: text)
+    }
+
+    /// Every pick has it: the button turns into the check, the phone marks it, and the sheet
+    /// goes back to the app it came from. Nothing else on the sheet moves.
+    private func sent() {
+        phase = .done
+        notSent = nil
+        notice.show(nil)
+        cancelButton.isHidden = true
+        laterButton.isHidden = true
+        grid.allowsSelection = false
+        noteRow.isUserInteractionEnabled = false
+        // Still the accent fill, no longer a button.
+        sendButton.isEnabled = true
+        sendButton.isUserInteractionEnabled = false
+        sendButton.accessibilityLabel = nil
+        var done = sendButton.configuration
+        done?.showsActivityIndicator = false
+        done?.title = "Sent"
+        done?.image = UIImage(glyph: .checked)
+        done?.imagePadding = Spacing.s
+        if view.window != nil {
+            UIView.animate(Motion.orCrossfade(Motion.quick), changes: {
+                self.sendButton.configuration = done
+                self.sendButton.layoutIfNeeded()
+            })
+        } else {
+            sendButton.configuration = done
+        }
+        // Once, for a step the person waited for (docs/ui-motion.md §2.4).
+        if !UIAccessibility.isReduceMotionEnabled { sendButton.imageView?.addSymbolEffect(.bounce, options: .nonRepeating) }
+        Haptic.success.playOutcome(in: view)
+        UIAccessibility.post(notification: .announcement, argument: "Sent")
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(UIAccessibility.isVoiceOverRunning ? ShareChoices.sentHoldVoiceOverMs : ShareChoices.sentHoldMs))
+            self?.close(true)
+        }
+    }
+
+    /// "Send Later from Plain": what was not sent goes to Plain's outbox, which sends it the next
+    /// time Plain runs. The sheet says so and closes.
+    func sendLater() {
+        guard let source, notSent != nil, !sending else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesShareLater)
+        sending = true
+        render()
+        sendTask = Task { [weak self] in
+            await Task.detached(priority: .userInitiated) { source.sendLater() }.value
+            guard let self else { return }
+            self.sending = false
+            self.notSent = nil
+            self.finish(symbol: Glyph.waiting.rawValue, text: "Saved. Open Plain to send it.", tinted: false, quiet: true)
+        }
     }
 
     /// The send in flight, for a test to wait on.
@@ -472,23 +594,27 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     /// Says what happened, once, and closes. It never promises a delivery time.
-    private func finish(symbol: String, text: String, tinted: Bool = true) {
+    private func finish(symbol: String, text: String, tinted: Bool = true, quiet: Bool = false) {
         phase = .done
         view.endEditing(true)
         grid.isHidden = true
         sendButton.isHidden = true
+        laterButton.isHidden = true
         showComposer(false)
         cancelButton.isHidden = true
         notice.show(nil)
         status.show(.init(symbol: symbol, text: text, action: nil), tinted: tinted)
         // The sheet closes on its own, so the outcome is felt as it shows: `success` when all
         // went (or was saved), `failed` when some did not (docs/ui-motion.md §4.5).
-        (tinted ? Haptic.success : Haptic.failed).playOutcome(in: view)
+        // A choice the person just made (Send Later) is on screen already: no haptic.
+        if !quiet { (tinted ? Haptic.success : Haptic.failed).playOutcome(in: view) }
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
+            // One sentence (saved, or handed to Plain) or the two of a send that reached only some.
+            let short = tinted || quiet
             let hold = UIAccessibility.isVoiceOverRunning
-                ? tinted ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs
-                : tinted ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs
+                ? short ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs
+                : short ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs
             try? await Task.sleep(for: .milliseconds(hold))
             self?.close(true)
         }
@@ -554,6 +680,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "target", for: indexPath) as! TargetCell
         let target = shown[indexPath.item]
         cell.show(target, picked: picks.contains(target.id), images: image(named:))
+        cell.setLocked(sending || notSent != nil)
         for name in ShareAvatarView.files(of: target) where image(named: name) == nil { loadAvatar(name) }
         return cell
     }
@@ -600,7 +727,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard indexPath.section == Self.targetsSection, !sending else { return }
+        guard indexPath.section == Self.targetsSection, !sending, notSent == nil else { return }
         collectionView.deselectItem(at: indexPath, animated: false)
         let target = shown[indexPath.item]
         let now = picks.toggle(target.id)
@@ -641,7 +768,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { setNoteShown(true) }
 
     private func setNoteShown(_ shown: Bool) {
-        noteRow.isHidden = !shown
+        noteRow.isHidden = !shown || (notSent != nil && (note.text ?? "").isEmpty)
         noteLine.isHidden = !shown || !noteWasCut
         view.setNeedsLayout()
     }
@@ -649,6 +776,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     // MARK: The note's length (review M7)
 
     static let noteCut = "Your note was shortened to fit."
+    static let sendLaterTitle = "Send Later from Plain"
+    /// The search field while the picks are fixed: there, and plainly not in use.
+    static let fixedAlpha: CGFloat = 0.4
     /// The sheet with nobody to list.
     static let noOneYet = "Open Plain to load your friends, then share this again."
     /// The note was cut once: the line under it stays while the note shows.
@@ -685,7 +815,13 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 /// What the sheet needs from Messages: `ShareSession` in the extension, a fake in tests.
 protocol ShareSource: Sendable {
     func state() -> ShareSession.State
-    func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) -> ShareResult
+    /// Seals and posts to each pick, off the main thread; a pick whose record an earlier try
+    /// kept is sent from that record.
+    func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) async -> ShareResult
+    /// Hands what was kept to Plain's outbox.
+    func sendLater()
+    /// Drops what was kept: it is never sent.
+    func discardKept()
     func saveForLater(_ content: HandoffRecord.Content) throws
     func avatar(named name: String) -> Data?
 }
@@ -696,8 +832,13 @@ extension ShareSession: ShareSource {
 
 /// The values the Share extension fixes.
 enum ShareChoices {
-    /// How long the outcome stays before the sheet closes: long enough to read its line
-    /// (0.9 s was too short: design review, 2026-12-05; the line grew to say when it sends).
+    /// How long the check stays on the button before the sheet closes: one word and a mark, long
+    /// enough to register, short enough that the app underneath is back at once.
+    static let sentHoldMs = 900
+    /// The same under VoiceOver: "Sent" is heard whole.
+    static let sentHoldVoiceOverMs = 2000
+    /// How long an outcome with a line to read stays before the sheet closes
+    /// (0.9 s was too short for a sentence: design review, 2026-12-05).
     static let doneHoldMs = 2200
     /// A send that reached only some picks: two sentences to read, what failed and who it still goes to.
     static let outcomeHoldMs = 4000

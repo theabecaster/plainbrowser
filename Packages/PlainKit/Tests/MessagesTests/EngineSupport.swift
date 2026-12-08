@@ -21,6 +21,10 @@ actor Probe {
     /// Every setup step seen, in order.
     private(set) var setupSteps: [MessagesSetupStep] = []
     private(set) var sessionEnd: MessagesSessionEnd?
+    /// Who is typing, by conversation: the handles, in the order told.
+    private(set) var typing: [String: [String]] = [:]
+    /// Every typing event, in order ("<handles joined by ,>").
+    private(set) var typingEvents: [String] = []
     /// The profile as it stood when the account first showed as ready.
     private(set) var profileWhenReady: MessagesProfile?
     private var task: Task<Void, Never>?
@@ -52,6 +56,9 @@ actor Probe {
         case .blocked(let v): blocked = v
         case .unsentCount(let v): unsent = v
         case .messagesChanged: changes += 1
+        case .typing(let id, let people):
+            typing[id] = people.isEmpty ? nil : people.map(\.handle)
+            typingEvents.append(people.map(\.handle).joined(separator: ","))
         default: break
         }
     }
@@ -94,6 +101,8 @@ struct TestDevice: Sendable {
         config.historyUploadDelay = 0.02
         config.baseURL = baseURL
         config.shared = shared
+        // Typing's waits poll: a test moves the clock, and the wait ends within a few milliseconds.
+        config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
         if let sleep { config.sleep = sleep }
         if let now { config.now = now }
         let engine = MessagesEngine(config)

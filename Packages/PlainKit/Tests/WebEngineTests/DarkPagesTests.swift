@@ -984,8 +984,11 @@ struct DarkPagesTests {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/light", in: tab)
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(tab.darkPages == .inactive)
+        // Off in a light app: `.inactive` until the engine's check has looked at the page
+        // (`darkPagesCheckDelay` after its load event), then `.native` for good, since a light
+        // page can't be lightened. The test waits for that answer; `.inactive` is only the time
+        // before it, and a busy simulator makes that time shorter than any fixed wait.
+        try await waitUntil("checked, left alone") { tab.darkPages == .native }
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(255, 255, 255)")
         // A light app adds nothing to the page.
         #expect(try await harness.evaluate("document.adoptedStyleSheets.length", in: tab) as? Int == 0)
@@ -997,7 +1000,8 @@ struct DarkPagesTests {
         #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) < 0.02)
 
         await appColors(.light, store, harness)
-        try await waitUntil("light again") { tab.darkPages == .inactive }
+        // The same answer again once the check has run in light colors.
+        try await waitUntil("light again") { tab.darkPages == .native }
         #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(255, 255, 255)")
         #expect(try await style("color", of: "#title", in: tab, harness: harness) == "rgb(17, 17, 17)")
     }

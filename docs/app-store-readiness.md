@@ -52,7 +52,7 @@ All read 2026-12-06.
 | `ITSAppUsesNonExemptEncryption = NO` | **Done** | Plain's encryption (Messages' E2EE, iCloud sync's) is Apple's operating system's only: `CryptoKit`, `Security`, `URLSession`; no crypto library of Plain's own and no algorithm implemented in the app. Apple's table: "Your app uses encryption limited to that within the Apple operating system: No documentation required in App Store Connect." If a crypto library is ever added, set `YES` and, for France, upload the French encryption declaration |
 | `aps-environment` | **Done** | `development` in the file; Xcode signs App Store builds with the production environment from the distribution profile (TestFlight already works) |
 | Web-browser entitlement only on the App Store bundle id | **Done** | `Plain.entitlements` (granted id) has it; `Plain.dev.entitlements` does not |
-| Notification filtering entitlement | **Watch** | Not in the entitlements while the request is pending, and no code depends on it |
+| Notification filtering entitlement | **Watch** | Not in the entitlements while the request is pending; every device registers `filtering: false`, so the clear and unsend paths stay off. Switching it on: `docs/research/messages-notifications.md` §13 |
 | Dev sign-in secret | **Done** | `PlainDevAuthSecret` is empty in Release; the engine only accepts it against the dev server, which a Release build without the `.dev` suffix never talks to |
 
 ## Privacy manifests
@@ -105,7 +105,7 @@ analytics, product personalization, other purposes: **none**. Every collected ty
 | User Content: Photos or Videos | **Yes** | Only a link card's picture inside a reported message (a report sends the message as received). Otherwise card images are end-to-end encrypted |
 | User Content: Audio Data | No | |
 | Browsing History | No | Plain never tells its server which pages you visit. Reading a site's comments sends only its host, with no account. A comment's host is part of the comment the user chose to post (Other User Content) |
-| Search History | No | Searches go from the phone straight to the user's chosen engine |
+| Search History | No | Searches go from the phone straight to the user's chosen engine (suggestions for engines without a working endpoint go to DuckDuckGo); no Plain server sees them |
 | Location, Health, Sensitive Info, Purchases | No | |
 | Financial Info: Payment Info | No | AutoFill's saved cards are in the device's Keychain only (never synced, never backed up, never sent to Plain or anyone but the site the user fills). Apple counts data as collected when it leaves the device for the developer or a partner; this never does. Saved addresses sync through the user's own iCloud Keychain, end-to-end encrypted, which Plain cannot read |
 | Usage Data: Product Interaction | **Yes** | Likes on comments, each chat's last read message (for notification counts) and the posting limits' counters, all for App Functionality |

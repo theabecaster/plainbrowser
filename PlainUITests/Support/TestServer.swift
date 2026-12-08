@@ -49,9 +49,9 @@ import UIKit
 ///   page may and otherwise says "Your browser doesn't support full screen" (the owner saw this on
 ///   the Duo's inner screen with the desktop site); the mobile one opens the video's own
 ///   fullscreen, the native player. `site` says which player it is.
-/// - `/to-maps`, `/hop-maps`, `/hop-b`: redirects (302), for links that end in an app: to a
-///   Maps link (`https://maps.apple.com/?q=Paris`, which the simulator's Maps claims), to
-///   `/to-maps` (a two-hop chain), and to `/b` (a tracker that ends on a plain page).
+/// - `/to-app`, `/hop-app`, `/hop-b`: redirects (302), for links that end in an app: to a
+///   link the simulator's Shortcuts claims (`TestServer.appLink`), to `/to-app` (a two-hop
+///   chain), and to `/b` (a tracker that ends on a plain page).
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
@@ -218,9 +218,13 @@ final class TestServer: @unchecked Sendable {
         </script>
         """
 
-    /// A link the simulator's Maps claims (docs/research/app-links.md, section 3).
-    static let mapsLink = "https://maps.apple.com/?q=Paris"
-    private static let redirects = ["/to-maps": mapsLink, "/hop-maps": "/to-maps", "/hop-b": "/b"]
+    /// A link an app in every simulator claims: Shortcuts takes `www.icloud.com/shortcuts/<id>`
+    /// (docs/research/app-links.md, section 3). Not Maps, whose `maps.apple.com/?q=` link works
+    /// too: its first launches on a new simulator ask for location and then contacts, and those
+    /// system alerts stay over Plain when the test comes back and take its next tap. Shortcuts
+    /// opens with a screen of its own and asks the system for nothing. The id names no shortcut.
+    static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
+    private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
@@ -452,6 +456,19 @@ final class TestServer: @unchecked Sendable {
         if path.hasPrefix("/titled"), let n = Int(path.dropFirst(7)) {
             let title = "Field notes \(n): reading a long page title in the tab strip"
             return ("200 OK", html(title, "<h1>Titled \(n)</h1><p>\(title)</p>"))
+        }
+        // `/longtitle<n>`: pages with real sites' long title shapes, for short tab titles
+        // (ShortTitleCaptureTests): a store's product line, a Q&A site's tag and name, a headline
+        // with its section and site.
+        if path.hasPrefix("/longtitle"), let n = Int(path.dropFirst(10)) {
+            let titles = [
+                "Shop: Apple AirPods Pro (2nd Generation) Wireless Ear Buds with USB-C Charging, Up to 2X More Active Noise Cancelling : Electronics",
+                "swift - How do I convert a String to an Int in Swift? - Q&A Forum",
+                "Storm Darragh: Thousands without power as winds hit 90mph | World | Daily Example",
+                "Easy Banana Bread Recipe (Moist and Delicious!) | Example Kitchen",
+            ]
+            let title = titles[(n - 1) % titles.count]
+            return ("200 OK", html(title, "<h1>Long title \(n)</h1><p>\(title)</p>"))
         }
         if path == "/keep" || path == "/keep?set=1" {
             return ("200 OK", html("Plain Keep", Self.keepPage))

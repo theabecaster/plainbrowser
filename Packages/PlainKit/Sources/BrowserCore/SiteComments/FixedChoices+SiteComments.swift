@@ -16,6 +16,12 @@ extension FixedChoices {
     public static let commentsLoadingDelay = Duration.milliseconds(500)
     /// A read gives up after this long: the sheet then says it couldn't load, with Try Again.
     public static let commentsReadTimeout: TimeInterval = 15
+    /// The account's liked comments are fetched again at most this often when Plain comes to the
+    /// front (and at every sign-in): hearts follow the account to a new phone within the hour
+    /// without a call on every switch back to the app.
+    public static let commentsLikesRefresh: TimeInterval = 3600
+    /// The launch's fetch waits this long, so it never competes with the first page load.
+    public static let commentsLikesLaunchDelay = Duration.seconds(5)
     /// Likes lift a comment by 6 hours per doubling, at most 2 days: a much-liked comment stays
     /// near the top for a while, and a few accounts' likes cannot pin anything.
     public static let commentLikeRankStep: TimeInterval = 6 * 3600

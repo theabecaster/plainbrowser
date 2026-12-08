@@ -544,7 +544,8 @@ Client rules **[app]**:
   turns back). Before that change, and for a DM whose request was deleted, a DM message from `b`
   to `a` without `accepted(a, b)` makes the DM a request for `a`. While it is one, `b` may have one `message` bundle in it (a unique row per conversation and
   sender, inserted in the accepting transaction; a second is 403 `request_pending`) and may not
-  reserve attachments (403 `request_pending`). `POST …/accept` sets `accepted(a, b)`, ends the
+  reserve attachments (403 `request_pending`), except one `card_image` per generation for that
+  message's link card, reserved before the message (2026-12-07, §9). `POST …/accept` sets `accepted(a, b)`, ends the
   request and enqueues `request_accepted` to `b`'s devices. `DELETE …/request` sets the state
   `deleted`: `a`'s **envelope** rows for it become `void` (structural rows stay), and a later message
   from `b` is a new request. Each DM request has a `generation`, raised when a new request starts;
@@ -632,13 +633,24 @@ proof of nearness.
 | `POST /v1/attachments/{id}/finalize` | — | 200 `{"attachment_id", "size", "expires_at"}` |
 | `GET /v1/attachments/{id}` | — | 200 `{"url", "url_expires_at", "expires_at"}`; `expires_at` is the object's deletion time, the same value finalize gave |
 
-**Reserve.** Checks: member, not a request (403 `request_pending`), `size` ≤ 25 MiB for `image`
+**Reserve.** Checks: member, not a request (403 `request_pending`; one exception below), `size` ≤ 25 MiB for `image`
 and `card_image` and ≤ 100 MiB for `video` (encrypted sizes, protocol §9), and the account's day
 quota, 1 GiB and 200 reservations counted at reserve (429 `quota`), and the service's storage
 budget (2026-12-05): when the bytes the bucket holds (rows whose objects are not gone) plus this
 size pass `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB), 429 `quota` with `retry_after_s` 3600. `upload.headers` are exactly the
 signed ones: `Content-Length` and `x-amz-checksum-sha256`; storage refuses any other body (proof in
 plan §14). The URL names a random, single-use staging key and expires in 5 minutes.
+
+**A request's card picture** (owner, 2026-12-07). In a DM that is, or would be, a request for the
+other member, the sender may reserve exactly one `card_image` per request generation (the
+current one while it is a request, else the one its next message starts), and only before that
+generation's one message. Everything else there stays 403 `request_pending`: `image`, `video`, a
+second `card_image`, any reserve after the message, the recipient's own, a pair with a block
+either way, and a request deleted `dmRequestMax` times. Size, day quota and storage budget as
+above. The row records the generation (`attachments.request_generation`, unique per conversation,
+account and generation). The server can't see which message names the object; the bound is the
+count. The recipient, a member, may download it before accepting. A client facing a server
+without this rule sends the card without its picture.
 
 **States.** `reserved` → `finalizing` → `final`, or `failed`. The final key is
 `final/<attachment_id>`, fixed at reserve and written only by the server.
@@ -694,6 +706,15 @@ A typing envelope has the bundle envelope's members; `notify` is optional and, w
 `none`. The body may also carry `membership_hash`; when present it must be the head's (409
 `membership_stale`). The check, the limit and the fan-out are one transaction under locks 2 and 3 (`FOR SHARE`).
 Nothing is stored or retried. A device without an open stream gets nothing.
+Targets whose member state is not `accepted` are dropped too, and every target when the sender's
+own state is not `accepted`: nothing is relayed into or out of a request (§8). The answer is the
+same 202.
+
+**[app]** "Typing" on the first keystroke, again at most every 5 s while typing continues,
+"stopped" when the field is cleared, the conversation leaves the screen or the app leaves the
+foreground; never two requests of a conversation within 3.5 s (the limit below is 3 s), and no
+retry after any refusal. A message needs no "stopped". The rules for who is addressed are
+protocol §9 `typing`.
 
 ## 11. Invites
 
@@ -702,10 +723,10 @@ redemption happens in sign-up (auth spec). The wire:
 
 | Method and path | Session | Answer |
 |---|---|---|
-| `POST /v1/invites` (idem) | bound | 200 `{"id", "code", "url", "expires_at"}`. `id`: 16 random bytes, base64url. `code`: 12 Crockford base32 characters, returned only here (the server keeps its hash; the app shows it as `XXXX-XXXX-XXXX`). `url`: `https://plainbrowser.com/join/<code>`. Over the mint limits: 409 `invite_limit` |
+| `POST /v1/invites` (idem) | bound | 200 `{"id", "code", "url", "expires_at"}`. `id`: 16 random bytes, base64url. `code`: 12 Crockford base32 characters, returned only here (the server keeps its hash; the app shows it as `XXXX-XXXX-XXXX`). `url`: `https://plainbrowser.com/join#<code>` (the code in the fragment, which the `/join` page and the app read and no log sees; audit 2026-12-08: it was `/join/<code>`, a path the web host never served). Over the mint limits: 409 `invite_limit` |
 | `GET /v1/invites` | bound | `{"invites": [{"id", "expires_at", "state"}]}`: this account's codes; `state` `valid`, `used` or `expired` |
 | `DELETE /v1/invites/{id}` | bound, the minter | 204 |
-| `GET /v1/invites/{code}/preview` | no session | 200 `{"state": "valid" \| "used" \| "expired", "inviter_handle"}` (`inviter_handle` only when valid); 404 `not_found`. Counts against the same per-address redeem attempt limits as a failed redemption (moderation §8), so it is no cheaper oracle than redeeming |
+| `POST /v1/invites/preview`, body `{"code"}` | no session | The code travels in the body, so it is never in a request line or a log. 200 `{"state": "valid" \| "used" \| "expired", "inviter_handle"}` (`inviter_handle` only when valid; a deleted code, or one whose inviter is held or banned, previews as `expired`); 404 `not_found`. Counts against the same per-address redeem attempt limits as a failed redemption (moderation §8), so it is no cheaper oracle than redeeming |
 
 Friend links (`https://plainbrowser.com/@handle#k=…`) are not invites; they resolve through `GET
 /v1/handles/{handle}` and pin through the fragment (protocol §13).
@@ -732,7 +753,7 @@ Contract v1, moved here from the notifications spec §10:
 
 | Class | Allowed `notify` | Pushes | Counts |
 |---|---|---|---|
-| `message` (text, card, media) | `normal`, `ping` | per precedence | yes |
+| `message` (text, card, media, file) | `normal`, `ping` | per precedence | yes |
 | `message` (reaction) | `quiet` (to the recipient's message), `none` | per precedence | no |
 | `control` (unsend) | `retract` (to recipients alerted for it), `none` | filtered, entitlement only | recount (§7) |
 | `control` (receipts, edits, `group_meta`, `profile`, resends) | `none` | no | no |
@@ -896,6 +917,7 @@ milliseconds; ids are lowercase UUID strings.
 | `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body` | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
 | `DELETE /v1/comments/{id}` | bound, the author | | `204`; a repeat `204`; someone else's `403 forbidden` |
 | `PUT` / `DELETE /v1/comments/{id}/like` | bound | | `200` `{like_count, liked}`; repeats change nothing |
+| `GET /v1/comments/liked` | bound | none; optional query `cursor` (the `next` of the page before; any other query is `400 malformed`) | `200` `{liked, next?}`: `liked` is up to 1,000 comment ids (top-level and replies) this account likes, newest like first; only comments still `visible`. `next` is absent on the last page. It names no host, so the read routes stay without an account (2026-12-08: likes follow the account, not the phone) |
 | `POST /v1/comments/{id}/report` | bound | `report_id` (UUIDv7), `category` (1 to 5), optional `note` | `202` `{report_id, status: "received"}`; a repeat for the same comment answers the first report's id |
 
 - **A comment:** `id`, `author` {`account_id`, `handle`}, `parent_id` (replies), `reply_to_handle`
@@ -907,6 +929,22 @@ milliseconds; ids are lowercase UUID strings.
   opted out or globally off; `read` alone names the mode.
 - **The host** is the thread key (`research/site-comments.md` §4), always in the body. A value
   the key steps would change or refuse is `400 bad_host`. Vectors: `comment-hosts.json`.
+- **Host mapping (pinned 2026-12-08).** A key is always ASCII; the mapping below runs only when a
+  host has a character outside ASCII (a link typed in a comment, a host handed over as Unicode).
+  It is the URL Standard's *domain to ASCII* with `beStrict` false: UTS #46 ToASCII,
+  nontransitional (`ß`, `ς`, ZWJ and ZWNJ are kept, never mapped to `ss`, `σ` or nothing),
+  CheckBidi and CheckJoiners on, CheckHyphens and UseSTD3ASCIIRules off, no DNS length check; then
+  lowercase. Its result then meets the ASCII key steps: one trailing dot removed, every label 1 to
+  63 bytes of `a-z 0-9 -`, no hyphen at either end of a label, `--` in places 3 and 4 only in an
+  `xn--` label that is valid Punycode of a valid label, the private-name and top-level-domain
+  checks, and the `www` fold. An ASCII host is never remapped, so no stored key changes. The
+  server runs ICU-compatible `golang.org/x/net/idna`; the app runs Foundation's `URL` host (ICU,
+  as WebKit) on NFC input. Both must pass `comment-host-idna.json` (`host`, `ascii`: the mapping's
+  result or `null`, `key`: the thread key or `null`): it pins ß, ẞ, final sigma, dotted İ,
+  ZWJ/ZWNJ (refused outside their context, kept after a virama), full-width letters and dots,
+  ignored characters (soft hyphen, zero width space, byte order mark), combining marks, mixed case,
+  trailing dots and bidi labels. The server accepts every `xn--` label it accepted before as well
+  (the set of accepted keys never shrinks).
 - **The cursor** is opaque: the app sends back the `next` it was given.
 - **The author tag** is the first 4 bytes of SHA-256(`"plain-comment-author-v1"` ‖ the host ‖
   the account id's 16 bytes). Vectors: `comment-index.json`.

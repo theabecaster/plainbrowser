@@ -206,7 +206,6 @@ public final class PassportHost {
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator] in
             coordinator?.home.closing()
-            coordinator?.nearby?.setVisible(false)
             if let self, let coordinator {
                 self.emailDraft = coordinator.flow.emailDraft
                 if self.coordinator === coordinator { self.coordinator = nil }

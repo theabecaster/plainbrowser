@@ -560,7 +560,7 @@ extension BrowserViewController {
     private func copyPostViewerLink() {
         guard let url = viewerUI.tab?.url ?? viewerUI.content?.url else { return }
         Signposts.signposter.emitEvent(Signposts.postViewerMenu, "copy")
-        UIPasteboard.general.url = url
+        UIPasteboard.plain.url = url
         Haptic.success.play(in: view)
         UIAccessibility.post(notification: .announcement, argument: String(localized: "Link copied"))
     }

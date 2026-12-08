@@ -105,6 +105,9 @@ struct PassportSignInForm: View {
     /// The scroll view's visible height (with the keyboard up, what is left over it): where the
     /// whole form fits, all of it is kept in view, else the active field and what follows it.
     var room: CGFloat = 0
+    /// The sheet's page as it shows it (`PassportSignUpView.page`): the form follows it, not the
+    /// flow, while the page leaves for another screen. Nil (the intro): the flow.
+    var pinned: PassportPage?
 
     @FocusState private var focus: PassportFormField?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -123,17 +126,24 @@ struct PassportSignInForm: View {
     /// moves, and it is back with the keyboard down (ui-polish-2, 2026-12-06).
     @State private var hidesApple = false
 
-    private var phase: PassportFlow.FormPhase { flow.formPhase }
+    private var phase: PassportFlow.FormPhase { pinned?.phase ?? flow.formPhase }
+    private var stage: PassportFlow.Stage { pinned?.stage ?? flow.stage }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
     /// A part arriving opens its room and fades in a little below its place; leaving, it fades.
     /// Under Reduce Motion only the fade.
+    /// The leaving part's ink goes first (`PassportMotion.partOut`) and the arriving one fades in
+    /// as it clears, so two parts' words never show over each other (docs/ui-motion.md §4.2:
+    /// the start's buttons giving way to a new account's name and username).
     private var arrival: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity)
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.animation(Motion.reveal.delay(PassportMotion.partOut * 0.8)).combined(with: .offset(y: -6)),
+            removal: .opacity.animation(.easeOut(duration: PassportMotion.partOut))
+        )
     }
 
     var body: some View {
         VStack(spacing: Spacing.m) {
-            switch flow.stage {
+            switch stage {
             case .handle:
                 profile.transition(arrival)
             case .name:
@@ -188,7 +198,7 @@ struct PassportSignInForm: View {
                         .accessibilityIdentifier("passportUpdate")
                 }
             case .loading, .offer, .email:
-                start
+                start.transition(arrival)
             }
             // Signed in and setting up: Continue is the way on; Not Now would mean nothing here.
             if case .intro(let notNow, _) = place, flow.stage != .print, flow.stage != .notifications,

@@ -37,13 +37,10 @@ public struct PassportView: View {
     /// crossfade.
     private var swap: AnyTransition {
         .asymmetric(
-            insertion: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange.delay(Self.swapOut * 0.8)),
-            removal: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : .easeOut(duration: Self.swapOut))
+            insertion: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange.delay(PassportMotion.partOut * 0.8)),
+            removal: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : .easeOut(duration: PassportMotion.partOut))
         )
     }
-
-    /// How long the leaving screen's ink takes to go (s).
-    private static let swapOut: TimeInterval = 0.15
 
     public init(coordinator: PassportCoordinator, onDone: @escaping () -> Void) {
         self.coordinator = coordinator
@@ -217,7 +214,7 @@ struct PassportHomeView: View {
 
             // The card's text is a fixed object's; at the accessibility sizes these rows say it
             // in type that grows and wraps.
-            if typeSize.isAccessibilitySize, let account = home.account {
+            if typeSize.isAccessibilitySize, let account = home.account ?? leavingAccount {
                 Section {
                     LabeledContent("Username", value: "@" + (account.handle ?? ""))
                     LabeledContent("Member Since", value: PassportCardText.memberSince(account.createdAt).replacingOccurrences(of: "Member since ", with: ""))

@@ -141,6 +141,16 @@ struct PassportSignUpView: View {
     @State private var room: CGFloat = 0
     /// The top's content once it has stayed the same for a keyboard's rise (`showsCard`).
     @State private var settledArt: PassportFlow.Art?
+    /// The last page of this screen's own (`page`).
+    @State private var kept: PassportPage?
+
+    /// What the page shows: the flow's own stages as they come. A stage that belongs to another
+    /// screen (the Turn On card, the Passport) keeps the last one, so the page leaving in
+    /// `PassportView`'s crossfade is never redrawn as something else (review round 2).
+    private var page: PassportPage {
+        let live = PassportPage(flow)
+        return live.isSignInPage ? live : (kept ?? live)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -155,14 +165,14 @@ struct PassportSignUpView: View {
                         // sits with the form over the keyboard instead of alone at the top.
                         // Signed out, the conversation and the heading sit centered over the
                         // buttons, as an empty state does: no room is kept for a card.
-                        if flow.stage == .print || !showsCard(isShort: isShort) || flow.art == .conversation { Spacer(minLength: 0) }
+                        if page.stage == .print || !showsCard(isShort: isShort) || page.art == .conversation { Spacer(minLength: 0) }
                         if showsCard(isShort: isShort) {
-                            PassportSignUpArt(flow: flow, width: PassportCardMetrics.width(in: proxy.size.width) * (isShort ? 0.8 : 1))
+                            PassportSignUpArt(flow: flow, art: page.art, width: PassportCardMetrics.width(in: proxy.size.width) * (isShort ? 0.8 : 1))
                                 .padding(.top, isShort ? Spacing.m : Spacing.xl)
                                 .transition(reduceMotion ? .opacity.animation(IntroMotion.crossfade)
-                                    : flow.art == .card ? .opacity.combined(with: .scale(scale: 0.96)) : .opacity)
+                                    : page.art == .card ? .opacity.combined(with: .scale(scale: 0.96)) : .opacity)
                         }
-                        if flow.stage != .print {
+                        if page.stage != .print {
                             if showsHeading(isShort: isShort) {
                                 heading
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headingHeight = $0 }
@@ -176,11 +186,11 @@ struct PassportSignUpView: View {
                             } else {
                                 Color.clear.frame(height: Spacing.xl)
                             }
-                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll, room: room)
+                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll, room: room, pinned: page)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                                 .padding(.bottom, Spacing.m)
                         }
-                        if flow.stage == .print { Spacer(minLength: 0) }
+                        if page.stage == .print { Spacer(minLength: 0) }
                     }
                     .padding(.horizontal, Spacing.xl)
                     .passportColumn()
@@ -188,15 +198,18 @@ struct PassportSignUpView: View {
                     // The account is made: the flow's one celebration (docs/ui-motion.md §3). Every
                     // other stage is a part opening in place: the conversation giving its place
                     // to the card when an account arrives, the fields, the code.
-                    .animation(reduceMotion ? IntroMotion.crossfade : flow.stage == .print ? Motion.celebrate : Motion.reveal, value: flow.stage)
+                    .animation(reduceMotion ? IntroMotion.crossfade : page.stage == .print ? Motion.celebrate : Motion.reveal, value: page.stage)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: isShort)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .visibleRoom($room)
-                .task(id: flow.art) {
-                    let art = flow.art
-                    if art == .card, flow.formPhase.isEngaged {
+                .onChange(of: PassportPage(flow), initial: true) { _, live in
+                    if live.isSignInPage { kept = live }
+                }
+                .task(id: page.art) {
+                    let art = page.art
+                    if art == .card, page.phase.isEngaged {
                         try? await Task.sleep(for: .seconds(FixedChoices.passportCardSettle))
                         guard !Task.isCancelled else { return }
                     }
@@ -222,19 +235,19 @@ struct PassportSignUpView: View {
     /// The card shows at the start and on the print; on the email and profile parts too where it
     /// fits over the keyboard. At the accessibility text sizes the fields come first.
     private func showsCard(isShort: Bool) -> Bool {
-        if flow.stage == .print { return true }
+        if page.stage == .print { return true }
         if typeSize.isAccessibilitySize { return false }
         // A new account's card arrives with the username field and its keyboard: it waits for
         // the keyboard to settle, so it never shows for a moment only to step aside (`artSettled`).
-        if flow.art == .card, flow.formPhase.isEngaged, settledArt != .card { return false }
-        return flow.formPhase == .start || !isShort
+        if page.art == .card, page.phase.isEngaged, settledArt != .card { return false }
+        return page.phase == .start || !isShort
     }
 
     /// The heading steps aside while a field is open and it would not fit over the keyboard with
     /// the form (the Duo's outer screen, the iPhone SE): a heading cut in half under the sheet's
     /// header read as broken (keyboard pass, 2026-12-05). It comes back with the keyboard down.
     private func showsHeading(isShort: Bool) -> Bool {
-        guard flow.formPhase.isEngaged, room > 0, headingHeight > 0 else { return true }
+        guard page.phase.isEngaged, room > 0, headingHeight > 0 else { return true }
         let top = isShort ? Spacing.l : Spacing.xl
         return top + headingHeight + Spacing.xl + formHeight + Spacing.m <= room
     }
@@ -242,23 +255,57 @@ struct PassportSignUpView: View {
     /// "Messages" and what it is, as the intro's step says it; "Your Profile" once the account
     /// is in. The words change in place, as one heading.
     private var heading: some View {
-        let isProfile = flow.stage == .handle || flow.stage == .name
+        let isProfile = page.stage == .handle || page.stage == .name
         return VStack(spacing: Spacing.s) {
+            // One heading whose words change: the old words go before the new ones come, never
+            // one over the other while the page moves (`PassportMotion.swap`).
             Text(isProfile ? "Your Profile" : "Messages")
                 .font(.system(.largeTitle, design: .serif).weight(.semibold))
                 .foregroundStyle(Style.ink)
-                .contentTransition(.opacity)
+                .id(isProfile)
+                .transition(PassportMotion.swap(reduceMotion: reduceMotion))
                 .accessibilityAddTraits(.isHeader)
             if !isProfile {
                 Text("Message friends who use Plain.")
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)
-                    .transition(.opacity)
+                    .transition(PassportMotion.swap(reduceMotion: reduceMotion))
             }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("passportHeading")
+    }
+}
+
+/// One moment of the sign-in page: the stage, the form's part and the top's content.
+struct PassportPage: Equatable {
+    var stage: PassportFlow.Stage
+    var phase: PassportFlow.FormPhase
+    var art: PassportFlow.Art
+
+    @MainActor init(_ flow: PassportFlow) {
+        stage = flow.stage
+        phase = flow.formPhase
+        art = flow.art
+    }
+
+    /// A stage the sign-in page shows itself; the Turn On card and the Passport are other screens.
+    var isSignInPage: Bool { stage != .notifications && stage != .home }
+}
+
+/// The Passport's crossings: a leaving part's ink goes first, then the arriving one fades in as it
+/// clears (docs/ui-motion.md §4.2, "two texts never show at once"). Reduce Motion: the 0.2 s
+/// crossfade.
+enum PassportMotion {
+    /// How long a leaving part's ink takes to go (s).
+    static let partOut: TimeInterval = 0.15
+
+    static func swap(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity.animation(IntroMotion.crossfade) : .asymmetric(
+            insertion: .opacity.animation(Motion.reveal.delay(partOut * 0.8)),
+            removal: .opacity.animation(.easeOut(duration: partOut))
+        )
     }
 }
 
@@ -269,13 +316,16 @@ struct PassportSignUpView: View {
 /// (`Motion.reveal`, from `PassportSignUpView`); signed out again, the card goes the same way.
 struct PassportSignUpArt: View {
     var flow: PassportFlow
+    /// `flow.art`, passed as a value: a copy leaving the page keeps what it showed (the
+    /// conversation going as an account arrives is never redrawn as the card).
+    var art: PassportFlow.Art
     var width: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            switch flow.art {
+            switch art {
             case .card:
                 PassportSignUpCard(flow: flow, width: width)
                     // Reduce Motion: the fade alone, its own, while the room is made at once.
@@ -283,7 +333,7 @@ struct PassportSignUpArt: View {
             case .conversation:
                 MessagesConversation()
                     .padding(.horizontal, Spacing.s)
-                    .transition(.opacity)
+                    .transition(PassportMotion.swap(reduceMotion: reduceMotion))
             }
         }
         .frame(maxWidth: .infinity)

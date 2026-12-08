@@ -56,8 +56,15 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// Instagram serves Open Graph to a phone browser logged out.
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
+    /// The most pixels a picture this builder decodes whole may have (`LinkFetchRules`).
+    let wholeDecodePixels: Int
+    /// `LinkFetchRules.shareExtensionWholeDecodePixels`, for the Share extension's own code.
+    public static let shareExtensionWholeDecodePixels = LinkFetchRules.shareExtensionWholeDecodePixels
+
     /// `protocols`: tests answer the builder's requests from saved pages (`URLProtocol` classes).
-    public init(protocols: [AnyClass]? = nil) {
+    /// `wholeDecodePixels`: `LinkFetchRules.shareExtensionWholeDecodePixels` in the Share extension.
+    public init(protocols: [AnyClass]? = nil, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) {
+        self.wholeDecodePixels = wholeDecodePixels
         let configuration = URLSessionConfiguration.ephemeral
         if let protocols { configuration.protocolClasses = protocols }
         configuration.httpCookieStorage = nil
@@ -252,7 +259,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             // thumbnail takes tens of milliseconds).
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw BuildError.timedOut }
-            let thumbnail = Self.thumbnail(data)
+            let thumbnail = Self.thumbnail(data, wholeDecodePixels: wholeDecodePixels)
             let imageMs = Self.ms(since: imageStart)
             let pictureMs = Self.ms(since: start)
             box.update { build in
@@ -326,28 +333,32 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
 
     /// The image decoded through ImageIO only, as a thumbnail of the card's size
     /// (`LinkFetchRules.cardPixels`, never the picture's full size), after checking the declared
-    /// size, then re-encoded as JPEG. Nil for anything that is not a sane image.
-    public static func thumbnail(_ data: Data) -> (Data, Double)? {
+    /// size, then re-encoded as JPEG. Nil for anything that is not a sane image, and for a
+    /// picture ImageIO would decode whole (a GIF, a WebP) past `wholeDecodePixels`.
+    public static func thumbnail(_ data: Data, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) -> (Data, Double)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        return CGImageSourceCreateWithData(data as CFData, options).flatMap(thumbnail)
+        return CGImageSourceCreateWithData(data as CFData, options).flatMap { thumbnail($0, wholeDecodePixels: wholeDecodePixels) }
     }
 
     /// The same from a file, read by ImageIO as it decodes: the whole file is never in memory
     /// (the Share extension's picture). Nil past `LinkFetchRules.imageBytes`.
-    public static func thumbnail(file: URL) -> (Data, Double)? {
+    public static func thumbnail(file: URL, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) -> (Data, Double)? {
         guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0, size <= LinkFetchRules.imageBytes else {
             return nil
         }
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        return CGImageSourceCreateWithURL(file as CFURL, options).flatMap(thumbnail)
+        return CGImageSourceCreateWithURL(file as CFURL, options).flatMap { thumbnail($0, wholeDecodePixels: wholeDecodePixels) }
     }
 
-    private static func thumbnail(_ source: CGImageSource) -> (Data, Double)? {
+    private static func thumbnail(_ source: CGImageSource, wholeDecodePixels: Int) -> (Data, Double)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
               width > 0, height > 0, width * height <= LinkFetchRules.maxDeclaredPixels else { return nil }
+        // A format ImageIO cannot thumbnail as it reads holds its whole bitmap for a moment.
+        let type = CGImageSourceGetType(source) as String? ?? ""
+        guard LinkFetchRules.streamedThumbnailTypes.contains(type) || width * height <= wholeDecodePixels else { return nil }
         let thumbOptions = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

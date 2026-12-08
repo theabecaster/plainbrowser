@@ -584,6 +584,10 @@ public enum ShareTargets {
         if !signedOut.isEmpty {
             lines.append("Couldn't send to \(names(signedOut)): Messages signed out. Open Plain to sign in.")
         }
+        let banned = failed(.banned)
+        if !banned.isEmpty {
+            lines.append("Couldn't send to \(names(banned)): \(ShareSession.bannedLine)")
+        }
         let unsaved = failed(.notSaved)
         if !unsaved.isEmpty {
             lines.append("Couldn't send to \(names(unsaved)). Free up space on your iPhone, then try again.")
@@ -621,8 +625,11 @@ public enum ShareTargets {
 /// Why a pick was not sent, in the words the sheet uses (docs/decisions.md, "Share sheet: one
 /// outcome per pick", "Share sheet: Send sends").
 public enum ShareFailure: Error, Equatable, Sendable {
-    /// Signed out, or another account signed in, since the sheet opened.
+    /// Signed out, or another account signed in, since the sheet opened; or the server ended
+    /// the session ("Sign in again").
     case signedOut
+    /// The server says the account is banned.
+    case banned
     /// The conversation left the snapshot since the sheet opened: deleted, left or removed from.
     case conversationGone
     /// The record could not be written (the phone is full, most often). Nothing of it is left.
@@ -642,7 +649,7 @@ public enum ShareFailure: Error, Equatable, Sendable {
     public var keepsRecord: Bool {
         switch self {
         case .offline, .waitingForAccept, .keyChanged, .needsPlain: true
-        case .signedOut, .conversationGone, .notSaved: false
+        case .signedOut, .banned, .conversationGone, .notSaved: false
         }
     }
 }
@@ -668,8 +675,11 @@ public struct ShareResult: Equatable, Sendable {
         self.failed = failed
     }
 
-    /// The session ended: nothing was written, and the sheet shows the signed-out state.
-    public var isSignedOut: Bool { sent.isEmpty && !failed.isEmpty && failed.allSatisfy { $0.reason == .signedOut } }
+    /// The session ended (signed out, ended by the server, or banned): nothing was written, and
+    /// the sheet reads its state again and shows it.
+    public var isSignedOut: Bool {
+        sent.isEmpty && !failed.isEmpty && failed.allSatisfy { $0.reason == .signedOut || $0.reason == .banned }
+    }
 }
 
 /// What the Share extension does, without its views.
@@ -677,8 +687,14 @@ public struct ShareSession: Sendable {
     public enum State: Equatable, Sendable {
         /// "Sign in to Messages in Plain first.", with Save for Later.
         case signedOut
+        /// Signed in, but the server ended the session or banned the account: nothing is
+        /// offered to send, and nothing of the session is used.
+        case ended(MessagesSessionFile.Ended)
         case ready([ShareTarget])
     }
+
+    /// The banned account's line, the Passport's words.
+    public static let bannedLine = "This account can't use Messages."
 
     public let environment: MessagesSharedEnvironment
     let secrets: any SecretStore
@@ -697,7 +713,7 @@ public struct ShareSession: Sendable {
     public init(environment: MessagesSharedEnvironment, secrets: any SecretStore) {
         self.init(
             environment: environment, secrets: secrets, transport: URLSessionTransport(), clientHeader: QueueRowFetch.clientHeader(),
-            cards: MessagesService.wantsFixtures ? nil : CardBuilder()
+            cards: MessagesService.wantsFixtures ? nil : CardBuilder(wholeDecodePixels: LinkFetchRules.shareExtensionWholeDecodePixels)
         )
     }
 
@@ -730,14 +746,24 @@ public struct ShareSession: Sendable {
     }
 
     public func state() -> State {
-        guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
-              let snapshot = environment.files.snapshot(secrets: secrets, session: session)
-        else { return .signedOut }
+        guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return .signedOut }
+        if let ended = ended(session) { return .ended(ended) }
+        guard let snapshot = environment.files.snapshot(secrets: secrets, session: session) else { return .signedOut }
         return .ready(ShareTargets.all(snapshot).map { target in
             var target = target
             target.session = session
             return target
         })
+    }
+
+    /// Why this signed-in session cannot send: what the app wrote in the session file, no session
+    /// token (the app deleted it when the server ended the session), or this extension's own mark
+    /// of a refusal from the server for this very session and token (`MessagesSessionEndMark`).
+    func ended(_ session: MessagesSessionFile) -> MessagesSessionFile.Ended? {
+        if let ended = session.ended { return ended }
+        guard let token = (try? secrets.read(.session)).flatMap({ $0 }) else { return .signInAgain }
+        guard let mark = MessagesSessionEndMark.read(environment.files.sessionEndMark), mark.applies(to: session, token: token) else { return nil }
+        return mark.ended
     }
 
     /// Sends to each pick, itself: one record per recipient, durable before anything leaves, then
@@ -763,15 +789,19 @@ public struct ShareSession: Sendable {
     ) async -> ShareResult {
         // Read again right before writing (protocol §14 "Generations and invalidation").
         // The picks were made under one session; a sign-out or another account since then ends them.
+        // A session the server ended or banned since sends nothing either.
+        var endedReason = ShareFailure.signedOut
         func current() -> MessagesSessionFile? {
-            guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
-                  targets.allSatisfy({ $0.session == session })
-            else { return nil }
-            return session
+            guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return nil }
+            if let ended = ended(session) {
+                endedReason = ended == .banned ? .banned : .signedOut
+                return nil
+            }
+            return targets.allSatisfy({ $0.session == session }) ? session : nil
         }
         guard let session = current() else {
             kept.discardAll()
-            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .signedOut) })
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: endedReason) })
         }
         // A conversation that left the snapshot since the sheet opened is gone. Only a snapshot
         // well under its size limit is complete (a full one leaves the oldest conversations out,
@@ -785,7 +815,7 @@ public struct ShareSession: Sendable {
             // A sign-out between two sends: the picks not yet sent are not sent.
             if !result.sent.isEmpty || !result.failed.isEmpty, current() == nil {
                 kept.take(target.id)?.discard()
-                result.failed.append(.init(target: target, reason: .signedOut))
+                result.failed.append(.init(target: target, reason: endedReason))
                 continue
             }
             if let listed, !listed.contains(target.id) {
@@ -1002,7 +1032,10 @@ extension MessagesService {
         _ content: HandoffRecord.Content, builder: CardBuilder?, within seconds: Double = FixedChoices.messagesShareCardWait
     ) async -> (card: MessageCard, image: Data?)? {
         guard let url = content.url else { return nil }
-        let picture = content.picture.flatMap { data in CardBuilder.thumbnail(data).map { (jpeg: $0.0, aspect: $0.1) } }
+        let picture = content.picture.flatMap { data in
+            CardBuilder.thumbnail(data, wholeDecodePixels: builder?.wholeDecodePixels ?? LinkFetchRules.shareExtensionWholeDecodePixels)
+                .map { (jpeg: $0.0, aspect: $0.1) }
+        }
         var post = PostCard(url: url, platform: SocialLink(url)?.platform)
         if let builder, url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) {
             post = await builder.build(url, within: seconds).card

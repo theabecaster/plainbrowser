@@ -22,7 +22,28 @@ struct ShareSender: Sendable {
     var now: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
 
     /// Why nothing was sealed.
-    private enum Refusal: Error { case failed(ShareFailure) }
+    private enum Refusal: Error {
+        case failed(ShareFailure)
+        /// The server refused the session itself: `session_invalid` or `account_banned`.
+        case ended(MessagesSessionFile.Ended)
+    }
+
+    /// The session's end in a server's answer: the codes that refuse the session, not the send.
+    static func ended(by code: String?) -> MessagesSessionFile.Ended? {
+        switch code {
+        case "session_invalid": .signInAgain
+        case "account_banned": .banned
+        default: nil
+        }
+    }
+
+    /// The server refused the session: the mark says so to this sheet and to Plain
+    /// (`MessagesSessionEndMark`), and the pick fails as the sheet's ended state.
+    private func refused(_ ended: MessagesSessionFile.Ended, session: MessagesSessionFile, token: Data, open: OpenHandoff) -> ShareFailure {
+        open.removeBundle()
+        try? MessagesSessionEndMark(generation: session.generation, token: token, ended: ended).write(to: files.sessionEndMark)
+        return ended == .banned ? .banned : .signedOut
+    }
 
     /// Seals and posts one record. On `.offline` the stored bundle stays in the record (the
     /// answer is unknown); on every other failure nothing of this record was accepted and no
@@ -32,7 +53,9 @@ struct ShareSender: Sendable {
         var stored = open.bundle
         for _ in 0..<ShareSendChoices.attempts {
             // Before sealing and before sending (protocol §14 "Generations and invalidation").
-            guard MessagesSessionFile.read(files.session) == session, session.signedIn, let token = try? secrets.read(.session) else {
+            guard MessagesSessionFile.read(files.session) == session, session.signedIn, session.ended == nil,
+                  let token = (try? secrets.read(.session)).flatMap({ $0 })
+            else {
                 open.removeBundle()
                 return .failure(.signedOut)
             }
@@ -44,6 +67,8 @@ struct ShareSender: Sendable {
                 let sealed: (bundle: Wire.BundleRequest, generation: UInt64)
                 do { sealed = try await seal(open.record, picture: picture, session: session, token: token) } catch Refusal.failed(let why) {
                     return .failure(why)
+                } catch Refusal.ended(let ended) {
+                    return .failure(refused(ended, session: session, token: token, open: open))
                 } catch { return .failure(.needsPlain) }
                 // The trust state moved while this sealed (a block, a removed device): seal again on it.
                 guard files.snapshot(secrets: secrets, session: session)?.generation == sealed.generation else { continue }
@@ -58,6 +83,7 @@ struct ShareSender: Sendable {
             } catch {
                 // No answer, or a 5xx: the bundle may be in. It stays, and goes again as it is.
                 if error.isUnknownOutcome { return .failure(.offline) }
+                if let ended = Self.ended(by: error.code) { return .failure(refused(ended, session: session, token: token, open: open)) }
                 switch error.code ?? "" {
                 case "id_reused":
                     // A bundle of this device with this id is committed: it is sent (api §14).
@@ -66,7 +92,7 @@ struct ShareSender: Sendable {
                     // Nothing was accepted: the lists and prekeys are read again, once more.
                     open.removeBundle()
                     stored = nil
-                case "session_invalid", "device_required":
+                case "device_required":
                     open.removeBundle()
                     return .failure(.signedOut)
                 case "request_pending":
@@ -179,7 +205,8 @@ struct ShareSender: Sendable {
     private func get<Response: Decodable>(_ path: String, _ bearer: String) async throws -> Response {
         do { return try await api.call("GET", path, token: bearer) } catch {
             if error.isUnknownOutcome { throw Refusal.failed(.offline) }
-            throw Refusal.failed(error.code == "session_invalid" ? .signedOut : .needsPlain)
+            if let ended = Self.ended(by: error.code) { throw Refusal.ended(ended) }
+            throw Refusal.failed(.needsPlain)
         }
     }
 

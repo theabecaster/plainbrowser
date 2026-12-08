@@ -49,10 +49,10 @@ extension FixedChoices {
     public static let shortTitleResponseTokens = 32
     /// An answer longer than this (characters) is not a short title.
     public static let shortTitleModelMaximumLength = 48
-    /// The model's answer is at most this many runs of the title's words, less one (so one or
-    /// two): "LEGO Millennium Falcon" from "LEGO Star Wars Millennium Falcon" is one cut, three
-    /// pieces is a rewrite.
-    public static let shortTitleModelRuns = 3
+    /// The model's answer is at most this many runs of the title's words: "LEGO Millennium
+    /// Falcon" from "LEGO Star Wars Millennium Falcon" is one cut (two runs); three pieces is a
+    /// rewrite.
+    public static let shortTitleModelRuns = 2
     /// The model runs only when the rules' result has at least this many words: a shorter one
     /// has nothing to drop (measured: on 1 to 3 words the model only rewrites or leaks its
     /// instructions).

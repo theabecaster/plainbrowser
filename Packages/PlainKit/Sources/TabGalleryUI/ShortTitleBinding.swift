@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import BrowserCore
 import DesignSystem
 import PerfSignposts
@@ -38,7 +39,7 @@ final class ShortTitleBinding {
         self.url = url
         self.isPrivate = isPrivate
         self.shortTitles = shortTitles
-        key = trimmed.isEmpty || shortTitles == nil ? nil : ShortTitleKey(url: url, title: trimmed)
+        key = trimmed.isEmpty || shortTitles == nil ? nil : ShortTitleKey(url: url, title: trimmed, isPrivate: isPrivate)
         if let key, shortTitles?.cached(key) == nil { shortTitles?.prepare(title: trimmed, url: url, isPrivate: isPrivate) }
         fit(animated: false)
     }
@@ -121,3 +122,4 @@ final class ShortTitleRefresh {
         }
     }
 }
+#endif

@@ -8,15 +8,18 @@ public protocol ShortTitleWriter: Sendable {
     func shortTitle(for title: String, host: String?) async -> String?
 }
 
-/// A short title's key: the page and the title it was made from, so a new title on the same page
-/// is shortened again.
+/// A short title's key: the page, the title it was made from (a new title on the same page is
+/// shortened again) and whether the page is private, so a private row never shares a regular
+/// row's entry (or its model answer).
 public struct ShortTitleKey: Hashable, Sendable {
     public let url: String
     public let title: String
+    public let isPrivate: Bool
 
-    public init(url: URL?, title: String) {
+    public init(url: URL?, title: String, isPrivate: Bool = false) {
         self.url = url?.absoluteString ?? ""
         self.title = title
+        self.isPrivate = isPrivate
     }
 }
 
@@ -40,8 +43,6 @@ public final class ShortTitles: @unchecked Sendable {
         var model: String?
         /// The model was asked, or the rules left nothing for it to cut: don't ask again.
         var modelDone = false
-        /// A private page's: forgotten when the private session ends.
-        var isPrivate = false
     }
 
     private let writer: (any ShortTitleWriter)?
@@ -51,9 +52,11 @@ public final class ShortTitles: @unchecked Sendable {
     /// Keys oldest first, for the cache limit.
     private var order: [ShortTitleKey] = []
     private var pendingRules: Set<ShortTitleKey> = []
-    private var modelQueue: [(key: ShortTitleKey, host: String?)] = []
+    private var modelQueue: [(key: ShortTitleKey, host: String?, generation: Int)] = []
     private var modelQueued: Set<ShortTitleKey> = []
     private var modelRunning = false
+    /// Bumped by every clear: work started before it is dropped when it ends.
+    private var generation = 0
 
     /// - Parameter writer: Apple's model, or nil where it can't exist (rules only).
     /// - Parameter conditions: whether the model may run now; by default not in Low Power Mode
@@ -82,18 +85,17 @@ public final class ShortTitles: @unchecked Sendable {
     /// Makes the rules' short title for `title` off the main thread, if it isn't cached; `didChange`
     /// follows. Call it for every title a row may show.
     public func prepare(title: String, url: URL?, isPrivate: Bool) {
-        let key = ShortTitleKey(url: url, title: title)
-        let start = lock.withLock { () -> Bool in
-            guard entries[key] == nil, !pendingRules.contains(key) else { return false }
+        let key = ShortTitleKey(url: url, title: title, isPrivate: isPrivate)
+        let started = lock.withLock { () -> Int? in
+            guard entries[key] == nil, !pendingRules.contains(key) else { return nil }
             pendingRules.insert(key)
-            return true
+            return generation
         }
-        guard start else { return }
+        guard let started else { return }
         Task.detached(priority: .utility) { [weak self] in
             let rules = TitleShortener.shorten(title, url: url)
-            self?.store(key) { entry in entry = entry ?? Entry(rules: rules, isPrivate: isPrivate) }
-            self?.lock.withLock { _ = self?.pendingRules.remove(key) }
-            await self?.notify(key)
+            guard let self, self.store(key, from: started, { entry in entry = entry ?? Entry(rules: rules) }) else { return }
+            await self.notify(key)
         }
     }
 
@@ -103,7 +105,7 @@ public final class ShortTitles: @unchecked Sendable {
     public func improve(title: String, url: URL?, isPrivate: Bool) {
         // Low Power Mode or heat: the rules' result stands; a later look asks again.
         guard !isPrivate, writer != nil, conditions() else { return }
-        let key = ShortTitleKey(url: url, title: title)
+        let key = ShortTitleKey(url: url, title: title, isPrivate: false)
         let enqueue = lock.withLock { () -> Bool in
             guard let entry = entries[key], !entry.modelDone, !modelQueued.contains(key) else { return false }
             guard TitleShortener.wordCount(entry.rules.core) >= FixedChoices.shortTitleModelMinimumWords else {
@@ -112,7 +114,7 @@ public final class ShortTitles: @unchecked Sendable {
             }
             modelQueued.insert(key)
             // The newest request first: it is the row on screen now.
-            modelQueue.insert((key, url?.host()), at: 0)
+            modelQueue.insert((key, url?.host(), generation), at: 0)
             return true
         }
         if enqueue { runModelQueue() }
@@ -121,16 +123,23 @@ public final class ShortTitles: @unchecked Sendable {
     /// Forgets every short title (Clear History and Data).
     public func removeAll() {
         lock.withLock {
+            generation += 1
             entries.removeAll()
             order.removeAll()
+            pendingRules.removeAll()
+            modelQueue.removeAll()
+            modelQueued.removeAll()
         }
     }
 
     /// Forgets private pages' short titles (the private session ended).
     public func removePrivate() {
         lock.withLock {
-            entries = entries.filter { !$0.value.isPrivate }
+            // Work in flight for a private page is dropped too (the model never sees one).
+            generation += 1
+            entries = entries.filter { !$0.key.isPrivate }
             order.removeAll { entries[$0] == nil }
+            pendingRules = pendingRules.filter { !$0.isPrivate }
         }
     }
 
@@ -153,17 +162,17 @@ public final class ShortTitles: @unchecked Sendable {
                 let accepted = answer.flatMap { ShortTitleGuard.accept($0, original: job.key.title, rules: rules) }
                 // Asked once per title, whatever the answer: a refusal or a busy model is not
                 // worth a second run for polish.
-                self.store(job.key) { entry in
+                let stored = self.store(job.key, from: job.generation) { entry in
                     entry?.modelDone = true
                     entry?.model = accepted
                 }
                 self.lock.withLock { _ = self.modelQueued.remove(job.key) }
-                if accepted != nil { await self.notify(job.key) }
+                if stored, accepted != nil { await self.notify(job.key) }
             }
         }
     }
 
-    private func nextJob() -> (key: ShortTitleKey, host: String?)? {
+    private func nextJob() -> (key: ShortTitleKey, host: String?, generation: Int)? {
         lock.withLock {
             guard !modelQueue.isEmpty else {
                 modelRunning = false
@@ -175,17 +184,23 @@ public final class ShortTitles: @unchecked Sendable {
 
     // MARK: Cache
 
-    private func store(_ key: ShortTitleKey, _ change: (inout Entry?) -> Void) {
+    /// Applies `change` to `key`'s entry, unless a clear came after the work started at
+    /// `started`. Returns whether it applied.
+    @discardableResult
+    private func store(_ key: ShortTitleKey, from started: Int, _ change: (inout Entry?) -> Void) -> Bool {
         lock.withLock {
+            pendingRules.remove(key)
+            guard started == generation else { return false }
             let existed = entries[key] != nil
             var entry = entries[key]
             change(&entry)
             entries[key] = entry
-            guard !existed, entry != nil else { return }
+            guard !existed, entry != nil else { return true }
             order.append(key)
             while order.count > FixedChoices.shortTitleCacheLimit {
                 entries[order.removeFirst()] = nil
             }
+            return true
         }
     }
 

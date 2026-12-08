@@ -28,7 +28,7 @@ public enum ShortTitleGuard {
         let answerWords = words(of: text)
         guard let last = answerWords.last, !FixedChoices.shortTitleSmallWords.contains(last) else { return nil }
         guard let gaps = runs(of: answerWords, in: source),
-              gaps.count < FixedChoices.shortTitleModelRuns,
+              gaps.count + 1 <= FixedChoices.shortTitleModelRuns,
               gaps.allSatisfy({ gap in !gap.allSatisfy { FixedChoices.shortTitleSmallWords.contains($0) } })
         else { return nil }
         // A number that leads the title is its point ("123 Main St"): the answer keeps it.
@@ -66,13 +66,13 @@ public enum ShortTitleGuard {
         return best[answer.count].compactMap { $0 }.min { $0.runs < $1.runs }?.gaps
     }
 
-    /// Lowercased words, accents folded, punctuation around them dropped; "2nd" and "USB-C" stay
-    /// whole. Possessives fold to the word ("Apple's" is "apple").
+    /// Lowercased words, accents folded, punctuation around them dropped; "2nd", "USB-C", "C++"
+    /// and "C#" stay whole (so "C++" never passes for "C"). Possessives fold to the word ("Apple's" is "apple").
     static func words(of text: String) -> [String] {
         text.lowercased().folding(options: .diacriticInsensitive, locale: nil)
             .split(whereSeparator: { $0.isWhitespace || "/|–—·•:,;()[]{}\"“”!?".contains($0) })
             .map { word in
-                var word = String(word).trimmingCharacters(in: CharacterSet(charactersIn: ".'’-&+*#"))
+                var word = String(word).trimmingCharacters(in: CharacterSet(charactersIn: ".'’-&*"))
                 for suffix in ["'s", "’s"] where word.hasSuffix(suffix) { word.removeLast(2) }
                 return word
             }

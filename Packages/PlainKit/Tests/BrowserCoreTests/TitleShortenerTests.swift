@@ -51,6 +51,11 @@ struct TitleShortenerTests {
         #expect(TitleShortener.shorten("Reddit - Dive into anything", url: URL(string: "https://www.reddit.com/r/swift")).core == "Dive into anything")
     }
 
+    @Test func numberInFrontIsNotATag() {
+        #expect(TitleShortener.shorten("1984 - George Orwell - Wikipedia", host: "en.wikipedia.org").core == "1984 – George Orwell")
+        #expect(TitleShortener.shorten("ios - Cell not resizing after rotation - Stack Overflow", host: "stackoverflow.com").core == "Cell not resizing after rotation")
+    }
+
     @Test func unreadCountAndWhitespace() {
         #expect(TitleShortener.normalized("(12)  Inbox\n\u{200B}Mail") == "Inbox Mail")
         #expect(TitleShortener.normalized("(3) 2024 Olympics") == "2024 Olympics")
@@ -125,6 +130,12 @@ struct ShortTitleGuardTests {
         #expect(ShortTitleGuard.accept("Zillow", original: address, rules: rules) == nil)
     }
 
+    @Test func punctuationInNamesCounts() {
+        let title = "C programming language reference manual"
+        let rules = ShortTitle(core: title, site: nil)
+        #expect(ShortTitleGuard.accept("C++ reference", original: title, rules: rules) == nil)
+    }
+
     @Test func runsFindTheFewestPieces() {
         let source = ShortTitleGuard.words(of: "iPhone 17 Pro and iPhone 17 Pro Max")
         #expect(ShortTitleGuard.runs(of: ["iphone", "17", "pro", "max"], in: source)?.isEmpty == true)
@@ -176,7 +187,7 @@ struct ShortTitlesTests {
     @Test func privatePagesNeverReachTheModel() async {
         let writer = ScriptedWriter(answer: "AirPods Pro")
         let titles = ShortTitles(writer: writer, conditions: { true })
-        let key = ShortTitleKey(url: url, title: title)
+        let key = ShortTitleKey(url: url, title: title, isPrivate: true)
         titles.prepare(title: title, url: url, isPrivate: true)
         await waitFor { titles.cached(key) != nil }
         titles.improve(title: title, url: url, isPrivate: true)
@@ -185,6 +196,32 @@ struct ShortTitlesTests {
         #expect(titles.cached(key)?.source == .rules)
         titles.removePrivate()
         #expect(titles.cached(key) == nil)
+    }
+
+    /// A clear while the rules still run drops their result: a private title never comes back
+    /// after its session ends.
+    @Test func clearDropsWorkInFlight() async {
+        let titles = ShortTitles(writer: nil, conditions: { true })
+        let key = ShortTitleKey(url: url, title: title, isPrivate: true)
+        titles.prepare(title: title, url: url, isPrivate: true)
+        titles.removePrivate()
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(titles.cached(key) == nil)
+    }
+
+    /// The same page in a regular and a private tab: two entries, the private one never the model's.
+    @Test func privateAndRegularDoNotShare() async {
+        let writer = ScriptedWriter(answer: "AirPods Pro")
+        let titles = ShortTitles(writer: writer, conditions: { true })
+        let regular = ShortTitleKey(url: url, title: title)
+        let secret = ShortTitleKey(url: url, title: title, isPrivate: true)
+        titles.prepare(title: title, url: url, isPrivate: false)
+        await waitFor { titles.cached(regular) != nil }
+        titles.improve(title: title, url: url, isPrivate: false)
+        await waitFor { titles.cached(regular)?.source == .model }
+        titles.prepare(title: title, url: url, isPrivate: true)
+        await waitFor { titles.cached(secret) != nil }
+        #expect(titles.cached(secret)?.source == .rules)
     }
 
     @Test func lowPowerKeepsTheRules() async {

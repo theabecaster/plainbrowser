@@ -148,14 +148,14 @@ public enum TitleShortener {
     }
 
     /// A piece of a title that is not the page's words: boilerplate, a news label ("Opinion"), a
-    /// tag in front ("swift - …"), an author ("by Jane Doe"), an issue or listing number, a repo
+    /// tag in front ("swift - …"; letters only, so "1984 - George Orwell" keeps the book), an author ("by Jane Doe"), an issue or listing number, a repo
     /// or community name after the title, a keyword list, or an address the row already shows.
     static func isFurniture(_ segment: String, at index: Int) -> Bool {
         if isBoilerplate(segment) || isAddress(segment) { return true }
         let lower = segment.lowercased()
         if FixedChoices.shortTitleLabels.contains(lower) { return true }
         if index == 0, !segment.contains(" "), segment == lower, segment.count <= 20,
-           segment.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-+#.".contains($0)) }) { return true }
+           segment.allSatisfy({ $0.isASCII && ($0.isLetter || "-+#.".contains($0)) }) { return true }
         if index > 0, lower.split(separator: " ").contains(where: { $0 == "documentation" || $0 == "docs" }) { return true }
         if lower.hasPrefix("by ") { return true }
         if lower.range(of: #"^(issue|pull request|discussion|mls|item|no\.?) ?#\s?\d+"#, options: .regularExpression) != nil { return true }

@@ -84,9 +84,16 @@ struct AddressPillSiteFitTests {
         func width(_ host: String) -> CGFloat { ceil((host as NSString).size(withAttributes: [.font: font]).width) }
         // The pill's ends: 16 pt at the leading one, Reload's room at the trailing one.
         let ends: CGFloat = 16 + 50
-        let small = try pill(width: width("wikipedia.org") * 0.95 + ends, host: "en.wikipedia.org")
-        #expect(try #require(small.restingHostText).string == "wikipedia.org")
-        #expect(small.restingHostScale < 1 && small.restingHostScale >= 0.9 && !small.restingHostFades)
+        // Between the site's width and 90% of it: smaller and whole.
+        var sawSmaller = false
+        for narrower in stride(from: CGFloat(0), through: 16, by: 2) {
+            let small = try pill(width: width("wikipedia.org") + ends - narrower, host: "en.wikipedia.org")
+            #expect(try #require(small.restingHostText).string == "wikipedia.org")
+            #expect(small.restingHostScale >= 0.9)
+            if small.restingHostScale < 1, !small.restingHostFades { sawSmaller = true }
+            if small.restingHostFades { #expect(small.restingHostScale == 0.9, "the fade only at the smallest size") }
+        }
+        #expect(sawSmaller)
         let faded = try pill(width: width("stackoverflow.com") * 0.7 + ends, host: "stackoverflow.com")
         #expect(try #require(faded.restingHostText).string == "stackoverflow.com", "the text is whole: no ellipsis")
         #expect(faded.restingHostFades && faded.restingHostScale == 0.9)

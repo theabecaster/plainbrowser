@@ -165,11 +165,7 @@ final class AutoFillTests: XCTestCase {
     func testSettingsListsWhatIsSavedAndOpensACardAfterTheAsk() throws {
         let app = try launch(seed: "address,cards")
         open("/checkout", in: app)
-        app.buttons["more"].tap()
-        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
-        app.buttons["menu.settings"].tap()
-        let row = app.buttons["settings.autoFill"]
-        XCTAssertTrue(row.waitFor(timeout: 5))
+        let row = autoFillRow(in: app)
         XCTAssertTrue(waitUntil(timeout: 3) { row.label == "AutoFill, 1 address, 2 cards" }, row.label)
         row.tap()
         XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
@@ -192,15 +188,30 @@ final class AutoFillTests: XCTestCase {
     func testACardInSettingsStaysShutWhenTheAskIsRefused() throws {
         let app = try launch(seed: "card", auth: "cancel")
         open("/checkout", in: app)
-        app.buttons["more"].tap()
-        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
-        app.buttons["menu.settings"].tap()
-        XCTAssertTrue(app.buttons["settings.autoFill"].waitFor(timeout: 5))
-        app.buttons["settings.autoFill"].tap()
+        autoFillRow(in: app).tap()
         XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
         app.buttons["autoFill.card.4242"].tap()
         pause(1)
         XCTAssertFalse(app.textFields["autoFill.field.number"].exists, "the card opened without the ask")
+    }
+
+    /// On a long page the keyboard and its bar cover the fields below the focused one, and a
+    /// tap aimed at one of them would land on the keyboard's bar.
+    private func putKeyboardAway(_ app: XCUIApplication) {
+        let done = app.buttons["Done"].firstMatch
+        if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5))
+    }
+
+    /// Settings > AutoFill's row, scrolled to on a short screen.
+    private func autoFillRow(in app: XCUIApplication) -> XCUIElement {
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        app.buttons["menu.settings"].tap()
+        let row = app.buttons["settings.autoFill"]
+        for _ in 0..<4 where !row.waitFor(timeout: 2) { app.swipeUp() }
+        XCTAssertTrue(row.waitFor(timeout: 2), "Settings has no AutoFill row")
+        return row
     }
 
     private func newPrivateTab(_ app: XCUIApplication) {
@@ -222,9 +233,7 @@ final class AutoFillTests: XCTestCase {
         field("First name", in: app).tap()
         XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
         // The keyboard covers the card fields: put it away, so the next tap scrolls to them.
-        let done = app.buttons["Done"].firstMatch
-        if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }
-        XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5))
+        putKeyboardAway(app)
         // No card saved: a private tab never offers to add one.
         let number = field("Card number", in: app)
         number.tap()
@@ -232,8 +241,10 @@ final class AutoFillTests: XCTestCase {
         pause(1.5)
         XCTAssertFalse(suggestion(in: app).exists, "a private tab offered to add a card")
         number.typeText("4242424242424242")
+        putKeyboardAway(app)
         field("Expiry", in: app).tap()
         field("Expiry", in: app).typeText("0329")
+        putKeyboardAway(app)
         app.webViews.buttons["Pay $42.00"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Thanks, your order is placed."].waitFor(timeout: 15))
         pause(3)

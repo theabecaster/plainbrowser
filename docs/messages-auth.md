@@ -501,6 +501,11 @@ re-authentication with a method the account already has.
 
 ### 5.6 The review page's passkey
 
+Not built in phase 1. There is no review page and no `/ops/` route: the owner reviews with the
+`plain-server` command inside the service container (`server/internal/ops`), which is not
+reachable over HTTP (moderation §1, §14). The rules below are the spec for when the page is
+built, before the first public build.
+
 The moderation spec's review page signs in with a passkey on origin
 `https://api.plainbrowser.com` (prod only; `dev` uses `https://api.dev.plainbrowser.com` and its
 own RP id). Origins come from configuration (§3), never constants.

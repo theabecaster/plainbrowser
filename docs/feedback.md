@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Sidebar and side pane flicks disagreed (2026-12-08, inventory review):** fixed on branch
+  small-fixes. `FixedChoices.sidePaneFlickVelocity` (500 pt/s) said it was the sidebar's flick
+  speed too, but the sidebar's drag hard-coded 600 pt/s. The sidebar now reads the same constant,
+  so a flick between 500 and 600 pt/s gets the sidebar's settle bounce (0.12) as it does on the
+  side pane's edge. `sidePaneDividerSlop` (6 pt) was never read: the divider's pan is a plain
+  `UIPanGestureRecognizer`, whose own start distance is larger and can't be set, so the value
+  could not act. It is gone, and decisions.md no longer claims a 6 pt start.
 - **`scripts/shot.sh` failed on the test iPhone 14 Pro (2026-12-08):** fixed on branch
   small-fixes. It stopped with "no active display": a single-display iPhone reports neither
   `active` nor `uniqueId` in `devicectl device info displays`, only `backlightState`. The script

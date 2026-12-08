@@ -2250,7 +2250,7 @@ windows. Research, the full behavior and the measurements: `docs/research/resiza
   Control-Command-S shows or hides the pane. The pointer turns into a short beam held to the seam
   and the handle grows. Keys, the pointer and VoiceOver play no haptics.
 - **Touches:** a 44 pt strip on the seam (on the pane only while it has the whole width, clear of
-  a rail's own drag). A pan there begins only sideways, after 6 pt, so a page or list scrolled near
+  a rail's own drag). A pan there begins only sideways (after UIKit's own start distance), so a page or list scrolled near
   the seam still scrolls; the page's and the pane's own pans that start there wait for it to fail.
   The pane's swipe toward the edge ignores the strip.
 - **Edge cases** (each with its test or check in the research file's table): rotation and fold

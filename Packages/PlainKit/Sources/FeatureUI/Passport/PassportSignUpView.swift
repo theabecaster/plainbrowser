@@ -204,8 +204,10 @@ struct PassportSignUpView: View {
                     // The account is made: the flow's one celebration (docs/ui-motion.md §3). Every
                     // other stage is a part opening in place: the conversation giving its place
                     // to the card when an account arrives, the fields, the code.
-                    .animation(reduceMotion ? nil : page.stage == .print ? Motion.celebrate : Motion.reveal, value: page.stage)
-                    .animation(reduceMotion ? nil : Motion.reveal, value: isShort)
+                    // While the page is blank between two parts (`cross`) its new shape is taken at
+                    // once: nothing moves where it can't be seen, then shows moving.
+                    .animation(reduceMotion || !inkShown ? nil : page.stage == .print ? Motion.celebrate : Motion.reveal, value: page.stage)
+                    .animation(reduceMotion || !inkShown ? nil : Motion.reveal, value: isShort)
                     .opacity(inkShown ? 1 : 0)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -262,6 +264,18 @@ struct PassportSignUpView: View {
             var blank = Transaction()
             blank.disablesAnimations = true
             withTransaction(blank) { held = nil }
+            // From the start's buttons the username field takes the keyboard: the new page comes
+            // once the keyboard is up and the page has its shape over it, never moving under it.
+            if old.phase == .start, live.part == .profile {
+                let before = room
+                var waited: TimeInterval = 0
+                while room == before, waited < FixedChoices.passportKeyboardWait {
+                    try? await Task.sleep(for: .milliseconds(30))
+                    waited += 0.03
+                }
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled else { return }
+            }
             withAnimation(inkIn) { inkShown = true }
         }
     }

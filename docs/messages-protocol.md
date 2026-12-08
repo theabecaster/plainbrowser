@@ -887,9 +887,11 @@ history key): the message goes if it is here, its records are forgotten, and its
 the queue, the log (envelope, snapshot, unsent place, an edit's record) and a placeholder never
 bring it back; a log record of it that comes back is skipped and forgotten again. A deletion a
 deleted conversation's `cleared` covers changes nothing, and a deleted conversation drops the names
-its range covers (`0 < seq <= through_seq`). A device that finds the log behind its cursor (a
-restored server) sends every name it keeps up again as kind 4 records. Older readers skip kind 4
-(the unknown-kind rule above). A placeholder this device could not open is
+its range covers (`0 < seq <= through_seq`). A device sends every name it keeps up again as kind 4
+records when the log may have lost them: it finds the log behind its cursor, it signs in again
+under a new device id (a restored server), or the page's `floor` rose past the one it last saw
+(the trim). Older readers skip kind 4 (the unknown-kind rule above) and mark it seen; after the
+upgrade a device reads the log once more from the start for kind 4 only. A placeholder this device could not open is
 filled from another device's record. A log whose `head` is below the device's cursor was restored:
 the device reads it again from 0 (seen ids are skipped); a device that signs in again under a new
 device id does the same.

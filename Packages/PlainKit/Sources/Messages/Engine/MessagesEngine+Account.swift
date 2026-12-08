@@ -515,6 +515,8 @@ extension MessagesEngine {
             // it has are skipped by id) and sends its recent messages up again as snapshots, and
             // the places of the unsent ones.
             try db.execute(sql: "DELETE FROM engine_value WHERE key = 'history.cursor'")
+            // The restore may also have lost deletion records (MS-212): this phone's go up again.
+            try db.setEngineValue("history.resend-deletions", Data([1]))
             try db.execute(
                 sql: """
                     INSERT OR IGNORE INTO history_seed (message_id)

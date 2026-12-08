@@ -207,6 +207,12 @@ final class MessagesStore: Sendable {
                   at INTEGER NOT NULL
                 ) WITHOUT ROWID;
                 """)
+            // A phone that read the log before this build skipped deletion records as an unknown
+            // kind and marked them seen: it reads the log once more for them (`rescanDeletions`).
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO engine_value (key, value)
+                SELECT 'history.rescan-deletions', x'01' WHERE EXISTS (SELECT 1 FROM engine_value WHERE key = 'history.cursor')
+                """)
         }
         return m
     }

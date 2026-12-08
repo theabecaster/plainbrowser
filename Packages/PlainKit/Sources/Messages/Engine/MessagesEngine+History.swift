@@ -297,6 +297,43 @@ extension MessagesEngine {
                 )
             }
         }
+        scheduleHistoryFlush()
+    }
+
+    /// Once after an upgrade from a build that skipped deletion records (`m10.deleted-for-me`):
+    /// the log is read again from the start for kind 4 only, whatever was seen. Resumes where it
+    /// stopped; done when it reaches the head.
+    private func rescanDeletions(_ keys: AccountData.Keys, touched: inout Set<ID16>) async {
+        guard let store, ((try? await store.read { db in try db.engineValue("history.rescan-deletions") }) ?? nil) != nil else { return }
+        for _ in 0..<10_000 {
+            guard let token else { return }
+            let cursor = (try? await store.read { db in
+                (try db.engineValue("history.rescan-cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
+            }) ?? 0
+            let page: HistoryWire.Page
+            do { page = try await api.call("GET", "/v1/history/records?after=\(cursor)&limit=200", token: token) } catch {
+                handleSessionError(error, token: token)
+                return
+            }
+            for stored in page.records {
+                if case .record(.deleted(let d)) = keys.openRecord(id: stored.id.data, blob: stored.blob.data),
+                   await applyDeleted(d, id: stored.id.data) {
+                    touched.insert(d.conversation)
+                }
+            }
+            let through = page.records.last?.pos ?? cursor
+            let done = page.records.isEmpty || through >= page.head
+            _ = try? await store.write { db in
+                if done {
+                    try db.setEngineValue("history.rescan-deletions", nil)
+                    try db.setEngineValue("history.rescan-cursor", nil)
+                } else {
+                    try db.setEngineValue("history.rescan-cursor", Data(String(through).utf8))
+                }
+            }
+            if done { break }
+        }
+        await publishHistory(touched)
     }
 
     /// A deletion from the log (another phone of the account, or this one before a reinstall):
@@ -425,7 +462,7 @@ extension MessagesEngine {
         var touched = Set<ID16>()
         // A pass stops at a record whose outcome is unknown (no answer); what it applied so far
         // is counted either way.
-        _ = await readHistoryPages(keys, store: store, touched: &touched)
+        if await readHistoryPages(keys, store: store, touched: &touched) { await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
     }
 
@@ -433,6 +470,11 @@ extension MessagesEngine {
     /// at a record that must wait.
     private func readHistoryPages(_ keys: AccountData.Keys, store: MessagesStore, touched: inout Set<ID16>) async -> Bool {
         guard await drainHistoryInbox(keys, touched: &touched), await drainHistoryWait(keys, touched: &touched) else { return false }
+        // After a re-enrollment (a restored server), this phone's deletions go up again.
+        if ((try? await store.read { db in try db.engineValue("history.resend-deletions") }) ?? nil) != nil {
+            await resendDeletions(keys)
+            _ = try? await store.write { db in try db.setEngineValue("history.resend-deletions", nil) }
+        }
         for _ in 0..<10_000 {
             guard let token else { return false }
             let cursor = (try? await store.read { db in
@@ -451,6 +493,16 @@ extension MessagesEngine {
                 await resendDeletions(keys)
                 await saveHistoryCursor(0)
                 continue
+            }
+            // The log's trim passed records this phone had not seen trimmed before: deletion
+            // records may be among them, so this phone's go up again (one id each: those still
+            // stored cost nothing). A deletion stays while any phone of the account keeps it.
+            let floor = (try? await store.read { db in
+                (try db.engineValue("history.floor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
+            }) ?? 0
+            if page.floor > floor {
+                await resendDeletions(keys)
+                _ = try? await store.write { db in try db.setEngineValue("history.floor", Data(String(page.floor).utf8)) }
             }
             guard !page.records.isEmpty else { return true }
             let ids = page.records.map(\.id.data)

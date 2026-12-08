@@ -83,6 +83,7 @@ actor FakeServer: MessagesTransport {
     private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
     private var historyHeads: [String: UInt64] = [:]
     private var forgotten: [String: Set<Data>] = [:]
+    private var historyFloors: [String: UInt64] = [:]
     private var settingsHistory: [String: [Data]] = [:]
     /// Every list each account published, in order (api §4 `devices/history`), by account name.
     private var lists: [String: [[String: Any]]] = [:]
@@ -401,11 +402,22 @@ actor FakeServer: MessagesTransport {
         }
     }
 
-    /// Empties an account's log (as if its messages came before the log existed).
-    /// Every forget answers 507 `history_full`, as past the server's 200,000 forgotten ids.
+    /// Every forget answers 507 `history_full`, as a server before migration 0027 did past
+    /// 200,000 forgotten ids.
     private(set) var forgetFull = false
     func setForgetFull(_ full: Bool) { forgetFull = full }
 
+    /// The server no longer remembers the account's forgotten ids (past their 90 days, or not
+    /// kept at the bound): a late copy is stored again.
+    func expireForgotten(_ name: String) { forgotten[name] = [] }
+
+    /// The log's trim (the per-account cap) drops every record up to `pos`; `floor` says so.
+    func trimHistory(_ name: String, through pos: UInt64) {
+        history[name]?.removeAll { $0.pos <= pos }
+        historyFloors[name] = max(historyFloors[name] ?? 0, pos)
+    }
+
+    /// Empties an account's log (as if its messages came before the log existed).
     func dropHistory(_ name: String) {
         history[name] = []
         forgotten[name] = []
@@ -722,7 +734,7 @@ actor FakeServer: MessagesTransport {
             let page = (history[session.name] ?? []).filter { $0.pos > after }.prefix(limit).map {
                 ["pos": $0.pos, "id": Base64URL.encode($0.id), "blob": Base64URL.encode($0.blob)] as [String: Any]
             }
-            return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": 0])
+            return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": historyFloors[session.name] ?? 0])
         case ("POST", "history") where path == "/v1/history/forget":
             guard session.device != nil, let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
                 return error(400, "malformed")

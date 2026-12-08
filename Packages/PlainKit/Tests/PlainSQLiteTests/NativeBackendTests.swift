@@ -57,6 +57,38 @@ import Testing
         #expect(halves == 0)
     }
 
+    /// An in-memory read cancelled while its `PRAGMA query_only = 1` steps. SQLite applies the
+    /// flag when it compiles the pragma, so an interrupt there used to leave `query_only` on, and
+    /// every later write failed with SQLITE_READONLY (seen under load in the fuzz suite). The
+    /// trace callback runs inside the pragma's step, so the cancel lands there every time.
+    @Test func aReadCancelledInItsQueryOnlyPragmaLeavesTheDatabaseWritable() async throws {
+        let database = try TestDatabase(.memory)
+        let writer = database.writer
+        try writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x)") }
+        let victim = Mutex<Task<Int?, any Error>?>(nil)
+        let go = Signal()
+        let task = Task {
+            await go.wait()
+            return try await writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t") }
+        }
+        victim.withLock { $0 = task }
+        let hits = Mutex(0)
+        try writer.bootstrapWrite { db in
+            db.trace { event in
+                guard event.sql == "PRAGMA query_only = 1" else { return }
+                hits.withLock { $0 += 1 }
+                victim.withLock { $0 }?.cancel()
+            }
+        }
+        go.fire()
+        let result = await task.result
+        #expect(throws: CancellationError.self, "the read ended some other way") { try result.get() }
+        try writer.bootstrapWrite { db in db.trace(nil) }
+        #expect(hits.withLock { $0 } == 1, "the cancel did not land in the pragma")
+        try await writer.write { db in try db.execute(sql: "INSERT INTO t VALUES (1)") }
+        #expect(try await writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t") } == 1)
+    }
+
     // MARK: Readers
 
     /// Design section 8, "Reader open": a WAL database checkpointed with TRUNCATE, closed, with

@@ -358,6 +358,50 @@ import Testing
         #expect(closer.hadClosedAll)
     }
 
+    /// A close that blocks the only thread a memory release can resume on. The release used to
+    /// leave `retiring` once its task resumed, so the close waited on a thread it held itself (on
+    /// a busy device, the cooperative pool's last free thread). The leave now runs on the
+    /// reader's queue. The release runs on a one-thread executor, and the close is queued on that
+    /// thread right after the release suspends.
+    @available(macOS 15, iOS 18, *)
+    @Test func closeOnTheThreadAMemoryReleaseNeedsReturns() async throws {
+        let action = Mutex<(@Sendable () -> Void)?>(nil)
+        let database = try Pool(readerCount: 2, beforeRetiredClose: { action.withLock { $0.take() }?() })
+        _ = try await database.count()
+        let executor = OneThreadExecutor()
+        let closed = Atomic(false)
+        let pool = database.pool
+        action.withLock {
+            $0 = { executor.queue.async { try? pool.close(); closed.store(true, ordering: .releasing) } }
+        }
+        let releasing = Task(executorPreference: executor) { await pool.releaseMemory() }
+        let deadline = Date().addingTimeInterval(30)
+        while !closed.load(ordering: .acquiring), Date() < deadline { try await Task.sleep(for: .milliseconds(2)) }
+        guard closed.load(ordering: .acquiring) else {
+            Issue.record("close never returned: it waits for the memory release it blocks")
+            // Its deinit would close again and wait forever too.
+            Self.deadlocked.withLock { $0.append(database) }
+            return
+        }
+        await releasing.value
+        #expect(pool.readers.snapshot == ReaderPool.Snapshot(idle: 0, inUse: 0, opened: 0, opening: 0, waiters: 0))
+    }
+
+    /// Pools a failed run left deadlocked, kept alive so no deinit waits on them.
+    static let deadlocked = Mutex<[Pool]>([])
+
+    /// Runs every job on one serial queue: one thread that a test can block on purpose.
+    @available(macOS 15, iOS 18, *)
+    final class OneThreadExecutor: TaskExecutor {
+        let queue = DispatchQueue(label: "ReaderPoolTests.executor")
+
+        func enqueue(_ job: consuming ExecutorJob) {
+            let job = UnownedJob(job)
+            let executor = asUnownedTaskExecutor()
+            queue.async { job.runSynchronously(on: executor) }
+        }
+    }
+
     /// A reader finishes opening after close: close waits until that late handle is closed too.
     @Test func closeWaitsForALateOpenerToCloseItsHandle() async throws {
         let gate = Gate()

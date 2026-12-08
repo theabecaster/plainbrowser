@@ -465,7 +465,9 @@ import Testing
                                     #expect(value >= last, "an observation went back in time")
                                     last = value
                                     seen += 1
-                                    if seen >= limit || done.load(ordering: .relaxed) { break }
+                                    // Nothing changes after the final value: a deduplicating
+                                    // observation yields no more, so waiting would never end.
+                                    if seen >= limit || value == writes || done.load(ordering: .relaxed) { break }
                                 }
                             case 1: // make an iterator, read one value, drop it
                                 var iterator = observation.makeAsyncIterator()
@@ -487,8 +489,10 @@ import Testing
                     if Int.random(in: 0..<10) == 0 { try await writer.write { db in try db.execute(sql: "INSERT INTO other VALUES (1)") } }
                 }
                 done.store(true, ordering: .relaxed)
-                // A worker that waits for one more value after the last write gets it from here:
-                // an update that changes nothing still notifies.
+                // Commits keep coming while the workers stop: an update that changes nothing
+                // still notifies, so a worker that removes no duplicates gets one more value.
+                // One that removes duplicates gets none, which is why workers stop at the final
+                // value (`removeDuplicatesStaysQuietThroughNoOpCommits`).
                 let kicker = Task {
                     while !Task.isCancelled {
                         try await writer.write { db in try db.execute(sql: "UPDATE counter SET value = value") }

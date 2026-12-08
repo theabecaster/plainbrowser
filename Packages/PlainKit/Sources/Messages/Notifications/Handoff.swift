@@ -549,7 +549,9 @@ extension MessagesService {
         guard case .ready = account, let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return 0 }
         // The engine imports under the record's own id, durably; the fixtures have no outbox.
         let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
-        let builder = cards ?? CardBuilder()
+        // The made-up world (`-PlainMessagesFixtures`, UI tests) asks no site: a shared link goes
+        // with what the sharing app gave.
+        let builder = cards ?? (Self.wantsFixtures ? nil : CardBuilder())
         return await HandoffStore(files: environment.files).importAll(
             generation: session.generation, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         ) { record in
@@ -569,12 +571,12 @@ extension MessagesService {
     /// `FixedChoices.messagesShareCardWait`; any other keeps the sharing app's title only (the
     /// engine sends a link that is not https as text).
     nonisolated static func shareCard(
-        _ content: HandoffRecord.Content, builder: CardBuilder, within seconds: Double = FixedChoices.messagesShareCardWait
+        _ content: HandoffRecord.Content, builder: CardBuilder?, within seconds: Double = FixedChoices.messagesShareCardWait
     ) async -> (card: MessageCard, image: Data?)? {
         guard let url = content.url else { return nil }
         let picture = content.picture.flatMap { data in CardBuilder.thumbnail(data).map { (jpeg: $0.0, aspect: $0.1) } }
         var post = PostCard(url: url, platform: SocialLink(url)?.platform)
-        if url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) {
+        if let builder, url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) {
             post = await builder.build(url, within: seconds).card
         }
         post = post.filled(title: content.title, picture: picture)

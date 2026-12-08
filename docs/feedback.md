@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Nearby mark in chats dropped (2026-12-08, branch `drop-nearby-mark`):** owner: it rarely
+  shows on an iPhone, drop it. Removed from chats, Info and the code that fed it, not merged yet.
+  People Nearby in Add Friends is unchanged (docs/decisions.md, "The Nearby mark in chats is
+  dropped").
+
 - **The app icon kept a badge of 1 after Sign Out (2026-12-08, iPhone 14 Pro, branch
   `badge-signout`):** fixed, not merged. The test account had one unanswered friend request.
   Sign Out already cleared the badge and rows once, as the state changed to signed out. Two

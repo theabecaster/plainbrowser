@@ -12802,3 +12802,19 @@ Reload never yields. No rule was invented; the options, for the owner:
   to the eye, barely.
 - **(c) Keep the fade.** The site's end, which says whose page it is, always shows.
 
+
+## The Nearby mark in chats is dropped (2026-12-08, drop-nearby-mark)
+
+Owner, 2026-12-08: drop it. The mark (People Nearby's plate on a thread's avatar, a group's with a
+count, and on near members in Info; merged as nearby-in-chat, TestFlight 2612080317) almost never
+showed on an iPhone. It only mirrored People Nearby's running session, and People Nearby runs only
+while Add Friends is on top, so a thread could show it only on a wide screen with Add Friends
+beside it. Making it useful would mean running People Nearby while a chat is open, which the owner
+did not want.
+
+- **Removed:** the mark (`ChatNearbyMark`), Info's member mark, `MessagesUIModel.nearby(in:)`, the
+  presence mirror (`NearbyPresence`) and the session's feed into it, the two settle delays in
+  `FixedChoices+Nearby.swift`, ShellUI's dependency on Nearby, the fixture scenarios `nearby` and
+  `nearby-cycle`, their tests and captures, and the docs that described it.
+- **Kept:** People Nearby itself (Add Friends), unchanged from before the mark. Nothing ran on the
+  server for the mark, and nothing runs at launch or in the chat list now.

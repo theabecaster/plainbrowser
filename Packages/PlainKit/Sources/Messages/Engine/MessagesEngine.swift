@@ -102,6 +102,9 @@ actor MessagesEngine: MessagesBackend {
 
     var session: StoredSession?
     var token: String?
+    /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
+    var sessionFileWriteFails = false
+    func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
     var store: MessagesStore?
     var deviceKey: DeviceKey?
     var own: OwnIdentity?

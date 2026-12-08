@@ -22,6 +22,7 @@ extension MessagesEngine: HandoffOutbox {
         let generation = same ? previous?.generation ?? 0 : (previous?.generation ?? 0) + 1
         let file = MessagesSessionFile(signedIn: signedIn, generation: generation, accountID: account, deviceID: device, ended: ended)
         do {
+            if sessionFileWriteFails { throw DurableFile.Failure.io(EIO) }
             try file.write(to: files.session)
             // A new sign-in, a sign-out, or this session's end now in the file: the extension's
             // mark has said what it had to. Kept when the file could not say it.
@@ -86,14 +87,18 @@ extension MessagesEngine: HandoffOutbox {
                 emitAccount()
                 if !banned { await resume() }
             }
-            remove()
+            // A write an earlier pass could not make is tried again here.
+            updateSessionFileEnded()
+            // Gone only once the session file says what the server said (a write that failed
+            // keeps it, and the extension keeps refusing).
+            if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }
         } catch {
             guard sessionEpoch == epoch, self.token == token else { return }
             // The session's end, through the same path as any call's (it checks the token too).
             handleSessionError(error, token: token)
             // No answer, or not now: asked again at the next activation.
             if error.isUnknownOutcome || error.status == 429 { return }
-            remove()
+            if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }
         }
     }
 

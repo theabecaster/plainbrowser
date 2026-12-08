@@ -809,6 +809,82 @@ import Testing
         await w.stop()
     }
 
+    /// Plain heard the ban but could not write its session file (a full disk): the sheet's mark
+    /// stays, so the sheet keeps refusing, until a later pass writes the file.
+    @Test func aMarkStaysUntilTheSessionFileSaysIt() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.ban("ana", rule: 3)
+        #expect(await w.share.send(Self.link, to: [w.ben]).failed.map(\.reason) == [.banned])
+        await w.pair.ana.engine.setSessionFileWriteFails(true)
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("Plain agrees") { await w.pair.ana.probe.account == .banned }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(MessagesSessionFile.read(w.files.session)?.ended == nil, "the write failed")
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark)?.ended == .banned, "so the mark stays")
+        #expect(w.share.state() == .ended(.banned))
+        await w.pair.ana.engine.setSessionFileWriteFails(false)
+        await w.pair.ana.engine.setActive(false)
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("written, the mark gone") {
+            MessagesSessionFile.read(w.files.session)?.ended == .banned && MessagesSessionEndMark.read(w.files.sessionEndMark) == nil
+        }
+        await w.stop()
+    }
+
+    /// A send under way when another sheet hears the session's end: its next request is not made.
+    @Test func aSendUnderWayNoticesAnotherSheetsMark() async throws {
+        let w = try await Self.world(activate: false)
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let token = try #require(try w.pair.ana.secrets.read(.session))
+        await w.pair.server.hold("/devices")
+        let sending = Task { await w.share.send(Self.link, to: [w.ben]) }
+        try await eventually("the first list is asked") { await w.pair.server.waitingCount("/devices") == 1 }
+        MessagesSessionEndMark(generation: session.generation, token: token, ended: .banned).publish(in: w.files)
+        await w.pair.server.release("/devices")
+        let result = await sending.value
+        #expect(result.failed.map(\.reason) == [.banned])
+        #expect(await w.pair.server.count("/devices", by: Self.sheet) == 1, "the second list is not asked")
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == 0)
+        #expect(w.waiting == 0)
+        await w.stop()
+    }
+
+    /// The app removes only the mark it read: one written since stays. A mark's lock held by a
+    /// process that died is free at once (the kernel releases a `flock`); one held by a live
+    /// process is waited on briefly, never for good.
+    @Test func theMarksLockNeverBlocksAndOnlyTheReadMarkGoes() async throws {
+        let files = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+        let older = MessagesSessionEndMark(generation: 3, token: Data(repeating: 1, count: 32), ended: .signInAgain)
+        let newer = MessagesSessionEndMark(generation: 3, token: Data(repeating: 2, count: 32), ended: .banned)
+        older.publish(in: files)
+        newer.publish(in: files)
+        #expect(!MessagesSessionEndMark.remove(in: files, ifStill: older))
+        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == newer)
+        #expect(MessagesSessionEndMark.remove(in: files, ifStill: newer))
+        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == nil)
+
+        #if os(macOS)
+        // Another process takes the lock and keeps it.
+        let holder = Process()
+        holder.executableURL = URL(fileURLWithPath: "/usr/bin/lockf")
+        holder.arguments = ["-k", files.sessionEndMark.path + ".lock", "/bin/sleep", "30"]
+        try holder.run()
+        defer { if holder.isRunning { holder.terminate() } }
+        try await eventually("held by the other process", seconds: 5) { MessagesSessionEndMark.withLock(files, wait: .zero, {}) == nil }
+        // Alive: the wait ends, and nothing is removed or blocked.
+        let start = ContinuousClock.now
+        newer.publish(in: files)
+        #expect(!MessagesSessionEndMark.remove(in: files, ifStill: newer))
+        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == newer, "written without the lock, kept without it")
+        // Killed: the lock is free at once.
+        kill(holder.processIdentifier, SIGKILL)
+        holder.waitUntilExit()
+        #expect(MessagesSessionEndMark.remove(in: files, ifStill: newer))
+        #endif
+    }
+
     /// A mark for another token (an earlier sign-in) says nothing: the sheet lists, and Plain
     /// removes it without asking the server.
     @Test func aMarkOfAnotherSessionIsIgnoredAndRemoved() async throws {

@@ -17,21 +17,24 @@ public struct PassportView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Which of the Passport's screens shows, for the crossfade between them.
-    private enum Screen: Equatable { case loading, signIn, home, banned }
+    /// Which of the Passport's screens shows, for the crossfade between them. Each screen keeps
+    /// its own identity, so the one leaving is never redrawn as another (review round 1).
+    private enum Screen: Equatable { case loading, signIn, notifications, home, banned }
 
     /// The screen the account's state asks for.
     private var screen: Screen {
         switch coordinator.flow.stage {
         case .home: .home
         case .loading: .loading
+        case .notifications: .notifications
         case .stopped where coordinator.flow.isBanned: .banned
         default: .signIn
         }
     }
 
     /// Two screens never show their words over each other (docs/ui-motion.md §4.2): the leaving
-    /// one's ink goes first, the arriving one fades in as it clears.
+    /// one's ink goes first, the arriving one fades in as it clears. Reduce Motion: the 0.2 s
+    /// crossfade.
     private var swap: AnyTransition {
         .asymmetric(
             insertion: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange.delay(Self.swapOut * 0.8)),
@@ -42,10 +45,6 @@ public struct PassportView: View {
     /// How long the leaving screen's ink takes to go (s).
     private static let swapOut: TimeInterval = 0.15
 
-    /// The screen on the sheet: `screen`, moved to inside an animation (`onChange`), so signing
-    /// in and out crossfades even though the change comes from the engine, not a tap.
-    @State private var shown: Screen?
-
     public init(coordinator: PassportCoordinator, onDone: @escaping () -> Void) {
         self.coordinator = coordinator
         self.onDone = onDone
@@ -53,8 +52,12 @@ public struct PassportView: View {
 
     public var body: some View {
         NavigationStack(path: $coordinator.path) {
+            // Signing in to the Passport and out of it is a change of the whole sheet: the screens
+            // cross where they stand (the card going with the signed-in one, the conversation
+            // arriving with the sign-in), never a cut (owner, 2026-12-08). So is the print handing
+            // over to the Turn On card, and the card to the Passport.
             ZStack {
-                switch shown ?? screen {
+                switch screen {
                 case .home:
                     Group {
                         if coordinator.root == .addFriends {
@@ -68,31 +71,17 @@ public struct PassportView: View {
                     Color.clear.paperSheet().sheetTitle("Passport", onDone: onDone).transition(swap)
                 case .banned:
                     PassportBannedView(coordinator: coordinator, onDone: onDone).transition(swap)
+                case .notifications:
+                    PassportNotificationsPage(flow: coordinator.flow).transition(swap)
                 case .signIn:
-                    Group {
-                        if coordinator.flow.stage == .notifications {
-                            PassportNotificationsPage(flow: coordinator.flow)
-                        } else {
-                            PassportSignUpView(flow: coordinator.flow, onDone: onDone)
-                        }
-                    }
-                    // The print hands over to the Turn On card in a crossfade.
-                    .animation(Motion.reveal, value: coordinator.flow.stage == .notifications)
-                    .transition(swap)
+                    PassportSignUpView(flow: coordinator.flow, onDone: onDone).transition(swap)
                 }
             }
-            // Signing in to the Passport and out of it is a change of the whole sheet: the screens
-            // crossfade where they stand (the card going with the signed-in one, the conversation
-            // arriving with the sign-in), never a cut (owner, 2026-12-08). `Motion.modeChange`: the
-            // whole screen at once, as a change of mode; Reduce Motion, the 0.2 s crossfade.
+            // The transitions carry their own timing; this makes the change one transaction.
+            .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange, value: screen)
             // The paper stays while the screens cross over it: only their ink fades, never the
             // sheet to white.
             .background { SheetGround().ignoresSafeArea() }
-            .onChange(of: screen) { _, next in
-                guard shown != nil else { return }
-                withAnimation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange) { shown = next }
-            }
-            .onAppear { if shown == nil { shown = screen } }
             .navigationDestination(for: PassportCoordinator.Route.self) { route in
                 switch route {
                 case .addFriends: AddFriendsView(coordinator: coordinator)

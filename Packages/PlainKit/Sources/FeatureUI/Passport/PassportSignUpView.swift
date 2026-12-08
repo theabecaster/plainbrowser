@@ -159,7 +159,8 @@ struct PassportSignUpView: View {
                         if showsCard(isShort: isShort) {
                             PassportSignUpArt(flow: flow, width: PassportCardMetrics.width(in: proxy.size.width) * (isShort ? 0.8 : 1))
                                 .padding(.top, isShort ? Spacing.m : Spacing.xl)
-                                .transition(flow.art == .card ? .opacity.combined(with: .scale(scale: 0.96)) : .opacity)
+                                .transition(reduceMotion ? .opacity.animation(IntroMotion.crossfade)
+                                    : flow.art == .card ? .opacity.combined(with: .scale(scale: 0.96)) : .opacity)
                         }
                         if flow.stage != .print {
                             if showsHeading(isShort: isShort) {
@@ -199,8 +200,13 @@ struct PassportSignUpView: View {
                         try? await Task.sleep(for: .seconds(FixedChoices.passportCardSettle))
                         guard !Task.isCancelled else { return }
                     }
-                    // It arrives as any part opening in place does.
-                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reveal) { settledArt = art }
+                    // It arrives as any part opening in place does; under Reduce Motion the room is
+                    // made at once and only the card's fade plays (`PassportSignUpArt`).
+                    if reduceMotion {
+                        settledArt = art
+                    } else {
+                        withAnimation(Motion.reveal) { settledArt = art }
+                    }
                 }
             }
         }
@@ -265,12 +271,15 @@ struct PassportSignUpArt: View {
     var flow: PassportFlow
     var width: CGFloat
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ZStack {
             switch flow.art {
             case .card:
                 PassportSignUpCard(flow: flow, width: width)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    // Reduce Motion: the fade alone, its own, while the room is made at once.
+                    .transition(reduceMotion ? .opacity.animation(IntroMotion.crossfade) : .opacity.combined(with: .scale(scale: 0.96)))
             case .conversation:
                 MessagesConversation()
                     .padding(.horizontal, Spacing.s)

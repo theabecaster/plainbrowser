@@ -60,6 +60,27 @@ final class UrlFitCaptureTests: XCTestCase {
         }
     }
 
+    /// Sites of growing length on the narrowest pill (the SE's): whole, drawn smaller, then
+    /// fading at the head. Run with `--rows se,se-dark,17`.
+    func testCaptureSiteLengths() throws {
+        for (prefix, extra) in [("site", [String]()), ("site-private", ["-PlainPrivate"])] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainMessagesDesign", "standard"] + extra
+            app.launch()
+            for (name, address) in [
+                ("09-apple", "https://www.apple.com"), ("13-wikipedia", "https://www.wikipedia.org"),
+                ("17-stackoverflow", "https://stackoverflow.com/questions"),
+                ("20-nationaltrust", "https://www.nationaltrust.org.uk"),
+            ] {
+                app.submit(address)
+                _ = app.buttons["bar.messages"].firstMatch.waitFor(timeout: 10)
+                pause(7)
+                shot("\(prefix)-\(name)")
+            }
+            app.terminate()
+        }
+    }
+
     private func shot(_ name: String) { attachEveryScreen(name) }
 
     private func pause(_ seconds: TimeInterval) {

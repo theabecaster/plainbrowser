@@ -28,7 +28,7 @@ final class AddressPill: UIView {
     private let scrim = ChromeScrim(
         feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
     )
-    private let hostLabel = UILabel()
+    private let hostLabel = HostLabel()
     private let rim = GradientView()
     private let rimMask = CAShapeLayer()
 
@@ -213,10 +213,19 @@ final class AddressPill: UIView {
     private(set) var incomingHost: UILabel?
     /// The resting host's frame in the glass, for the tests that land a swipe's host on it.
     var restingHostFrame: CGRect { hostLabel.frame }
-    /// The resting host's text, and whether all of it shows (no truncation by the label), for the
-    /// tests of the narrow pill's fit.
+    /// The resting host's text, and whether all of it shows, for the tests of the narrow pill's
+    /// fit: whole (drawn smaller where `restingHostScale` is under 1), or with only the host's
+    /// head fading behind a lead that is whole (`restingHostFades`). False when the label cuts
+    /// the text itself, or when not even the lead fits.
     var restingHostText: NSAttributedString? { hostLabel.attributedText }
-    var restingHostFits: Bool { ceil(hostLabel.intrinsicContentSize.width) <= ceil(hostLabel.bounds.width) + 0.5 }
+    var restingHostFits: Bool {
+        if hostLabel.hostLength != nil { return hostLabel.fit.map { !$0.fades || $0.leadWidth < hostLabel.bounds.width } ?? true }
+        return ceil(hostLabel.intrinsicContentSize.width) <= ceil(hostLabel.bounds.width) + 0.5
+    }
+    /// The host's head fades at the label's edge: it is longer than its room at the smallest size.
+    var restingHostFades: Bool { hostLabel.fit?.fades ?? false }
+    /// The size the host is drawn at, as a share of its font's (`FixedChoices.pillHostMinimumScale`).
+    var restingHostScale: CGFloat { hostLabel.fit?.scale ?? 1 }
     /// The host's label, for the tests of the search sheet's morph (`setMorphScale`).
     var hostLabelView: UILabel { hostLabel }
 
@@ -393,10 +402,12 @@ final class AddressPill: UIView {
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
         chooseHostForm()
-        if fitsNarrowRow, let plain = privateUnmarked, yieldWidth > 0 {
+        // A private page with a known site takes the same fit on every pill, not only the phone
+        // bar's: the word Private gives way before the site's name does.
+        if fitsNarrowRow || hostParts?.isRegistrable == true, let plain = privateUnmarked, yieldWidth > 0 {
             return fitPrivateHost(plain, compact: privateCompactUnmarked)
         }
-        guard lead != nil, let full = restingText, let compact = compactText, yieldWidth > 0 else { return }
+        guard lead != nil, let full = restingText, let compact = compactText, yieldWidth > 0 else { return updateHostFade() }
         // Wherever the words do not fit (the top bar's narrow pill, or beside Reload, Page
         // Appearance or the Messages glyph), the lead word gives way to its symbol before the host
         // is cut: never "…ader — host". Measured once per text and room; layout passes reuse it.
@@ -411,16 +422,30 @@ final class AddressPill: UIView {
             } else if Self.width(of: compact, font: hostLabel.font) <= room {
                 wanted = compact
             } else {
-                // Even the symbol and the whole host do not fit: the symbol stays and the host is
-                // cut at its head ("⚠ …walk.example"), keeping the end that names the site.
-                wanted = Self.headFitted(compact, keeping: Self.leadPrefixLength(compact), room: room, font: hostLabel.font)
+                // Even the symbol and the whole host do not fit: the symbol stays whole and the
+                // label draws the host smaller, then fades its head (`HostLabel`).
+                wanted = compact
             }
             leadFit = (full, room, hostLabel.font, wanted)
         }
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
-        // The short form's symbol is the warning: a long host loses its middle, never the symbol.
-        let mode: NSLineBreakMode = wanted == compact || isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
-        if hostLabel.lineBreakMode != mode { hostLabel.lineBreakMode = mode }
+        updateHostFade()
+    }
+
+    /// Tells the label which end of its text is the host (`HostLabel.hostLength`): the part it
+    /// may draw smaller and fade at its head when the room is short. The host's own length; a
+    /// private search's or a hostless address's whole text; nil for the placeholder and a search
+    /// outside private, which the label cuts as any label does.
+    private func updateHostFade() {
+        let length: Int?
+        if let parts = hostParts {
+            length = ((usesSiteAlone ? parts.site : parts.whole) as NSString).length
+        } else if lead == nil {
+            length = privateUnmarked?.length
+        } else {
+            length = nil
+        }
+        if hostLabel.hostLength != length { hostLabel.hostLength = length }
     }
 
     /// The phone bar's narrow pill: a private page keeps its mark and the word Private whole and
@@ -435,6 +460,7 @@ final class AddressPill: UIView {
         // same attachment, so the label sees an equal text and does not lay out again).
         if let fit = privateFit, fit.room == room, fit.font == hostLabel.font, fit.plain.isEqual(to: whole) {
             if hostLabel.attributedText != fit.result { hostLabel.attributedText = fit.result }
+            updateHostFade()
             return
         }
         let font = hostLabel.font as Any
@@ -451,6 +477,7 @@ final class AddressPill: UIView {
             if width(wholeMarked) <= room {
                 privateFit = (whole, room, hostLabel.font, wholeMarked)
                 if hostLabel.attributedText != wholeMarked { hostLabel.attributedText = wholeMarked }
+                updateHostFade()
                 return
             }
         }
@@ -491,7 +518,10 @@ final class AddressPill: UIView {
                 let middle = (low + high) / 2
                 if width(text(end: end(cut: middle))) > room { low = middle + 1 } else { high = middle }
             }
-            return fit(end: end(cut: low))
+            // How much of the host a cut would keep decides what gives way (the word, the
+            // warning); the text itself stays whole, and the label fades the host's head.
+            let cut = fit(end: end(cut: low))
+            return (whole.text, cut.kept, cut.fits)
         }
         // The host's characters as people count them (composed: an emoji, a letter with its accent).
         let hostCharacters = (plain.string as NSString).substring(from: keep).count
@@ -514,42 +544,13 @@ final class AddressPill: UIView {
         let wanted = result.text
         privateFit = (whole, room, hostLabel.font, wanted)
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
+        updateHostFade()
     }
 
     /// The length of the short warning's lead ("⚠ "): its symbol and the space after it.
     static func warningPrefixLength(_ compact: NSAttributedString) -> Int {
         let space = (compact.string as NSString).range(of: " ")
         return space.location == NSNotFound ? 0 : NSMaxRange(space)
-    }
-
-    /// `text` cut at its head behind its first `keep` UTF-16 units, keeping as much of its end as
-    /// fits `room` (whole characters only); `text` when nothing need go, the shortest cut when
-    /// nothing fits.
-    static func headFitted(_ text: NSAttributedString, keeping keep: Int, room: CGFloat, font: UIFont?) -> NSAttributedString {
-        guard width(of: text, font: font) > room else { return text }
-        let string = text.string as NSString
-        // Where a cut may start: after each whole character of the host but its last.
-        var starts: [Int] = []
-        var index = keep
-        while index < string.length {
-            index = NSMaxRange(string.rangeOfComposedCharacterSequence(at: index))
-            if index < string.length { starts.append(index) }
-        }
-        guard !starts.isEmpty else { return text }
-        func cut(_ start: Int) -> NSAttributedString {
-            let rest = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: start, length: string.length - start)))
-            rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
-            if keep > 0 { rest.insert(text.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
-            return rest
-        }
-        // Narrower as the cut starts later: the earliest start that fits, by halving (a few
-        // measurements per fit, not one per character).
-        var low = 0, high = starts.count - 1
-        while low < high {
-            let mid = (low + high) / 2
-            if width(of: cut(starts[mid]), font: font) <= room { high = mid } else { low = mid + 1 }
-        }
-        return cut(starts[low])
     }
 
     /// The length of a short lead's start that is never cut: everything up to and including the
@@ -1324,12 +1325,14 @@ final class AddressPill: UIView {
             isSlidingHost = true
             updateLeadingGlyphs(animated: true)
         }
-        let label = UILabel()
+        let label = HostLabel()
         label.font = hostLabel.font
         label.adjustsFontForContentSizeCategory = true
         label.maximumContentSizeCategory = hostLabel.maximumContentSizeCategory
         label.textAlignment = .center
-        label.lineBreakMode = hostLabel.lineBreakMode
+        // Its own page's cut, not the leaving one's: an empty tab's "New Tab" at its end, an
+        // address at its head.
+        label.lineBreakMode = url == nil ? .byTruncatingTail : .byTruncatingHead
         let query = url.flatMap(searchQuery)
         func text(siteAlone: Bool) -> NSAttributedString {
             Self.hostText(
@@ -1348,6 +1351,9 @@ final class AddressPill: UIView {
         if let parts = Self.hostParts(of: url, query: query, lead: nil), !parts.subdomain.isEmpty,
            label.intrinsicContentSize.width > bounds.width - glyphsEdge + hostTrailing.constant {
             label.attributedText = text(siteAlone: true)
+            label.hostLength = (parts.site as NSString).length
+        } else if let parts = Self.hostParts(of: url, query: query, lead: nil) {
+            label.hostLength = (parts.whole as NSString).length
         }
         // Laid out as the resting host will be once the swipe lands (`display(url:)`), so it
         // arrives there with no sideways step: a long host beside Reload sits off center, cut
@@ -1864,6 +1870,132 @@ final class AddressPill: UIView {
 }
 
 /// The pill's Reload: its long press's menu opening is an interaction of its own (signpost).
+/// The resting host's label. Where its text is wider than its room it never cuts with an
+/// ellipsis: the text is drawn smaller, down to `FixedChoices.pillHostMinimumScale`, and if it
+/// is still too wide the host keeps its end and its head fades at the leading edge, behind the
+/// lead (the private mark and word, a lead's symbol), which stays whole. The host is the last
+/// `hostLength` UTF-16 units of the text; nil, the label is a plain one (the placeholder).
+/// Chrome on Android, Firefox and Brave mark the cut the same way (docs/research/url-display.md).
+final class HostLabel: UILabel {
+    var hostLength: Int? {
+        didSet {
+            guard hostLength != oldValue else { return }
+            lastFit = nil
+            setNeedsDisplay()
+            setNeedsLayout()
+        }
+    }
+
+    override var attributedText: NSAttributedString? {
+        didSet {
+            lastFit = nil
+            setNeedsLayout()
+        }
+    }
+
+    override var font: UIFont! {
+        didSet { lastFit = nil }
+    }
+
+    /// How the text is drawn where it is too wide: at which size, how wide the lead before the
+    /// host is, and whether the host's head still has to fade.
+    struct Fit {
+        let text: NSAttributedString
+        let width: CGFloat
+        let leadWidth: CGFloat
+        let scale: CGFloat
+        let fades: Bool
+    }
+
+    /// Nil where the text fits as it is (or the label is a plain one). Measured once per text
+    /// and width.
+    var fit: Fit? {
+        let room = bounds.width
+        if let last = lastFit, last.room == room { return last.fit }
+        let fit = makeFit(room: room)
+        lastFit = (room, fit)
+        return fit
+    }
+    private var lastFit: (room: CGFloat, fit: Fit?)?
+
+    private func makeFit(room: CGFloat) -> Fit? {
+        guard let hostLength, let text = attributedText, text.length > 0, room > 0 else { return nil }
+        let whole = scaled(text, by: 1)
+        let wholeWidth = ceil(whole.size().width)
+        guard wholeWidth > ceil(room) + 0.5 else { return nil }
+        let least = CGFloat(FixedChoices.pillHostMinimumScale)
+        // A hundredth under the exact share, so the rounded widths still fit.
+        let scale = max(least, (room / wholeWidth * 100).rounded(.down) / 100)
+        let drawn = scaled(text, by: scale)
+        let width = ceil(drawn.size().width)
+        let leadLength = max(0, text.length - hostLength)
+        let leadWidth = leadLength > 0
+            ? ceil(drawn.attributedSubstring(from: NSRange(location: 0, length: leadLength)).size().width) : 0
+        return Fit(text: drawn, width: width, leadWidth: leadWidth, scale: scale, fades: width > ceil(room) + 0.5)
+    }
+
+    /// `text` with every font given (the label's where a range has none) at `scale` of its size.
+    private func scaled(_ text: NSAttributedString, by scale: CGFloat) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: text)
+        let base = font ?? .preferredFont(forTextStyle: .body)
+        result.enumerateAttribute(.font, in: NSRange(location: 0, length: result.length)) { value, range, _ in
+            let font = value as? UIFont ?? base
+            result.addAttribute(.font, value: scale == 1 ? font : font.withSize(font.pointSize * scale), range: range)
+        }
+        return result
+    }
+
+    private let fadeMask = CAGradientLayer()
+    private var laidOutSize = CGSize.zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The pill keeps the label's drawing through its morph (`contentMode`): a new width
+        // needs a new drawing only here, where the fit depends on it.
+        if bounds.size != laidOutSize {
+            laidOutSize = bounds.size
+            if hostLength != nil { setNeedsDisplay() }
+        }
+        guard let fit, fit.fades, bounds.width > 0 else {
+            if layer.mask != nil { layer.mask = nil }
+            return
+        }
+        // Whole over the lead, clear at the host's cut edge, whole again a fade's width on.
+        let start = min(fit.leadWidth, bounds.width) / bounds.width
+        let end = min(fit.leadWidth + CGFloat(FixedChoices.pillHostFadeWidth), bounds.width) / bounds.width
+        let whole = UIColor.black.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeMask.frame = bounds
+        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
+        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
+        fadeMask.colors = [whole, whole, UIColor.clear.cgColor, whole, whole]
+        fadeMask.locations = [0, NSNumber(value: start), NSNumber(value: start), NSNumber(value: end), 1]
+        CATransaction.commit()
+        if layer.mask !== fadeMask { layer.mask = fadeMask }
+    }
+
+    override func drawText(in rect: CGRect) {
+        guard let fit, let context = UIGraphicsGetCurrentContext() else { return super.drawText(in: rect) }
+        let height = fit.text.size().height
+        let y = ((bounds.height - height) / 2).rounded()
+        guard fit.fades else {
+            // Smaller, and whole: centred in the room it now fits.
+            return fit.text.draw(at: CGPoint(x: ((bounds.width - fit.width) / 2).rounded(), y: y))
+        }
+        // The same text twice, so both parts share a baseline: from its start for the lead, and
+        // from its end for the host, each clipped to its side. A host is always left to right.
+        context.saveGState()
+        context.clip(to: CGRect(x: 0, y: 0, width: fit.leadWidth, height: bounds.height))
+        fit.text.draw(at: CGPoint(x: 0, y: y))
+        context.restoreGState()
+        context.saveGState()
+        context.clip(to: CGRect(x: fit.leadWidth, y: 0, width: max(0, bounds.width - fit.leadWidth), height: bounds.height))
+        fit.text.draw(at: CGPoint(x: bounds.width - fit.width, y: y))
+        context.restoreGState()
+    }
+}
+
 private final class ReloadButton: MenuReportingButton {
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,

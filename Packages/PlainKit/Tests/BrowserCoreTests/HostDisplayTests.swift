@@ -110,6 +110,12 @@ struct HostDisplayTests {
         (".", "."),
         ("a..com", "a..com"),
         (".com", ".com"),
+        // Not in plain ASCII form: never split (a percent-encoded label would hide the tenant).
+        ("alice.%67ithub.io", "alice.%67ithub.io"),
+        ("alice.github%2eio.evil.com", "alice.github%2eio.evil.com"),
+        ("bücher.example.com", "bücher.example.com"),
+        ("a b.example.com", "a b.example.com"),
+        ("user@example.com", "user@example.com"),
     ])
     func hostsWithoutASite(host: String, shown: String) {
         #expect(parts(host) == ("", shown, false), "\(host)")
@@ -140,6 +146,23 @@ struct HostDisplayTests {
             }
         }
         #expect(lines > 9000)
+    }
+
+    @Test func aNameLongerThanDNSAllowsIsNotSplit() {
+        let long = String(repeating: "a.", count: 130) + "example.com"
+        #expect(parts(long) == ("", long, false))
+    }
+
+    /// The host as `URL` gives it, port and user left out.
+    @Test func hostsFromURLs() throws {
+        for (address, subdomain, site) in [
+            ("https://user:pw@developer.apple.com:8443/a?b#c", "developer.", "apple.com"),
+            ("https://apple.com@evil.co.uk/login", "", "evil.co.uk"),
+            ("https://DEVELOPER.APPLE.COM/", "developer.", "apple.com"),
+        ] {
+            let host = try #require(URL(string: address)?.host())
+            #expect(parts(host) == (subdomain, site, true), "\(address)")
+        }
     }
 
     @Test func answersAreKept() {

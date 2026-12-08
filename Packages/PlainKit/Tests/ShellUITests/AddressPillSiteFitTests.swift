@@ -74,7 +74,25 @@ struct AddressPillSiteFitTests {
     @Test func theSiteAloneWhereTheHostHasNoRoom() throws {
         let pill = try pill(width: 215, host: "developer.apple.com", glyphs: false)
         #expect(try #require(pill.restingHostText).string == "apple.com")
-        #expect(pill.restingHostFits)
+        #expect(pill.restingHostFits && !pill.restingHostFades && pill.restingHostScale == 1)
+    }
+
+    /// The SE's pill: a site a little too long is drawn smaller, never under 90%; one still too
+    /// long keeps its end and fades at its head. No ellipsis either way.
+    @Test func aSiteTooLongIsDrawnSmallerThenFades() throws {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        func width(_ host: String) -> CGFloat { ceil((host as NSString).size(withAttributes: [.font: font]).width) }
+        // The pill's ends: 16 pt at the leading one, Reload's room at the trailing one.
+        let ends: CGFloat = 16 + 50
+        let small = try pill(width: width("wikipedia.org") * 0.95 + ends, host: "en.wikipedia.org")
+        #expect(try #require(small.restingHostText).string == "wikipedia.org")
+        #expect(small.restingHostScale < 1 && small.restingHostScale >= 0.9 && !small.restingHostFades)
+        let faded = try pill(width: width("stackoverflow.com") * 0.7 + ends, host: "stackoverflow.com")
+        #expect(try #require(faded.restingHostText).string == "stackoverflow.com", "the text is whole: no ellipsis")
+        #expect(faded.restingHostFades && faded.restingHostScale == 0.9)
+        #expect(faded.messagesButton?.alpha == 0 && faded.commentsButton?.alpha == 0)
+        let whole = try pill(width: width("stackoverflow.com") + ends + 2, host: "stackoverflow.com")
+        #expect(!whole.restingHostFades && whole.restingHostScale == 1)
     }
 
     /// At every width and in every state the pill draws the whole host, the site alone, or (with
@@ -92,20 +110,19 @@ struct AddressPillSiteFitTests {
                 let pill = try pill(width: width, host: host, reader: reader, notSecure: notSecure, isPrivate: isPrivate)
                 let shown = try shownHost(pill)
                 let note = "\(host) at \(width): \(try #require(pill.restingHostText).string)"
-                if shown == whole {
-                    #expect(pill.restingHostFits, "the whole host is chosen only where it fits. \(note)")
-                } else if shown == site {
-                    sawSiteAlone = true
-                } else {
-                    // Private pills cut in the text; the rest leave a site too long to the label.
-                    let kept = try #require(shown.hasPrefix("…") ? String(shown.dropFirst()) : nil, "\(note)")
-                    #expect(site.hasSuffix(kept) && kept.count < site.count, "only the site's own head is cut. \(note)")
+                // Never an ellipsis, never part of a subdomain: the whole host or the site.
+                #expect(shown == whole || shown == site, "\(note)")
+                if shown == site { sawSiteAlone = true }
+                if shown == whole, whole != site {
+                    #expect(!pill.restingHostFades && pill.restingHostScale == 1, "the whole host is chosen only where it fits. \(note)")
                 }
-                // A site is cut (by the label, or in the text) only after the glyphs gave way.
-                if !pill.restingHostFits || shown.hasPrefix("…") {
-                    #expect(shown != whole || whole == site, "\(note)")
+                // A site is drawn smaller or faded only after the glyphs gave way.
+                if pill.restingHostFades || pill.restingHostScale < 1 {
                     #expect(pill.messagesButton?.alpha == 0 && pill.commentsButton?.alpha == 0, "the glyphs yield first. \(note)")
+                    #expect(pill.restingHostScale >= CGFloat(FixedChoices.pillHostMinimumScale), "\(note)")
                 }
+                // The lead (the private mark, a symbol) is whole whenever there is room for it.
+                if width >= 150 { #expect(pill.restingHostFits, "\(note)") }
             }
             #expect(sawSiteAlone, "\(host): some width shows \(site) alone")
         }
@@ -122,7 +139,7 @@ struct AddressPillSiteFitTests {
         #expect((wide.string as NSString).substring(with: dim) == "apple.com.")
         let tight = try pill(width: 240, host: host)
         #expect(try #require(tight.restingHostText).string == "evil-site.co.uk")
-        #expect(tight.restingHostFits)
+        #expect(tight.restingHostFits && !tight.restingHostFades)
     }
 
     /// A glyph gives way before a site's name is cut: Messages, then Site Comments.
@@ -132,7 +149,7 @@ struct AddressPillSiteFitTests {
         let site = ceil(("stackoverflow.com" as NSString).size(withAttributes: [.font: font]).width)
         let pill = try pill(width: site + 90, host: "stackoverflow.com")
         #expect(try shownHost(pill) == "stackoverflow.com")
-        #expect(pill.restingHostFits, "the site is whole")
+        #expect(!pill.restingHostFades && pill.restingHostScale == 1, "the site is whole")
         #expect(pill.commentsButton?.alpha == 0, "Site Comments gave its room")
     }
 
@@ -152,7 +169,7 @@ struct AddressPillSiteFitTests {
             let pill = try pill(width: width, host: "developer.apple.com", isPrivate: true)
             let text = try #require(pill.restingHostText).string
             guard !text.contains("Private") else {
-                #expect(text.hasSuffix("apple.com") && !text.contains("…"), "\(width): \(text)")
+                #expect(text.hasSuffix("apple.com") && !pill.restingHostFades && pill.restingHostScale == 1, "\(width): \(text)")
                 continue
             }
             dropped = true

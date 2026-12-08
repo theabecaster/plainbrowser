@@ -55,7 +55,11 @@ public enum HostDisplay {
         let rooted = lowered.count > 1 && lowered.hasSuffix(".") && !lowered.hasSuffix("..")
         let name = rooted ? String(lowered.dropLast()) : lowered
         let labels = name.split(separator: ".", omittingEmptySubsequences: false)
-        guard labels.count > 1, !labels.contains(where: \.isEmpty), !isAddress(name, last: labels[labels.count - 1]),
+        // Only a name in its plain ASCII form is looked up: letters, digits and hyphens, at most a
+        // DNS name's 253 characters. A percent-encoded label ("%67ithub.io") or raw Unicode would
+        // miss its rule and be split at the wrong label, so such a host is shown whole.
+        guard labels.count > 1, name.utf8.count <= 253, labels.allSatisfy(isPlainLabel),
+              !isAddress(name, last: labels[labels.count - 1]),
               let suffixLabels = PublicSuffixList.suffixLabelCount(labels), suffixLabels < labels.count
         else {
             return HostParts(subdomain: "", site: droppingWWW(host), isRegistrable: false)
@@ -66,6 +70,12 @@ public enum HostDisplay {
         let site = labels[siteStart...].joined(separator: ".") + (rooted ? "." : "")
         let subdomain = before.isEmpty ? "" : before.joined(separator: ".") + "."
         return HostParts(subdomain: subdomain, site: site, isRegistrable: true)
+    }
+
+    private static func isPlainLabel(_ label: Substring) -> Bool {
+        !label.isEmpty && label.utf8.allSatisfy { byte in
+            (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 45 || byte == 95
+        }
     }
 
     /// A host with no known site keeps the pill's older rule: "www." goes when a name follows it.

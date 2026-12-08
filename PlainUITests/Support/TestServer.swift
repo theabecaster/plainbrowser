@@ -472,7 +472,11 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", styled("Plain Checkout", Self.checkoutCSS, """
                 <main><h1>Checkout</h1><h2>Payment</h2>
                 <iframe id="pay" title="Card" style="width:100%;height:230px;border:0"></iframe></main>
-                <script>document.getElementById('pay').src = location.origin.replace('127.0.0.1', 'localhost') + '/checkout-card';</script>
+                <script>
+                  // The same server under its other name: another site to the browser.
+                  const other = location.hostname === 'localhost' ? location.origin.replace('localhost', '127.0.0.1') : location.origin.replace('127.0.0.1', 'localhost');
+                  document.getElementById('pay').src = other + '/checkout-card';
+                </script>
                 """))
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))

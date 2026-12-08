@@ -121,7 +121,7 @@ final class AutoFillTests: XCTestCase {
         number.tap()
         let card = suggestion(in: app)
         XCTAssertTrue(card.waitFor(timeout: 5))
-        XCTAssertEqual(card.label, "Fill Visa ending in 4 2 4 2, on localhost")
+        XCTAssertEqual(card.label, "Fill Visa ending in 4 2 4 2, on 127.0.0.1")
         card.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { self.value("Card number", in: app) == "4242424242424242" })
     }
@@ -221,9 +221,14 @@ final class AutoFillTests: XCTestCase {
         // Fill is offered in private.
         field("First name", in: app).tap()
         XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        // The keyboard covers the card fields: put it away, so the next tap scrolls to them.
+        let done = app.buttons["Done"].firstMatch
+        if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5))
         // No card saved: a private tab never offers to add one.
         let number = field("Card number", in: app)
         number.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
         pause(1.5)
         XCTAssertFalse(suggestion(in: app).exists, "a private tab offered to add a card")
         number.typeText("4242424242424242")

@@ -132,6 +132,8 @@ struct HiddenItemsTests {
         // The next visit: hidden before the first paint, by the start script.
         try await harness.load("/b", in: tab)
         try await harness.load("/clutter", in: tab)
+        // The title comes from the page's process in its own message, which can trail the load's.
+        try await waitUntil("the page's title") { webView.title?.hasPrefix("first:") == true }
         #expect(webView.title == "first:none", "never shown, not even for a frame")
         #expect(try await display("promo-box", webView) == "none")
 

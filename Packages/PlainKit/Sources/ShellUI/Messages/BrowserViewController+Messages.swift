@@ -943,6 +943,7 @@ final class MessagesZoomSource: CardZoomSource {
 
     /// The card's picture has no edge of its own.
     func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) { (0, nil) }
+    func setTransitionEdgeHidden(for id: UUID?) {}
 
     /// The history zooms as one surface with the card; the header and the composer fade. The
     /// paper ground stays, so the zoomed history never runs under the status bar.

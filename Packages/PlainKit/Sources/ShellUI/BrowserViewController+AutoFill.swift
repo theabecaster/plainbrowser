@@ -33,6 +33,9 @@ final class AutoFillUIState {
     /// when the offer is made or its time is up, so a card's number never waits in memory.
     var waitingToSave: [(capture: AutoFillCapture, replacing: UUID?)] = []
     var waitingToSaveExpiry: Task<Void, Never>?
+    /// The page given room under it for the bar (`UIScrollView.autoFillBarRoom`), taken back when
+    /// the bar goes.
+    weak var roomedPage: UIScrollView?
 }
 
 extension BrowserViewController {
@@ -167,14 +170,22 @@ extension BrowserViewController {
         view.bringSubviewToFront(bar)
         view.layoutIfNeeded()
         bar.show()
-        // The focused field stays in view above the bar.
-        tab.revealAutoFillField(clearance: bar.bounds.height + Spacing.s * 2)
+        // The focused field and the control after it stay in view above the bar, and the page
+        // can scroll its end clear of it.
+        let clearance = bar.bounds.height + Spacing.s * 2
+        let page = session.pool.scrollView(for: tab)
+        if autoFillUI.roomedPage !== page { autoFillUI.roomedPage?.autoFillBarRoom = 0 }
+        page?.autoFillBarRoom = clearance
+        autoFillUI.roomedPage = page
+        tab.revealAutoFillField(clearance: clearance)
     }
 
     func hideAutoFillBar() {
         autoFillUI.load?.cancel()
         autoFillUI.note?.cancel()
         autoFillUI.shown = nil
+        autoFillUI.roomedPage?.autoFillBarRoom = 0
+        autoFillUI.roomedPage = nil
         if autoFillUI.isInstalled { autoFillUI.bar.hide() }
     }
 

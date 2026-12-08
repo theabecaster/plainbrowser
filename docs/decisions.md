@@ -12788,3 +12788,44 @@ policy is used.
   errors, the pill); `PostViewTests` (UI, the local test server standing in for the platforms
   through the Debug-only `-PlainPostViewTestSite`).
 - **Dependencies:** none added.
+
+## AutoFill's capsule leaves the page's next control clear (2026-12-08, followups)
+
+The capsule floats over the keyboard's top edge (not an input accessory: "AutoFill for addresses
+and cards" above). On the SE and the Duo's outer screen it covered the field after the focused
+one, or a checkout's Pay button, while the system's Previous, Next and Done bar sat under it.
+
+- **Chosen: the page makes room, the capsule stays where it is.** While the capsule shows, the
+  page's scroll range ends the capsule's height further down (`UIScrollView.autoFillBarRoom`,
+  added on top of the chrome's own inset by `followObscuredBottom`, taken back when the capsule
+  goes), and the reveal scrolls the focused field and the first control after it in its form
+  that the capsule covers (the next field, or the form's button) clear of the capsule, when the
+  two fit on screen together. A control wholly under the keyboard is the keyboard's Next's to
+  reach. A reveal measured for a field that has lost the focus since is dropped (the focus
+  serial), and a scroll WebKit made meanwhile counts toward it. The script only measures (`__plainAutoFill.reveal` returns how far, in CSS pixels);
+  the engine scrolls the scroll view natively, because a script's scroll stops at the
+  document's end, short of the added room.
+- **Not chosen: docking the capsule.** A full-width strip over the keyboard is an input
+  accessory in all but name and would sit where the system's password AutoFill and WebKit's
+  Previous, Next and Done live; it would still cover the page, only less visibly. Shrinking the
+  page's viewport for the capsule (an obscured bottom inset) relays the page out on every focus.
+- A control further down than the screen holds with the focused field is left where it is: the
+  focused field wins, and the user can scroll the rest clear into the added room.
+
+## The pill's site on the SE: what could still give way (2026-12-08, followups)
+
+On the SE "stackoverflow.com" fades at its head ("overflow.com"). The pill's ladder (docs/
+state-rules.md, "A host too long for the pill"; "The pill shows the site" above) already lets go
+of everything the rules allow: the subdomain, Messages, Site Comments, Page Appearance, the word
+"Private", then the size down to 90%. Beside the host only Reload is left, and the rules say
+Reload never yields. No rule was invented; the options, for the owner:
+
+- **(a) Reload yields on a narrow pill, only when the site would otherwise fade.** It frees about
+  44 pt, about five more letters (not measured: stackoverflow.com may still need a short fade
+  on the SE). Pull to refresh and the
+  page sheet still reload. Cost: the one control the owner asked for "easy access" to is
+  missing on the sites with the longest names.
+- **(b) A smaller minimum size (85% instead of 90%).** About one letter more; still the same text
+  to the eye, barely.
+- **(c) Keep the fade.** The site's end, which says whose page it is, always shows.
+

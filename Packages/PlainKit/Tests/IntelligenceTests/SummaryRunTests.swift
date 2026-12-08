@@ -21,11 +21,12 @@ import Testing
 
     func browse(
         _ query: String = "trail running", engine: SearchEngine = .duckDuckGo, model: ScriptedSummaryModel = ScriptedSummaryModel(),
-        browsing: ScriptedBrowsing = ScriptedBrowsing(resultsDelay: .milliseconds(20), pageDelay: .milliseconds(60))
+        browsing: ScriptedBrowsing = ScriptedBrowsing(resultsDelay: .milliseconds(20), pageDelay: .milliseconds(60)),
+        budgets: SummaryBudgets = Self.budgets
     ) -> (SummaryRun, Recorder) {
         let recorder = Recorder()
         let run = SummaryRun(
-            .search(query, engine: engine), model: model, results: browsing, pages: browsing, budgets: Self.budgets
+            .search(query, engine: engine), model: model, results: browsing, pages: browsing, budgets: budgets
         ) { recorder.reports.append($0) }
         return (run, recorder)
     }
@@ -33,7 +34,13 @@ import Testing
     @Test func browseForMeSearchesReadsThenWrites() async throws {
         let model = ScriptedSummaryModel(pace: .milliseconds(1))
         let browsing = ScriptedBrowsing(resultsDelay: .milliseconds(20), pageDelay: .milliseconds(60))
-        let (run, recorder) = browse(model: model, browsing: browsing)
+        // A replacement for a page without text starts only until a second before the read
+        // budget ends (`browseReplacementCutoff`): with the short budget that left half a second,
+        // and a loaded test Mac answered the empty page later, so its replacement never came.
+        let roomy = SummaryBudgets(
+            results: .seconds(2), reading: .seconds(4), firstSourceGrace: .milliseconds(500), retryBackoff: .milliseconds(10)
+        )
+        let (run, recorder) = browse(model: model, browsing: browsing, budgets: roomy)
         run.start()
         await run.finished()
 

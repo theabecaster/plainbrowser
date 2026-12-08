@@ -3,7 +3,7 @@
 
     test_results.py xcresult-failed <bundle.xcresult>      -only-testing ids that failed, one per line
     test_results.py xcresult-count <bundle.xcresult>       "<passed> <failed> <skipped> <seconds>"
-    test_results.py swift-failed <xunit.xml>...            swift test --filter patterns that failed
+    test_results.py swift-failed <xunit.xml>...            swift test --filter ids that failed (escaped)
     test_results.py swift-count <xunit.xml>...             "<run> <failed>"
 """
 import json
@@ -56,6 +56,14 @@ def swift_cases(paths):
     return cases
 
 
+def swift_id(cls, name):
+    # The test's id as `swift test --filter` matches it: Module.Suite/test. Swift Testing joins
+    # nested suites with slashes where xUnit's classname has periods, and adds the test's source
+    # location as one more component (`/File.swift:12:6`), which test.sh's pattern allows.
+    module, _, suites = cls.partition(".")
+    return f"{module}.{suites.replace('.', '/')}/{name}" if suites else f"{cls}/{name}"
+
+
 def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "xcresult-failed":
@@ -73,7 +81,7 @@ def main():
     elif cmd == "swift-failed":
         for cls, name, failed in swift_cases(args):
             if failed:
-                print(re.escape(f"{cls}/{name}"))
+                print(re.escape(swift_id(cls, name)))
     elif cmd == "swift-count":
         cases = swift_cases(args)
         print(len(cases), sum(1 for c in cases if c[2]))

@@ -1481,16 +1481,34 @@ final class PromptQueue {
     }
 }
 
+/// The key of `UIScrollView.autoFillBarRoom`.
+@MainActor private var autoFillBarRoomKey: UInt8 = 0
+
 extension UIScrollView {
     /// Makes the page's scroll range end above the resting chrome: `obscuredContentInsets` places
     /// fixed footers and the viewport, but leaves the range at the safe area, so without this the
     /// page's last lines would stay under the expanded bar. Set with the obscured inset, once per
     /// rest, never per frame: a range change, not a relayout.
     func followObscuredBottom(_ obscuredBottom: CGFloat) {
+        let room = autoFillBarRoom
         let system = adjustedContentInset.bottom - contentInset.bottom
-        let bottom = max(0, obscuredBottom - system)
+        let bottom = max(0, obscuredBottom - system) + room
         guard abs(contentInset.bottom - bottom) > 0.5 else { return }
         contentInset.bottom = bottom
+    }
+
+    /// Room at the end of the page's scroll range while the AutoFill bar floats over the keyboard,
+    /// as tall as the bar: the page's last controls (a checkout's Pay button) can scroll clear of
+    /// it. Kept apart from the chrome's inset (`followObscuredBottom` adds it), so a rest of the
+    /// chrome while the bar shows keeps it, and taking it away leaves the chrome's inset alone.
+    var autoFillBarRoom: CGFloat {
+        get { (objc_getAssociatedObject(self, &autoFillBarRoomKey) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0 }
+        set {
+            let old = autoFillBarRoom
+            guard abs(old - newValue) > 0.5 else { return }
+            objc_setAssociatedObject(self, &autoFillBarRoomKey, NSNumber(value: Double(newValue)), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            contentInset.bottom = max(0, contentInset.bottom - old + newValue)
+        }
     }
 
     /// Keeps a page that WebKit put at its top under a floating top bar, not behind it. WebKit's

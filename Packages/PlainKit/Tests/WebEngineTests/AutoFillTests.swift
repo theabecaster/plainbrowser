@@ -108,6 +108,13 @@ struct AutoFillEngineTests {
                   document.getElementById('b').src = other + '/expiry-frame';
                 </script>
                 """))
+        case "/far":
+            // Fields parked where the user never looked: far down a page made tall, and off to the side.
+            return .html(Pages.page(title: "Far", body: """
+                <form><input id=seen autocomplete=name>
+                <input id=far autocomplete=email style="position:absolute;top:5000px">
+                <input id=side autocomplete=tel style="position:absolute;left:3000px;top:0"></form>
+                """))
         case "/spa":
             return .html(Pages.page(title: "SPA", body: """
                 <div id=root><input id=number placeholder="Card number"><input id=exp placeholder="MM / YY">
@@ -256,6 +263,32 @@ struct AutoFillEngineTests {
         let ids = ["seen", "none", "invisible", "clear", "faint", "away", "tiny", "boxed", "clipped", "hid", "aria", "covered", "readonly"]
         let filled = try await values(ids, in: harness, tab: tab)
         #expect(filled == ["Ada Lovelace"] + Array(repeating: "", count: ids.count - 1), "\(zip(ids, filled).map { "\($0)=\($1)" })")
+    }
+
+    @Test func aFieldFarFromTheFocusedOneGetsNothing() async throws {
+        let harness = try await Harness(route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = try await open("/far", in: harness)
+        let offer = try #require(try await focus("seen", in: harness, tab: tab))
+        #expect(await tab.fill(.address(Self.address), for: offer).filled == 1)
+        #expect(try await values(["far", "side"], in: harness, tab: tab) == ["", ""])
+    }
+
+    @Test func aFieldThatChangedItsWordsAfterTheOfferGetsNothing() async throws {
+        let harness = try await Harness(route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = try await open("/checkout", in: harness)
+        let offer = try #require(try await focus("number", in: harness, tab: tab))
+        // The page turns the expiry field into something else while the user confirms.
+        try await page("const el = document.getElementById('exp'); el.setAttribute('autocomplete', 'off'); el.name = 'coupon'", in: harness, tab: tab)
+        let outcome = await tab.fill(.card(Self.card), for: offer)
+        #expect(outcome.filled == 2)
+        #expect(try await values(["number", "exp", "month"], in: harness, tab: tab) == ["4242424242424242", "", "3"])
+        // And a focused field that changed takes the whole fill down.
+        let again = try await open("/checkout", in: harness)
+        let second = try #require(try await focus("number", in: harness, tab: again))
+        try await page("document.getElementById('number').setAttribute('autocomplete', 'off')", in: harness, tab: again)
+        #expect(await again.fill(.card(Self.card), for: second) == .nothing)
     }
 
     @Test func anOfferDiesWithItsPage() async throws {

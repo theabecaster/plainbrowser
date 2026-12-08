@@ -21,6 +21,7 @@ extension MessagesEngine: HandoffOutbox {
             try? FileManager.default.removeItem(at: files.trustSnapshot)
             try? FileManager.default.removeItem(at: files.avatars)
             snapshotInputs = nil
+            snapshotForced = false
         }
     }
 
@@ -30,7 +31,10 @@ extension MessagesEngine: HandoffOutbox {
     /// write runs once that write ends, so an older read never replaces a newer one on disk
     /// (TestFlight 2612070846: the sheet said "No conversations yet" to an account with friends).
     func writeTrustSnapshotIfNeeded(force: Bool = false) async {
-        if force { snapshotInputs = nil }
+        // Kept as a flag until the next write starts: clearing the inputs here was undone by a
+        // write under way, which set them as it ended, so the forced write found nothing changed
+        // and an older file stayed (a full parallel test run hit it).
+        if force { snapshotForced = true }
         if snapshotWriting {
             snapshotAgain = true
             return
@@ -39,6 +43,10 @@ extension MessagesEngine: HandoffOutbox {
         defer { snapshotWriting = false }
         repeat {
             snapshotAgain = false
+            if snapshotForced {
+                snapshotForced = false
+                snapshotInputs = nil
+            }
             await writeTrustSnapshotOnce()
         } while snapshotAgain
     }

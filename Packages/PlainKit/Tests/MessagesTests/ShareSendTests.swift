@@ -483,23 +483,25 @@ import Testing
     }
 
     /// No network at all: nothing left the phone. Send Later hands the record to Plain, which
-    /// sends it when it can; Cancel instead deletes it, and nothing is ever sent.
+    /// sends it when it can; Cancel instead deletes it, and nothing is ever sent. The sheet's own
+    /// requests fail: a failure any client could take was sometimes taken by Ben's app under
+    /// load, and the sheet's send then went through.
     @Test func offlineThenSendLaterOrCancel() async throws {
         let w = try await Self.world()
         // Plain is in the background: only the sheet talks to the server.
         await w.pair.ana.engine.setActive(false)
         let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
-        await w.pair.server.fail("/devices", times: 1)
+        await w.pair.server.fail("/devices", times: 1, by: Self.sheet)
         let first = await w.share.send(.init(url: nil, text: "later"), to: [w.ben])
         #expect(first.failed.map(\.reason) == [.offline])
         #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posted)
         w.share.sendLater()
         #expect(await w.importRecords() == 1)
         await w.pair.ana.engine.setActive(true)
-        try await eventually("Plain sent it") { await w.pair.ben.texts(in: w.pair.conversation) == ["later"] }
+        try await eventually("Plain sent it", seconds: 30) { await w.pair.ben.texts(in: w.pair.conversation) == ["later"] }
 
         await w.pair.ana.engine.setActive(false)
-        await w.pair.server.fail("/devices", times: 1)
+        await w.pair.server.fail("/devices", times: 1, by: Self.sheet)
         let second = await w.share.send(.init(url: nil, text: "never"), to: [w.ben])
         #expect(second.failed.map(\.reason) == [.offline])
         w.share.discardKept()

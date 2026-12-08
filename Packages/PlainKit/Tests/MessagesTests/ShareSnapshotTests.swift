@@ -72,6 +72,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
         let pair = try await Pair.make(shared: shared)
         try await eventually("Ben is a target") { Self.titles(shared, pair.ana) == ["ben"] }
+        // Plain goes to the background, and its last write, if one is under way, ends first: the
+        // older file must be the one on disk when Plain comes back.
+        await pair.ana.engine.setActive(false)
+        try await eventually("no write under way") { await pair.ana.engine.snapshotWriting == false }
         // The older file: the same account, device and key, from before Ben.
         let session = try #require(MessagesSessionFile.read(shared.session))
         var old = try #require(shared.snapshot(secrets: pair.ana.secrets, session: session))
@@ -81,7 +85,6 @@ import Testing
         try DurableFile.publish(try #require(old.file(key: key)), at: shared.trustSnapshot)
         #expect(Self.titles(shared, pair.ana) == [])
 
-        await pair.ana.engine.setActive(false)
         await pair.ana.engine.setActive(true)
         try await eventually("Ben is back") { Self.titles(shared, pair.ana) == ["ben"] }
         await pair.stop()

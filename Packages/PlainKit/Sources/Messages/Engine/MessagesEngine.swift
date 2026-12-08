@@ -137,6 +137,8 @@ actor MessagesEngine: MessagesBackend {
     /// read never lands after a newer one.
     var snapshotWriting = false
     var snapshotAgain = false
+    /// A forced write is owed: the write after the one under way writes whatever it holds.
+    var snapshotForced = false
     /// The queue batch being processed; the next waits for it.
     var processGate: Task<Void, Never>?
     /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.

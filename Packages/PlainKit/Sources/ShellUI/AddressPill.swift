@@ -866,7 +866,7 @@ final class AddressPill: UIView {
             guard let self, !self.showsDarkPages else { return }
             self.darkPagesButton.isHidden = true
         }
-        guard animated, window != nil, !isEditing else {
+        guard animated, window != nil, UIView.areAnimationsEnabled, !isEditing else {
             UIView.performWithoutAnimation(changes)
             finish()
             return

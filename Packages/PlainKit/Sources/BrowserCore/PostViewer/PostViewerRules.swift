@@ -80,7 +80,8 @@ public struct PostViewerState: Sendable, Equatable {
     public enum Open: Sendable, Equatable {
         /// The warm page is this post's: it shows again as it was, with no load.
         case reuseWarm
-        /// A new page loads. `dropsWarm`: another post's warm page goes first.
+        /// A new page loads. `dropsWarm`: a warm page (another post's, or this one's past its
+        /// time) goes first.
         case load(dropsWarm: Bool)
         /// A viewer is already opening or closing, or shows this very post: nothing happens.
         case refused
@@ -99,6 +100,8 @@ public struct PostViewerState: Sendable, Equatable {
             phase = .opening
             return .replace
         case .closed:
+            // A warm page past its time whose expiry has not run yet is released by this open.
+            let hadWarm = warm != nil
             expire(now: now)
             shown = key
             phase = .opening
@@ -107,10 +110,9 @@ public struct PostViewerState: Sendable, Equatable {
                 warmUntil = nil
                 return .reuseWarm
             }
-            let drops = warm != nil
             warm = nil
             warmUntil = nil
-            return .load(dropsWarm: drops)
+            return .load(dropsWarm: hadWarm)
         }
     }
 

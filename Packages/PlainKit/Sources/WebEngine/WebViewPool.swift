@@ -758,6 +758,22 @@ public final class WebViewPool {
         Tab(id: id, openerID: nil, isPrivate: isPrivate, profileID: profile, pool: self, restoring: state)
     }
 
+    /// A regular tab that is in no list: the post viewer's page (docs/research/post-viewing.md).
+    /// The pool owns its web view as any tab's, and writes nothing of it to disk: no state file,
+    /// no thumbnail. `adoptDetached` makes it an ordinary tab.
+    public func makeDetachedTab(profile: ProfileID = Profile.defaultID) -> Tab {
+        let tab = makeTab(profile: profile)
+        tab.isDetached = true
+        return tab
+    }
+
+    /// "Open as Tab": the detached tab is a listed tab from here on, saved like any other.
+    public func adoptDetached(_ tab: Tab) {
+        guard tab.isDetached else { return }
+        tab.isDetached = false
+        if let slot = slots[tab.id] { scheduleSave(slot) }
+    }
+
     /// A tab saved earlier (a relaunch, Reopen Closed Tab, the archive) that shows `url` and
     /// `title` until it is opened. Its history, scroll and sessionStorage come from its state file
     /// in `tabStates`, read and decoded off the main thread when it first gets a web view; without
@@ -966,6 +982,8 @@ public final class WebViewPool {
     /// A snapshot draws the page under Screen Time's cover, so a page a parent's limit blocks
     /// gets no thumbnail, and loses the one it had: the gallery shows no card image for it.
     private func captureThumbnail(of slot: Slot, for tab: Tab) {
+        // A page in no list has no card to picture.
+        guard !tab.isDetached else { return }
         // Under a post frame the tab's own web view is not what the tab shows: no picture of it.
         if slot.webView.isBlockedByScreenTime || tab.showsPostFrame {
             thumbnails.remove(tab.id)
@@ -1043,7 +1061,7 @@ public final class WebViewPool {
     public func saveAllTabs() async {
         let background = BackgroundWork.begin("Plain.saveTabs")
         defer { background?.end() }
-        for slot in slots.values where slot.tab?.isPrivate == false {
+        for slot in slots.values where slot.tab?.isPrivate == false && slot.tab?.isDetached == false {
             slot.pendingSave?.cancel()
             await save(slot, fetchingSessionStorage: true)
         }
@@ -1322,7 +1340,7 @@ public final class WebViewPool {
     /// or discard during its next navigation (`currentState`).
     func scheduleSave(_ slot: Slot) {
         guard let tab = slot.tab else { return }
-        let saves = tabStates != nil && !tab.isPrivate
+        let saves = tabStates != nil && !tab.isPrivate && !tab.isDetached
         slot.pendingSave?.cancel()
         slot.pendingSave = Task { [weak self, weak slot] in
             try? await Task.sleep(for: EngineChoices.saveDebounce)
@@ -1338,7 +1356,7 @@ public final class WebViewPool {
 
     private func save(_ slot: Slot, fetchingSessionStorage: Bool) async {
         // A tab whose saved file is still being read must not overwrite it with less.
-        guard let tabStates, let tab = slot.tab, slots[tab.id] === slot, !tab.isPrivate, !tab.readsSavedState
+        guard let tabStates, let tab = slot.tab, slots[tab.id] === slot, !tab.isPrivate, !tab.isDetached, !tab.readsSavedState
         else { return }
         guard !defersSave(of: slot, tab: tab, to: tabStates, fetchingSessionStorage: fetchingSessionStorage) else { return }
         let session = fetchingSessionStorage ? await fetchSessionStorage(slot.webView) : nil

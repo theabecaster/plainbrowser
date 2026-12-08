@@ -270,7 +270,6 @@ extension BrowserViewController {
         }
         let deadline = ContinuousClock.now + FixedChoices.postFrameLoadWait
         viewer.readyWatch = Task { [weak self, weak tab] in
-            var sawLoading = false
             var how = "failed"
             while ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
@@ -281,12 +280,11 @@ extension BrowserViewController {
                     how = phase == .shown ? "frame" : "failed"
                     break
                 }
-                if tab.isLoading {
-                    sawLoading = true
-                    continue
-                }
+                if tab.isLoading { continue }
                 if tab.loadError != nil { break }
-                if sawLoading, tab.tier == .live {
+                // Committed and no longer loading, however fast that was (a cached page can end
+                // before the first look): the web view has an address only once a page is in it.
+                if tab.tier == .live, self.session.pool.webView(for: tab)?.url != nil {
                     // Loaded: one more beat for WebKit to put the first frame on screen.
                     try? await Task.sleep(for: .milliseconds(100))
                     how = "page"
@@ -496,11 +494,13 @@ extension BrowserViewController {
     /// "Open as Tab": the viewer's page becomes a tab of the window, with the web view it has
     /// (the pool moves it to the page's place; nothing loads, and what plays goes on playing).
     /// From here it is a tab like any other: in the list, in History, kept across a relaunch.
-    func promotePostViewer() {
+    /// - Returns: whether the page became a tab.
+    @discardableResult
+    func promotePostViewer() -> Bool {
         let state = messagesUI
         let viewer = viewerUI
         guard state.zoom == nil, !isShowingGallery, presentedViewController == nil,
-              let tab = viewer.tab, let viewerView = viewer.view, viewer.rules.promote() else { return }
+              let tab = viewer.tab, let viewerView = viewer.view, viewer.rules.promote() else { return false }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.postViewerPromote, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.postViewerPromote, interval) }
@@ -544,6 +544,7 @@ extension BrowserViewController {
         postViewerNotePromotion()
         #endif
         UIAccessibility.post(notification: .screenChanged, argument: nil)
+        return true
     }
 
     // MARK: The menu

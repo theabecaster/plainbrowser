@@ -100,10 +100,11 @@ import Testing
         #expect(expired.warm == nil)
         let result10 = expired.expire(now: Self.now.addingTimeInterval(61))
         #expect(!result10)
-        // Past its time, the same card loads again.
+        // Past its time, the same card loads again, and the page that waited is released (its
+        // expiry may not have run yet).
         var late = state
         let result11 = late.open(Self.reel, now: Self.now.addingTimeInterval(61))
-        #expect(result11 == .load(dropsWarm: false))
+        #expect(result11 == .load(dropsWarm: true))
         // Another card takes the warm page's place.
         let result12 = state.open(Self.article, now: Self.now.addingTimeInterval(5))
         #expect(result12 == .load(dropsWarm: true))

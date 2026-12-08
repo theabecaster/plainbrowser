@@ -371,7 +371,7 @@ final class EngineTabs {
     /// pool owns its web view as any tab's; the store never hears of it, so it has no card, no
     /// row, no saved state and no place in iCloud tabs, until `adoptDetached` makes it a tab.
     func makeDetachedTab() -> Tab {
-        pool.makeTab(profile: activeProfile)
+        pool.makeDetachedTab(profile: activeProfile)
     }
 
     /// "Open as Tab": the viewer's page joins the window's list at the end, shown, with the
@@ -381,13 +381,14 @@ final class EngineTabs {
         let interval = signposter.beginInterval(Signposts.tabOpen, id: signposter.makeSignpostID(), "viewer")
         defer { signposter.endInterval(Signposts.tabOpen, interval) }
         adopt(tab)
+        pool.adoptDetached(tab)
         store.open(tab.savedURL, title: tab.title.isEmpty ? nil : tab.title, in: window, profile: tab.profileID, id: tab.id)
         checkProfile()
     }
 
     /// The viewer closed its page for good: the pool releases everything it held for it.
     func closeDetached(_ tab: Tab) {
-        guard engineTabs[tab.id] == nil else { return }
+        guard engineTabs[tab.id] == nil, tab.isDetached else { return }
         pool.close(tab, keepingSavedState: false)
     }
 

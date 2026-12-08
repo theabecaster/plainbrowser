@@ -259,6 +259,10 @@ extension BrowserViewController {
         let store = autoFillStore
         let passed = TestIsolation.defaults.integer(forKey: Self.passedKey)
         let asked = autoFillUI.asked
+        // The offer is about the page that was just sent: it is made while that tab is still on
+        // screen and soon, or not at all. What the form held is dropped with it.
+        let deadline = ContinuousClock.now + FixedChoices.autoFillSaveOfferWait
+        let tabID = tab.id
         Task { [weak self] in
             let addresses = (try? await store.addresses()) ?? []
             let cards = (try? await store.cards()) ?? []
@@ -272,7 +276,11 @@ extension BrowserViewController {
             }
             guard let self, !offers.isEmpty else { return }
             offers.forEach { autoFillUI.asked.insert(AutoFillRules.key($0.capture)) }
-            showToastWhenFree { [weak self] in self?.offerToSave(offers) }
+            showToastWhenFree { [weak self] in
+                guard let self, ContinuousClock.now < deadline, currentTab?.id == tabID || isShownInOtherPane(tabID)
+                else { return }
+                offerToSave(offers)
+            }
         }
     }
 

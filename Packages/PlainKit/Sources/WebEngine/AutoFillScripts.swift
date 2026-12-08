@@ -54,6 +54,11 @@ enum AutoFillScripts {
     /// field made to be filled unseen.
     static let smallestField = 8
 
+    /// How far, in CSS pixels, a field may be above or below the focused one and still be filled
+    /// or described as visible: about two screens. A field parked far down a page made tall for
+    /// it is one the user never saw when they tapped.
+    static let farthestField = 1500
+
     static func source(captures: Bool, allowsSynthetic: Bool = false) -> String {
         """
         (() => {
@@ -61,7 +66,7 @@ enum AutoFillScripts {
           const LIMIT = \(FixedChoices.autoFillFieldsRead), TEXT = \(FixedChoices.autoFillTextLimit);
           const OPTIONS = \(FixedChoices.autoFillOptionsRead), SMALLEST = \(smallestField);
           const CAPTURES = \(captures), SYNTHETIC = \(allowsSynthetic);
-          const FRAME_FIELDS = \(FixedChoices.autoFillCardFrameFields * 2);
+          const FRAME_FIELDS = \(FixedChoices.autoFillCardFrameFields * 2), FAR = \(farthestField);
           const SKIP = new Set(['hidden', 'password', 'submit', 'button', 'reset', 'image', 'file', 'checkbox',
             'radio', 'range', 'color', 'search', 'date', 'datetime-local', 'time', 'week', 'url']);
           const post = (message) => {
@@ -69,9 +74,14 @@ enum AutoFillScripts {
           };
           const doc = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
           const isSub = window !== window.top;
-          // Snapshots by key: the elements, in the order they were described.
+          // Snapshots by key: the elements, in the order they were described, and what each said
+          // about itself then. A snapshot never changes: every focus makes a new one, so a fill
+          // or a mark reaches exactly the fields the engine read, or none.
           const forms = new Map();
+          // The newest snapshot of a form (or of the document's formless fields).
           const keys = new WeakMap();
+          // Fields the user typed in or chose in themselves.
+          const typed = new WeakSet();
           let serial = 0;
           let focused = null;
 
@@ -81,6 +91,7 @@ enum AutoFillScripts {
             if (tag === 'select' || tag === 'textarea') return true;
             return tag === 'input' && !SKIP.has((el.getAttribute('type') || 'text').toLowerCase());
           };
+          const REPLACED = new Set(['img', 'canvas', 'video', 'iframe', 'svg', 'picture', 'object', 'embed', 'input', 'select', 'textarea']);
           const clean = (text) => (text || '').replace(/\\s+/g, ' ').trim().slice(0, TEXT);
 
           const parentOf = (node) => node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
@@ -125,8 +136,26 @@ enum AutoFillScripts {
             }
             if (!hit) return false;
             if (hit === el || el.contains(hit) || hit.contains(el)) return false;
-            if (hit.localName === 'label' || (hit.closest && hit.closest('label'))) return false;
-            return hit.parentElement !== el.parentElement;
+            // The field's own label laid over it (a floating label) is not a cover.
+            const label = hit.closest ? hit.closest('label') : null;
+            if (label && el.labels && [...el.labels].includes(label)) return false;
+            // Nor is see-through text beside it (a placeholder a site draws itself).
+            if (hit.parentElement === el.parentElement && !REPLACED.has(hit.localName) && !hit.firstElementChild) {
+              const style = getComputedStyle(hit);
+              const clear = style.backgroundImage === 'none'
+                && /^(transparent|rgba\\(.*,\\s*0\\))$/.test(style.backgroundColor) && style.backdropFilter === 'none';
+              if (clear) return false;
+            }
+            return true;
+          };
+
+          // Close enough to the field the user is in to be part of what they see as its form, and
+          // not parked off to the side of the screen.
+          const near = (el, from) => {
+            if (el === from || !from || !from.isConnected) return true;
+            const rect = el.getBoundingClientRect(), base = from.getBoundingClientRect();
+            if (rect.right <= 0 || rect.left >= innerWidth) return false;
+            return Math.abs(rect.top - base.top) <= FAR;
           };
 
           // A label's own words: not the choices of a list it wraps, nor another field's text.
@@ -163,13 +192,17 @@ enum AutoFillScripts {
             return '';
           };
 
-          const describe = (el) => {
+          // What a field says it is. The engine classified it from this, so a field that says
+          // something else later is no longer the field the engine read.
+          const signature = (out) => [out.tag, out.type, out.ac, out.name, out.id, out.label, out.ph, out.aria, out.max].join('\\u0001');
+
+          const describe = (el, from) => {
             const tag = el.localName;
             const out = {
               tag, type: tag === 'input' ? (el.getAttribute('type') || 'text') : '',
               ac: clean(el.getAttribute('autocomplete')), name: clean(el.getAttribute('name')), id: clean(el.id),
               label: labelOf(el), ph: clean(el.getAttribute('placeholder')), aria: clean(el.getAttribute('aria-label')),
-              max: el.maxLength > 0 ? el.maxLength : 0, vis: visible(el), edit: !el.disabled && !el.readOnly,
+              max: el.maxLength > 0 ? el.maxLength : 0, vis: visible(el) && near(el, from), edit: !el.disabled && !el.readOnly,
               empty: tag === 'select' ? (el.selectedIndex <= 0 || el.value === '') : el.value === '',
             };
             if (tag === 'select') {
@@ -204,7 +237,7 @@ enum AutoFillScripts {
             return { owner: document, list: [...document.querySelectorAll('input,select,textarea')].filter((field) => isField(field) && !field.form) };
           };
 
-          const snapshot = (el) => {
+          const snapshot = (el, pinned = false) => {
             let { owner, list } = scopeOf(el);
             let at = list.indexOf(el);
             if (at < 0) { list = [el]; at = 0; }
@@ -213,16 +246,30 @@ enum AutoFillScripts {
               list = list.slice(start, start + LIMIT);
               at = list.indexOf(el);
             }
-            let key = keys.get(owner);
-            if (!key) { key = String(++serial); keys.set(owner, key); }
-            const entry = forms.get(key) || { marked: null, touched: false, held: null };
-            entry.els = list;
-            entry.owner = owner;
-            forms.delete(key);
+            const key = String(++serial);
+            const fields = list.map((field) => describe(field, el));
+            const before = forms.get(keys.get(owner));
+            const entry = {
+              els: Object.freeze(list.slice()), sigs: Object.freeze(fields.map(signature)), owner, pinned,
+              marked: null, touched: before ? before.touched : false, held: null, watching: false,
+            };
+            keys.set(owner, key);
             forms.set(key, entry);
-            while (forms.size > 8) forms.delete(forms.keys().next().value);
-            return { key, focused: at, fields: list.map(describe) };
+            // The oldest go, except the one a frame announced: its siblings' fill comes by that key.
+            for (const [old, other] of forms) {
+              if (forms.size <= 8) break;
+              if (!other.pinned && old !== key) forms.delete(old);
+            }
+            return { key, focused: at, fields };
           };
+
+          // The field at `index` of a snapshot, if it is still the field that was described.
+          const same = (entry, index) => {
+            const el = entry.els[index];
+            if (!el || !isField(el) || !el.isConnected) return null;
+            return signature(describe(el, null)) === entry.sigs[index] ? el : null;
+          };
+          const newest = (key, entry) => keys.get(entry.owner) === key;
 
           const target = (event) => {
             const path = event.composedPath ? event.composedPath() : [];
@@ -258,6 +305,7 @@ enum AutoFillScripts {
             filled.delete(el);
             if (el === focused) post({ t: 'edit', doc, empty: el.value === '' });
             if (!CAPTURES) return;
+            typed.add(el);
             for (const entry of forms.values()) {
               if (entry.els.includes(el)) entry.touched = true;
             }
@@ -329,16 +377,20 @@ enum AutoFillScripts {
             // Fills the snapshot `key` of this document. `origin` is the frame's origin as the
             // engine saw it when the user was offered the fill: a frame that went elsewhere since
             // gets nothing.
-            fill(key, origin, instructions, next) {
+            fill(key, origin, instructions, next, from) {
               if (location.origin !== origin) return { filled: 0, refused: 'origin' };
               const entry = forms.get(key);
               if (!entry) return { filled: 0, refused: 'form' };
+              // The field the user was in when they were offered the fill: gone or changed, and
+              // nothing is filled.
+              const base = same(entry, from);
+              if (!base) return { filled: 0, refused: 'field' };
               let count = 0, skipped = 0;
               filling = true;
               try {
                 for (const instruction of instructions) {
-                  const el = entry.els[instruction.i];
-                  if (!el || !isField(el) || !el.isConnected || el.disabled || el.readOnly || !visible(el) || covered(el)) {
+                  const el = same(entry, instruction.i);
+                  if (!el || el.disabled || el.readOnly || !visible(el) || !near(el, base) || covered(el)) {
                     skipped++;
                     continue;
                   }
@@ -353,9 +405,9 @@ enum AutoFillScripts {
               } finally {
                 filling = false;
               }
-              const after = next >= 0 ? entry.els[next] : null;
+              const after = next >= 0 ? same(entry, next) : null;
               let moved = false;
-              if (count && after && after.isConnected && !after.disabled && visible(after)) {
+              if (count && after && !after.disabled && visible(after)) {
                 after.focus({ preventScroll: false });
                 moved = true;
               }
@@ -394,7 +446,7 @@ enum AutoFillScripts {
             const announce = () => {
               const list = [...document.querySelectorAll('input,select,textarea')].filter(isField);
               if (!list.length || list.length > FRAME_FIELDS) return false;
-              const shot = snapshot(list[0]);
+              const shot = snapshot(list[0], true);
               post({ t: 'frame', doc, key: shot.key, fields: shot.fields });
               return true;
             };
@@ -409,8 +461,10 @@ enum AutoFillScripts {
             const out = {};
             let any = false;
             for (const index of entry.marked || []) {
-              const el = entry.els[index];
-              if (!el || !isField(el) || filled.has(el)) continue;
+              // Only a field that is still what the engine read (a name field turned into a
+              // security code field is not), and only what the user put in it themselves.
+              const el = same(entry, index);
+              if (!el || filled.has(el) || !typed.has(el) || el.type === 'password') continue;
               const value = el.localName === 'select'
                 ? (el.selectedIndex >= 0 ? (el.options[el.selectedIndex].text || el.value) : '')
                 : el.value;
@@ -450,7 +504,9 @@ enum AutoFillScripts {
             }, 500);
           };
 
+          // Only events the browser made itself count: a page can't say a form was sent.
           addEventListener('submit', (event) => {
+            if (!event.isTrusted && !SYNTHETIC) return;
             const key = keys.get(event.target);
             const entry = key && forms.get(key);
             if (!entry || !entry.touched || !entry.marked) return;
@@ -459,16 +515,18 @@ enum AutoFillScripts {
           }, true);
 
           addEventListener('click', (event) => {
+            if (!event.isTrusted && !SYNTHETIC) return;
             const el = target(event);
             const button = el && el.closest ? el.closest('button, input[type=submit], input[type=button], [role=button], a') : null;
             if (!button) return;
             for (const [key, entry] of forms) {
-              if (entry.touched && entry.marked && entry.owner === document) watch(key, entry, true);
+              if (entry.touched && entry.marked && entry.owner === document && newest(key, entry)) watch(key, entry, true);
             }
           }, true);
 
-          addEventListener('pagehide', () => {
-            for (const [key, entry] of forms) send(key, entry, 'hide');
+          addEventListener('pagehide', (event) => {
+            if (!event.isTrusted) return;
+            for (const [key, entry] of forms) if (newest(key, entry)) send(key, entry, 'hide');
           }, true);
         })();
         """

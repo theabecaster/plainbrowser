@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import PerfSignposts
 import SwiftUI
+import UIKit
 
 /// Settings > AutoFill: saved addresses and cards, each list with its Add row and one footer
 /// (docs/ui-reference.md, "AutoFill"). No switch: with nothing saved, nothing is ever offered.
@@ -80,6 +81,11 @@ public struct AutoFillSettingsView: View {
         // On the list, not a row: a destination inside a lazy row is dropped when the row is.
         .navigationDestination(item: $openedCard) { card in
             AutoFillCardEditor(model: model, card: card)
+        }
+        // A card on screen was released by Face ID for this look at it: leaving the app ends the
+        // look, and the next one asks again.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            openedCard = nil
         }
         .task { await model.load() }
     }

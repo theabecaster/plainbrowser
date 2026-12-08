@@ -426,21 +426,34 @@ extension WebViewPool {
         // Decided again at the fill, from the same facts as the offer.
         if source.group == .card, !known.isSecure { return .nothing }
         if source.group == .address, !known.isPageOrigin { return .nothing }
+        // The page and its frames as they are now, before anything is awaited: a new page, or a
+        // frame that turns up while the fill runs, gets nothing.
+        let commits = slot.autoFill.commits
+        let siblings = slot.autoFill.frames.values.filter {
+            $0.document != known.document && $0.origin == known.origin && (source.group == .address || $0.isSecure)
+        }
         // And the frame is still one a person can see: a page may not hide it after the offer.
         if !known.frame.isMainFrame {
-            guard await frameIsShown(in: slot), slot.tab === tab else { return .nothing }
+            guard await frameIsShown(in: slot), slot.tab === tab, slot.autoFill.commits == commits else { return .nothing }
         }
         let interval = Signposts.signposter.beginInterval(Signposts.autoFillFill)
         let instructions = AutoFillPlan.instructions(for: source, in: known.form, focused: active.focused)
         let next = source.group == .card ? known.form.securityCodeField(near: active.focused) : nil
-        var outcome = await runFill(instructions, next: next, in: known, slot: slot)
+        var outcome = await runFill(instructions, next: next, from: active.focused, in: known, slot: slot)
         // The other frames of the focused frame's own origin (a provider's field-per-frame card
-        // form): each gets the fields it announced, and nothing goes to any other origin.
-        for sibling in slot.autoFill.frames.values
-        where sibling.document != known.document && sibling.origin == known.origin && (source.group == .address || sibling.isSecure) {
+        // form): each gets the kinds of field the fill has not placed yet, so a card's number is
+        // written once, and nothing goes to any other origin. Only after the focused form took
+        // its fill: a form that refused it speaks for its siblings.
+        var placed = Set(instructions.compactMap { known.form.matches[$0.field]?.kind })
+        for sibling in siblings where outcome.filled > 0 && slot.autoFill.commits == commits && slot.tab === tab {
             guard let start = sibling.form.fields.first(where: { sibling.form.group(at: $0.index) == source.group })?.index else { continue }
-            let more = AutoFillPlan.instructions(for: source, in: sibling.form, focused: start)
-            let filled = await runFill(more, next: nil, in: sibling, slot: slot)
+            let more = AutoFillPlan.instructions(for: source, in: sibling.form, focused: start).filter {
+                guard let kind = sibling.form.matches[$0.field]?.kind else { return false }
+                return !placed.contains(kind)
+            }
+            guard let from = more.first?.field else { continue }
+            let filled = await runFill(more, next: nil, from: from, in: sibling, slot: slot)
+            if filled.filled > 0 { placed.formUnion(more.compactMap { sibling.form.matches[$0.field]?.kind }) }
             outcome = AutoFillOutcome(filled: outcome.filled + filled.filled, movedToSecurityCode: outcome.movedToSecurityCode)
         }
         Signposts.signposter.endInterval(
@@ -450,11 +463,11 @@ extension WebViewPool {
     }
 
     private func runFill(
-        _ instructions: [AutoFillInstruction], next: Int?, in known: SlotAutoFill.Known, slot: Slot
+        _ instructions: [AutoFillInstruction], next: Int?, from: Int, in known: SlotAutoFill.Known, slot: Slot
     ) async -> AutoFillOutcome {
         guard !instructions.isEmpty else { return .nothing }
         let arguments: [String: Any] = [
-            "key": known.key, "origin": known.origin.text, "next": next ?? -1,
+            "key": known.key, "origin": known.origin.text, "next": next ?? -1, "from": from,
             "instructions": instructions.map { ["i": $0.field, "v": $0.values] as [String: Any] },
             "doc": known.document,
         ]
@@ -463,7 +476,7 @@ extension WebViewPool {
         let body = """
             const api = globalThis.__plainAutoFill;
             if (!api || api.doc !== doc) return { filled: 0, refused: 'document' };
-            return api.fill(key, origin, instructions, next);
+            return api.fill(key, origin, instructions, next, from);
             """
         let result = try? await slot.webView.callAsyncJavaScript(
             body, arguments: arguments, in: known.frame, contentWorld: AutoFillScripts.world

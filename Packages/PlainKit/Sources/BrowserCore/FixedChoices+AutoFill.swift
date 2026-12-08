@@ -48,6 +48,10 @@ extension FixedChoices {
     /// as a page loads, when the eye is on the page. Then it goes for good; no second ask for
     /// the same details this launch.
     public static let autoFillSaveOfferDuration = Duration.seconds(8)
+    /// How long an offer to save may wait behind a sheet or the tab switcher before it is
+    /// dropped: half a minute. Later it would be about a page the user has left behind, and what
+    /// the form held (a card's number) should not sit in memory waiting.
+    public static let autoFillSaveOfferWait = Duration.seconds(30)
     /// Save offers the user let pass before Plain stops offering to save that kind: three in a
     /// row with no Save is a no. Settings > AutoFill still adds one by hand, and a save there
     /// starts the offers again.

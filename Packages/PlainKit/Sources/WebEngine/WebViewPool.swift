@@ -212,6 +212,15 @@ public final class WebViewPool {
     /// test run only (`AutoFillScripts.trustsLoopbackArgument`, read in Debug builds; the package
     /// tests set it). Everywhere else cards need HTTPS.
     var autoFillTrustsLoopback = AutoFillScripts.trustsLoopbackByArgument
+    /// Typing a page dispatched itself counts as the user's for AutoFill (what a sent form
+    /// reports): Debug builds only, where the tests type with `dispatchEvent`. Never in Release.
+    private var autoFillAllowsSynthetic: Bool {
+        #if DEBUG
+        allowsSyntheticPresses
+        #else
+        false
+        #endif
+    }
     /// The official embeds' web views (the post frame and the Debug proofs,
     /// `WebViewPool+Embeds`): at most `EmbedChoices.maxLive`, oldest first.
     var embeds: [EmbedEntry] = []
@@ -407,7 +416,7 @@ public final class WebViewPool {
         }
         // AutoFill: a private tab's script has no part that reports a sent form.
         controller.addUserScript(AutoFillScripts.script(
-            captures: FixedChoices.autoFillSavesInPrivate || !isPrivate, allowsSynthetic: allowsSyntheticPresses
+            captures: FixedChoices.autoFillSavesInPrivate || !isPrivate, allowsSynthetic: autoFillAllowsSynthetic
         ))
         pageScripts?.install(in: controller)
         controller.addUserScript(darkPagesScript(isPrivate: isPrivate))

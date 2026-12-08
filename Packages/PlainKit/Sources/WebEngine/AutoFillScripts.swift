@@ -1,0 +1,461 @@
+#if canImport(UIKit)
+import BrowserCore
+import WebKit
+
+/// The page side of AutoFill (docs/research/autofill.md, docs/decisions.md "AutoFill").
+///
+/// One script in every frame, in a content world of its own that pages can't reach. It does three
+/// things and decides nothing:
+/// - **Describes** the form around a field the user focuses: what the site wrote about each field
+///   (its `autocomplete`, name, label, placeholder), whether a person can see it, never its value.
+///   The classifier is Swift (`AutoFillClassifier`).
+/// - **Fills** when the engine calls `fill` with the values as arguments. The values exist in the
+///   page only from that call on, in the fields themselves; nothing is kept in JavaScript.
+/// - **Reports a sent form**: the values of the fields the engine marked (classified, never the
+///   security code), once the form was submitted or its page went away. Never in a private tab:
+///   there the script is built without this part's switch (`captures`).
+///
+/// The world is made with WebKit's AutoFill configuration (iOS 27): fields Plain fills take the
+/// system's filled tint, and fields inside closed shadow roots are found.
+enum AutoFillScripts {
+    static let handlerName = "plainAutoFill"
+
+    static let world: WKContentWorld = {
+        let configuration = WKContentWorld.Configuration()
+        configuration.autofillScriptingEnabled = true
+        configuration.allowAccessingClosedShadowRoots = true
+        return WKContentWorld(configuration: configuration)
+    }()
+
+    /// The launch argument that lets a loopback page (the UI tests' local server, plain HTTP)
+    /// count as secure for cards. Never set outside a test; Debug builds only read it.
+    static let trustsLoopbackArgument = "-PlainAutoFillTrustsLoopback"
+
+    static var trustsLoopbackByArgument: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains(trustsLoopbackArgument)
+        #else
+        false
+        #endif
+    }
+
+    /// - Parameters:
+    ///   - captures: whether a sent form is reported (never in a private tab).
+    ///   - allowsSynthetic: whether typing a page dispatched itself counts as the user's
+    ///     (`UserScripts.allowsSyntheticPresses`: the package tests type with `dispatchEvent`).
+    static func script(captures: Bool, allowsSynthetic: Bool) -> WKUserScript {
+        WKUserScript(
+            source: source(captures: captures, allowsSynthetic: allowsSynthetic), injectionTime: .atDocumentStart,
+            forMainFrameOnly: false, in: world
+        )
+    }
+
+    /// The smallest side, in CSS pixels, of a field a person could see and tap. Smaller is a
+    /// field made to be filled unseen.
+    static let smallestField = 8
+
+    static func source(captures: Bool, allowsSynthetic: Bool = false) -> String {
+        """
+        (() => {
+          if (globalThis.__plainAutoFill) return;
+          const LIMIT = \(FixedChoices.autoFillFieldsRead), TEXT = \(FixedChoices.autoFillTextLimit);
+          const OPTIONS = \(FixedChoices.autoFillOptionsRead), SMALLEST = \(smallestField);
+          const CAPTURES = \(captures), SYNTHETIC = \(allowsSynthetic);
+          const FRAME_FIELDS = \(FixedChoices.autoFillCardFrameFields * 2);
+          const SKIP = new Set(['hidden', 'password', 'submit', 'button', 'reset', 'image', 'file', 'checkbox',
+            'radio', 'range', 'color', 'search', 'date', 'datetime-local', 'time', 'week', 'url']);
+          const post = (message) => {
+            try { webkit.messageHandlers.\(handlerName).postMessage(message); } catch (e) {}
+          };
+          const doc = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+          const isSub = window !== window.top;
+          // Snapshots by key: the elements, in the order they were described.
+          const forms = new Map();
+          const keys = new WeakMap();
+          let serial = 0;
+          let focused = null;
+
+          const isField = (el) => {
+            if (!el || el.nodeType !== 1) return false;
+            const tag = el.localName;
+            if (tag === 'select' || tag === 'textarea') return true;
+            return tag === 'input' && !SKIP.has((el.getAttribute('type') || 'text').toLowerCase());
+          };
+          const clean = (text) => (text || '').replace(/\\s+/g, ' ').trim().slice(0, TEXT);
+
+          const parentOf = (node) => node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
+
+          const visible = (el) => {
+            if (!el.isConnected) return false;
+            if (el.checkVisibility && !el.checkVisibility({
+              opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+            const rect = el.getBoundingClientRect();
+            if (rect.width < SMALLEST || rect.height < SMALLEST) return false;
+            const root = document.documentElement;
+            const width = Math.max(root.scrollWidth, innerWidth), height = Math.max(root.scrollHeight, innerHeight);
+            const left = rect.left + scrollX, top = rect.top + scrollY;
+            if (left + rect.width <= 0 || top + rect.height <= 0 || left >= width || top >= height) return false;
+            let opacity = 1;
+            for (let node = el; node; node = parentOf(node)) {
+              if (node.getAttribute && node.getAttribute('aria-hidden') === 'true') return false;
+              const style = getComputedStyle(node);
+              opacity *= parseFloat(style.opacity);
+              if (!(opacity >= 0.1)) return false;
+              if (style.clip === 'rect(0px, 0px, 0px, 0px)' || /inset\\(\\s*(100%|50%)/.test(style.clipPath)) return false;
+              if (node !== el && (style.overflowX === 'hidden' || style.overflowX === 'clip'
+                  || style.overflowY === 'hidden' || style.overflowY === 'clip')) {
+                const box = node.getBoundingClientRect();
+                if (box.width < 2 || box.height < 2) return false;
+                if (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom) return false;
+              }
+            }
+            return true;
+          };
+
+          // Something else is drawn over the field's middle: a cover a tap would land on.
+          const covered = (el) => {
+            const rect = el.getBoundingClientRect();
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+            let hit = document.elementFromPoint(x, y);
+            while (hit && hit.shadowRoot && hit.shadowRoot.elementFromPoint) {
+              const inner = hit.shadowRoot.elementFromPoint(x, y);
+              if (!inner || inner === hit) break;
+              hit = inner;
+            }
+            if (!hit) return false;
+            if (hit === el || el.contains(hit) || hit.contains(el)) return false;
+            if (hit.localName === 'label' || (hit.closest && hit.closest('label'))) return false;
+            return hit.parentElement !== el.parentElement;
+          };
+
+          // A label's own words: not the choices of a list it wraps, nor another field's text.
+          const wordsOf = (node) => {
+            let text = '';
+            for (const child of node.childNodes) {
+              if (child.nodeType === 3) text += child.textContent;
+              else if (child.nodeType === 1 && !isField(child) && child.localName !== 'input') text += ' ' + wordsOf(child);
+            }
+            return text;
+          };
+
+          const labelOf = (el) => {
+            if (el.labels && el.labels.length) return clean(wordsOf(el.labels[0]));
+            const by = el.getAttribute('aria-labelledby');
+            if (by) {
+              const root = el.getRootNode();
+              const text = by.split(/\\s+/).map((id) => {
+                const node = root.getElementById ? root.getElementById(id) : null;
+                return node ? node.textContent : '';
+              }).join(' ');
+              if (clean(text)) return clean(text);
+            }
+            // The text just before the field: a sibling, or the cell before it in a table.
+            for (let node = el, hops = 0; node && hops < 3; node = node.parentElement, hops++) {
+              let before = node.previousSibling;
+              while (before && before.nodeType === 8) before = before.previousSibling;
+              while (before && before.nodeType === 3 && !before.textContent.trim()) before = before.previousSibling;
+              if (!before) continue;
+              if (before.nodeType === 1 && (isField(before) || before.querySelector('input,select,textarea'))) return '';
+              const text = clean(before.textContent);
+              if (text) return text.length <= 80 ? text : '';
+            }
+            return '';
+          };
+
+          const describe = (el) => {
+            const tag = el.localName;
+            const out = {
+              tag, type: tag === 'input' ? (el.getAttribute('type') || 'text') : '',
+              ac: clean(el.getAttribute('autocomplete')), name: clean(el.getAttribute('name')), id: clean(el.id),
+              label: labelOf(el), ph: clean(el.getAttribute('placeholder')), aria: clean(el.getAttribute('aria-label')),
+              max: el.maxLength > 0 ? el.maxLength : 0, vis: visible(el), edit: !el.disabled && !el.readOnly,
+              empty: tag === 'select' ? (el.selectedIndex <= 0 || el.value === '') : el.value === '',
+            };
+            if (tag === 'select') {
+              out.optCount = el.options.length;
+              out.opts = [];
+              for (let i = 0; i < el.options.length && out.opts.length < OPTIONS; i++) {
+                out.opts.push(clean(el.options[i].value), clean(el.options[i].text));
+              }
+            }
+            return out;
+          };
+
+          // Every field under `root`, through shadow roots, in document order.
+          const deep = (root, out) => {
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+            for (let node = walker.nextNode(); node && out.length < LIMIT * 4; node = walker.nextNode()) {
+              if (isField(node)) out.push(node);
+              if (node.shadowRoot) deep(node.shadowRoot, out);
+            }
+            return out;
+          };
+
+          // The fields that go with `el`: its form's, or with no form, the page's that have none.
+          const scopeOf = (el) => {
+            const form = el.form;
+            if (form) return { owner: form, list: [...form.elements].filter(isField) };
+            const root = el.getRootNode();
+            if (root !== document) {
+              // A component per field: read the whole page through its shadow roots.
+              return { owner: document, list: deep(document, []).filter((field) => !field.form) };
+            }
+            return { owner: document, list: [...document.querySelectorAll('input,select,textarea')].filter((field) => isField(field) && !field.form) };
+          };
+
+          const snapshot = (el) => {
+            let { owner, list } = scopeOf(el);
+            let at = list.indexOf(el);
+            if (at < 0) { list = [el]; at = 0; }
+            if (list.length > LIMIT) {
+              const start = Math.max(0, Math.min(at - LIMIT / 2, list.length - LIMIT));
+              list = list.slice(start, start + LIMIT);
+              at = list.indexOf(el);
+            }
+            let key = keys.get(owner);
+            if (!key) { key = String(++serial); keys.set(owner, key); }
+            const entry = forms.get(key) || { marked: null, touched: false, held: null };
+            entry.els = list;
+            entry.owner = owner;
+            forms.delete(key);
+            forms.set(key, entry);
+            while (forms.size > 8) forms.delete(forms.keys().next().value);
+            return { key, focused: at, fields: list.map(describe) };
+          };
+
+          const target = (event) => {
+            const path = event.composedPath ? event.composedPath() : [];
+            return path.length ? path[0] : event.target;
+          };
+
+          const offer = (el) => {
+            focused = el;
+            const shot = snapshot(el);
+            post({ t: 'focus', doc, key: shot.key, focused: shot.focused, fields: shot.fields, sub: isSub });
+          };
+
+          addEventListener('focusin', (event) => {
+            const el = target(event);
+            if (isField(el)) { offer(el); return; }
+            if (focused) { focused = null; post({ t: 'blur', doc }); }
+          }, true);
+
+          addEventListener('focusout', () => {
+            if (!focused) return;
+            setTimeout(() => {
+              let active = document.activeElement;
+              while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+              if (focused && active !== focused) { focused = null; post({ t: 'blur', doc }); }
+            }, 60);
+          }, true);
+
+          // Typing into the field puts the suggestion away; an emptied field offers it again.
+          addEventListener('input', (event) => {
+            const el = target(event);
+            if (!(event.isTrusted || SYNTHETIC) || !isField(el)) return;
+            filled.delete(el);
+            if (el === focused) post({ t: 'edit', doc, empty: el.value === '' });
+            if (!CAPTURES) return;
+            for (const entry of forms.values()) {
+              if (entry.els.includes(el)) entry.touched = true;
+            }
+          }, true);
+
+          // Fields Plain filled: sending them again is not something new to save.
+          const filled = new WeakSet();
+
+          const normalized = (text) => String(text).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+
+          const fire = (el, type, init) => {
+            let event;
+            if (type === 'input' || type === 'beforeinput') {
+              event = new InputEvent(type, Object.assign({ bubbles: true, composed: true, cancelable: type === 'beforeinput' }, init));
+            } else if (type.startsWith('key')) {
+              event = new KeyboardEvent(type, { bubbles: true, composed: true, cancelable: true, key: 'Unidentified' });
+            } else if (type === 'blur') {
+              event = new FocusEvent(type, { bubbles: false, composed: true });
+            } else {
+              event = new Event(type, { bubbles: true, composed: true });
+            }
+            el.dispatchEvent(event);
+          };
+
+          const pick = (select, values) => {
+            const wanted = values.map(normalized).filter((value) => value);
+            const options = [...select.options];
+            for (const want of wanted) {
+              const found = options.find((option) => !option.disabled
+                && (normalized(option.value) === want || normalized(option.text) === want));
+              if (found) return found;
+            }
+            // "03 - March", "March (03)": the option says more than the value.
+            for (const want of wanted) {
+              if (want.length < 3) continue;
+              const found = options.find((option) => !option.disabled && normalized(option.text).startsWith(want));
+              if (found) return found;
+            }
+            return null;
+          };
+
+          const put = (el, values) => {
+            if (el.localName === 'select') {
+              const option = pick(el, values);
+              if (!option) return false;
+              if (el.value !== option.value) {
+                el.value = option.value;
+                option.selected = true;
+                fire(el, 'input', {});
+                fire(el, 'change');
+              }
+              return true;
+            }
+            const value = values[0];
+            fire(el, 'keydown');
+            // This world's own wrapper of the element: the native setter, whatever the page did
+            // to its copy, so React, Vue and Angular see a change when `input` arrives.
+            el.value = value;
+            fire(el, 'input', { inputType: 'insertReplacementText', data: value });
+            fire(el, 'keyup');
+            fire(el, 'change');
+            if (el !== document.activeElement && !(el.getRootNode().activeElement === el)) fire(el, 'blur');
+            return el.value !== '';
+          };
+
+          const api = {
+            doc,
+            // Fills the snapshot `key` of this document. `origin` is the frame's origin as the
+            // engine saw it when the user was offered the fill: a frame that went elsewhere since
+            // gets nothing.
+            fill(key, origin, instructions, next) {
+              if (location.origin !== origin) return { filled: 0, refused: 'origin' };
+              const entry = forms.get(key);
+              if (!entry) return { filled: 0, refused: 'form' };
+              let count = 0, skipped = 0;
+              for (const instruction of instructions) {
+                const el = entry.els[instruction.i];
+                if (!el || !isField(el) || !el.isConnected || el.disabled || el.readOnly || !visible(el) || covered(el)) {
+                  skipped++;
+                  continue;
+                }
+                if (put(el, instruction.v)) {
+                  count++;
+                  filled.add(el);
+                  try { if ('autofilled' in el) el.autofilled = true; } catch (e) {}
+                } else {
+                  skipped++;
+                }
+              }
+              const after = next >= 0 ? entry.els[next] : null;
+              let moved = false;
+              if (count && after && after.isConnected && !after.disabled && visible(after)) {
+                after.focus({ preventScroll: false });
+                moved = true;
+              }
+              return { filled: count, skipped, moved };
+            },
+            // The fields whose values a sent form reports: the engine's pick, after it read the
+            // snapshot. Never called in a private tab.
+            mark(key, indexes) {
+              const entry = forms.get(key);
+              if (entry) entry.marked = indexes;
+            },
+            // Keeps the focused field clear of the bar over the keyboard.
+            reveal(clearance) {
+              if (!focused || !focused.isConnected) return;
+              const rect = focused.getBoundingClientRect();
+              const view = window.visualViewport;
+              const bottom = (view ? view.offsetTop + view.height : innerHeight) - clearance;
+              if (isSub) return;
+              if (rect.bottom > bottom) scrollBy({ top: rect.bottom - bottom + 8, behavior: 'smooth' });
+            },
+          };
+          Object.defineProperty(globalThis, '__plainAutoFill', { value: Object.freeze(api) });
+
+          // A frame of another document tells the engine it has fields, so a card picked in one
+          // frame of a payment provider fills its sibling frames too.
+          if (isSub) {
+            const announce = () => {
+              const list = [...document.querySelectorAll('input,select,textarea')].filter(isField);
+              if (!list.length || list.length > FRAME_FIELDS) return false;
+              const shot = snapshot(list[0]);
+              post({ t: 'frame', doc, key: shot.key, fields: shot.fields });
+              return true;
+            };
+            const later = () => { if (!announce()) setTimeout(announce, 1500); };
+            if (document.readyState === 'loading') addEventListener('DOMContentLoaded', later, { once: true });
+            else later();
+          }
+
+          if (!CAPTURES) return;
+
+          const values = (entry) => {
+            const out = {};
+            let any = false;
+            for (const index of entry.marked || []) {
+              const el = entry.els[index];
+              if (!el || !isField(el) || filled.has(el)) continue;
+              const value = el.localName === 'select'
+                ? (el.selectedIndex >= 0 ? (el.options[el.selectedIndex].text || el.value) : '')
+                : el.value;
+              if (!value) continue;
+              out[index] = String(value).slice(0, TEXT);
+              any = true;
+            }
+            return any ? out : null;
+          };
+
+          const send = (key, entry, how) => {
+            if (!entry.touched || !entry.marked) return;
+            const vals = entry.held || values(entry);
+            if (!vals) return;
+            entry.touched = false;
+            entry.held = null;
+            post({ t: 'sent', doc, key, how, vals });
+          };
+
+          // A form sent by script navigates nowhere: its fields going away after the send is the
+          // sign it was accepted. With `hold`, the values are read now (a button press, before
+          // the page clears them) and leave the page only if the form goes.
+          const watch = (key, entry, hold) => {
+            if (entry.watching) return;
+            entry.watching = true;
+            if (hold) entry.held = values(entry);
+            const marked = entry.marked || [];
+            let checks = 0;
+            const timer = setInterval(() => {
+              const first = entry.els[marked[0]];
+              const gone = !first || !first.isConnected || !visible(first);
+              if (!gone && ++checks <= 40) return;
+              clearInterval(timer);
+              entry.watching = false;
+              if (!gone) { entry.held = null; return; }
+              if (hold) send(key, entry, 'gone'); else post({ t: 'gone', doc, key });
+            }, 500);
+          };
+
+          addEventListener('submit', (event) => {
+            const key = keys.get(event.target);
+            const entry = key && forms.get(key);
+            if (!entry || !entry.touched || !entry.marked) return;
+            send(key, entry, 'submit');
+            watch(key, entry, false);
+          }, true);
+
+          addEventListener('click', (event) => {
+            const el = target(event);
+            const button = el && el.closest ? el.closest('button, input[type=submit], input[type=button], [role=button], a') : null;
+            if (!button) return;
+            for (const [key, entry] of forms) {
+              if (entry.touched && entry.marked && entry.owner === document) watch(key, entry, true);
+            }
+          }, true);
+
+          addEventListener('pagehide', () => {
+            for (const [key, entry] of forms) send(key, entry, 'hide');
+          }, true);
+        })();
+        """
+    }
+}
+#endif

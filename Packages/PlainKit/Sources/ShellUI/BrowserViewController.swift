@@ -80,6 +80,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let engineUI = EngineUIState()
     /// Hide Distracting Items (`+HiddenItems`).
     let hiddenItemsUI = HiddenItemsUIState()
+    /// AutoFill's suggestion bar and save offers (`+AutoFill`).
+    let autoFillUI = AutoFillUIState()
     /// The window scene's Full Page answer (`+HiddenItems`), made when the window first shows.
     var fullPageScreenshots: FullPageScreenshots?
     #if DEBUG
@@ -230,6 +232,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The switcher shows the status items whatever the bar behind it is doing.
         tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
         startPrivateLock()
+        installAutoFill()
         defer { updateStartScreen() }
 
         panes.install(in: self)

@@ -460,6 +460,20 @@ final class TestServer: @unchecked Sendable {
         case "/_meetups/r.php":
             // An address the bundled pages list blocks (`$document`: `/_meetups/r.php?click_id=`).
             return ("200 OK", html("Plain Ad Landing", "<h1>Ad Landing</h1><p>Opened anyway.</p>"))
+        case "/checkout", "/checkout-card":
+            // A shop's checkout as real ones are built (AutoFillTests): labelled fields with the
+            // standard's autocomplete names, a state list, and the card with its security code.
+            // `/checkout-card` is the payment step alone.
+            return ("200 OK", styled("Plain Checkout", Self.checkoutCSS, Self.checkoutPage(cardOnly: path == "/checkout-card")))
+        case "/checkout-done":
+            return ("200 OK", styled("Order placed", Self.checkoutCSS, "<main><h1>Thanks, your order is placed.</h1></main>"))
+        case "/checkout-frame":
+            // The shop's page with the card in a payment provider's frame from another site.
+            return ("200 OK", styled("Plain Checkout", Self.checkoutCSS, """
+                <main><h1>Checkout</h1><h2>Payment</h2>
+                <iframe id="pay" title="Card" style="width:100%;height:230px;border:0"></iframe></main>
+                <script>document.getElementById('pay').src = location.origin.replace('127.0.0.1', 'localhost') + '/checkout-card';</script>
+                """))
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))
         case "/opener":
@@ -1027,6 +1041,42 @@ final class TestServer: @unchecked Sendable {
         <title>\(title)</title><style>body{font:17px -apple-system;line-height:1.5}\(css)</style>\
         </head><body>\(body)</body></html>
         """
+    }
+
+    static let checkoutCSS = "html{background:#f6f5f1}body{font:17px -apple-system;margin:0;color:#1d1d1f}"
+        + "main{max-width:520px;margin:0 auto;padding:20px}h1{font:700 26px -apple-system;margin:8px 0 16px}"
+        + "h2{font:600 15px -apple-system;margin:24px 0 8px;color:#6e6e73;text-transform:uppercase;letter-spacing:.04em}"
+        + "label{display:block;font:13px -apple-system;color:#6e6e73;margin:12px 0 4px}"
+        + "input,select{box-sizing:border-box;width:100%;font:17px -apple-system;padding:12px;border:1px solid #c7c7cc;"
+        + "border-radius:10px;background:#fff;color:#1d1d1f;-webkit-appearance:none}"
+        + ".row{display:flex;gap:10px}.row>div{flex:1;min-width:0}"
+        + "button{width:100%;margin:24px 0;padding:14px;font:600 17px -apple-system;color:#fff;background:#1d1d1f;border:0;border-radius:12px}"
+
+    static func checkoutPage(cardOnly: Bool) -> String {
+        let contact = """
+            <h2>Contact</h2>
+            <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email">
+            <h2>Shipping</h2>
+            <div class="row"><div><label for="first">First name</label><input id="first" name="firstName" autocomplete="given-name"></div>
+            <div><label for="last">Last name</label><input id="last" name="lastName" autocomplete="family-name"></div></div>
+            <label for="street">Address</label><input id="street" name="address1" autocomplete="address-line1">
+            <label for="apt">Apartment, suite (optional)</label><input id="apt" name="address2" autocomplete="address-line2">
+            <label for="city">City</label><input id="city" name="city" autocomplete="address-level2">
+            <div class="row"><div><label for="state">State</label><select id="state" name="zone" autocomplete="address-level1">
+            <option value="">Select</option><option value="AZ">Arizona</option><option value="CA">California</option><option value="NY">New York</option></select></div>
+            <div><label for="zip">ZIP code</label><input id="zip" name="postalCode" autocomplete="postal-code" inputmode="numeric"></div></div>
+            <label for="phone">Phone</label><input id="phone" name="phone" type="tel" autocomplete="tel">
+            """
+        let card = """
+            <h2>Payment</h2>
+            <label for="number">Card number</label><input id="number" name="cardnumber" autocomplete="cc-number" inputmode="numeric" placeholder="1234 1234 1234 1234">
+            <div class="row"><div><label for="exp">Expiry</label><input id="exp" name="exp-date" autocomplete="cc-exp" inputmode="numeric" placeholder="MM / YY"></div>
+            <div><label for="cvc">Security code</label><input id="cvc" name="cvc" autocomplete="cc-csc" inputmode="numeric" placeholder="CVC"></div></div>
+            <label for="holder">Name on card</label><input id="holder" name="ccname" autocomplete="cc-name">
+            """
+        let title = cardOnly ? "" : "<h1>Checkout</h1>"
+        return "<main>\(title)<form method=\"get\" action=\"/checkout-done\">\(cardOnly ? "" : contact)\(card)"
+            + "<button id=\"pay\">Pay $42.00</button></form></main>"
     }
 
     private func html(_ title: String, _ body: String) -> String {

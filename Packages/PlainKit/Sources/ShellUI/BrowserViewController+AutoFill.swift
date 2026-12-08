@@ -1,0 +1,307 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import FeatureUI
+import Foundation
+import os
+import PerfSignposts
+import Storage
+import UIKit
+import WebEngine
+
+// MARK: - AutoFill
+
+/// One window's AutoFill: the suggestion bar, the offer it stands for, and what was offered to
+/// save this launch. One stored property on `BrowserViewController`.
+final class AutoFillUIState {
+    lazy var bar = AutoFillBar()
+    /// The offer the bar shows, and the tab it is for.
+    var shown: (tab: UUID, offer: AutoFillOffer)?
+    /// The read of the store for the newest offer.
+    var load: Task<Void, Never>?
+    /// Save offers made this launch (`AutoFillRules.key`): each set of details is offered once.
+    var asked = Set<String>()
+    /// The bar is in the view tree with its constraints.
+    var isInstalled = false
+    /// A line the bar says in place of its suggestions for a moment.
+    var note: Task<Void, Never>?
+    /// The save offer on screen, and the last one answered with Save: an offer that leaves
+    /// unanswered counts as passed.
+    var saveOffer = 0
+    var answeredSaveOffer = 0
+}
+
+extension BrowserViewController {
+    var autoFillStore: any AutoFillStoring { session.stores.autoFill }
+
+    /// Settings > AutoFill reads and writes the app's one store.
+    func installAutoFill() {
+        sheets.autoFillModel = AutoFillSettingsModel(store: autoFillStore)
+    }
+
+    /// The offers the user let pass in a row, kept across launches: three and Plain stops asking
+    /// (`FixedChoices.autoFillSaveOffersBeforeQuiet`). A count, nothing about what was offered.
+    private static let passedKey = "autoFill.saveOffersPassed"
+
+    private var canShowAutoFill: Bool {
+        !isShowingGallery && !isEditingAddress && privateLockUI.shield == nil && !isShowingReader
+            && (presentedViewController == nil || presentedViewController?.isBeingDismissed == true)
+    }
+
+    // MARK: The suggestion bar
+
+    /// A recognized field of a page took the keyboard, or gave it up. The store is read off the
+    /// main thread; the bar shows only if the offer is still the tab's when the read returns.
+    public func tab(_ tab: Tab, offersAutoFill offer: AutoFillOffer?) {
+        autoFillUI.load?.cancel()
+        guard let offer, tab === currentTab || isShownInOtherPane(tab.id), canShowAutoFill else {
+            // Another tab's field losing focus says nothing about the bar on screen.
+            if autoFillUI.shown?.tab == tab.id { hideAutoFillBar() }
+            return
+        }
+        let store = autoFillStore
+        let isPrivate = tab.isPrivate
+        autoFillUI.load = Task { [weak self, weak tab] in
+            let suggestions = await Self.suggestions(for: offer, store: store, offersAdding: !isPrivate)
+            guard let self, let tab, !Task.isCancelled, tab.autoFillOffer == offer, canShowAutoFill else { return }
+            guard !suggestions.isEmpty else { return hideAutoFillBar() }
+            showAutoFillBar(suggestions, offer: offer, tab: tab)
+        }
+    }
+
+    /// One suggestion per saved address or card. With no card saved, a card field offers to add
+    /// one (never in a private tab, which saves nothing); with no address saved, nothing: the
+    /// keyboard's own suggestions are there, and a sent form offers to save.
+    static func suggestions(for offer: AutoFillOffer, store: any AutoFillStoring, offersAdding: Bool) async -> [AutoFillBar.Suggestion] {
+        switch offer.group {
+        case .address:
+            let addresses = (try? await store.addresses()) ?? []
+            let titles = addresses.map(\.title)
+            return addresses.filter { !$0.isEmpty }.map { address in
+                // Two addresses under one name are told apart by their street.
+                let shared = titles.filter { $0 == address.title }.count > 1
+                return AutoFillBar.Suggestion(
+                    action: .address(address.id), glyph: .address, title: address.title,
+                    detail: shared && !address.summary.isEmpty ? address.summary : nil,
+                    accessibilityLabel: AutoFillRules.addressLabel(address)
+                )
+            }
+        case .card:
+            guard await store.canKeepCards() else { return [] }
+            let cards = (try? await store.cards()) ?? []
+            if cards.isEmpty {
+                guard offersAdding else { return [] }
+                let scans = AutoFillAddCardSheet.canScan
+                let title = scans ? AutoFillRules.scanCardTitle : AutoFillRules.addCardTitle
+                return [AutoFillBar.Suggestion(
+                    action: .addCard, glyph: scans ? .scanCard : .card, title: title, detail: nil, accessibilityLabel: title
+                )]
+            }
+            return cards.map { card in
+                AutoFillBar.Suggestion(
+                    action: .card(card.id), glyph: .card, title: cards.count > 1 ? card.title : card.shortTitle,
+                    // Another site's frame: the suggestion says where the card goes.
+                    detail: offer.frameSite, accessibilityLabel: AutoFillRules.cardLabel(card, site: offer.frameSite)
+                )
+            }
+        }
+    }
+
+    private func showAutoFillBar(_ suggestions: [AutoFillBar.Suggestion], offer: AutoFillOffer, tab: Tab) {
+        let bar = autoFillUI.bar
+        if !autoFillUI.isInstalled {
+            autoFillUI.isInstalled = true
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(bar)
+            // Over the keyboard's top edge; with no keyboard on screen (a hardware one), where a
+            // toast sits, clear of the bar.
+            let rides = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
+            rides.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                bar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                bar.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -Spacing.l * 2),
+                bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
+                bar.bottomAnchor.constraint(lessThanOrEqualTo: tabsUI.toast.bottomAnchor),
+                rides,
+            ])
+        }
+        autoFillUI.note?.cancel()
+        autoFillUI.shown = (tab.id, offer)
+        bar.onPick = { [weak self, weak tab] action in
+            guard let self, let tab else { return }
+            pickAutoFill(action, offer: offer, in: tab)
+        }
+        bar.set(suggestions)
+        bar.setPrivate(tab.isPrivate)
+        bar.isBusy = false
+        view.bringSubviewToFront(bar)
+        view.layoutIfNeeded()
+        bar.show()
+        // The focused field stays in view above the bar.
+        tab.revealAutoFillField(clearance: bar.bounds.height + Spacing.s * 2)
+    }
+
+    func hideAutoFillBar() {
+        autoFillUI.load?.cancel()
+        autoFillUI.note?.cancel()
+        autoFillUI.shown = nil
+        if autoFillUI.isInstalled { autoFillUI.bar.hide() }
+    }
+
+    /// The bar goes when its page is no longer what is on screen: another tab, the switcher, the
+    /// search field, a sheet, the private lock. Called from `updateButtons`.
+    func endAutoFillIfLeft() {
+        guard let shown = autoFillUI.shown else { return }
+        let stays = (currentTab?.id == shown.tab || isShownInOtherPane(shown.tab)) && canShowAutoFill
+        if !stays { hideAutoFillBar() }
+    }
+
+    /// The bar says one line in place of its suggestions, then goes: a fill that could not
+    /// happen is said where the user tapped (a toast would sit under the keyboard).
+    private func noteInAutoFillBar(_ message: String) {
+        autoFillUI.bar.say(message)
+        autoFillUI.note?.cancel()
+        autoFillUI.note = Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.toastDuration)
+            guard !Task.isCancelled else { return }
+            self?.hideAutoFillBar()
+        }
+    }
+
+    // MARK: A tap on a suggestion
+
+    private func pickAutoFill(_ action: AutoFillBar.Suggestion.Action, offer: AutoFillOffer, in tab: Tab) {
+        let store = autoFillStore
+        switch action {
+        case .address(let id):
+            let interval = Signposts.signposter.beginInterval(Signposts.autoFillTap)
+            Task { [weak self, weak tab] in
+                let address = (try? await store.addresses())?.first { $0.id == id }
+                guard let self, let tab, let address else {
+                    return Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "address gone")
+                }
+                let outcome = await tab.fill(.address(address), for: offer)
+                Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "address \(outcome.filled)")
+                if outcome.filled == 0 { noteInAutoFillBar(AutoFillRules.nothingFilledMessage) } else { hideAutoFillBar() }
+            }
+        case .card(let id):
+            // The system's ask can take the keyboard, and the focus with it: the engine keeps
+            // the form for the answer.
+            guard tab.holdAutoFill(offer) else { return hideAutoFillBar() }
+            let interval = Signposts.signposter.beginInterval(Signposts.autoFillTap)
+            autoFillUI.bar.isBusy = true
+            Task { [weak self, weak tab] in
+                let summary = (try? await store.cards())?.first { $0.id == id }
+                do {
+                    guard let summary else { throw AutoFillStoreError.notFound }
+                    // The Keychain asks for Face ID, Touch ID or the passcode here, every time.
+                    let card = try await store.card(id, reason: AutoFillRules.fillReason(summary))
+                    guard let self, let tab else {
+                        return Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "left")
+                    }
+                    let outcome = await tab.fill(.card(card), for: offer)
+                    Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "card \(outcome.filled)")
+                    if outcome.filled == 0 { noteInAutoFillBar(AutoFillRules.nothingFilledMessage) } else { hideAutoFillBar() }
+                } catch AutoFillStoreError.cancelled {
+                    // The user said no: the suggestion is still there.
+                    Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "cancelled")
+                    self?.autoFillUI.bar.isBusy = false
+                } catch AutoFillStoreError.notFound {
+                    Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "gone")
+                    self?.noteInAutoFillBar(AutoFillRules.cardGoneMessage)
+                } catch {
+                    Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "failed")
+                    guard let self else { return }
+                    Haptic.failed.play(in: view)
+                    noteInAutoFillBar(AutoFillRules.notConfirmedMessage)
+                }
+            }
+        case .addCard:
+            hideAutoFillBar()
+            present(
+                sheets.addCard(startsScanning: AutoFillAddCardSheet.canScan) { _ in },
+                signpost: Signposts.autoFillSettings
+            )
+        }
+    }
+
+    // MARK: The offer to save
+
+    /// A form the user filled by hand was sent and its page moved on. One toast asks, once per
+    /// set of details per launch; never for a private tab (the engine never reports one), and
+    /// not at all once the user has let three offers pass.
+    public func tab(_ tab: Tab, sent captures: [AutoFillCapture]) {
+        guard FixedChoices.autoFillSavesInPrivate || !tab.isPrivate,
+              tab === currentTab || isShownInOtherPane(tab.id) else { return }
+        let store = autoFillStore
+        let passed = TestIsolation.defaults.integer(forKey: Self.passedKey)
+        let asked = autoFillUI.asked
+        Task { [weak self] in
+            let addresses = (try? await store.addresses()) ?? []
+            let cards = (try? await store.cards()) ?? []
+            let canKeepCards = await store.canKeepCards()
+            var offers: [(capture: AutoFillCapture, replacing: UUID?)] = []
+            for capture in captures {
+                let decision = AutoFillRules.saveDecision(
+                    for: capture, addresses: addresses, cards: cards, canKeepCards: canKeepCards, passed: passed, asked: asked
+                )
+                if case .offer(let replacing) = decision { offers.append((capture, replacing)) }
+            }
+            guard let self, !offers.isEmpty else { return }
+            offers.forEach { autoFillUI.asked.insert(AutoFillRules.key($0.capture)) }
+            showToastWhenFree { [weak self] in self?.offerToSave(offers) }
+        }
+    }
+
+    private func offerToSave(_ offers: [(capture: AutoFillCapture, replacing: UUID?)]) {
+        Signposts.signposter.emitEvent(Signposts.autoFillSave, "shown")
+        autoFillUI.saveOffer += 1
+        let number = autoFillUI.saveOffer
+        tabsUI.toast.show(
+            AutoFillRules.saveQuestion(offers.map(\.capture)), button: AutoFillRules.saveButton,
+            duration: FixedChoices.autoFillSaveOfferDuration
+        ) { [weak self] in
+            self?.autoFillUI.answeredSaveOffer = number
+            self?.save(offers)
+        }
+        // Let pass: counted, so three in a row end the offers.
+        Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.autoFillSaveOfferDuration + .seconds(1))
+            guard let self, autoFillUI.answeredSaveOffer != number else { return }
+            Signposts.signposter.emitEvent(Signposts.autoFillSave, "passed")
+            let defaults = TestIsolation.defaults
+            defaults.set(defaults.integer(forKey: Self.passedKey) + 1, forKey: Self.passedKey)
+        }
+    }
+
+    private func save(_ offers: [(capture: AutoFillCapture, replacing: UUID?)]) {
+        let store = autoFillStore
+        TestIsolation.defaults.set(0, forKey: Self.passedKey)
+        Task { [weak self] in
+            var saved = true
+            for offer in offers {
+                do {
+                    switch offer.capture {
+                    case .address(let address):
+                        try await store.save(address)
+                    case .card(var card):
+                        // A renewed card takes the old one's place.
+                        if let replacing = offer.replacing { card.id = replacing }
+                        try await store.save(card)
+                    }
+                } catch {
+                    saved = false
+                }
+            }
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.autoFillSave, saved ? "saved" : "failed")
+            // The save shows nowhere else on screen: the toast says where it went.
+            showToastWhenFree { [weak self] in
+                self?.tabsUI.toast.show(
+                    saved ? AutoFillRules.savedMessage : AutoFillRules.saveFailedMessage, haptic: saved ? .success : .failed
+                )
+            }
+        }
+    }
+}
+#endif

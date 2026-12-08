@@ -66,6 +66,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Add a Friend, Requests, Group | `addFriend`, `requests`, `group` | `person.badge.plus`, `person.crop.circle.badge.questionmark`, `person.2.fill` |
 | People Nearby, looking | `nearby`, `looking` | `person.wave.2`, `dot.radiowaves.left.and.right` |
 | Photo, Camera, Play, Back to a stack | `photo`, `camera`, `play`, `stack` | `photo`, `camera`, `play.fill`, `rectangle.stack` |
+| AutoFill: a saved address, a saved card, Scan Card | `address`, `card`, `scanCard` | `person.text.rectangle`, `creditcard`, `creditcard.viewfinder` |
 
 Rules:
 

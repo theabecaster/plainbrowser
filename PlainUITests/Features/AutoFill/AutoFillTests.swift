@@ -1,0 +1,238 @@
+import XCTest
+
+/// AutoFill for addresses and cards (docs/decisions.md, "AutoFill"). Pages come from the local
+/// TestServer; the store is the isolated run's in-memory one, seeded by launch arguments, and its
+/// stand-in for Face ID answers as `-PlainAutoFillAuth` says. Test card numbers only.
+@MainActor
+final class AutoFillTests: XCTestCase {
+    private var server: TestServer!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// - Parameter trusted: the local server (plain HTTP) counts as secure for cards.
+    private func launch(seed: String = "address,card", auth: String? = nil, trusted: Bool = true) throws -> XCUIApplication {
+        server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainAutoFillSeed", seed]
+        if let auth { app.launchArguments += ["-PlainAutoFillAuth", auth] }
+        if trusted { app.launchArguments += ["-PlainAutoFillTrustsLoopback"] }
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        return app
+    }
+
+    private func open(_ path: String, in app: XCUIApplication) {
+        app.submit(server.address(path))
+        XCTAssertTrue(app.webViews.buttons["Pay $42.00"].waitFor(timeout: 30), "the checkout did not load")
+    }
+
+    private func field(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.webViews.textFields[label].firstMatch
+    }
+
+    private func suggestion(_ index: Int = 0, in app: XCUIApplication) -> XCUIElement {
+        app.buttons["autoFill.suggestion.\(index)"]
+    }
+
+    private func value(_ label: String, in app: XCUIApplication) -> String {
+        field(label, in: app).value as? String ?? ""
+    }
+
+    func testOneTapFillsTheAddress() throws {
+        let app = try launch()
+        open("/checkout", in: app)
+        XCTAssertFalse(suggestion(in: app).exists, "nothing is offered before a field is focused")
+        field("First name", in: app).tap()
+        let ada = suggestion(in: app)
+        XCTAssertTrue(ada.waitFor(timeout: 5), "the suggestion did not show")
+        XCTAssertEqual(ada.label, "Fill address, Ada Lovelace")
+        // The keyboard's own bar is untouched.
+        XCTAssertTrue(app.buttons["Done"].exists)
+        ada.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.value("First name", in: app) == "Ada" }, "the form was not filled")
+        XCTAssertEqual(value("Last name", in: app), "Lovelace")
+        XCTAssertEqual(value("Address", in: app), "1 Infinite Loop")
+        XCTAssertEqual(value("City", in: app), "Cupertino")
+        XCTAssertEqual(value("ZIP code", in: app), "95014")
+        XCTAssertEqual(value("Email", in: app), "ada@example.com")
+        // An address never fills the card.
+        XCTAssertEqual(value("Card number", in: app), "1234 1234 1234 1234", "the placeholder still shows")
+        XCTAssertTrue(ada.waitForAbsence(timeout: 3), "the bar leaves once the form is filled")
+    }
+
+    func testACardFillsAfterTheAskAndTheKeyboardGoesToTheCode() throws {
+        let app = try launch()
+        open("/checkout-card", in: app)
+        field("Card number", in: app).tap()
+        let card = suggestion(in: app)
+        XCTAssertTrue(card.waitFor(timeout: 5))
+        XCTAssertEqual(card.label, "Fill Visa ending in 4 2 4 2")
+        card.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.value("Card number", in: app) == "4242424242424242" }, "the card was not filled")
+        XCTAssertEqual(value("Expiry", in: app), "03/29")
+        XCTAssertEqual(value("Name on card", in: app), "Ada Lovelace")
+        // The security code is never filled: the keyboard waits there.
+        XCTAssertEqual(value("Security code", in: app), "CVC")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.field("Security code", in: app).hasKeyboardFocus }, "the keyboard is not on the security code")
+        XCTAssertTrue(card.waitForAbsence(timeout: 3))
+    }
+
+    func testACancelledAskFillsNothingAndKeepsTheSuggestion() throws {
+        let app = try launch(auth: "cancel")
+        open("/checkout-card", in: app)
+        field("Card number", in: app).tap()
+        let card = suggestion(in: app)
+        XCTAssertTrue(card.waitFor(timeout: 5))
+        card.tap()
+        pause(1)
+        XCTAssertEqual(value("Card number", in: app), "1234 1234 1234 1234")
+        XCTAssertTrue(card.exists, "the suggestion stays for another try")
+    }
+
+    func testAFailedAskSaysSoInTheBar() throws {
+        let app = try launch(auth: "fail")
+        open("/checkout-card", in: app)
+        field("Card number", in: app).tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        suggestion(in: app).tap()
+        XCTAssertTrue(app.staticTexts["Couldn’t confirm it’s you. Card not filled."].waitFor(timeout: 5))
+        XCTAssertEqual(value("Card number", in: app), "1234 1234 1234 1234")
+    }
+
+    func testNoCardIsOfferedOverPlainHTTP() throws {
+        let app = try launch(trusted: false)
+        open("/checkout", in: app)
+        field("Card number", in: app).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
+        pause(1.5)
+        XCTAssertFalse(suggestion(in: app).exists, "a card was offered on an HTTP page")
+        // An address still is.
+        field("First name", in: app).tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+    }
+
+    func testAProvidersFrameNamesItsSite() throws {
+        let app = try launch()
+        app.submit(server.address("/checkout-frame"))
+        let number = field("Card number", in: app)
+        XCTAssertTrue(number.waitFor(timeout: 30))
+        number.tap()
+        let card = suggestion(in: app)
+        XCTAssertTrue(card.waitFor(timeout: 5))
+        XCTAssertEqual(card.label, "Fill Visa ending in 4 2 4 2, on localhost")
+        card.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.value("Card number", in: app) == "4242424242424242" })
+    }
+
+    func testTypingPutsTheSuggestionAway() throws {
+        let app = try launch()
+        open("/checkout", in: app)
+        let first = field("First name", in: app)
+        first.tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        first.typeText("G")
+        XCTAssertTrue(suggestion(in: app).waitForAbsence(timeout: 3), "typing did not put the suggestion away")
+    }
+
+    func testASentCheckoutOffersToSaveOnce() throws {
+        let app = try launch(seed: "")
+        open("/checkout-card", in: app)
+        let number = field("Card number", in: app)
+        number.tap()
+        // No card saved: the field offers to add one.
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        XCTAssertEqual(suggestion(in: app).label, "Add Card")
+        number.typeText("4242424242424242")
+        field("Expiry", in: app).tap()
+        field("Expiry", in: app).typeText("0329")
+        field("Security code", in: app).tap()
+        field("Security code", in: app).typeText("123")
+        app.webViews.buttons["Pay $42.00"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Thanks, your order is placed."].waitFor(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Save Visa •••• 4242?"].waitFor(timeout: 8), "no offer to save")
+        app.buttons["toastButton"].tap()
+        XCTAssertTrue(app.staticTexts["Saved to AutoFill"].waitFor(timeout: 5))
+
+        // The card is there for the next checkout, and is not offered again.
+        open("/checkout-card", in: app)
+        field("Card number", in: app).tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        XCTAssertEqual(suggestion(in: app).label, "Fill Visa ending in 4 2 4 2")
+    }
+
+    func testSettingsListsWhatIsSavedAndOpensACardAfterTheAsk() throws {
+        let app = try launch(seed: "address,cards")
+        open("/checkout", in: app)
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        app.buttons["menu.settings"].tap()
+        let row = app.buttons["settings.autoFill"]
+        XCTAssertTrue(row.waitFor(timeout: 5))
+        XCTAssertTrue(waitUntil(timeout: 3) { row.label == "AutoFill, 1 address, 2 cards" }, row.label)
+        row.tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Visa •••• 4242"].exists)
+        XCTAssertTrue(app.staticTexts["Mastercard •••• 4444"].exists)
+        XCTAssertTrue(app.staticTexts["Ada Lovelace"].exists)
+        // The list never shows a whole number; the card does, after the ask.
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '4242 4242'")).firstMatch.exists)
+        app.buttons["autoFill.card.4242"].tap()
+        let number = app.textFields["autoFill.field.number"]
+        XCTAssertTrue(number.waitFor(timeout: 5))
+        XCTAssertEqual(number.value as? String, "4242 4242 4242 4242")
+        // No field for a security code anywhere.
+        XCTAssertEqual(app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'autoFill.field.'")).count, 3)
+        app.buttons["autoFill.deleteCard"].tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitForAbsence(timeout: 3))
+        XCTAssertTrue(app.buttons["autoFill.card.4444"].exists)
+    }
+
+    func testACardInSettingsStaysShutWhenTheAskIsRefused() throws {
+        let app = try launch(seed: "card", auth: "cancel")
+        open("/checkout", in: app)
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        app.buttons["menu.settings"].tap()
+        XCTAssertTrue(app.buttons["settings.autoFill"].waitFor(timeout: 5))
+        app.buttons["settings.autoFill"].tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
+        app.buttons["autoFill.card.4242"].tap()
+        pause(1)
+        XCTAssertFalse(app.textFields["autoFill.field.number"].exists, "the card opened without the ask")
+    }
+
+    private func newPrivateTab(_ app: XCUIApplication) {
+        let tabs = app.buttons["tabs"]
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
+        tabs.press(forDuration: 1.0)
+        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        XCTAssertTrue(action.waitFor(timeout: 3))
+        action.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+    }
+
+    func testAPrivateTabFillsAndNeverOffersToSave() throws {
+        let app = try launch(seed: "address")
+        open("/checkout", in: app)
+        newPrivateTab(app)
+        open("/checkout", in: app)
+        // Fill is offered in private.
+        field("First name", in: app).tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        // No card saved: a private tab never offers to add one.
+        let number = field("Card number", in: app)
+        number.tap()
+        pause(1.5)
+        XCTAssertFalse(suggestion(in: app).exists, "a private tab offered to add a card")
+        number.typeText("4242424242424242")
+        field("Expiry", in: app).tap()
+        field("Expiry", in: app).typeText("0329")
+        app.webViews.buttons["Pay $42.00"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Thanks, your order is placed."].waitFor(timeout: 15))
+        pause(3)
+        XCTAssertFalse(app.buttons["toastButton"].exists, "a private tab offered to save")
+        XCTAssertFalse(app.staticTexts["Save Visa •••• 4242?"].exists)
+    }
+}

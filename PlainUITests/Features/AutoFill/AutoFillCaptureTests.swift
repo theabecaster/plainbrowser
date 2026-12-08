@@ -1,0 +1,151 @@
+import XCTest
+
+/// Shots of AutoFill for the device matrix (docs/device-matrix.md): the suggestion bar for an
+/// address and for a card, a filled checkout, a provider's frame, the offer to save, and
+/// Settings > AutoFill with its editors. Names: `autofill-*`.
+@MainActor
+final class AutoFillCaptureTests: XCTestCase {
+    private var server: TestServer!
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    private func launch(seed: String = "address,cards", extra: [String] = []) throws -> XCUIApplication {
+        server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainAutoFillSeed", seed, "-PlainAutoFillTrustsLoopback"] + extra
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        return app
+    }
+
+    private func open(_ path: String, in app: XCUIApplication) {
+        app.submit(server.address(path))
+        XCTAssertTrue(app.webViews.textFields["Card number"].firstMatch.waitFor(timeout: 30), "the checkout did not load")
+    }
+
+    private func suggestion(in app: XCUIApplication) -> XCUIElement {
+        app.buttons["autoFill.suggestion.0"]
+    }
+
+    func testCaptureAddress() throws {
+        let app = try launch()
+        open("/checkout", in: app)
+        app.webViews.textFields["First name"].firstMatch.tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        pause(0.8)
+        attachEveryScreen("autofill-address-bar")
+        suggestion(in: app).tap()
+        XCTAssertTrue(suggestion(in: app).waitForAbsence(timeout: 3))
+        pause(0.6)
+        attachEveryScreen("autofill-address-filled")
+    }
+
+    func testCaptureCard() throws {
+        let app = try launch()
+        open("/checkout-card", in: app)
+        app.webViews.textFields["Card number"].firstMatch.tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        pause(0.8)
+        attachEveryScreen("autofill-card-bar")
+        suggestion(in: app).tap()
+        XCTAssertTrue(suggestion(in: app).waitForAbsence(timeout: 5))
+        pause(0.8)
+        attachEveryScreen("autofill-card-filled")
+    }
+
+    func testCaptureProviderFrame() throws {
+        let app = try launch(seed: "card")
+        open("/checkout-frame", in: app)
+        app.webViews.textFields["Card number"].firstMatch.tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        pause(0.8)
+        attachEveryScreen("autofill-frame-site")
+    }
+
+    func testCaptureNoCardAndFailedAsk() throws {
+        let app = try launch(seed: "")
+        open("/checkout-card", in: app)
+        app.webViews.textFields["Card number"].firstMatch.tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        pause(0.8)
+        attachEveryScreen("autofill-add-card-bar")
+        suggestion(in: app).tap()
+        XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))
+        pause(0.8)
+        attachEveryScreen("autofill-add-card-sheet")
+    }
+
+    func testCaptureFailedAsk() throws {
+        let app = try launch(seed: "card", extra: ["-PlainAutoFillAuth", "fail"])
+        open("/checkout-card", in: app)
+        app.webViews.textFields["Card number"].firstMatch.tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        suggestion(in: app).tap()
+        XCTAssertTrue(app.staticTexts["autoFill.note"].waitFor(timeout: 5))
+        pause(0.5)
+        attachEveryScreen("autofill-not-confirmed")
+    }
+
+    func testCaptureSaveOffer() throws {
+        let app = try launch(seed: "")
+        open("/checkout-card", in: app)
+        let number = app.webViews.textFields["Card number"].firstMatch
+        number.tap()
+        number.typeText("4242424242424242")
+        let expiry = app.webViews.textFields["Expiry"].firstMatch
+        expiry.tap()
+        expiry.typeText("0329")
+        app.webViews.buttons["Pay $42.00"].tap()
+        XCTAssertTrue(app.staticTexts["Save Visa •••• 4242?"].waitFor(timeout: 20))
+        pause(0.6)
+        attachEveryScreen("autofill-save-offer")
+        app.buttons["toastButton"].tap()
+        XCTAssertTrue(app.staticTexts["Saved to AutoFill"].waitFor(timeout: 5))
+        pause(0.5)
+        attachEveryScreen("autofill-saved")
+    }
+
+    func testCaptureSettings() throws {
+        let app = try launch()
+        open("/checkout", in: app)
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        app.buttons["menu.settings"].tap()
+        let row = app.buttons["settings.autoFill"]
+        XCTAssertTrue(row.waitFor(timeout: 5))
+        pause(0.6)
+        attachEveryScreen("autofill-settings-row")
+        row.tap()
+        XCTAssertTrue(app.buttons["autoFill.card.4242"].waitFor(timeout: 3))
+        pause(0.6)
+        attachEveryScreen("autofill-settings")
+        app.buttons["autoFill.card.4242"].tap()
+        XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 5))
+        pause(0.6)
+        attachEveryScreen("autofill-card-editor")
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["autoFill.addAddress"].waitFor(timeout: 3))
+        app.buttons["autoFill.addAddress"].tap()
+        XCTAssertTrue(app.textFields["autoFill.field.givenName"].waitFor(timeout: 3))
+        pause(0.8)
+        attachEveryScreen("autofill-address-editor")
+    }
+
+    func testCapturePrivate() throws {
+        let app = try launch()
+        open("/checkout", in: app)
+        let tabs = app.buttons["tabs"]
+        tabs.press(forDuration: 1.0)
+        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        XCTAssertTrue(action.waitFor(timeout: 3))
+        action.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+        open("/checkout-card", in: app)
+        app.webViews.textFields["Card number"].firstMatch.tap()
+        XCTAssertTrue(suggestion(in: app).waitFor(timeout: 5))
+        pause(0.8)
+        attachEveryScreen("autofill-private")
+    }
+}

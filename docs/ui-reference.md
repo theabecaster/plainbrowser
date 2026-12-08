@@ -6,7 +6,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 
 - About five top-level rows, at most two levels deep, opened as a sheet with a single "Done" button.
 - Each row shows its current value, for example "Google", "Left" or "After 1 day".
-- Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Import from Another Browser, Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
+- Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Import from Another Browser, AutoFill (valued by what is saved: "1 address, 2 cards"), Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
 - Footers are one plain sentence that teaches, for example "Tabs you haven't opened in a day move to the archive."
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
 - A row that doesn't apply on this screen stays, disabled, keeping its value, and its footer says why and what to use instead (Tab Layout on a narrow screen: "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs.").
@@ -130,6 +130,33 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
   the field, over the page and not under it: nothing moves for it, and the field and its line stay
   clear of it.
+
+### AutoFill (2026-12-07)
+
+Addresses and cards fill web forms with one tap (docs/decisions.md, "AutoFill for addresses and
+cards"; when each part shows: docs/state-rules.md, "AutoFill").
+
+- **The suggestions float over the keyboard's top edge** in one glass capsule (Paper; Night in a
+  private tab), as wide as its content, centered, arriving and leaving as a toast does. Each is a
+  glyph and a few words: the address glyph and the name ("Ada Lovelace"), the card glyph and
+  "•••• 4242" (the brand before it with more than one card). More than fit scroll sideways. The
+  keyboard's own bar (Previous, Next, Done, the system's passwords) is never replaced or covered,
+  and the page scrolls the focused field clear of the capsule.
+- **One tap fills the form.** No preview, no confirmation, no popup. A card asks for Face ID
+  first, by the system's own sheet ("Fill Visa •••• 4242"); the suggestions dim while it asks.
+- **Another site's frame says so:** the host follows the card in secondary ink
+  ("•••• 4242  js.stripe.com").
+- **What could not happen is said in the capsule**, one line in place of the suggestions, for a
+  toast's time (a toast would sit under the keyboard): "Couldn’t confirm it’s you. Card not
+  filled."
+- **Saving is one toast with Save**, after the checkout: "Save Visa •••• 4242?", "Save this
+  address?", or both in one question. Then "Saved to AutoFill". Never an alert, never twice.
+- **Settings > AutoFill** is two lists, Addresses and Cards, each ending in its Add row (accent),
+  each with one footer. Rows delete by swipe, as History's do. A card's row never shows its
+  number; opening it asks first. The editors' fields carry the system's content types, so the
+  keyboard offers the user's own contact card. The card editor has Scan Card on top where the
+  device can read text with its camera, and no field for a security code.
+- **Glyphs:** `Glyph.address`, `Glyph.card`, `Glyph.scanCard` (docs/ui-motion.md).
 
 ### The Return key (owner, 2026-12-05)
 

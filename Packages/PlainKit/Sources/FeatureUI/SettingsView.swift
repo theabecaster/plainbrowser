@@ -19,16 +19,19 @@ public struct SettingsView: View {
     @State private var privacyReport: PrivacyReportModel?
     /// The window's import (docs/research/import.md); nil until its profile's data is open.
     private let importModel: ImportModel?
+    /// Saved addresses and cards; nil leaves the AutoFill row out.
+    private let autoFill: AutoFillSettingsModel?
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
     ///   - privacyReport: the window's profile's last 30 days, for the Privacy Report row.
     public init(
         model: SettingsModel, importModel: ImportModel? = nil, showsAppIcon: Bool = AppIcons.isSupported,
-        privacyReport: (any PrivacyReportStoring)? = nil,
+        privacyReport: (any PrivacyReportStoring)? = nil, autoFill: AutoFillSettingsModel? = nil,
         onDone: (() -> Void)? = nil
     ) {
         self.model = model
+        self.autoFill = autoFill
         self.importModel = importModel
         self.showsAppIcon = showsAppIcon
         self.onDone = onDone
@@ -113,6 +116,20 @@ public struct SettingsView: View {
                         }
                     }
 
+                    // What Plain fills forms with: its value says what is saved.
+                    if let autoFill {
+                        Section {
+                            NavigationLink {
+                                AutoFillSettingsView(model: autoFill)
+                            } label: {
+                                ValueLabel(AutoFillRules.settingsTitle, value: autoFill.summary)
+                            }
+                            .accessibilityIdentifier("settings.autoFill")
+                        } footer: {
+                            SettingsFooter(AutoFillRules.settingsFooter)
+                        }
+                    }
+
                     // Above Clear History and Data: what comes in, then what goes.
                     Section {
                         NavigationLink {
@@ -184,6 +201,7 @@ public struct SettingsView: View {
         .tint(Style.accent)
         .task { await model.load() }
         .task { await privacyReport?.load() }
+        .task { await autoFill?.load() }
         // Clear History and Data empties the report too.
         .onChange(of: model.isClearing) { _, clearing in
             if !clearing { Task { await privacyReport?.load() } }

@@ -132,6 +132,16 @@ public enum Glyph: String, CaseIterable, Sendable {
     case stack = "rectangle.stack"
     case camera = "camera"
     case play = "play.fill"
+
+    // MARK: AutoFill
+
+    /// A saved address (contact details for forms): the suggestion over the keyboard and
+    /// Settings > AutoFill. Not `passport`: that is the user's Plain profile.
+    case address = "person.text.rectangle"
+    /// A saved payment card.
+    case card = "creditcard"
+    /// Read a card with the camera.
+    case scanCard = "creditcard.viewfinder"
 }
 
 /// How big a glyph is drawn, by where it sits (docs/ui-motion.md, "Sizes and weights"). A glyph

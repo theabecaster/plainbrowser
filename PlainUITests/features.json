@@ -66,6 +66,7 @@
         "ShellTests/testSuggestionTap",
         "PillReloadTests",
         "PillFitCaptureTests",
+        "UrlFitCaptureTests",
         "PillCommentsCaptureTests"
       ]
     },
@@ -142,10 +143,15 @@
         "Packages/PlainKit/Sources/FeatureUI/TabSearch.swift",
         "Packages/PlainKit/Sources/BrowserCore/TabModel.swift",
         "Packages/PlainKit/Sources/BrowserCore/TabStore.swift",
-        "Packages/PlainKit/Sources/BrowserCore/OpenTabSearch.swift"
+        "Packages/PlainKit/Sources/BrowserCore/OpenTabSearch.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/ShortTitleBinding.swift",
+        "Packages/PlainKit/Sources/BrowserCore/ShortTitles/**",
+        "Packages/PlainKit/Sources/Intelligence/FoundationTitleWriter.swift",
+        "Packages/PlainKit/Sources/Intelligence/ShortTitlePrompt.swift"
       ],
       "classes": [
         "TabsTests",
+        "ShortTitleCaptureTests",
         "TabCloseTests",
         "NewTabTests",
         "EmptyTabCardTests",
@@ -609,8 +615,27 @@
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",
         "PostViewerCaptureTests",
+        "MessagesTypingCaptureTests",
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests"
+      ]
+    },
+    "autofill": {
+      "about": "AutoFill for addresses and cards: the suggestion bar, the fill, the offer to save, Settings > AutoFill (docs/decisions.md, \"AutoFill\").",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserCore/AutoFill/**",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+AutoFill.swift",
+        "Packages/PlainKit/Sources/Storage/AutoFillStore.swift",
+        "Packages/PlainKit/Sources/WebEngine/AutoFillScripts.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+AutoFill.swift",
+        "Packages/PlainKit/Sources/ShellUI/AutoFillBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+AutoFill.swift",
+        "Packages/PlainKit/Sources/FeatureUI/AutoFill/**"
+      ],
+      "classes": [
+        "AutoFillTests",
+        "AutoFillCaptureTests",
+        "AutoFillDeviceTests"
       ]
     },
     "store-listing": {

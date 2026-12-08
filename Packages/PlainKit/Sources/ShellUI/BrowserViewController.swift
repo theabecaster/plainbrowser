@@ -80,6 +80,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let engineUI = EngineUIState()
     /// Hide Distracting Items (`+HiddenItems`).
     let hiddenItemsUI = HiddenItemsUIState()
+    /// AutoFill's suggestion bar and save offers (`+AutoFill`).
+    let autoFillUI = AutoFillUIState()
     /// The window scene's Full Page answer (`+HiddenItems`), made when the window first shows.
     var fullPageScreenshots: FullPageScreenshots?
     #if DEBUG
@@ -230,6 +232,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The switcher shows the status items whatever the bar behind it is doing.
         tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
         startPrivateLock()
+        installAutoFill()
         defer { updateStartScreen() }
 
         panes.install(in: self)
@@ -2263,6 +2266,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func showSettings() {
         // Tab Layout applies only where a tab list fits; elsewhere its row says why (docs/plan.md, section 4b).
         let isTabLayoutAvailable = duo.layout?.tabLayoutAvailable ?? false
+        // AutoFill's first address starts with the name the user already gave Plain (the Passport's).
+        sheets.autoFillModel?.suggestedName = autoFillSuggestedName
         present(
             sheets.settings(isTabLayoutAvailable: isTabLayoutAvailable) { [weak self] in self?.closeSheet() },
             signpost: Signposts.settingsOpen

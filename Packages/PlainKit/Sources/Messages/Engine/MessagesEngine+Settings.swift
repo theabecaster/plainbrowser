@@ -357,7 +357,11 @@ extension MessagesEngine {
             await cancelOrphanedUploads()
             await sweepAttachmentFiles()
         }
-        if wasOn, !receipts { await dropReadReceipts() }
+        if wasOn, !receipts {
+            await dropReadReceipts()
+            // Turned off on another phone: this one stops showing typing too.
+            clearTypingIn()
+        }
         // Keys the person verified or accepted on another device, and keys this device holds that
         // the account never accepted (review N13; "hold only verified friends").
         for (account, value) in (record["trust"] as? [String: Any]) ?? [:] {

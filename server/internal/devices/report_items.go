@@ -116,11 +116,11 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 }
 
 // reportClass is the class protocol §8's matrix gives a kind a report may
-// show: text, card and media are messages, an edit is control. Any other
+// show: text, card, media and file are messages, an edit is control. Any other
 // kind gets 0, which no header carries.
 func reportClass(kind string) uint8 {
 	switch kind {
-	case "text", "card", "media":
+	case "text", "card", "media", "file":
 		return protocol.ClassMessage
 	case "edit":
 		return protocol.ClassControl
@@ -177,6 +177,15 @@ func (v ItemView) Lines() []string {
 		for range items {
 			out = append(out, "Attachment (not shown): media")
 		}
+		add("", str("text"))
+	case "file":
+		// The name is words the sender chose, so it prints like text; the
+		// file itself is never fetched.
+		file, _ := v.Body["file"].(map[string]any)
+		name, _ := file["name"].(string)
+		typ, _ := file["type"].(string)
+		out = append(out, "Attachment (not shown): file "+Safe(typ))
+		add("File name: ", name)
 		add("", str("text"))
 	}
 	if len(out) == 0 {

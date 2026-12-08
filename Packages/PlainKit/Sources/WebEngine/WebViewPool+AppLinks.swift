@@ -85,6 +85,13 @@ extension WebViewPool {
             self.decide = decide
         }
 
+        /// One dropped unanswered is cancelled: WebKit raises (NSInternalInconsistencyException,
+        /// a crash) when a decision handler goes away uncalled, e.g. when the pool went (its
+        /// window closed) while the app check waited.
+        isolated deinit {
+            settle(.cancel)
+        }
+
         func settle(_ policy: WKNavigationActionPolicy) {
             let decide = self.decide
             self.decide = nil
@@ -244,6 +251,9 @@ extension WebViewPool {
                 return false
             }
             let held = HeldDecision(decide)
+            // WebKit pauses a navigation while its decision waits, so none should be held here;
+            // were one, it is superseded and answered now, not dropped.
+            state.held?.settle(.cancel)
             state.held = held
             // Asked again just before iOS is: a window that ended while the check waited (for the
             // scene to be active) must open nothing.

@@ -184,6 +184,7 @@ extension BrowserViewController {
         let source = duo.sideTabs ?? SideTabs(tabs: session.tabs)
         source.host = self
         let sidebar = SideTabsViewController(dataSource: source)
+        sidebar.shortTitles = session.shortTitles
         sidebar.onResize = { [weak self] phase, travel, velocity in
             guard let self else { return }
             // `sidebarResized` reads travel left to right; in right-to-left the column is mirrored.
@@ -462,7 +463,7 @@ extension BrowserViewController {
             duo.isDraggingSidebar = false
             let width = widthConstraint.constant
             let target = drag.restingState(width: width, velocity: layout.sidebarOnRight ? -velocity : velocity)
-            let flicked = abs(velocity) > 600
+            let flicked = abs(velocity) > CGFloat(FixedChoices.sidePaneFlickVelocity)
             // A flick that carries the titles in or out past where the finger left them: once, as
             // the spring starts, a light tap in (a commit that never armed) and a tick out.
             if (target == .expanded) != duo.dragShowsTitles, target != .hidden || duo.dragShowsTitles {

@@ -1,8 +1,9 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
-import PassKit
+import ObjectiveC
 import PerfSignposts
+import UIKit
 
 /// Which responses and downloads are Wallet passes (docs/decisions.md, "Wallet passes from
 /// pages"). A page's "Add to Apple Wallet" button serves a pass (`.pkpass`) or a bundle of them
@@ -99,15 +100,106 @@ nonisolated enum WalletPassRules {
     }
 }
 
+/// PassKit, loaded the first time a page serves a pass, never at launch (docs/decisions.md,
+/// "PassKit loads on the first pass"). `import PassKit` anywhere in the app links the framework,
+/// and dyld then loads it and everything it needs before `main`: 50 to 70 ms of every launch and
+/// 4 MB, for a framework most launches never use (perf A/B, 2026-12-07). So no source imports
+/// it (`scripts/check.sh --lint` checks), and its three public calls go through the Objective-C
+/// runtime: `PKPass(data:)`, `PKAddPassesViewController.canAddPasses()` and
+/// `PKAddPassesViewController(passes:)`.
+nonisolated public enum WalletPassKit {
+    /// The framework's path on the device; the simulator's dyld reads it under its runtime root.
+    static let path = "/System/Library/Frameworks/PassKit.framework/PassKit"
+
+    /// Loaded once per process (a `static let` runs once, whatever thread asks first).
+    private static let isLoaded: Bool = {
+        let state = Signposts.signposter.beginInterval(Signposts.walletLoad)
+        let loaded = dlopen(path, RTLD_NOW) != nil
+        Signposts.signposter.endInterval(Signposts.walletLoad, state, "\(loaded ? "loaded" : "missing", privacy: .public)")
+        return loaded
+    }()
+
+    /// Loads PassKit off the main thread: the load is tens of milliseconds the first time. False
+    /// when the system has no PassKit to load.
+    @concurrent
+    static func load() async -> Bool { isLoaded }
+
+    /// `PKAddPassesViewController.canAddPasses()`. False until `load()` has run.
+    @MainActor
+    static func canAddPasses() -> Bool {
+        typealias CanAdd = @convention(c) (AnyClass, Selector) -> Bool
+        let selector = NSSelectorFromString("canAddPasses")
+        guard let sheet = NSClassFromString("PKAddPassesViewController"),
+              let method = class_getClassMethod(sheet, selector)
+        else { return false }
+        return unsafeBitCast(method_getImplementation(method), to: CanAdd.self)(sheet, selector)
+    }
+
+    /// `PKPass(data:)`: the pass in a file's bytes, or nil with PassKit's error when it is not a
+    /// pass Wallet can add. Nil with no error until `load()` has run.
+    static func pass(_ data: Data) -> (pass: NSObject?, error: NSError?) {
+        typealias Make = @convention(c) (
+            UnsafeMutableRawPointer, Selector, NSData, AutoreleasingUnsafeMutablePointer<NSError?>?
+        ) -> UnsafeMutableRawPointer?
+        var error: NSError?
+        let made = make("PKPass", "initWithData:error:") { memory, implementation, selector in
+            unsafeBitCast(implementation, to: Make.self)(memory, selector, data as NSData, &error)
+        }
+        return (made, error)
+    }
+
+    /// `PKAddPassesViewController(passes:)`: the system's Add to Wallet sheet for passes `pass`
+    /// read, or nil when PassKit gives none. `delegate` hears
+    /// `addPassesViewControllerDidFinish:` (`PKAddPassesViewControllerDelegate`); the sheet holds
+    /// it weakly.
+    @MainActor
+    public static func addSheet(for passes: [NSObject], delegate: NSObject) -> UIViewController? {
+        typealias Make = @convention(c) (UnsafeMutableRawPointer, Selector, NSArray) -> UnsafeMutableRawPointer?
+        let made = make("PKAddPassesViewController", "initWithPasses:") { memory, implementation, selector in
+            unsafeBitCast(implementation, to: Make.self)(memory, selector, passes as NSArray)
+        }
+        guard let sheet = made as? UIViewController else { return nil }
+        // The delegate is its protocol's by name too, should PassKit ever ask.
+        if let delegates = objc_getProtocol("PKAddPassesViewControllerDelegate") {
+            class_addProtocol(type(of: delegate), delegates)
+        }
+        let setDelegate = NSSelectorFromString("setDelegate:")
+        guard sheet.responds(to: setDelegate) else { return nil }
+        _ = sheet.perform(setDelegate, with: delegate)
+        return sheet
+    }
+
+    /// `[[Class alloc] init...]` by name. An Objective-C initializer takes the memory `alloc`
+    /// gave, and gives back the object, owned, or nil (it then freed the memory itself): raw
+    /// pointers keep Swift's own retains and releases out of that hand-over.
+    /// - Parameter initialize: calls the initializer's implementation on the memory.
+    private static func make(
+        _ className: String, _ initializer: String,
+        _ initialize: (UnsafeMutableRawPointer, IMP, Selector) -> UnsafeMutableRawPointer?
+    ) -> NSObject? {
+        typealias Alloc = @convention(c) (AnyClass, Selector) -> UnsafeMutableRawPointer?
+        let alloc = NSSelectorFromString("alloc")
+        let selector = NSSelectorFromString(initializer)
+        guard let made = NSClassFromString(className), class_respondsToSelector(made, selector),
+              let allocMethod = class_getClassMethod(made, alloc),
+              let implementation = class_getMethodImplementation(made, selector),
+              let memory = unsafeBitCast(method_getImplementation(allocMethod), to: Alloc.self)(made, alloc),
+              let object = initialize(memory, implementation, selector)
+        else { return nil }
+        return Unmanaged<NSObject>.fromOpaque(object).takeRetainedValue()
+    }
+}
+
 /// Passes PassKit read, for the Add to Wallet sheet. A `PKPass` is read once off the main thread
-/// and never changed after, so handing it to the main thread is safe.
+/// and never changed after, so handing it to the main thread is safe. Held as `NSObject`:
+/// PassKit's types are not linked (`WalletPassKit`).
 nonisolated public struct WalletPasses: @unchecked Sendable {
-    public let passes: [PKPass]
+    public let passes: [NSObject]
     /// How many passes there are. Equal to `passes.count`, except for a test stand-in, which has
     /// no `PKPass` (PassKit reads only passes Apple's certificates signed).
     public let count: Int
 
-    public init(passes: [PKPass]) {
+    public init(passes: [NSObject]) {
         self.passes = passes
         count = passes.count
     }
@@ -124,17 +216,18 @@ nonisolated public struct WalletPasses: @unchecked Sendable {
 /// iOS 27.2 simulator with an unsigned and a self-signed pass: both "isn't valid").
 nonisolated public struct WalletPassReader: Sendable {
     /// Whether this device can add passes at all (`PKAddPassesViewController.canAddPasses()`).
-    public var canAddPasses: @MainActor @Sendable () -> Bool
+    /// Asked only once a page has served a pass: it loads PassKit, off the main thread.
+    public var canAddPasses: @MainActor @Sendable () async -> Bool
     /// The passes in a file's bytes, or nil when they are not passes Wallet can add.
     public var read: @Sendable (Data) async -> WalletPasses?
 
-    public init(canAddPasses: @escaping @MainActor @Sendable () -> Bool, read: @escaping @Sendable (Data) async -> WalletPasses?) {
+    public init(canAddPasses: @escaping @MainActor @Sendable () async -> Bool, read: @escaping @Sendable (Data) async -> WalletPasses?) {
         self.canAddPasses = canAddPasses
         self.read = read
     }
 
     public static let passKit = WalletPassReader(
-        canAddPasses: { PKAddPassesViewController.canAddPasses() },
+        canAddPasses: { await WalletPassKit.load() && WalletPassKit.canAddPasses() },
         read: { data in await WalletPassReader.decode(data) }
     )
 
@@ -143,19 +236,20 @@ nonisolated public struct WalletPassReader: Sendable {
     /// pass of a bundle must read, or none is offered (the file then goes to Downloads whole).
     @concurrent
     nonisolated static func decode(_ data: Data) async -> WalletPasses? {
+        guard await WalletPassKit.load() else { return nil }
         let state = Signposts.signposter.beginInterval(Signposts.walletRead)
         let passes = readPasses(data)
         Signposts.signposter.endInterval(Signposts.walletRead, state, "\(passes == nil ? "unreadable" : "read", privacy: .public)")
         return passes.map { WalletPasses(passes: $0) }
     }
 
-    nonisolated private static func readPasses(_ data: Data) -> [PKPass]? {
+    nonisolated private static func readPasses(_ data: Data) -> [NSObject]? {
         guard data.count <= FixedChoices.walletMaxBytes else { return nil }
-        if let pass = try? PKPass(data: data) { return [pass] }
+        if let pass = WalletPassKit.pass(data).pass { return [pass] }
         guard let entries = bundleEntries(data), !entries.isEmpty else { return nil }
-        var passes: [PKPass] = []
+        var passes: [NSObject] = []
         for entry in entries {
-            guard let pass = try? PKPass(data: entry) else { return nil }
+            guard let pass = WalletPassKit.pass(entry).pass else { return nil }
             passes.append(pass)
         }
         return passes

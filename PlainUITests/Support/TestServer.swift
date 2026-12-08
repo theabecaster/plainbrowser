@@ -49,9 +49,9 @@ import UIKit
 ///   page may and otherwise says "Your browser doesn't support full screen" (the owner saw this on
 ///   the Duo's inner screen with the desktop site); the mobile one opens the video's own
 ///   fullscreen, the native player. `site` says which player it is.
-/// - `/to-maps`, `/hop-maps`, `/hop-b`: redirects (302), for links that end in an app: to a
-///   Maps link (`https://maps.apple.com/?q=Paris`, which the simulator's Maps claims), to
-///   `/to-maps` (a two-hop chain), and to `/b` (a tracker that ends on a plain page).
+/// - `/to-app`, `/hop-app`, `/hop-b`: redirects (302), for links that end in an app: to a
+///   link the simulator's Shortcuts claims (`TestServer.appLink`), to `/to-app` (a two-hop
+///   chain), and to `/b` (a tracker that ends on a plain page).
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
 /// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
@@ -221,9 +221,13 @@ final class TestServer: @unchecked Sendable {
         </script>
         """
 
-    /// A link the simulator's Maps claims (docs/research/app-links.md, section 3).
-    static let mapsLink = "https://maps.apple.com/?q=Paris"
-    private static let redirects = ["/to-maps": mapsLink, "/hop-maps": "/to-maps", "/hop-b": "/b"]
+    /// A link an app in every simulator claims: Shortcuts takes `www.icloud.com/shortcuts/<id>`
+    /// (docs/research/app-links.md, section 3). Not Maps, whose `maps.apple.com/?q=` link works
+    /// too: its first launches on a new simulator ask for location and then contacts, and those
+    /// system alerts stay over Plain when the test comes back and take its next tap. Shortcuts
+    /// opens with a screen of its own and asks the system for nothing. The id names no shortcut.
+    static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
+    private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
@@ -480,6 +484,19 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a href=\"/post/www.instagram.com/p/ABC123/\">Shared post</a></p>"
                 + "<p><a href=\"/post/www.instagram.com/p/GONE99/\">Removed post</a></p>"))
         }
+        // `/longtitle<n>`: pages with real sites' long title shapes, for short tab titles
+        // (ShortTitleCaptureTests): a store's product line, a Q&A site's tag and name, a headline
+        // with its section and site.
+        if path.hasPrefix("/longtitle"), let n = Int(path.dropFirst(10)) {
+            let titles = [
+                "Shop: Apple AirPods Pro (2nd Generation) Wireless Ear Buds with USB-C Charging, Up to 2X More Active Noise Cancelling : Electronics",
+                "swift - How do I convert a String to an Int in Swift? - Q&A Forum",
+                "Storm Darragh: Thousands without power as winds hit 90mph | World | Daily Example",
+                "Easy Banana Bread Recipe (Moist and Delicious!) | Example Kitchen",
+            ]
+            let title = titles[(n - 1) % titles.count]
+            return ("200 OK", html(title, "<h1>Long title \(n)</h1><p>\(title)</p>"))
+        }
         if path == "/keep" || path == "/keep?set=1" {
             return ("200 OK", html("Plain Keep", Self.keepPage))
         }
@@ -487,6 +504,24 @@ final class TestServer: @unchecked Sendable {
         case "/_meetups/r.php":
             // An address the bundled pages list blocks (`$document`: `/_meetups/r.php?click_id=`).
             return ("200 OK", html("Plain Ad Landing", "<h1>Ad Landing</h1><p>Opened anyway.</p>"))
+        case "/checkout", "/checkout-card":
+            // A shop's checkout as real ones are built (AutoFillTests): labelled fields with the
+            // standard's autocomplete names, a state list, and the card with its security code.
+            // `/checkout-card` is the payment step alone.
+            return ("200 OK", styled("Plain Checkout", Self.checkoutCSS, Self.checkoutPage(cardOnly: path == "/checkout-card")))
+        case "/checkout-done":
+            return ("200 OK", styled("Order placed", Self.checkoutCSS, "<main><h1>Thanks, your order is placed.</h1></main>"))
+        case "/checkout-frame":
+            // The shop's page with the card in a payment provider's frame from another site.
+            return ("200 OK", styled("Plain Checkout", Self.checkoutCSS, """
+                <main><h1>Checkout</h1><h2>Payment</h2>
+                <iframe id="pay" title="Card" style="width:100%;height:230px;border:0"></iframe></main>
+                <script>
+                  // The same server under its other name: another site to the browser.
+                  const other = location.hostname === 'localhost' ? location.origin.replace('localhost', '127.0.0.1') : location.origin.replace('127.0.0.1', 'localhost');
+                  document.getElementById('pay').src = other + '/checkout-card';
+                </script>
+                """))
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))
         case "/opener":
@@ -1054,6 +1089,42 @@ final class TestServer: @unchecked Sendable {
         <title>\(title)</title><style>body{font:17px -apple-system;line-height:1.5}\(css)</style>\
         </head><body>\(body)</body></html>
         """
+    }
+
+    static let checkoutCSS = "html{background:#f6f5f1}body{font:17px -apple-system;margin:0;color:#1d1d1f}"
+        + "main{max-width:520px;margin:0 auto;padding:20px}h1{font:700 26px -apple-system;margin:8px 0 16px}"
+        + "h2{font:600 15px -apple-system;margin:24px 0 8px;color:#6e6e73;text-transform:uppercase;letter-spacing:.04em}"
+        + "label{display:block;font:13px -apple-system;color:#6e6e73;margin:12px 0 4px}"
+        + "input,select{box-sizing:border-box;width:100%;font:17px -apple-system;padding:12px;border:1px solid #c7c7cc;"
+        + "border-radius:10px;background:#fff;color:#1d1d1f;-webkit-appearance:none}"
+        + ".row{display:flex;gap:10px}.row>div{flex:1;min-width:0}"
+        + "button{width:100%;margin:24px 0;padding:14px;font:600 17px -apple-system;color:#fff;background:#1d1d1f;border:0;border-radius:12px}"
+
+    static func checkoutPage(cardOnly: Bool) -> String {
+        let contact = """
+            <h2>Contact</h2>
+            <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email">
+            <h2>Shipping</h2>
+            <div class="row"><div><label for="first">First name</label><input id="first" name="firstName" autocomplete="given-name"></div>
+            <div><label for="last">Last name</label><input id="last" name="lastName" autocomplete="family-name"></div></div>
+            <label for="street">Address</label><input id="street" name="address1" autocomplete="address-line1">
+            <label for="apt">Apartment, suite (optional)</label><input id="apt" name="address2" autocomplete="address-line2">
+            <label for="city">City</label><input id="city" name="city" autocomplete="address-level2">
+            <div class="row"><div><label for="state">State</label><select id="state" name="zone" autocomplete="address-level1">
+            <option value="">Select</option><option value="AZ">Arizona</option><option value="CA">California</option><option value="NY">New York</option></select></div>
+            <div><label for="zip">ZIP code</label><input id="zip" name="postalCode" autocomplete="postal-code" inputmode="numeric"></div></div>
+            <label for="phone">Phone</label><input id="phone" name="phone" type="tel" autocomplete="tel">
+            """
+        let card = """
+            <h2>Payment</h2>
+            <label for="number">Card number</label><input id="number" name="cardnumber" autocomplete="cc-number" inputmode="numeric" placeholder="1234 1234 1234 1234">
+            <div class="row"><div><label for="exp">Expiry</label><input id="exp" name="exp-date" autocomplete="cc-exp" inputmode="numeric" placeholder="MM / YY"></div>
+            <div><label for="cvc">Security code</label><input id="cvc" name="cvc" autocomplete="cc-csc" inputmode="numeric" placeholder="CVC"></div></div>
+            <label for="holder">Name on card</label><input id="holder" name="ccname" autocomplete="cc-name">
+            """
+        let title = cardOnly ? "" : "<h1>Checkout</h1>"
+        return "<main>\(title)<form method=\"get\" action=\"/checkout-done\">\(cardOnly ? "" : contact)\(card)"
+            + "<button id=\"pay\">Pay $42.00</button></form></main>"
     }
 
     private func html(_ title: String, _ body: String) -> String {

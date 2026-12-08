@@ -47,7 +47,7 @@ writes to the App Group (`SharedFavoritesFile`).
 | `PlainShared` | nonisolated (`CommandInbox` MainActor) | Foundation, BrowserCore (TestIsolation) | `PlainCommand` (what the system asks for), `PlainLink` (`plainbrowser:` links both ways), `CommandInbox` (App Intents to the scene), `AppGroup`, `SharedFavorite`/`SharedFavoritesFile` (the App Group file), `SearchWidgetContent` |
 | `BrowserImport` | nonisolated | Storage, BrowserCore, PerfSignposts, Compression | Import from another browser (docs/research/import.md): `ImportReader` (files recognized by content: Safari's export zip, bookmark HTML, Safari and Takeout history JSON), `ZipReader` (central directory, raw deflate, ZIP64, CRC, caps), `NetscapeBookmarks`, `HistoryFile`, `ImportContents`/`ImportCollector` (also the system's BrowserKit stream), `BrowserImporter` (writes through Storage's `importFavorites`, `importReadingList`, `importHistory`) |
 | `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: Spotlight, the App Group file, widget timelines; Clear History empties Spotlight), `SpotlightIndexing` seam + `CoreSpotlightIndex`, `WidgetReloading` seam, `SystemActivity` (Handoff and Spotlight activities to commands) |
-| `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/nearby.md): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` and `NearbySection` show it in the Passport |
+| `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/nearby.md): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` holds its state and Add Friends shows it (the Passport's drop-down was removed 2026-12-08) |
 | `WidgetUI` | views MainActor | SwiftUI, WidgetKit, PlainShared, DesignSystem | `SearchWidget` (small, medium, Lock Screen), `SearchProvider` (one entry, `.never`), `SearchWidgetView` and its parts (`DawnWindow`, `SearchField`, `FavoriteDisc`) |
 
 `BrowserCore` and `Storage` never import UIKit or WebKit, so `swift test` runs their tests on macOS.
@@ -401,6 +401,31 @@ BrowserCore's `SystemAccess.swift`).
      before an automatic archive or close.
    - *Downloads UI:* FeatureUI's `DownloadsView` and `FilePreviewController` (Quick Look) read
      `DownloadListSource`/`DownloadListItem`, which `DownloadCoordinator`/`Download` match exactly.
+
+### AutoFill (2026-12-07)
+
+Addresses and cards for web forms (docs/decisions.md, "AutoFill for addresses and cards"). Each
+layer does one thing:
+
+- **BrowserCore/AutoFill** (pure): `AutoFillField` (what a page says about a field),
+  `AutoFillClassifier` (what the field asks for), `AutoFillForm` and `AutoFillPlan` (which fields a
+  tap fills, with what), `AutoFillCapture` (what a sent form held), `PaymentCard`,
+  `AutoFillAddress`, `CardScan`, and `AutoFillRules` (wording and when to offer a save).
+- **Storage** `AutoFillStoring`: `KeychainAutoFillStore` (cards behind user presence on this
+  device, addresses in iCloud Keychain), `InMemoryAutoFillStore` for tests and isolated runs. Its
+  own queue; never the main thread.
+- **WebEngine** `AutoFillScripts` (one all-frames script in its own configured content world:
+  describes on focus, fills on call, reports a sent form) and `WebViewPool+AutoFill` (the slot's
+  state; every rule about origins, HTTPS and frames; `Tab.autoFillOffer`, `Tab.fill`,
+  `Tab.holdAutoFill`). The engine never touches the store: the shell hands it the address or the
+  card for one fill.
+- **ShellUI** `AutoFillBar` and `BrowserViewController+AutoFill` (`AutoFillPresenter`): reads the
+  store for an offer, asks the Keychain on a tap, fills, and offers to save.
+- **FeatureUI/AutoFill**: Settings > AutoFill and the card scanner (VisionKit).
+
+Data flow of a fill: focus in the page → script posts field descriptions → classifier (off main)
+→ `AutoFillOffer` to the shell → store read (off main) → bar → tap → Keychain ask (cards) →
+`Tab.fill` → `AutoFillPlan` → one `callAsyncJavaScript` into the field's frame.
 
 ## Messages engine (phase 1)
 

@@ -111,7 +111,10 @@ typeset -A allowed=(
   'shared\.openSessions|requestSceneSessionDestruction' 'ShellUI/SceneState.swift'
   'PHPhotoLibrary'                'WebEngine/LinkMenu.swift|FeatureUI/Messages/MediaSaving.swift'
   'Tips\.configure'               'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift'
-  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift'
+  # AutoFill's store: `KeychainAutoFillStore.make` hands an isolated run the in-memory store. The
+  # one launch that reaches the Keychain on purpose is the hardware probe (`AutoFillDeviceTests`,
+  # test data only, removed afterwards).
+  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift|Storage/AutoFillStore.swift'
   # The system hooks (docs/development.md, "Test isolation"): an isolated run keeps its own App
   # Group folder and never indexes Spotlight, reloads widgets, offers Handoff or updates Shortcuts.
   'CSSearchableIndex|deleteAllSavedUserActivities' 'SystemSync/SpotlightIndex.swift'

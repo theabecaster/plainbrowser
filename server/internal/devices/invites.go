@@ -79,7 +79,9 @@ func (s *Service) HandleInviteMint(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"id": B64(id), "code": code, "url": s.JoinBase + "/join/" + code,
+		// The code rides in the fragment, as the /join page and the app
+		// read it: no server or edge log sees a fragment (share-plain §4).
+		return map[string]any{"id": B64(id), "code": code, "url": s.JoinBase + "/join#" + code,
 			"expires_at": now.Add(inviteMintWindow).UnixMilli()}, nil
 	})
 }

@@ -66,6 +66,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Add a Friend, Requests, Group | `addFriend`, `requests`, `group` | `person.badge.plus`, `person.crop.circle.badge.questionmark`, `person.2.fill` |
 | People Nearby, looking | `nearby`, `looking` | `person.wave.2`, `dot.radiowaves.left.and.right` |
 | Photo, Camera, Play, Back to a stack | `photo`, `camera`, `play`, `stack` | `photo`, `camera`, `play.fill`, `rectangle.stack` |
+| AutoFill: a saved address, a saved card, Scan Card | `address`, `card`, `scanCard` | `person.text.rectangle`, `creditcard`, `creditcard.viewfinder` |
 
 Rules:
 
@@ -147,6 +148,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
 | A row leaving | `Motion.stepFadeOut`, then `Motion.content` | 0.08 s linear, then the gap closes | Its ink goes first, so the gap never shows a half-row |
+| Someone typing: the bubble's dots | `Motion.typingDotPeriod`, `typingDotStagger`, `typingDotActive`, `typingDotLift`, `typingDotRest` | one wave every 1.2 s; each dot 0.16 s after the one before, up 3 pt and to full ink over 0.56 s, at 35% between | A wait with no known end (§2.4), slow enough to read as a person writing. Core Animation, 60 fps at most, only in a window. Reduce Motion: still, at 60% (`typingDotStill`) |
+| The typing bubble arriving / a message taking its place / leaving | `Motion.content` (grows from 0.6 at the avatar's corner, the history rises with it) / `Motion.content` crossfade in place, no `rowRise` / `stepFadeOut` with a fold to 0.6, then `Motion.content` | spring 0.32 s | It comes from the person's side; its message is the same thing in the same place; its ink goes first so the gap never shows a half-bubble |
 | Reflowing many items (cards, Nearby's list) | `Motion.reflow` | snappy 0.3 s | The existing reflow |
 | A part opening in place in a form | `Motion.reveal` | spring 0.36 s, bounce 0 | Field and keyboard arrive together |
 | A screen rising over the page (Messages, a page from under the pane) | `Motion.surfaceArrive` | spring 0.38 s, bounce 0 | Covers the whole window: a touch longer than a sheet |
@@ -340,7 +343,7 @@ to the lead per lane. Jump to Latest keeps its 15 pt glyph and 13 pt count: it i
 | `ChatMessageCell.swift:419-422` (flash) | `UIView.animate` 0.18 then 0.3, ease | `pulseScale` on `quick`, back on `zoomReturn` |
 | `MessagesSheets.swift:448, 490` | crossfade or snappy 0.25 | `Motion.orCrossfade(Motion.reflow)` |
 | `MessagesSheets.swift:794` | snappy 0.2 | `Motion.quick` |
-| `SafetyViews.swift:46`, `ReportView.swift:74`, `NearbySection.swift:46-48` | `reduceMotion ? .easeInOut(0.2) : …` (rows still slide under Reduce Motion) | `Motion.crossfadeAnimation` with `.opacity` transitions (§4.4) |
+| `SafetyViews.swift:46`, `ReportView.swift:74`, `NearbySection.swift:46-48` (removed 2026-12-08) | `reduceMotion ? .easeInOut(0.2) : …` (rows still slide under Reduce Motion) | `Motion.crossfadeAnimation` with `.opacity` transitions (§4.4) |
 | `PassportSignUpView.swift:182, 332` (print, stamp) | spring `passportPrintRise`/0.1, 0.32/0.12 | `Motion.celebrate` for the landing |
 | `PassportNotificationsCard.swift:65` | spring 0.5, bounce 0.22 | `Motion.celebrate` (imitates a banner; 0.22 wobbles) |
 | `SiteCommentRow.swift:254` (press) | easeOut 0.15 | `pressScale` on `quick` |

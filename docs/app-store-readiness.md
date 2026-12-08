@@ -42,7 +42,7 @@ All read 2026-12-06.
 | Item | Status | Proof and notes |
 |---|---|---|
 | No prohibited browser usage strings (`NSPhotoLibraryUsageDescription`, `NSLocationAlways…`, `NSHomeKitUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSHealth…`) | **Done** | Release `Plain.app/Info.plist` dump: none present. The extensions have no usage strings |
-| Usage strings present are used and worded for what they do | **Done** | Camera (sites, Passport's code scanner), Microphone (sites, dictation), Speech Recognition (`requiresOnDeviceRecognition = true`, so "nothing you say is sent anywhere" holds), Location When In Use (sites only; Plain itself only reads the status), Local Network (pages on the network, and People Nearby; `NSBonjourServices` lists `_plain-nearby._tcp`), Face ID (private tabs), Photo Library Add (saving images) |
+| Usage strings present are used and worded for what they do | **Done** | Camera (sites, Passport's code scanner), Microphone (sites, dictation), Speech Recognition (`requiresOnDeviceRecognition = true`, so "nothing you say is sent anywhere" holds), Location When In Use (sites only; Plain itself only reads the status), Local Network (pages on the network, and People Nearby; `NSBonjourServices` lists `_plain-nearby._tcp`), Face ID (private tabs, and the Keychain's ask before a saved card is filled or shown), Photo Library Add (saving images). Camera also names AutoFill's card scan |
 | http and https in `CFBundleURLTypes` | **Done** | Default-browser requirement 1 |
 | No `UIWebView` | **Done** | Not referenced anywhere |
 | On launch, a field for a URL | **Done** | The browser opens on the search field; the first-run intro is skipped when Plain is launched for a link (`SceneDelegate`, `showsIntro`) |
@@ -52,7 +52,7 @@ All read 2026-12-06.
 | `ITSAppUsesNonExemptEncryption = NO` | **Done** | Plain's encryption (Messages' E2EE, iCloud sync's) is Apple's operating system's only: `CryptoKit`, `Security`, `URLSession`; no crypto library of Plain's own and no algorithm implemented in the app. Apple's table: "Your app uses encryption limited to that within the Apple operating system: No documentation required in App Store Connect." If a crypto library is ever added, set `YES` and, for France, upload the French encryption declaration |
 | `aps-environment` | **Done** | `development` in the file; Xcode signs App Store builds with the production environment from the distribution profile (TestFlight already works) |
 | Web-browser entitlement only on the App Store bundle id | **Done** | `Plain.entitlements` (granted id) has it; `Plain.dev.entitlements` does not |
-| Notification filtering entitlement | **Watch** | Not in the entitlements while the request is pending, and no code depends on it |
+| Notification filtering entitlement | **Watch** | Not in the entitlements while the request is pending; every device registers `filtering: false`, so the clear and unsend paths stay off. Switching it on: `docs/research/messages-notifications.md` §13 |
 | Dev sign-in secret | **Done** | `PlainDevAuthSecret` is empty in Release; the engine only accepts it against the dev server, which a Release build without the `.dev` suffix never talks to |
 
 ## Privacy manifests
@@ -105,12 +105,13 @@ analytics, product personalization, other purposes: **none**. Every collected ty
 | User Content: Photos or Videos | **Yes** | Only a link card's picture inside a reported message (a report sends the message as received). Otherwise card images are end-to-end encrypted |
 | User Content: Audio Data | No | |
 | Browsing History | No | Plain never tells its server which pages you visit. Reading a site's comments sends only its host, with no account. A comment's host is part of the comment the user chose to post (Other User Content) |
-| Search History | No | Searches go from the phone straight to the user's chosen engine |
-| Location, Health, Financial, Sensitive Info, Purchases | No | |
+| Search History | No | Searches go from the phone straight to the user's chosen engine (suggestions for engines without a working endpoint go to DuckDuckGo); no Plain server sees them |
+| Location, Health, Sensitive Info, Purchases | No | |
+| Financial Info: Payment Info | No | AutoFill's saved cards are in the device's Keychain only (never synced, never backed up, never sent to Plain or anyone but the site the user fills). Apple counts data as collected when it leaves the device for the developer or a partner; this never does. Saved addresses sync through the user's own iCloud Keychain, end-to-end encrypted, which Plain cannot read |
 | Usage Data: Product Interaction | **Yes** | Likes on comments, each chat's last read message (for notification counts) and the posting limits' counters, all for App Functionality |
 | Usage Data: Advertising Data, Other Usage Data; Diagnostics | No | No analytics, no crash reporting of Plain's own; the server logs route names, never addresses |
 
-The app's `PrivacyInfo.xcprivacy` lists the same collected types.
+The app's `PrivacyInfo.xcprivacy` lists the same collected types. AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.
 
 ## User-generated content (1.2)
 

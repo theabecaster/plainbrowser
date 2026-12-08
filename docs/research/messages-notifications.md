@@ -176,7 +176,8 @@ without it the server never sends them.
 | Group, several senders | Trip | "Ana: See you at 8" | "Ana and 3 more · 9 new" |
 | Unnamed group | "Ana, Ben and 2 more" (system) | as group | |
 | Mentions row | Trip | "Ana: @you are you in?" | "2 mentions" |
-| Reaction | Ana | "Reacted ❤️ to your message" (the reaction names its target by id only, and the extension holds no history to quote) | — |
+| Reaction | Ana | "Reacted ❤️ to your message" today; iMessage-style quotes are worded and waiting for a source (below, "Reaction quotes") | — |
+| Reaction, group | Trip | "Ana: Reacted ❤️ to your message" | — |
 | Card, photo, video | Ana | caption's first line, else "Sent a link"; "Photo", "3 Photos"; "Video"; "2 Photos, 1 Video" | — |
 | File | Ana | caption's first line, else the file's name ("Packing list.pdf") | — |
 | Photo's picture (2026-12-07) | | The first photo of a `media` message shows as the row's picture: the extension fetches its object (`GET /v1/attachments/{id}`, then the presigned URL; not on Low Data Mode, not with Show Previews: Never), checks its length and SHA-256, opens it chunk by chunk to a file and hands iOS a JPEG of at most 1,024 px made by ImageIO's thumbnail path. Only up to 4 MiB sealed and 8 s (`NotificationChoices.picture*`); else, and for videos and files, text only | |
@@ -184,6 +185,75 @@ without it the server never sends them.
 
 No exclamation marks, no "You have", no emoji added by Plain. No haptics of Plain's: the
 system plays the sound (`ui-reference.md` Haptics rule 10).
+
+### Reaction quotes (owner, 2026-12-07: "make reactions quote the message like iMessage does")
+
+The row names the reaction and what it was to. The wording is built and tested
+(`NotificationComposer.reactionText`, `ReactionTarget`, `ReactionNotificationTests`); the extension
+has no source for the target yet, so every reaction row says "your message" until the lead picks
+one (proposal below). A group row puts "Ana: " first, as every group row does.
+
+| Target (this account's own message) | Plain | iMessage, for comparison |
+|---|---|---|
+| Text | `Reacted ❤️ to “see you at 8”` | tapback `Loved “see you at 8”`; emoji `Reacted 😂 to “see you at 8”` |
+| Photo, photos | `Reacted ❤️ to your photo` / `your photos` | `Loved an image` / `Reacted 😂 to an image` |
+| Video, videos, both | `Reacted ❤️ to your video` / `your videos` / `your photos and videos` | `Loved a movie` |
+| Photo or video with a caption | the caption's first line, quoted | the caption, quoted |
+| Link, no text | `Reacted ❤️ to your link` | the URL, quoted |
+| Link with text | the text's first line, quoted | the text, quoted |
+| File | the caption's first line, else its name: `Reacted ❤️ to “Packing list.pdf”` | `Loved an attachment` |
+| Target unknown (no source, empty after sanitizing) | `Reacted ❤️ to your message` | — |
+| The signed `target_author` is not this account | `Reacted ❤️ to a message` | — |
+| A removal | nothing: the sender sends it with `notify: none`, so no push (2026-12-07); an older sender's `quiet` removal shows "New message" until the filtering entitlement (§13) | nothing |
+
+iMessage's words are from its notifications as commonly seen (tapback verbs Loved, Liked,
+Disliked, Laughed at, Emphasized, Questioned; "Reacted <emoji> to" for emoji reactions since iOS
+18); Plain has one reaction kind, so it always says "Reacted <emoji>". Not checked against a
+current iOS build on a device.
+
+Rules for the quote:
+
+- Only this account's own message: the row says "your", so a reaction whose signed
+  `target_author` is someone else never quotes and never says "your".
+- The first line, sanitized as every body (`MessageText.sanitized`), cut at
+  `NotificationChoices.reactionQuoteScalars` (80) with "…", inside “ ”. Nothing left: "your
+  message", never empty quotes.
+- Never a message this account unsent or deleted: a source must drop those before the extension
+  reads it.
+- Hidden previews: the category's placeholder ("New message") covers it, as every body.
+- Quiet as before: passive, no sound, relevance 0.1.
+
+**Where the quote would come from.** The extension cannot read it today. The reaction body names
+its target by client id and author only (protocol §9); the extension reads only the trust
+snapshot, the session file, avatars and the shared Keychain, and never the database (storage
+S3.1, S4.5). Two ways to give it one, neither built (the lead decides):
+
+1. **The reactor seals a preview** (protocol change). `reaction` gains an optional
+   `target_preview`: the target's first line as the reactor's device shows it, at most 80
+   scalars, sanitized; for a target without words, `target_kind` (`photo`, `photos`, `video`,
+   `videos`, `media`, `link`, `file`, plus the file's name as the preview). Inside the sealed body
+   only; the server never sees it. Only the target's author's devices use it, and only when
+   `target_author` is this account. Older clients ignore it (§9: unknown members are ignored) and
+   keep "your message". Costs: the reactor vouches for words that are not its own (a forged
+   preview can put words in "your" mouth on your own lock screen; the app's in-chat view never
+   uses it), and a preview of a message unsent meanwhile can show until the app opens. Send it
+   only for an add, never for a removal.
+2. **A local quote file** (storage change, no protocol change). The app keeps, sealed with the
+   snapshot key in the App Group, the last 200 of this account's own messages from the last 7
+   days: client id, first line (80 scalars) or kind. Written off the main thread with the
+   snapshot's durable rename, coalesced; an unsend, an edit, a conversation delete and Sign Out
+   rewrite it. Costs: a second copy of the owner's own words outside the database and its
+   `secure_delete`, and it lags messages sent or unsent on another device until this app runs.
+
+Neither meets every rule above by itself. Option 1 cannot honour "never an unsent or deleted
+message": a reaction delayed past an unsend carries the erased words, and the extension has no
+target state to reject it. Option 2 meets it only for unsends this device's app has already
+applied. So the rule needs the lead's (or owner's) call before either is built: accept that a
+quote can briefly show your own unsent words on your own lock screen until Plain opens, or keep
+"your message" whenever the target's state is not known on this device. If that risk is
+accepted, 1 is the simpler choice: it covers messages sent from any device and adds no new file
+of plaintext on disk, and a forged preview stays inside the reactor's own conversation with
+you. Either way the composer already takes the target (`reactionText(_:me:target:)`).
 
 ## 9. Accepted limits
 
@@ -285,3 +355,62 @@ for every case.
    signal and `notify`.
 10. §13/§14: apply for the filtering entitlement; proofs P1 to P13; the accepted limits of
     section 9.
+
+## 13. When the filtering entitlement arrives (N86APMPNY9): checklist
+
+Apple request **N86APMPNY9** for `com.apple.developer.usernotifications.filtering` on the
+notification extension `dev.abrahamgonzalez.plainbrowser.notifications`. **It gates the 1.0.0
+App Store build** (owner; `docs/app-store-submission.md` item 0). Until then nothing below is
+switched on, and every device registers `filtering: false`. This section is the one list; other
+docs point here (`docs/messages-followups.md` §1, `docs/app-review-guide.md` "Notifications",
+`docs/feedback.md`).
+
+**Switch on (prod bundle only; Plain Dev keeps signing without it):**
+
+1. Check the App ID `dev.abrahamgonzalez.plainbrowser.notifications` shows the entitlement in the
+   developer portal, and regenerate its provisioning profiles.
+2. `PlainNotifications/PlainNotifications.entitlements` is shared by Plain and Plain Dev
+   (project.yml, target `PlainNotifications`). Split it as the app's is (`Plain.entitlements` /
+   `Plain.dev.entitlements`, picked by `PLAIN_BUNDLE_SUFFIX`), and add
+   `com.apple.developer.usernotifications.filtering` = true to the prod file only. Signing Plain
+   Dev with it fails provisioning.
+3. Register `filtering: true` only where the extension has it:
+   `MessagesEngine+Account.swift` `registerPushToken` sends `filtering: false` today. Read the
+   grant from the build, not a flag the user can change (for example an Info.plist key the prod
+   configuration sets, `PLAIN_NOTIFICATION_FILTERING`), and add it to `pushKey`
+   (`MessagesEngine+Delivery.swift`) so every installed device registers again once.
+4. Server: nothing to switch. It already sends kind `c` (clear) and `x` (unsend retract) only to
+   devices with `push_filtering` (`server/internal/devices/push.go`, the `kind == "x" &&
+   !in.filtering` gate and the `no_filtering` skip; flow tests in `push_flow_test.go`). Check the
+   production server runs that code.
+
+**What changes, path by path:**
+
+| Path | Without (today) | With | Code |
+|---|---|---|---|
+| Read on another device | No clear push; rows stay until Plain opens | Kind `c`: the extension removes rows of the thread with `s` ≤ the read seq and returns empty content with the badge | `NotificationDecision.clear`, `NotificationPresenter` `.clear`, `NotificationRows.read` (built, tested) |
+| Unsend | No retract push; the row keeps the unsent text until Plain opens | Kind `x`: the row is removed, or rebuilt from the unsender's previous message (§5 "Clearing and unsend") | `.unsend`, `NotificationComposer.rebuilt` (built, tested) |
+| A filtered push that fails a step | never sent | Empty content, nothing shown (`.nothing`) | `NotificationProcessor.decide` |
+| A message push the extension cannot open or verify (no snapshot, unknown or blocked sender, chat not in the snapshot, bad signature, too old) | Generic "New message", passive, no name | Decide, then build: drop the row (empty content, badge kept) for the cases that are known not to show (blocked sender, conversation gone, signed out); keep "New message" for the cases that may be real (fetch failed, keys locked before first unlock, timeout), so nothing is missed | `NotificationComposer.plan` `.generic`, `NotificationPresenter.unopened`, `NotificationService.serviceExtensionTimeWillExpire` (fallback content) |
+| Reaction removal | Senders from 2026-12-07 send it `notify: none` (no push); an older sender's `quiet` removal shows "New message" | Empty content | `bodyText` returns nil for a removal: map that to empty content instead of `.generic` |
+| Reaction whose `target_author` is not this account | "Reacted ❤️ to a message" | Empty content (a reaction to someone else's message is not yours to be told about) | `NotificationComposer.reactionText` |
+| Reaction quote with no readable target (§8 "Reaction quotes") | "Reacted ❤️ to your message" | Unchanged: still news, still quiet. Drop only when the source says the target was unsent or deleted | `reactionText(_:me:target:)` |
+| Friend request answered elsewhere | Row stays until Plain opens | A retract (an `x`-style push for kind `r`) could remove it; not built, needs a server job (`docs/decisions.md`, "Friend-request notifications") | `NotificationRows.requestAnswered` |
+| Muted chat, push already on its way | Shown passive and silent | May return empty content | `NotificationComposer.plan` (`muted`) |
+
+**Test before the 1.0.0 build** (device, TestFlight build, two accounts; proofs of §11):
+
+- P6: a clear push removes rows and shows nothing; the badge applies.
+- P7: read on the iPad with the phone locked: covered rows go, newer rows stay. Then a device that
+  registered `filtering: false` (Plain Dev) still gets no clear push.
+- P11: unsend the latest, an earlier and a mention: rebuilt or removed as §5 says.
+- A reaction removal from an older build shows nothing; a reaction to someone else's message in a
+  group shows nothing; a reaction to your message still shows, quiet.
+- An undecryptable push (snapshot removed, or a blocked sender) shows nothing; a push whose fetch
+  times out still shows "New message".
+- Unit tests: flip the cases above in `NotificationsTests` and `ReactionNotificationTests`, and the
+  server flow tests with `filtering: true` (`push_flow_test.go`).
+
+**Then:** update the "Without" lines of §5 and §9, `docs/app-review-guide.md` "Notifications",
+`docs/app-store-readiness.md` (the entitlement row), and delete `docs/messages-followups.md` §1 and
+the `docs/feedback.md` line.

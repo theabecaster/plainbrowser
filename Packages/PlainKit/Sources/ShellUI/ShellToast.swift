@@ -182,10 +182,15 @@ final class ShellToast: UIView {
     /// haptic of the event the toast reports (a download done, a translation that failed): it
     /// plays here, as the toast comes on screen, so an outcome that waited behind a sheet plays
     /// when it is seen (docs/ui-reference.md, "Haptics", rule 10). A toast plays nothing by itself.
-    func show(_ message: String, button title: String? = nil, haptic: Haptic? = nil, action: (() -> Void)? = nil) {
+    /// - Parameter duration: how long it stays; a toast's, unless the message asks for a
+    ///   decision (the offer to save a card).
+    func show(
+        _ message: String, button title: String? = nil, haptic: Haptic? = nil,
+        duration: Duration = FixedChoices.toastDuration, action: (() -> Void)? = nil
+    ) {
         parts = nil
         shorter = nil
-        present(message, button: title, haptic: haptic, action: action)
+        present(message, button: title, haptic: haptic, duration: duration, action: action)
     }
 
     /// Shows `message`, or `short` where the message would take more than two lines at the
@@ -206,7 +211,10 @@ final class ShellToast: UIView {
         present("\(name) \(outcome)", button: title, haptic: haptic, action: action)
     }
 
-    private func present(_ message: String, button title: String?, haptic: Haptic?, action: (() -> Void)?) {
+    private func present(
+        _ message: String, button title: String?, haptic: Haptic?, duration: Duration = FixedChoices.toastDuration,
+        action: (() -> Void)?
+    ) {
         Signposts.signposter.emitEvent(Signposts.toast)
         haptic?.play(in: self)
         willShow?()
@@ -226,7 +234,7 @@ final class ShellToast: UIView {
         superview?.layoutIfNeeded()
         hideTask?.cancel()
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.toastDuration)
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             self?.hide(animated: true)
         }

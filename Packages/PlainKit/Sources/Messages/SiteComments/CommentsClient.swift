@@ -105,6 +105,19 @@ public actor CommentsClient {
         return (answer.liked, max(0, answer.like_count))
     }
 
+    /// A page of the comments this account likes, newest like first (api §16a, `GET
+    /// /v1/comments/liked`): signed in, and it names no host, so the reads stay without an account.
+    public func liked(cursor: String?) async throws(CommentsError) -> (ids: [UUID], next: String?) {
+        var request = try request("GET", "/v1/comments/liked", nil)
+        if let cursor, var parts = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            parts.queryItems = [URLQueryItem(name: "cursor", value: cursor)]
+            request.url = parts.url
+        }
+        let data = try await send(request)
+        guard let answer = try? JSONDecoder().decode(CommentsWire.Liked.self, from: data) else { throw .server }
+        return (answer.liked.compactMap(UUID.init(uuidString:)), answer.next)
+    }
+
     /// One report per reporter per comment: a repeat answers the first and changes nothing.
     public func report(_ id: UUID, reportID: UUID, category: Int, note: String) async throws(CommentsError) {
         var body: [String: Any] = ["report_id": reportID.uuidString.lowercased(), "category": category]
@@ -145,6 +158,11 @@ public actor CommentsClient {
     private func write(_ method: String, _ path: String, _ body: [String: Any]?, idempotency: UUID? = nil) async throws(CommentsError) -> Data {
         var request = try request(method, path, body)
         if let idempotency { request.setValue(idempotency.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key") }
+        return try await send(request)
+    }
+
+    /// A signed-in call.
+    private func send(_ request: URLRequest) async throws(CommentsError) -> Data {
         let data: Data
         let response: HTTPURLResponse
         do {

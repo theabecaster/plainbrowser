@@ -20,7 +20,8 @@ struct AddressPillHostSlideTests {
     }
 
     @Test func aLongHostBesideReloadLandsOnTheRestingFrame() throws {
-        let url = try #require(URL(string: "https://a-very-long-subdomain.of-an-even-longer-host-name.example.com/path"))
+        // One long name: a site with a subdomain would rest as the site alone, centred.
+        let url = try #require(URL(string: "https://a-very-long-name-of-an-even-longer-site-than-the-pill.com/path"))
         let pill = pill(width: 362, url: url, reload: true)
         pill.beginHostSlide(to: url)
         defer { pill.endHostSlide() }

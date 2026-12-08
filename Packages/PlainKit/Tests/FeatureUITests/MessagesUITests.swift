@@ -135,9 +135,9 @@ import Testing
         let model = MessagesFixtureModel(.pending, sendDelay: .milliseconds(5))
         let conversation = MessagesFixtureModel.Conversation.gabriela
         #expect(model.summary(conversation)?.isWaitingForAccept == true)
-        // The request's message is a link's card with no picture.
+        // The request's message is a link's card, with its picture (owner, 2026-12-07).
         let first = try #require(model.messages(in: conversation).first)
-        #expect(first.card != nil && first.card?.imageAspect == nil && first.delivery == .delivered)
+        #expect(first.card?.imageAspect != nil && first.delivery == .delivered)
         let id = model.send(text: "one more", card: nil, replyingTo: nil, in: conversation)
         try await Task.sleep(for: .milliseconds(60))
         #expect(model.messages(in: conversation).first { $0.id == id }?.delivery == .waitingForAccept)

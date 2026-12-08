@@ -6,12 +6,12 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 
 - About five top-level rows, at most two levels deep, opened as a sheet with a single "Done" button.
 - Each row shows its current value, for example "Google", "Left" or "After 1 day".
-- Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Import from Another Browser, Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
+- Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Import from Another Browser, AutoFill (valued by what is saved: "1 address, 2 cards"), Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
 - Footers are one plain sentence that teaches, for example "Tabs you haven't opened in a day move to the archive."
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
 - A row that doesn't apply on this screen stays, disabled, keeping its value, and its footer says why and what to use instead (Tab Layout on a narrow screen: "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs.").
 
-**Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's, except the haptic music of the intro and of Plain's places, which has its own glyph on the screens it plays on and a row in Settings > Music), text follows Dynamic Type, the archive default is a week and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
+**Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's, except the haptic music of the intro and of Plain's places, which the music glyph turns off with the music on the screens it plays on), text follows Dynamic Type, the archive default is a week and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
 
 ## Options live on the object
 
@@ -152,6 +152,33 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
   the field, over the page and not under it: nothing moves for it, and the field and its line stay
   clear of it.
+
+### AutoFill (2026-12-07)
+
+Addresses and cards fill web forms with one tap (docs/decisions.md, "AutoFill for addresses and
+cards"; when each part shows: docs/state-rules.md, "AutoFill").
+
+- **The suggestions float over the keyboard's top edge** in one glass capsule (Paper; Night in a
+  private tab), as wide as its content, centered, arriving and leaving as a toast does. Each is a
+  glyph and a few words: the address glyph and the name ("Ada Lovelace"), the card glyph and
+  "•••• 4242" (the brand before it with more than one card). More than fit scroll sideways. The
+  keyboard's own bar (Previous, Next, Done, the system's passwords) is never replaced or covered,
+  and the page scrolls the focused field clear of the capsule.
+- **One tap fills the form.** No preview, no confirmation, no popup. A card asks for Face ID
+  first, by the system's own sheet ("Fill Visa •••• 4242"); the suggestions dim while it asks.
+- **Another site's frame says so:** the host follows the card in secondary ink
+  ("•••• 4242  js.stripe.com").
+- **What could not happen is said in the capsule**, one line in place of the suggestions, for a
+  toast's time (a toast would sit under the keyboard): "Couldn’t confirm it’s you. Card not
+  filled."
+- **Saving is one toast with Save**, after the checkout: "Save Visa •••• 4242?", "Save this
+  address?", or both in one question. Then "Saved to AutoFill". Never an alert, never twice.
+- **Settings > AutoFill** is two lists, Addresses and Cards, each ending in its Add row (accent),
+  each with one footer. Rows delete by swipe, as History's do. A card's row never shows its
+  number; opening it asks first. The editors' fields carry the system's content types, so the
+  keyboard offers the user's own contact card. The card editor has Scan Card on top where the
+  device can read text with its camera, and no field for a security code.
+- **Glyphs:** `Glyph.address`, `Glyph.card`, `Glyph.scanCard` (docs/ui-motion.md).
 
 ### The Return key (owner, 2026-12-05)
 
@@ -302,9 +329,10 @@ Every text field's Return says what it does and does it, as iOS users expect:
   never move, and nothing changes width while a finger is on the bar. There is no "+": New Tab is
   the page sheet's first tab chip, the first item of the long press on Tabs, the card past the
   last tab, the switcher's "+" and ⌘T. The pill searches in the tab on screen (2026-11-30). A host too long for the pill
-  keeps its end (the part that names the site): the Page Appearance glyph gives it its room,
-  "Not Secure" becomes its triangle, and a private page cuts the host at its head, dropping the
-  word Private (never the mark) only when fewer than ten characters of the host would be left.
+  becomes its site alone ("developer.apple.com" reads "apple.com"; where the whole host fits, the
+  subdomain is dimmed): never an ellipsis, never part of a subdomain. "Not Secure" becomes its
+  triangle first. A site's own name gets the room of the glyphs and of the word Private (never
+  the mark) before it is drawn smaller (to 90% at most) and, last, fades at its head (2026-12-07; docs/decisions.md, "The pill shows the site").
   While reading the capsules drop away and the small pill takes the row's centre, the host whole.
   docs/state-rules.md §3, "The phone bar"; docs/research/phone-bar.md.
 - **The bar's buttons** (the Duo's vertical bar and top bar): Back, Forward, Tabs, New Tab ("+") and
@@ -342,10 +370,10 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - After the last tab closes, Plain goes straight to the search field. There is no empty screen in between.
 - **Opening with tabs:** the last tab, exactly as it was, from the first frame (its saved picture until the live page has loaded), the bar resting, no keyboard. After 4 hours away, a fresh search over it instead: keyboard up, the tab behind a paper veil, a swipe down back to it. With no tabs, search with the keyboard up. Rules in docs/state-rules.md, "Launch and return".
 - **First run:** the owner chose a short intro, shown once on first launch and never again after it is finished or skipped. It is the Stem mark assembling, one promise, what's inside, an icon picker (left out where the icon can't change), a live blocking demo and, where Apple Intelligence can run, a live Browse for Me demo (with Turn On Apple Intelligence only while it is off), then it dissolves into the search field with the keyboard up. Every step has Skip. It asks no permissions and sets nothing up by itself: the one setup it offers (Apple Intelligence, when off) is a button beside Not Now, shown once, never a reminder later; camera, location and notifications are still asked only when a site needs them. Its structure follows Arc Search's intro; its look is Plain's own (docs/research/intro.md): paper, a dawn window at the top with the mark on its sill, New York headlines with a coral fold-cut underline, paper cards and a Lagoon Liquid Glass button. These are the intro's own; the rest of the app keeps the rules below.
-- **First-run music:** the intro plays a quiet bossa loop under its steps (five sampled instruments; the band grows as the sun climbs, each step change lands a short figure, Let's Go resolves on a chord, Skip and Not Now fade). The music follows the steps and the steps never wait for it. A speaker glyph beside the haptics glyph mutes it, or plays it even on Silent (Automatic by default: the Silent switch decides). Silent when the user's own audio is playing, under VoiceOver, during a call, when Plain is not in front. Update intros and Passport's sign-up use the same music (`docs/research/intro-sound.md`).
+- **First-run music:** the intro plays a quiet bossa loop under its steps (five sampled instruments; the band grows as the sun climbs, each step change lands a short figure, Let's Go resolves on a chord, Skip and Not Now fade). The music follows the steps and the steps never wait for it. One speaker glyph turns the music and the haptic music off and on together; on by default, it plays even on Silent. Silent when the user's own audio is playing, under VoiceOver, during a call, when Plain is not in front. Update intros and Passport's sign-up use the same music (`docs/research/intro-sound.md`).
 - **Update intros:** people who finished the intro before a feature the owner chose see an update intro for it once: that feature's intro steps, at the first cold launch after the update, whatever it opens to. Only owner-ordered update intros; never one for every feature, and never a new step in their intro. The intro's Messages step (after Browse for Me, before the default-browser step) offers a second setup, sign in or create a Passport, beside a Not Now of equal width, once, never a reminder later; nothing outside Messages changes without it.
 - **First run on wide screens:** a window regular both ways is designed for its room, never a scaled-up phone. At least 750 pt wide and wider than tall (the inner screen and iPads in landscape) the intro is a two-column spread: the art leading (the dawn window and the step's picture), then the headline, its line and the buttons at the foot of the trailing column, meeting on the Duo's crease with the crease kept clear (`IntroRules.columns`). The top row runs across the spread, the spread keeps the phone's margins and stops at 760 pt tall, centered. Narrower or upright (or at an accessibility text size) it is one column: the phone's window and mark at the column's width, then the step and its buttons centered together. Buttons there are 320 pt at most. See docs/decisions.md, "Intro on wide screens".
-- **Default browser:** the intro's "Make Plain your default" step and the empty start screen's card (the mark, one sentence, "Set as Default Browser", dismissible) wait behind `FixedChoices.defaultBrowserPromptsEnabled` until Plain has the default-browser entitlement.
+- **Default browser:** the intro's "Make Plain your default" step and the empty start screen's card (the mark, one sentence, "Set as Default Browser", dismissible) show. `FixedChoices.defaultBrowserPromptsEnabled` is on since Apple granted the default-browser entitlement (2026-12-02).
 
 ## Visual and motion
 
@@ -393,7 +421,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   10. Nothing from the background: an outcome plays with its toast when the toast appears. Two haptics inside 60 ms are one event, and the first wins (`FixedChoices.hapticMinimumGap`).
   11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way.
   12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md.
-  13. The intro's haptic music (docs/research/intro-haptics.md) is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: a glyph (`apple.haptics.and.music.note`, VoiceOver "Haptic Music", On or Off) immediately before Skip on the intro and the update intros and in Passport's header. One remembered choice, on by default, hidden where it cannot play.
+  13. The intro's haptic music (docs/research/intro-haptics.md) is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: the music glyph (`MusicToggle`: `speaker.wave.2` or `speaker.slash`, VoiceOver "Music", On or Off) turns the music and the haptic music off and on together. It sits immediately before Skip on the intro and the update intros and in Passport's header. On at every launch, never saved, hidden where it cannot change what is heard or felt.
 
 ## Wording
 

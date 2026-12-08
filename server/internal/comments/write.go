@@ -584,3 +584,75 @@ type startOver struct{}
 
 func (startOver) Error() string    { return "comments: start over" }
 func (startOver) SQLState() string { return "40001" }
+
+// likedPageSize is how many ids one page of GET /v1/comments/liked holds.
+const likedPageSize = 1000
+
+// HandleLiked is GET /v1/comments/liked: the ids of the comments this
+// account likes, newest like first, so the filled hearts follow the account
+// to every phone (owner rule: user data belongs to the account). It names
+// no host and the read routes stay without an account: the server learns
+// nothing it does not already hold. Optional query cursor: the next of the
+// page before.
+func (s *Service) HandleLiked(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	if err := noBody(w, r); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	var cursor *string
+	if v, has := q["cursor"]; has {
+		if len(v) != 1 || len(q) != 1 {
+			return httpx.ErrMalformed
+		}
+		cursor = &v[0]
+	} else if len(q) != 0 {
+		return httpx.ErrMalformed
+	}
+	after, afterID, err := parseCursor(cursor)
+	if err != nil {
+		return err
+	}
+	type like struct {
+		id ids.ID
+		at time.Time
+	}
+	var list []like
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := s.enter(ctx, tx, sess, s.now()); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT l.comment_id, l.at FROM comment_likes l JOIN comments c ON c.id = l.comment_id
+			WHERE l.account_id = $1 AND c.state = 'visible'
+			AND ($2::timestamptz IS NULL OR (l.at, l.comment_id) < ($2, $3))
+			ORDER BY l.at DESC, l.comment_id DESC LIMIT $4`, sess.Account, after, afterID, likedPageSize+1)
+		if err != nil {
+			return err
+		}
+		list, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (like, error) {
+			var l like
+			return l, r.Scan(&l.id, &l.at)
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	out := map[string]any{}
+	if len(list) > likedPageSize {
+		list = list[:likedPageSize]
+		next := cursorOf(&Comment{ID: list[len(list)-1].id, created: list[len(list)-1].at})
+		out["next"] = next
+	}
+	liked := make([]string, len(list))
+	for i, l := range list {
+		liked[i] = l.id.String()
+	}
+	out["liked"] = liked
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}

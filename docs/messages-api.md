@@ -896,6 +896,7 @@ milliseconds; ids are lowercase UUID strings.
 | `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body` | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
 | `DELETE /v1/comments/{id}` | bound, the author | | `204`; a repeat `204`; someone else's `403 forbidden` |
 | `PUT` / `DELETE /v1/comments/{id}/like` | bound | | `200` `{like_count, liked}`; repeats change nothing |
+| `GET /v1/comments/liked` | bound | none; optional query `cursor` (the `next` of the page before; any other query is `400 malformed`) | `200` `{liked, next?}`: `liked` is up to 1,000 comment ids (top-level and replies) this account likes, newest like first; only comments still `visible`. `next` is absent on the last page. It names no host, so the read routes stay without an account (2026-12-08: likes follow the account, not the phone) |
 | `POST /v1/comments/{id}/report` | bound | `report_id` (UUIDv7), `category` (1 to 5), optional `note` | `202` `{report_id, status: "received"}`; a repeat for the same comment answers the first report's id |
 
 - **A comment:** `id`, `author` {`account_id`, `handle`}, `parent_id` (replies), `reply_to_handle`

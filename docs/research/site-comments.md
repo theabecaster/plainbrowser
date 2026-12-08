@@ -176,7 +176,10 @@ On the phone: the sheet's data lives in memory and goes when the sheet closes. T
 ids of comments it liked (to draw the filled heart), in the Messages database; Clear History and
 Data and Sign Out erase them. The heart is this phone's memory, not the server's: after a sign-out
 or on another phone a liked comment shows an empty heart, and a tap answers with the server's
-`{liked, like_count}`, which the app takes as the truth (accepted). A draft is kept per host in memory while the app runs, never on disk.
+`{liked, like_count}`, which the app takes as the truth (accepted). **Superseded 2026-12-08
+(owner rule: user data follows the account):** `GET /v1/comments/liked` (`messages-api.md`
+§16a) gives the account's liked ids, so a new phone or a reinstall fills the same hearts; the
+phone's list becomes a cache of it. The route names no host, so reads stay without an account. A draft is kept per host in memory while the app runs, never on disk.
 
 ### Privacy text
 

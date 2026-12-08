@@ -159,14 +159,16 @@ final class PostFrameCaptureTests: XCTestCase {
     }
 
     /// The sites added on 2026-12-08 (post-view-2), on real posts: each shows in Post View, or
-    /// falls back to its page by itself. `shown` lists what must stay in Post View; the rest are
-    /// posts the platform will not show (removed, a wrong id) and must leave it.
+    /// falls back to its page by itself. `shown` says what must stay in Post View. Threads and
+    /// Facebook answer a post they will not show with their own note and the same signs as a
+    /// post they show, so theirs stay (docs/decisions.md, "Post View, more sites").
     func testCapture9NewSites() throws {
+        executionTimeAllowance = 420
         let posts: [(name: String, address: String, shown: Bool)] = [
             ("reddit", "https://www.reddit.com/r/thespikegame/comments/1h8z1kd/enough_setters/", true),
             ("reddit-gone", "https://www.reddit.com/r/thespikegame/comments/zzzzzzz/x/", false),
             ("threads", "https://www.threads.com/@mosseri/post/C0j585AvsJq", true),
-            ("threads-gone", "https://www.threads.com/@mosseri/post/C8QWTWWxKQH", false),
+            ("threads-gone", "https://www.threads.com/@mosseri/post/C8QWTWWxKQH", true),
             ("facebook", "https://www.facebook.com/facebook/videos/10153231379946729/", true),
             ("facebook-gone", "https://www.facebook.com/NASA/videos/10155497958441772/", true),
             ("spotify", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8", true),

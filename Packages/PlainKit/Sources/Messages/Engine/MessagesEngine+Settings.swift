@@ -378,7 +378,7 @@ extension MessagesEngine {
     nonisolated static func hideCleared(_ id: Int64, in db: Database) throws {
         try db.execute(
             sql: """
-                UPDATE conversation SET state = 3, unread_count = 0 WHERE id = ? AND state IN (0, 1)
+                UPDATE conversation SET state = 3, unread_count = 0, accept_owed = 0, accept_refused = 1 WHERE id = ? AND state IN (0, 1)
                   AND NOT EXISTS (SELECT 1 FROM message WHERE conversation_id = ? AND seq IS NULL)
                 """,
             arguments: [id, id]

@@ -643,6 +643,7 @@ extension MessagesEngine {
             _ = await self.acceptProofRequired()
             await self.recheckRequests()
             await self.sendOwedAccepts()
+            await self.autoAcceptOnce()
         }
         guard moved > 0 else { return }
         await publishAll()

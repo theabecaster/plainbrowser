@@ -579,7 +579,10 @@ Client rules **[app]**:
     accepts on this device a DM the other account created (Accept, and the accept a reply with a
     photo or file makes first). 200 `{"proof": true}` says the server holds it; anything else
     (204 from a server before proofs, no answer) leaves it owed, and each connect sends a fresh
-    one. A reply's message needs no statement: it is the proof (protocol §10A).
+    one. A reply's message needs no statement: it is the proof (protocol §10A). The same POST
+    goes with no tap for a DM made by someone this device can prove its person accepted before
+    in a group (protocol §10A "Accepted before, in a group"); the DM is `accepted` already, and
+    the server stores the proof and sends the row.
   - **[server]** With a proof: the conversation is a DM, `ap` parses, names this conversation, the
     hash of its create commit, the caller's account and session device as acceptor and the other
     member (the create commit's actor) as requester, `issued_at` is within 10 minutes, and `sig`

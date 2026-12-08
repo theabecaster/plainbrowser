@@ -224,7 +224,7 @@ extension MessagesEngine {
     /// `retrying`: the mark of an owed Accept. It signs only while that mark still stands.
     /// Returns the mark, and whether the server holds the statement.
     @discardableResult
-    func postAccept(_ conversation: ID16, token: String, retrying: Int64? = nil) async throws(APIError) -> (mark: Int64?, held: Bool) {
+    func postAccept(_ conversation: ID16, token: String, retrying: Int64? = nil, auto: Bool = false) async throws(APIError) -> (mark: Int64?, held: Bool) {
         guard let signed = await signedAccept(conversation) else {
             if let retrying {
                 await clearOwedAccept(conversation, mark: retrying)
@@ -238,11 +238,16 @@ extension MessagesEngine {
             if let retrying {
                 return try db.int("SELECT 1 FROM conversation c WHERE c.server_id = ? AND c.accept_owed = ? AND \(Self.owedSQL)", [conversation.uuidString, retrying]) != nil ? retrying : nil
             }
+            if auto {
+                // With no tap: only while the DM still stands as `autoAccept` found it.
+                try db.execute(sql: "UPDATE conversation AS c SET accept_owed = ? WHERE c.server_id = ? AND \(Self.autoSQL)", arguments: [fresh, conversation.uuidString])
+                return db.changesCount == 1 ? fresh : nil
+            }
             try db.execute(sql: "UPDATE conversation SET accept_owed = ? WHERE server_id = ? AND kind = 0", arguments: [fresh, conversation.uuidString])
             return fresh
         }) ?? nil
         // Taken back meanwhile (deleted, blocked, a newer request): nothing is signed.
-        if retrying != nil, mark == nil { throw APIError.transport }
+        if retrying != nil || auto, mark == nil { throw APIError.transport }
         do {
             let answer: Wire.AcceptResponse? = try await api.callOptional(
                 "POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token, body: Wire.AcceptRequest(signed)
@@ -307,5 +312,89 @@ extension MessagesEngine {
             else { continue }
             await finishAccept(id, owed: (mark, answer.held))
         }
+    }
+
+    // MARK: Accepted before, in a group
+
+    /// A DM `c` that may get this device's statement with no tap: shown as a conversation, never
+    /// deleted or declined by this account, its other member not blocked, nothing owed for it
+    /// already, and no message of this account's in it (that message is the proof).
+    static let autoSQL = """
+        c.kind = 0 AND c.state = 0 AND c.accept_refused = 0 AND c.accept_owed = 0
+        AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
+        AND NOT EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id AND m.author_id != c.peer_contact_id
+                        AND m.seq IS NOT NULL AND m.kind IN (0, 1, 2, 5, 6))
+        """
+
+    /// The accounts this device can prove its person accepted, from groups: every member of a
+    /// group shown as a conversation here in which this account acted by itself — an Accept
+    /// tapped on this device, a message of its own, or a commit of its own. Who is in the group
+    /// comes from its signed commits. Never from a state the server reported: that is no act.
+    func acceptedInGroups() async -> Set<ID16> {
+        guard let store, let own else { return [] }
+        let account = own.account
+        let groups = (try? await store.read { db -> [String] in
+            guard let me = try db.int("SELECT id FROM contact WHERE account_id = ?", [account.uuidString]) else { return [] }
+            return try String.fetchAll(
+                db, sql: """
+                    SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND (
+                        c.accepted_here = 1
+                        OR EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id AND m.author_id = ? AND m.seq IS NOT NULL AND m.kind IN (0, 1, 2, 5, 6))
+                        OR EXISTS (SELECT 1 FROM membership_change mc WHERE mc.conversation_id = c.id AND mc.actor_id = ? AND mc.received = 1))
+                    """,
+                arguments: [me, me]
+            )
+        }) ?? []
+        var out = Set<ID16>()
+        for id in groups.compactMap(ID16.init(uuidString:)) {
+            guard let members = await chain(of: id)?.receiveState.members.map(\.account), members.contains(account) else { continue }
+            out.formUnion(members)
+        }
+        out.remove(account)
+        return out
+    }
+
+    /// A DM the other account made with this one, which this account accepted before in a group
+    /// they share (`acceptedInGroups`): this device signs the accept of the DM's request by
+    /// itself, so the one who asked does not wait for a tap nobody is shown (owner 2026-12-08).
+    /// Only on what this device holds; the server saying they share a group signs nothing.
+    /// Never for a DM the person deleted or declined, or a blocked account (`autoSQL`).
+    /// `accepted`: the set already worked out, for a pass over many DMs.
+    func autoAccept(_ conversation: ID16, accepted: Set<ID16>? = nil) async {
+        guard let store, let own, let create = await chain(of: conversation)?.receive.first?.commit,
+              create.commit.kind == .dm, create.commit.op == .create, create.commit.actorAccount != own.account
+        else { return }
+        let peer = create.commit.actorAccount
+        let open = (try? await store.read { db in
+            try db.int("SELECT 1 FROM conversation c WHERE c.server_id = ? AND \(Self.autoSQL)", [conversation.uuidString]) != nil
+        }) ?? false
+        guard open else { return }
+        let known: Set<ID16>
+        if let accepted { known = accepted } else { known = await acceptedInGroups() }
+        guard known.contains(peer) else { return }
+        // Marked owed in the write that checks it once more; a failure goes again at a connect.
+        _ = try? await authed { token throws(APIError) in try await self.postAccept(conversation, token: token, auto: true) }
+    }
+
+    /// Once per device: DMs made before this build could sign by itself get their statement.
+    func autoAcceptOnce() async {
+        guard let store else { return }
+        let key = "accept.auto-scan"
+        guard (try? await store.read({ db in try db.engineValue(key) == nil })) == true else { return }
+        let epoch = sessionEpoch
+        let dms = (try? await store.read { db in
+            try String.fetchAll(db, sql: "SELECT c.server_id FROM conversation c WHERE \(Self.autoSQL)")
+        }) ?? []
+        if !dms.isEmpty {
+            let accepted = await acceptedInGroups()
+            if !accepted.isEmpty {
+                for id in dms.compactMap(ID16.init(uuidString:)) {
+                    guard epoch == sessionEpoch else { return }
+                    await autoAccept(id, accepted: accepted)
+                }
+            }
+        }
+        guard epoch == sessionEpoch else { return }
+        _ = try? await store.write { db in try db.setEngineValue(key, Data([1])) }
     }
 }

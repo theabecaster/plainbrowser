@@ -13167,6 +13167,15 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   history log.
 - **Only where the person acted.** A device signs at Accept on it. It never signs because a row
   said another device of the account accepted: that row is the server's word too.
+- **Accepted in a group signs for the DM by itself (owner, 2026-12-08).** The server shows no
+  request for a DM whose creator the account accepted before, so past the cut-over Ana would
+  wait on a tap Ben is never offered. Ben's phone signs by itself when what it holds proves his
+  own act toward Ana: a group both are in by its signed commits, in which he tapped Accept on
+  this phone, wrote, or made a commit. Never for a DM he deleted or declined (kept on the phone,
+  whatever the server says after), never for a blocked account, never on a group only the server
+  knows. A group he was put in and never acted in signs nothing: there the server decided, not
+  he. A device that only heard of his Accept from another device signs nothing either; the
+  device he tapped on does.
 - **Effects once, and never to a blocked account.** Proof ends a wait once; shown again it is
   only kept. Ana's name does not go to someone she blocked after asking, whatever arrives.
 - **Compatibility, and the cut-over.** Shipped builds sign nothing and expect nothing. New builds
@@ -13183,10 +13192,9 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   accept forged the day before would have stood for good.
 - **From the cut-over, creation waits too.** A DM Ana's phone creates is a request she sent until
   proof, whatever state the server reports; else "already accepted" at creation is the same
-  forgery by another door. Cost: someone who accepted Ana elsewhere (a group she added them to)
-  and never wrote her a DM shows as Requested in a new DM until they write. Likewise a friend who
-  tapped Accept on an old build and never wrote shows as waiting from that day. Open for the
-  owner before the date (below).
+  forgery by another door. Someone who accepted Ana in a group signs for the DM by itself
+  (above). Cost left: a friend who tapped Accept on an old build and never wrote shows as
+  waiting from that day until they write or their phone updates and holds such a group.
 - **What trust is left.** The device list: a server that lied about Ben's keys from the first
   contact can sign as him, and could already read the chat. A removed device, with the server's
   help. An older request of the same two people after a server restore. Deletion and blocks the
@@ -13239,5 +13247,3 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   newer Accept's debt, and a server that replays an old request generation could have a
   withdrawn Accept finished (the mark is now a number made on the device for one Accept; a retry
   signs, finishes and clears only while that same mark stands).
-- **Open for the owner before 2027-03-15.** Whether a phone on which the person accepted Ana in a
-  group may sign for a later DM with her by itself, so that case does not show as Requested.

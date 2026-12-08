@@ -1107,9 +1107,10 @@ u64   issued_at
 (`messages-api.md` §8). It is not sealed: it says only what the server already knows (who accepted
 whom, where).
 
-**Making one [acceptor].** Only on the device where the person acted, never from a row that says
-another device accepted (that row is the server's word): with `POST …/accept`, at Accept, and
-at the accept a reply with a photo or file makes before its upload. Only in a DM whose create
+**Making one [acceptor].** Only on a device that holds the person's own act, never from a row
+that says another device accepted (that row is the server's word): with `POST …/accept`, at
+Accept, at the accept a reply with a photo or file makes before its upload, and by itself for
+someone accepted before in a group (below). Only in a DM whose create
 commit the other account signed. A fresh one is signed for each try. The conversation is marked
 owed in the device's database before the request goes, and the mark is cleared only by the
 server's answer: that it holds the statement, or an error (the person then sees the accept fail).
@@ -1120,6 +1121,23 @@ still stands, and finishes and clears only that same mark, in one write. Deletin
 a newer request in its place, or a block of its sender removes it, and nothing the server says
 brings it back: nothing is signed or finished for an Accept the person took back. A reply needs none: the
 message is the proof, and it cannot arrive without itself.
+
+**Accepted before, in a group [acceptor] (owner 2026-12-08).** The server shows no request for a
+DM whose creator this account accepted before (api §8), so nobody taps anything there. When a
+device first holds such a DM, and once for the DMs it held before this rule, it signs the
+statement by itself, when all of these hold on the device:
+
+- the DM is shown as a conversation, its create commit is the other account's, and no message of
+  this account's is in it (a message is the proof already);
+- this account never deleted the DM or declined its request (kept on the device; a later state
+  from the server does not undo it), and has not blocked the other account;
+- a group shown as a conversation on this device has both accounts as members by its signed
+  commits, and this account acted in it: an Accept tapped on this device, a message of its own,
+  or a commit of its own.
+
+A group this device does not hold, a membership only the server reports, or a group it was put in
+and never acted in sign nothing: the DM then waits for the person to write. The statement is the
+same `AP`, owed and retried the same way.
 
 **Checking one [requester, server].** All must hold, else the statement counts for nothing:
 

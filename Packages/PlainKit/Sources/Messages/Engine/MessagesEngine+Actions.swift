@@ -111,6 +111,8 @@ extension MessagesEngine {
                 guard state == StoredConversationState.request.rawValue else { return false }
             }
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])
+            // The person's own Accept, on this device: what `acceptedInGroups` reads.
+            try db.execute(sql: "UPDATE conversation SET accepted_here = 1, accept_refused = 0 WHERE server_id = ?", arguments: [conversation.uuidString])
             try db.execute(
                 sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE server_id = ?)",
                 arguments: [conversation.uuidString]
@@ -160,7 +162,7 @@ extension MessagesEngine {
         } catch { throw surfaced(error) }
         _ = try? await store.write { db in
             try Self.clearConversation(row.id, in: db)
-            try db.execute(sql: "UPDATE conversation SET state = 3, accept_owed = 0 WHERE id = ?", arguments: [row.id])
+            try db.execute(sql: "UPDATE conversation SET state = 3, accept_owed = 0, accept_refused = 1 WHERE id = ?", arguments: [row.id])
         }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
@@ -844,7 +846,7 @@ extension MessagesEngine {
             let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64))
             let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
             try Self.clearConversation(id, in: db)
-            try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ? AND state IN (0, 1)", arguments: [id])
+            try db.execute(sql: "UPDATE conversation SET state = 3, accept_owed = 0, accept_refused = 1 WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
             let content = OutboxContent(
                 body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through), envelopeClass: EnvelopeClass.selfCopy.rawValue,

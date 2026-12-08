@@ -10,6 +10,17 @@ extension MessagesEngine {
     func setAcceptProofFrom(_ ms: UInt64) { acceptProofFrom = ms }
 }
 
+extension MessagesEngine {
+    /// The pin of `account` held for review, as when the account verified a key none of its
+    /// lists holds (`ContactTrust.holdForReview`).
+    func holdPinForReview(_ account: ID16) async {
+        guard var t = trust[account] else { return }
+        t.holdForReview(source: .outOfBand(nowMs: nowMs))
+        trust[account] = t
+        await saveTrust(t)
+    }
+}
+
 /// An accept is proved by the friend's phone (protocol §10A, api §8 "Accept proofs"; owner
 /// 2026-12-08). Ana asks Ben. Her phone ends the wait, counts him a friend and sends him her name
 /// only on his device's signed word: his accept statement, or a message he wrote her. The
@@ -378,6 +389,172 @@ extension MessagesEngine {
         try await Task.sleep(for: .milliseconds(400))
         #expect(await name(t.ben, of: t.anaID) == nil)
         await stop(t.ana, t.ben)
+    }
+
+    /// Ben's real statement, while Ana's phone holds his whole pin for review (a verified key
+    /// none of his lists holds): nothing from that pin proves anything.
+    @Test func aPinHeldForReviewProvesNothing() async throws {
+        let t = try await asked()
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        await server.loseRequestAccepted(true)
+        try await t.ben.acceptRequest(t.conversation)
+        let proof = try #require(await server.proof(of: benID, in: id))
+        await t.ana.engine.holdPinForReview(benID)
+        await server.forgeAccepted(t.conversation, by: t.benID, proof: proof, to: "ana")
+        try await expectStillAsked(t)
+        await server.dropStreams()
+        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await expectStillAsked(t)
+        await stop(t.ana, t.ben)
+    }
+
+    /// Ben accepted on a phone he has since replaced. Ana's new phone knows only his newest
+    /// list: it fetches his earlier lists, finds the phone that signed, and does not wait. Past
+    /// the cut-over, with no message of Ben's to prove it otherwise.
+    @Test func aStatementSignedOnAReplacedPhoneIsCheckedAgainstEarlierLists() async throws {
+        await server.setDMRequestsAtCreate(true)
+        let anaCloud = InMemorySecretStore(), benCloud = InMemorySecretStore()
+        let ana = try await signUp("ana", name: "Ana Lopez", cloud: anaCloud)
+        let ben = try await signUp("ben", name: "", cloud: benCloud)
+        for d in [ana, ben] { await d.engine.setAcceptProofFrom(0) }
+        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        try await ben.acceptRequest(conversation)
+        try await eventually("Ana no longer waits") { await waits(ana, conversation) == false }
+        // Ben's phone is replaced: the old one signs out and leaves his list.
+        await ben.engine.signOut()
+        await ben.engine.leavingTask?.value
+        await stop(ben)
+        let ben2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: benCloud)
+        try await ben2.engine.signInForDevelopment(name: "ben")
+        try await eventually("Ben's new phone is ready", seconds: 30) { await ben2.probe.account.isReady }
+        try await connect(ben2)
+        // Ana's phone is replaced too.
+        await ana.engine.signOut()
+        await ana.engine.leavingTask?.value
+        await stop(ana)
+        let ana2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: anaCloud)
+        await ana2.engine.setAcceptProofFrom(0)
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("Ana's new phone is ready", seconds: 30) { await ana2.probe.account.isReady }
+        try await connect(ana2)
+        try await eventually("the DM is there", seconds: 30) { await waits(ana2, conversation) != nil }
+        try await eventually("proved from the earlier list", seconds: 30) { await flags(ana2, conversation).hasPrefix("waits=0 proven=1") }
+        #expect(await server.count("/devices/history") > 0)
+        await stop(ana2, ben2)
+    }
+
+    /// Ben taps Accept and the answer is lost: the request still shows on his phone. The next
+    /// connect sends the statement again and finishes the accept he made.
+    @Test func anAcceptWhoseAnswerWasLostIsFinishedAtTheNextConnect() async throws {
+        let t = try await asked()
+        try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
+        await server.loseAnswer("/accept", times: 1)
+        await #expect(throws: (any Error).self) { try await t.ben.engine.accept(requestID: t.conversation) }
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=1"))
+        #expect(await t.ben.probe.requests.contains { $0.id == t.conversation })
+        await server.dropStreams()
+        try await eventually("finished", seconds: 30) { await !t.ben.probe.requests.contains { $0.id == t.conversation } }
+        try await eventually("no longer owed", seconds: 30) { await flags(t.ben, t.conversation).hasSuffix("owed=0") }
+        try await eventually("Ana no longer waits", seconds: 30) { await flags(t.ana, t.conversation) == "waits=0 proven=1 owed=0" }
+        await stop(t.ana, t.ben)
+    }
+
+    /// The same Accept, but Ben deletes the request while the retry is on its way: the retry's
+    /// answer finishes nothing, and nothing is owed.
+    @Test func anAcceptDeletedWhileItsRetryIsOnTheWayIsNotFinished() async throws {
+        let t = try await asked()
+        try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
+        await server.fail("/accept", times: 1)
+        await #expect(throws: (any Error).self) { try await t.ben.engine.accept(requestID: t.conversation) }
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=1"))
+        await server.hold("/accept", of: "ben")
+        await server.dropStreams()
+        try await eventually("the retry is on its way", seconds: 30) { await server.waitingCount("/accept") == 1 }
+        try await t.ben.engine.delete(requestID: t.conversation)
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=0"))
+        await server.release("/accept")
+        try await Task.sleep(for: .milliseconds(500))
+        let store = try #require(await t.ben.engine.store)
+        let state = try await store.read { db in try db.int("SELECT state FROM conversation WHERE server_id = ?", [t.conversation]) }
+        #expect(state == StoredConversationState.deleted.rawValue)
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=0"))
+        #expect(await !t.ben.probe.conversations.contains { $0.id == t.conversation })
+        await stop(t.ana, t.ben)
+    }
+
+    // MARK: Accepted before, in a group
+
+    /// Ben accepted Ana's group, on his phone. When Ana later opens a DM with him, the server
+    /// lists it as accepted and shows Ben no request: his phone signs for the DM by itself, and
+    /// Ana's, past the cut-over, does not wait.
+    @Test func aFriendAcceptedInAGroupSignsForTheDMByItself() async throws {
+        await server.setDMRequestsAtCreate(true)
+        let ana = try await signUp("ana", name: "Ana Lopez")
+        let ben = try await signUp("ben", name: "Ben Ortiz")
+        for d in [ana, ben] { await d.engine.setAcceptProofFrom(0) }
+        let benID = await ben.accountID
+        let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
+        try await ben.acceptRequest(group)
+        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        try await eventually("Ben's phone signed, Ana's took it", seconds: 30) { await flags(ana, conversation) == "waits=0 proven=1 owed=0" }
+        #expect(await !ben.probe.requests.contains { $0.id == conversation })
+        let id = try #require(ID16(uuidString: conversation)), ben16 = try #require(ID16(uuidString: benID))
+        #expect(await server.proof(of: ben16, in: id) != nil)
+        try await eventually("nothing owed", seconds: 30) { await flags(ben, conversation).hasSuffix("owed=0") }
+        await stop(ana, ben)
+    }
+
+    /// The server says Ben accepted Ana before (a group that Ben's phone does not hold): the DM
+    /// reaches Ben as accepted, and his phone signs nothing. Ana's phone waits.
+    @Test func aGroupOnlyTheServerKnowsSignsNothing() async throws {
+        await server.setDMRequestsAtCreate(true)
+        let ana = try await signUp("ana", name: "Ana Lopez")
+        let ben = try await signUp("ben", name: "Ben Ortiz")
+        for d in [ana, ben] { await d.engine.setAcceptProofFrom(0) }
+        let anaID = try #require(ID16(uuidString: await ana.accountID)), benID = try #require(ID16(uuidString: await ben.accountID))
+        await server.pretendHasAccepted(benID, anaID)
+        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(ben, conversation) != "none" }
+        await ben.engine.autoAccept(try #require(ID16(uuidString: conversation)))
+        await server.dropStreams()
+        try await eventually("connected again") { await ben.probe.connection == .connected }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await server.count("/accept") == 0)
+        #expect(await server.proof(of: benID, in: try #require(ID16(uuidString: conversation))) == nil)
+        #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
+        await stop(ana, ben)
+    }
+
+    /// Ben deleted Ana's DM request, then accepted her group. Whatever the server later says of
+    /// the DM, his phone signs nothing for it; nor for a DM with someone he blocked.
+    @Test func aDeletedOrBlockedDMIsNeverSignedByItself() async throws {
+        let t = try await asked()
+        try await eventually("Ben's request") { await t.ben.probe.requests.contains { $0.id == t.conversation } }
+        try await t.ben.engine.delete(requestID: t.conversation)
+        let group = try await t.ana.engine.createGroup(name: "Trip", memberAccountIDs: [t.benID])
+        try await t.ben.acceptRequest(group)
+        let id = try #require(ID16(uuidString: t.conversation)), anaID = try #require(ID16(uuidString: t.anaID))
+        #expect(await t.ben.engine.acceptedInGroups().contains(anaID))
+        // The server calls the deleted DM accepted.
+        await server.inject([
+            "kind": "conversation_state", "at": UInt64(Date().timeIntervalSince1970 * 1000), "conversation_id": t.conversation, "state": "accepted",
+            "generation": 1, "muted_until": NSNull(),
+        ], to: "ben")
+        try await Task.sleep(for: .milliseconds(300))
+        await t.ben.engine.autoAccept(id)
+        #expect(await server.count("/conversations/\(t.conversation)/accept") == 0)
+        // Cat's DM is fine by the group rule, but Ben blocked her.
+        let cat = try await signUp("cat", name: "Cat")
+        await cat.engine.setAcceptProofFrom(0)
+        let catID = await cat.accountID
+        let other = try await cat.engine.createGroup(name: "Two", memberAccountIDs: [t.benID])
+        try await t.ben.acceptRequest(other)
+        try await t.ben.engine.setBlocked(true, accountID: catID)
+        let dm = try await cat.engine.add(try await cat.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        try await Task.sleep(for: .milliseconds(500))
+        if let dmID = ID16(uuidString: dm) { await t.ben.engine.autoAccept(dmID) }
+        #expect(await server.count("/conversations/\(dm)/accept") == 0)
+        await stop(t.ana, t.ben, cat)
     }
 
     // MARK: Several phones

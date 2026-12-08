@@ -218,12 +218,17 @@ final class MessagesStore: Sendable {
             // An accept is proved by the friend's phone (protocol §10A). `accept_proven`: this
             // device holds proof that the DM's other member accepted (their signed statement, or
             // a message they wrote here). `accept_owed`: the person accepted on this device and
-            // the server does not hold its statement yet.
+            // the server does not hold its statement yet (the mark of that one Accept).
+            // `accepted_here`: the person tapped Accept for this conversation on this device.
+            // `accept_refused`: the person deleted this DM or its request; no statement is ever
+            // signed for it by itself after that (`autoAccept`).
             // A message of theirs already here is that proof (`MessagesEngine.peerWroteSQL`),
             // read when it is needed: nothing is rewritten here.
             try db.execute(sql: """
                 ALTER TABLE conversation ADD COLUMN accept_proven INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN accept_owed INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN accepted_here INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN accept_refused INTEGER NOT NULL DEFAULT 0;
                 """)
         }
         return m

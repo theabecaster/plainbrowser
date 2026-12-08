@@ -364,6 +364,8 @@ extension MessagesEngine {
                         if state == .deleted || (state == .request && current != .request) {
                             try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE id = ?", arguments: [id])
                         }
+                        // Deleted on another device of the account: refused here too.
+                        if state == .deleted { try db.execute(sql: "UPDATE conversation SET accept_refused = 1 WHERE id = ?", arguments: [id]) }
                     }
                     try db.execute(
                         sql: "UPDATE conversation SET muted_until = ?, request_generation = coalesce(?, request_generation) WHERE id = ?",
@@ -683,6 +685,9 @@ extension MessagesEngine {
             }
             try self.commitQueue(row.q, in: db)
         }
+        // A DM someone made with this account, who this account accepted before in a group
+        // they share: this device says so, signed, with no tap (protocol §10A). Off this row.
+        if commit.commit.kind == .dm, !ownMade { Task { await self.autoAccept(conversation) } }
         // A group someone else put this account in, as a member (not a request): the others
         // hear its name and photo now, not only at its first message, as it hears theirs. A group
         // request waits for Accept (`accept(requestID:)` sends it); a DM waits for a message or

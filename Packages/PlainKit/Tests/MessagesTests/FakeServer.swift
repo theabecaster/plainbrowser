@@ -60,6 +60,9 @@ actor FakeServer: MessagesTransport {
         if let proof { row["proof"] = proof.json }
         inject(row, to: account)
     }
+    /// The server holds that `a` accepted `b` though nobody did (a group it made up, say): a DM
+    /// `b` makes with `a` is then no request for `a`.
+    func pretendHasAccepted(_ a: ID16, _ b: ID16) { accept(a, b) }
     /// The request is back, as it was: the lie is over.
     func pretendRequest(_ conversation: ID16, member: ID16, from asker: ID16) {
         conversations[conversation]?.requests[member] = asker

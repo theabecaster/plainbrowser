@@ -2,6 +2,7 @@ package flowtest_test
 
 import (
 	"crypto/ed25519"
+	"sync"
 	"testing"
 	"time"
 
@@ -172,4 +173,62 @@ func TestAcceptProofAfterDelete(t *testing.T) {
 	}
 	c.say(ana, atok, protocol.NotifyNormal)
 	c.say(ana, atok, protocol.NotifyNormal)
+}
+
+// Accepts of one request that arrive together, each with a statement: the
+// request is accepted once, one statement is kept, and the one who asked gets
+// one request_accepted row.
+func TestAcceptProofConcurrent(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	c := e.dmChat(ana, ad, ben)
+	c.say(ana, atok, protocol.NotifyNormal)
+	path := "/v1/conversations/" + c.id.String()
+	const n = 8
+	bodies := make([]map[string]any, n)
+	for i := range bodies {
+		bodies[i] = c.proofBody(bd, ana.account, ben.account, func(a *protocol.Accept) { a.IssuedAt += uint64(i) })
+	}
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range bodies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = e.call("POST", path+"/accept", btok, bodies[i]).Status
+		}()
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != 200 {
+			t.Fatalf("accept %d: %d", i, code)
+		}
+	}
+	if s := e.stateOf(btok, c.id); s != "accepted" {
+		t.Fatalf("state %s", s)
+	}
+	if rows := e.count(`SELECT count(*) FROM queue_rows q JOIN devices d USING (device_id) WHERE d.account_id = $1 AND q.kind = 'request_accepted'`, ana.account); rows != 1 {
+		t.Fatalf("%d request_accepted rows", rows)
+	}
+	// The statement served is one of those sent, whole.
+	r := e.want(e.call("GET", path, atok, nil), 200, "")
+	found := false
+	for _, m := range r.Body["members"].([]any) {
+		ap, sig := proofOf(m.(map[string]any))
+		if ap == "" {
+			continue
+		}
+		for _, body := range bodies {
+			if wantAP, wantSig := proofOf(body); ap == wantAP && sig == wantSig {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the stored statement is none of those sent")
+	}
 }

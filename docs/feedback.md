@@ -221,6 +221,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   now reads a missing `active` from the backlight (`activeOn`) and captures a primary display
   without a display id. The Duo's two displays still report both fields and work as before.
   Checked on the 14 Pro through the device queue (one LCD capture).
+- **The share sheet sends by itself (2026-12-07):** built on branch `share-send`, for the next
+  TestFlight once merged. Owner: "the share extension should send the message not have me open
+  the browser to send it that's a silly design". "Plain" in another app's share sheet now sends
+  from the sheet: pick people, add a note, tap Send; the button shows "Sending", then a check and
+  "Sent", and you are back in the app you were in. Plain never opens. The message is in the
+  chat, as sent, the next time you look. With no connection (or a request not accepted yet, or a
+  new key to check) the sheet says so in one line and offers Try Again and "Send Later from
+  Plain"; Cancel then sends nothing. Links and text; photos and a link's picture from the sheet
+  are a follow-up. The account key still never leaves the app; the extension uses only what it
+  could already read. Guarded by `ShareSendTests` (with Plain's engine running beside the
+  sheet's send), `LiveShareSendTests` (dev server) and `ShareSheetTests`. docs/decisions.md,
+  "Share sheet: Send sends".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

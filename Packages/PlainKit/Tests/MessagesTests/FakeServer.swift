@@ -105,6 +105,7 @@ actor FakeServer: MessagesTransport {
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
     private(set) var requests: [String] = []
+    private var requestsBy: [String: [String]] = [:]
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
     private(set) var duplicateBundles = 0
@@ -112,6 +113,9 @@ actor FakeServer: MessagesTransport {
     /// without one, such as receipts, are left out): what the server would push on
     /// (notifications spec §5).
     private(set) var messageNotifies: [[String]] = []
+    /// Bundles that came again under an id already taken, with other bytes (`id_reused`).
+    private(set) var reusedIDs = 0
+    private var dedupHashes: [String: Data] = [:]
     /// Every sealed envelope's bytes, to show no plaintext leaves a device.
     private(set) var ciphertexts: [Data] = []
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
@@ -166,6 +170,9 @@ actor FakeServer: MessagesTransport {
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
+    /// The same, for the requests one client made (its `Plain-Client` header): the Share
+    /// extension's alone, apart from what the app's engine sends meanwhile.
+    func count(_ path: String, by client: String) -> Int { (requestsBy[client] ?? []).filter { $0.contains(path) }.count }
     /// Requests that are exactly "METHOD /path".
     func exact(_ request: String) -> Int { requests.filter { $0 == request }.count }
 
@@ -233,6 +240,11 @@ actor FakeServer: MessagesTransport {
 
     /// A hostile server: the account's list history comes back in reverse order.
     func reverseListHistory(_ name: String) { reversedHistory.insert(name) }
+    /// A server that shows an account's current list and none of the lists before it.
+    func withholdListHistory(_ name: String) {
+        lists[name] = []
+        listLog[name] = []
+    }
     private var reversedHistory: Set<String> = []
 
     private func logList(_ name: String, _ list: [String: Any]?) {
@@ -277,10 +289,14 @@ actor FakeServer: MessagesTransport {
     func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
 
     /// The server goes back to the list `rememberList` kept for that account.
-    func restoreList(of name: String) {
+    /// - Parameter shown: `GET .../devices` shows the older list too (the Share extension reads
+    ///   lists only there).
+    func restoreList(of name: String, shown: Bool = false) {
         guard let id = accounts[name]?.id else { return }
         behind[id] = remembered[name]
+        if shown { shownBehind.insert(id) }
     }
+    private var shownBehind: Set<ID16> = []
 
     // Typing (api §10).
     private var typingMarks: [String: UInt64] = [:]
@@ -387,6 +403,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
         }
@@ -711,7 +728,8 @@ actor FakeServer: MessagesTransport {
             guard let id = ID16(uuidString: parts[2]), let name = byID[id], let a = accounts[name] else { return error(404, "not_found") }
             let now = nowMs()
             return (200, [
-                "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false, "list": a.list as Any? ?? NSNull(),
+                "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false,
+                "list": (shownBehind.contains(a.id) ? behind[a.id] : nil) ?? a.list as Any? ?? NSNull(),
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
                     // The current window's prekey and the next (api §4); the fake sends the first two.
                     _ = now
@@ -817,6 +835,9 @@ actor FakeServer: MessagesTransport {
             }
             let key = device.uuidString + bundle.clientID.uuidString
             if var first = dedup[key] {
+                // The same id with other bytes (api §5 check 4, `id_reused`): a second seal of a
+                // bundle that was already in. Counted, so a test can say it never happened.
+                if dedupHashes[key] != bundle.hash.data { reusedIDs += 1 }
                 duplicateBundles += 1
                 first["duplicate"] = true
                 return (200, first)
@@ -848,6 +869,7 @@ actor FakeServer: MessagesTransport {
             }
             let answer: [String: Any] = ["seq": conversation.seq, "accepted_at": at, "duplicate": false]
             dedup[key] = answer
+            dedupHashes[key] = bundle.hash.data
             return (200, answer)
         case (_, "conversations") where parts.count >= 3:
             guard let id = ID16(uuidString: parts[2]) else { return error(404, "not_found") }

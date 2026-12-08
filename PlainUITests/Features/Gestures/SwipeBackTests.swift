@@ -42,6 +42,9 @@ final class SwipeBackTests: XCTestCase {
     /// back; a short one stays.
     func testConversationContentSwipePopsOffABubble() throws {
         let app = launchConversation()
+        if app.descendants(matching: .any)["sidePane"].firstMatch.exists {
+            throw XCTSkip("Messages is in the side pane: testSidePaneConversationGoesBackBeforeTheSwipeClosesThePane")
+        }
         let own = onScreen(app.descendants(matching: .any).matching(identifier: "chat.bubble.own"))
         XCTAssertTrue(own.waitFor(timeout: 5), "a message of mine is on screen")
         // Beside my own message, in the empty half of its row (my bubbles sit on the trailing side).
@@ -68,8 +71,9 @@ final class SwipeBackTests: XCTestCase {
         )))
         XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
         let y = theirs.frame.midY / window.frame.height
-        // On the bubble: it starts a little in from the leading side.
-        let x = (theirs.frame.minX + 40) / window.frame.width
+        // On the bubble, clear of the edge's own swipe back (which wins near the edge, as in
+        // Messages): a third of the way into the row.
+        let x = (theirs.frame.minX + max(60, theirs.frame.width * 0.3)) / window.frame.width
         window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(
             forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: x + 0.3, dy: y)),
             withVelocity: .default, thenHoldForDuration: 0.1
@@ -191,12 +195,15 @@ final class SwipeBackTests: XCTestCase {
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.waitFor(timeout: 5))
         // About is the list's last row: the list makes it once it scrolls near.
-        for _ in 0..<8 where !(about.exists && about.isHittable) { app.swipeUp(velocity: .slow) }
+        // Scroll the sheet itself (centered beside the page on a wide screen).
+        let sheet = app.descendants(matching: .any)["settingsSheet"].firstMatch
+        let scroller: XCUIElement = sheet.exists ? sheet : app
+        for _ in 0..<8 where !(about.exists && about.isHittable) { scroller.swipeUp(velocity: .slow) }
         XCTAssertTrue(about.isHittable, "About is in Settings")
         about.tap()
         let credits = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Intro Music'")).firstMatch
         XCTAssertTrue(credits.waitFor(timeout: 3), "About shows")
-        for _ in 0..<4 where !credits.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !credits.isHittable { scroller.swipeUp() }
         credits.tap()
         XCTAssertTrue(credits.waitForAbsence(timeout: 3), "the credits show")
         pause(0.8)
@@ -327,10 +334,14 @@ final class SwipeBackTests: XCTestCase {
     }
 
     /// The pinned header's Back (by its label: an identifier on a container covers its rows').
+    /// On a wide screen the browser's top bar has a Back too: the sheet's is the one inside
+    /// Settings' sheet.
     private func backButton(_ app: XCUIApplication) -> XCUIElement {
-        let back = app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch
-        XCTAssertTrue(back.waitFor(timeout: 3), "the screen has Back")
-        return back
+        let backs = app.buttons.matching(NSPredicate(format: "label == 'Back'"))
+        XCTAssertTrue(backs.firstMatch.waitFor(timeout: 3), "the screen has Back")
+        let sheet = app.descendants(matching: .any)["settingsSheet"].firstMatch
+        guard sheet.exists else { return backs.firstMatch }
+        return backs.allElementsBoundByIndex.first { sheet.frame.insetBy(dx: -1, dy: -1).contains($0.frame) } ?? backs.firstMatch
     }
 
     /// A sheet's frame from its Back button: the button sits a list margin in from its edge.

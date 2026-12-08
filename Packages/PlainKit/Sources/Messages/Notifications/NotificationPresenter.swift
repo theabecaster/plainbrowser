@@ -27,10 +27,16 @@ public enum NotificationPresenter {
             userInfo: original.userInfo,
             presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
         )
-        return await content(
+        let shown = await content(
             for: decision, original: original, files: environment.files,
             picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
         )
+        // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
+        // the account, as if it had come after.
+        if decision != .untouched, let now = MessagesSessionFile.read(environment.files.session), !now.signedIn {
+            return signedOut(original)
+        }
+        return shown
     }
 
     /// What shows when the push cannot be opened in time or at all: "New message", passive and
@@ -110,7 +116,8 @@ public enum NotificationPresenter {
     /// it at its next return (`MessagesNotifications.clearIfSignedOut`).
     static func signedOut(_ original: UNNotificationContent) -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
-        let request = NotificationProcessor.info(userInfo: original.userInfo)?.k == .request
+        let request = original.categoryIdentifier == NotificationChoices.requestCategory
+            || NotificationProcessor.info(userInfo: original.userInfo)?.k == .request
         c.title = ""
         c.subtitle = ""
         c.body = request ? NotificationChoices.requestGenericBody : NotificationChoices.genericBody

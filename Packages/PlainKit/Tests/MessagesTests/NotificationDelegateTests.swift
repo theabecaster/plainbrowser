@@ -83,12 +83,15 @@ import UserNotifications
         #expect(center.calls == ["badge 0", "rows", "badge 0", "rows"])
     }
 
-    @Test func aSignedInAccountNeverClearsOnReturn() {
+    @Test func aSignedInAccountNeverClearsOnReturn() async throws {
+        let service = MessagesService.preview()
         let center = FakeBadgeCenter()
         let n = MessagesNotifications(
-            service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in },
+            service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in },
             badgeCenter: center
         )
+        for _ in 0..<50 where !service.account.isReady { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(service.account.isReady)
         n.clearIfSignedOut()
         n.applyBadge(.set(4))
         n.applyBadge(.leave)
@@ -102,11 +105,13 @@ import UserNotifications
         original.badge = 1
         original.sound = .default
         original.interruptionLevel = .active
-        original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0]]
+        original.categoryIdentifier = "req"
+        original.userInfo = ["p": ["k": "r", "r": "x", "s": 0, "rs": 0, "h": "AAAA"]]
         let request = NotificationPresenter.signedOut(original)
         #expect(request.badge == 0 && request.title.isEmpty && request.body == "New friend request")
         #expect(request.sound == nil && request.interruptionLevel == .passive)
-        original.userInfo = ["p": ["k": "m", "r": "x", "s": 3, "rs": 2, "n": 1, "w": 0]]
+        original.categoryIdentifier = "msg"
+        original.userInfo = ["p": ["k": "m", "r": "x", "s": 3, "rs": 2, "n": 1, "w": 0, "f": 9]]
         original.body = "hi"
         let message = NotificationPresenter.signedOut(original)
         #expect(message.badge == 0 && message.body == "New message" && message.title.isEmpty)

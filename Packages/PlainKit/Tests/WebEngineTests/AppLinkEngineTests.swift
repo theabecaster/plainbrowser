@@ -188,6 +188,45 @@ import WebKit
         #expect(harness.host.tabsTakenByApps.isEmpty)
     }
 
+    /// WebKit raises (NSInternalInconsistencyException) when a decision handler goes away
+    /// unanswered: a held hop dropped without an answer is cancelled, and is answered only once.
+    @Test func aHeldDecisionIsAnsweredExactlyOnce() {
+        var answers: [WKNavigationActionPolicy] = []
+        do { _ = WebViewPool.HeldDecision { answers.append($0) } }
+        #expect(answers == [.cancel])
+        answers = []
+        do {
+            let held = WebViewPool.HeldDecision { answers.append($0) }
+            held.settle(.allow)
+            held.settle(.cancel)
+        }
+        #expect(answers == [.allow])
+    }
+
+    /// The window (its scene) goes while a hop waits for the app check: the pool goes with it,
+    /// and the late answer finds no pool. Before the fix the hop's handler was dropped unanswered
+    /// and WebKit raised, crashing the app.
+    @Test func losingThePoolWhileAHopWaitsAnswersWebKit() async throws {
+        var harness: Harness? = try await Harness(route: Self.route)
+        let host = try #require(harness?.host)
+        weak var pool = harness?.pool
+        do {
+            let harness = try #require(harness)
+            let tab = harness.pool.makeTab()
+            harness.pool.attach(tab, to: harness.container)
+            host.holdsAppAnswers = true
+            tab.loadFromOutside(harness.server.url("/hop1"), closesTabOnHandoff: true)
+            try await waitUntil("the offer") { !host.appOffers.isEmpty }
+            harness.container.subviews.forEach { $0.removeFromSuperview() }
+            harness.cleanUp()
+        }
+        harness = nil
+        #expect(pool == nil)
+        host.holdsAppAnswers = false
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(host.tabsTakenByApps.isEmpty)
+    }
+
     // MARK: A tab held for a late answer
 
     @Test func aHeldTabShowsTheAddressAndLoadsWhenNoAppTookIt() async throws {

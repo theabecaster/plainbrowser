@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -45,6 +46,10 @@ struct LiveRoundTripTests {
         #expect(await ana.probe.typingEvents.isEmpty)
         await ana.engine.setTyping(false, conversationID: conversation)
         await ben.engine.setTyping(false, conversationID: conversation)
+        // A refused signal holds the next keystroke off for the gap (TypingRules): in the app the
+        // next keystroke after it asks again. Here one call stands for the typing, so the gap
+        // ends before it; without this wait a fast accept made the call a no-op.
+        let refusedAt = ContinuousClock.now
 
         try await ben.engine.accept(requestID: conversation)
         try await eventually("accepted on both phones", seconds: 30) {
@@ -53,6 +58,7 @@ struct LiveRoundTripTests {
             return a && b
         }
         for d in [ana, ben] { try await eventually("the settings record", seconds: 20) { await d.engine.readReceipts() } }
+        try await Task.sleep(until: refusedAt + .seconds(FixedChoices.messagesTypingMinGap + 0.5))
 
         await ana.engine.setTyping(true, conversationID: conversation)
         try await eventually("Ben sees Ana typing", seconds: 20) { await ben.probe.typing[conversation] == ["tyana\(run)"] }

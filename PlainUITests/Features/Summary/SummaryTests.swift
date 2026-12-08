@@ -157,13 +157,17 @@ final class SummaryTests: XCTestCase {
         attachMainScreen("r2-sheet")
 
         let reason = app.buttons["summaryReport.reason.1"]
-        if !reason.isHittable { app.swipeUp() }
+        // The reasons sit under the preview: scroll the sheet's list (not the summary behind a
+        // centered sheet on a wide screen) until the first one is on screen.
+        for _ in 0..<4 where !(reason.exists && reason.isHittable) {
+            query.swipeUp()
+        }
         reason.tap()
         XCTAssertTrue(send.isEnabled)
         send.tap()
         // The footer sits under the reasons, below the fold on a phone.
         pause(0.8)
-        app.swipeUp()
+        reason.swipeUp()
         let failed = app.staticTexts.matching(NSPredicate(format: "label == %@", "Couldn't send the report.")).firstMatch
         XCTAssertTrue(failed.waitFor(timeout: 3), "a failed send says so and the sheet stays")
         attachMainScreen("r3-failed")

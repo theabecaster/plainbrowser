@@ -209,67 +209,6 @@ A presence line ("2 people nearby") reads `session.people.count` while shown. De
 `-PlainPassport nearby-found | nearby-quiet | nearby-network | nearby-sent | nearby-incoming |
 nearby-matched` (and the first build's `nearby-ask`, `-looking`, `-denied`, `-off`, `-offline`).
 
-## In a conversation (2026-12-08, nearby-in-chat)
-
-The owner: "expand the nearby feature to show an indicator in the chat thread when the other
-person is nearby, or in a group chat think of a clever elegant way to show when others are nearby.
-Don't have any permission or enable prompt; keep the one we have now, and only show when enabled
-from where we can do it today."
-
-**When People Nearby runs today (read on dev af2aeda3).** Turn On in Add Friends' Nearby section
-once (kept: `plain.addFriends.nearbyOff` absent). From then on `NearbySession` runs only while Add
-Friends is on top of the Passport sheet, Plain is in front and no sheet covers it
-(`AddFriendsModel.apply`). The session itself lives with one Passport presentation
-(`PassportHost`), and the server names someone only to a caller that is on the view too (mutual
-presence, wire §8A). So "near" means: you both have Add Friends open, near each other.
-
-**What that allows for a thread.** Almost nothing. On an iPhone the thread is under the Passport
-sheet while Add Friends runs, and Message from a People Nearby row closes the Passport first, which
-closes the session and empties the list before the conversation shows. The only window is a wide
-screen (the Duo's inner screen, an iPad) with a thread in the side pane behind the Add Friends sheet.
-This lane builds the mark on top of the session as it is and does not widen when it runs: no new
-prompt, no new setting, nothing starts from a thread.
-
-**What was built.**
-- `Nearby.NearbyPresence.shared`: a mirror of the running session's list (the session feeds it on
-  every change; one owner stays the session). Settled: shown after 2 s on the list, gone 6 s after
-  leaving it (`nearbyMarkAppearDelay`, `nearbyMarkLeaveDelay`), emptied at once when the session
-  closes or goes. Live state only: nothing is stored, sent, or written into a message.
-- `MessagesUIModel.nearby(in:)` narrows it to the conversation's accepted friends
-  (`NearbyPresence.qualifying`): a DM's other person, a group's members who are friends. Never this
-  account, someone blocked, anyone with a request open either way, a DM waiting for its accept, or
-  a read-only chat. A group member who is not your friend gets no mark even when near (the
-  conservative reading of "friends or members": a member who has not accepted the group can't be
-  told apart from the member list).
-- The mark: People Nearby's waves (`Glyph.looking`) in white on an accent plate at the avatar's lower
-  trailing corner, in the thread's header and on each near member in Info (a tap on the title, as
-  always). A group's plate carries the number from two ("5"), so it reads the same from one to
-  many. It sits over the corner, so the title never moves. VoiceOver: "Ana Reyes, Nearby", "Run
-  club, 4 members, 2 nearby". The conversation list is left alone: groups load their members only
-  when opened, and the list's corner marks ask for something.
-
-**Proposal for the owner (not built): the smallest change that makes it useful.** Run People
-Nearby while a conversation with a friend is on screen too, only when it is already on (Turned On
-in Add Friends and never turned off), in a friends-only mode:
-1. One `PassportNearby` for the app instead of one per Passport, so a thread can call `setShown`.
-2. Friends-only rows: `PUT /v1/nearby` gains a scope; the server names such a row (resolve and
-   around) only to accounts with an accepted conversation with it. Without this, opening any chat
-   would make you visible to strangers with Add Friends open: a real widening.
-3. Never `allow()` from a thread: if iOS has not asked yet, the thread uses the same-network server
-   match only (no radio, no Local Network prompt).
-4. Mutual as today: the friend shows when they have your chat, any chat, or Add Friends open.
-5. The section's footer then says so ("Visible to people nearby with Add Friends open, and to
-   friends while you're in Messages.").
-Cost: a server change and a migration column, battery while a thread is open (Bonjour checks and
-the server ask; the ask could slow to 10 s in a thread), and one more line in the privacy answers.
-
-**Two-phone check owed to the device pass.** Two phones, accounts that are friends with a DM, both
-People Nearby on. A opens Add Friends; B opens Add Friends: each lists the other. On a Duo or iPad
-(A) with the DM in the side pane behind Add Friends: the plate appears on Ana's avatar within ~3 s;
-B closes Add Friends: the plate goes within ~10 s (6 s after the list drops them); A closes Add
-Friends: it goes at once. Blocked or a pending request: never. Nothing about it in either
-history after.
-
 ## Beyond one network: location, evaluated and not built (2026-12-07)
 
 The brief asked whether a server match on a coarse, ephemeral location ("both open right now,

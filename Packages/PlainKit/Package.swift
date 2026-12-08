@@ -159,8 +159,6 @@ let package = Package(
                 "BrowserImport",
                 // Messages (phase 0: the Debug proofs' card builder only).
                 "Messages",
-                // People Nearby's mark in a conversation reads who is near (`NearbyPresence`).
-                "Nearby",
             ],
             swiftSettings: mainActorByDefault
         ),

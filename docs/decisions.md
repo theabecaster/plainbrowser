@@ -12163,8 +12163,10 @@ mapping": the URL Standard's domain to ASCII) and the shared vectors
 - **Not taken:** linking ICU's `uidna_*` directly (not public API on iOS) or a bundled UTS 46
   table (a second source of truth to keep current). Foundation passes 63 of the 65 vectors on its
   own; the two others (`xn--a.com`, two trailing dots) are the checks above.
-- **Known difference.** The server also accepts `xn--` labels its earlier NFKC rule accepted; the
-  app checks the browser rule only, so a link to such a host (none a browser loads) opens no thread.
+- **Known difference (closed 2026-12-08, titles-hosts).** The server also accepts `xn--` labels its
+  earlier NFKC rule accepted; the app checked the browser rule only, so a link to such a host
+  opened no thread. The key steps now take both rules, as the server's do ("Old-style `xn--`
+  labels" below); the domain-to-ASCII result stays the browser's.
 - Test: `SiteCommentsRulesTests/unicodeHostsMapAsTheServerDoes` (ascii, key, and through a URL).
 ## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
 
@@ -12231,33 +12233,6 @@ plan 05 §2.10) found five server gaps on `dev`. Each was checked against the co
 - **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
   Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
   the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
-
-## People Nearby in a conversation: a mark, mirrored from the running session (2026-12-08, nearby-in-chat)
-
-Owner: show in a thread when the other person is nearby, and something clever for a group; no new
-permission or enable prompt, only when People Nearby is on from where it is today. Research and the
-activation model: `docs/research/nearby.md`, "In a conversation".
-
-- **A mirror, not a second source.** `NearbySession` stays the one owner of who is near; it feeds
-  `NearbyPresence.shared` on each change of its list or of whether it runs. Threads read the mirror
-  through `MessagesUIModel.nearby(in:)`. Nothing is stored or sent, and nothing new runs: the radio
-  and the server asks still run only while Add Friends is on top.
-- **Settled, not live to the second:** 2 s on the list before a mark (one same-network ask), 6 s
-  off it before it goes (over the slow ask's 5 s), at once when People Nearby stops. Values in
-  `FixedChoices+Nearby.swift`.
-- **Friends only.** The conversation's accepted friends: never a request either way, someone
-  blocked, this account, a DM waiting for its accept, a read-only chat, or a group member who isn't
-  a friend (a member who has not accepted the group can't be told apart). `NearbyPresence.qualifying`
-  is the one rule; the fixtures use it too.
-- **A plate on the avatar's corner, not text.** People Nearby's own waves on its accent, so it needs
-  no explanation; the number from two in a group; over the corner so the centered title never moves.
-  Info's members carry the same plate: the title's tap is the "who". The list is left alone (a
-  group's members load only when it opens; the list's corner marks ask for something).
-- **Not widened.** Today this shows only in a narrow window (a wide screen, the thread beside Add
-  Friends). The smallest useful change, a friends-only People Nearby while a thread is open, needs
-  a server scope and is the owner's call (proposal in the research doc).
-- **Module:** ShellUI now depends on Nearby for the mirror.
-
 ## The pill shows the site (2026-12-07, url-fit)
 
 Owner: "in regular devices like the 14 pro the url gets truncated weird, see if you have a more
@@ -12328,6 +12303,8 @@ the bar, a 393 pt phone's pill read "…loper.apple.com". The survey is
     changes from site to site reads as a fault. It is only the step before the fade.
   - *Reload giving its room on the SE:* it would free 34 pt (four characters), but a control
     that comes and goes by the site's length is worse than a faded head. Open to the lead.
+    (Owner, 2026-12-08: it yields on a narrow pill, by the pill's width: "Reload yields on a
+    narrow pill" below.)
   - *A private page that is not secure dropping its warning triangle for the site* (Codex's
     security round asked for it): the triangle stays while ten characters of the host show, as
     before. A warning is worth more than the faded head of a name, and the fade is not silent.
@@ -12518,7 +12495,7 @@ ids. The app's side:
   `AddFriendsWording.nearbyFailed`.
 ## Short tab titles (2026-12-08, short-titles)
 
-- **Where.** Only rows that show a page's title and cut it: the tab gallery's cards and the sidebar's titled rows. Never the address pill: it shows the true host, for trust. The tab strip is next (same binding), not in this lane.
+- **Where.** Only rows that show a page's title and cut it: the tab gallery's cards, the sidebar's titled rows and, since 2026-12-08 (titles-hosts), the tab strip's tabs and split entries ("Short titles in the tab strip" below). Never the address pill: it shows the true host, for trust.
 - **What a row shows.** The full title when it fits. Else the longest short form that fits: "core – site" ("AirPods Pro – Amazon"), then "core" (the row's icon already shows the site). Else the shortest, cut by the label. The full title stays the truth everywhere else: history, search, share, the drag's name and VoiceOver read it.
 - **Two writers.** `TitleShortener` (BrowserCore, rules, no model): site names and separators off the ends, store and news labels, unread counts, authors, issue numbers, keyword lists and selling parentheses dropped, a front page called by its site's name, an over-long title cut to its first clause. Measured on 130 real titles: 78% exactly what a person would write (docs/research/notes.md, "Short tab titles"). Apple's on-device model (`FoundationTitleWriter`, Intelligence) only for a title the rules left cut and at 4+ words, outside Low Power Mode and heat, once per title, one request at a time. Its answer passes `ShortTitleGuard` or the rules' result stands: one line, shorter, one or two runs of the title's own words in order, cut cleanly. No invented word can pass.
 - **No setting.** Plain decides when a title is cut; every value is in `FixedChoices+ShortTitles.swift` with its reason.
@@ -12828,4 +12805,169 @@ Reload never yields. No rule was invented; the options, for the owner:
 - **(b) A smaller minimum size (85% instead of 90%).** About one letter more; still the same text
   to the eye, barely.
 - **(c) Keep the fade.** The site's end, which says whose page it is, always shows.
+- **Owner's choice (2026-12-08): (a).** Built in titles-hosts, first by the pill's width, then
+  by the name itself: "Reload yields when the name does not fit" below.
 
+## Reload yields when the name does not fit (2026-12-08, titles-hosts)
+
+Owner, 2026-12-08: on the SE a long site name still faded ("overflow.com"); Reload gives way so
+the name gets its room, and stays in the page sheet. First landed on this branch as a fixed width
+(176 pt); the lead's review the same day made it content-driven, so the 402 pt phones'
+"tackoverflow.com" is covered by the same rule and a short name keeps its button.
+
+- **The rule.** Reload and Stop give their 50 pt exactly when the site's name would not fit whole
+  beside them, and come back when it fits. "The name" is its shortest whole form
+  (`shortestWhole`): the site alone ("apple.com" for developer.apple.com), a lead word as its
+  symbol, a private page's mark without the word. Its room is the pill's resting width
+  (`yieldWidth`) less Reload's slot and the leading glyphs the page wants (Messages, Site
+  Comments, Page Appearance), counted whether or not they have yielded. Never by device.
+  Measured: stackoverflow.com yields on the SE's (about 163 pt) and the 402 pt phones' (about
+  190 pt) pill and keeps Reload on the Pro Max's (about 227 pt); x.com keeps it on every phone's pill (from about 120 pt).
+- **Order.** Reload goes first, then Messages, Site Comments and Page Appearance, each only if the
+  name still does not fit; then the word Private, the 90% size and the head's fade, as before. If
+  the name still does not fit with everything gone, the fade stays. Once Reload has gone, the
+  room may let the whole host show again ("developer.apple.com" on a wide-enough pill): the pill
+  shows the most of the name it can.
+- **Why it cannot flicker, and no width floor.** The answer depends only on the name's text and
+  font, the resting width and which glyphs the page wants. Nothing the answer changes feeds back
+  into it: the glyphs count as wanted, not as placed, and Reload and Stop share one slot, so a
+  load's Stop never changes it, and the pill shows the host, never the page's title. A width
+  animation crosses the line at most once. So `FixedChoices` keeps no floor or margin;
+  `pillReloadMinWidth` is gone.
+- **A button that comes and goes from site to site.** The fixed width was first chosen to avoid
+  that (Page Appearance did it on a 6.3" phone in 2026-11). Accepted here: Reload goes only where
+  the name would otherwise be cut, which reads as the name taking the room, not as a fault.
+- **Stop goes with it.** Reload and Stop are one slot. The page sheet's address row keeps Reload
+  and Stop (`stop.circle`), pull to refresh reloads, ⌘R and ⌘. work with a keyboard, and the
+  progress bar still runs along the pill's bottom while a page loads. VoiceOver's list drops it
+  while it is not there.
+- **Motion.** A new page's name, or a glyph arriving or leaving, fades Reload on `Motion.quick`
+  (alpha only, so Reduce Motion keeps it); touches go at once. A width change (a rotation, a
+  resize, Forward or a pane arriving) changes it inside that change's own animation, as the
+  leading glyphs' yields do. The bar's collapse and the open field keep the resting choice.
+- **Cost.** One measurement per name and font (cached, `wholeMeasured`), then one subtraction
+  per layout pass; only a change touches the views. No per-frame text work.
+- **Leading elements whole or not at all.** The lead's review read a green sliver at the SE
+  pill's leading edge and a half-faded icon on the 17's. Neither is the pill's: the sliver is the
+  page behind the bar (stackoverflow.com's green answer-count box) between Back and the pill, and
+  the "icon" is the host's own first letter in its head fade. The pill's glyphs only fade whole
+  in place (`updateLeadingGlyphs`). Recorded in state-rules.
+- **Tests:** `AddressPillSiteFitTests/reloadYieldsWhenTheNameDoesNotFit` (stackoverflow.com, x.com
+  and nationaltrust.org.uk at every width 110 to 430 pt, Reload and Stop: hidden, untouchable and
+  out of VoiceOver's list exactly when the name does not fit; 163 and 190 pt show stackoverflow.com
+  whole; x.com keeps Reload at 120 pt and a page change flips it both ways; steady across layout
+  passes and Stop; the collapse keeps it), `theGlyphsYieldBeforeTheSiteIsCut` (Reload first).
+  Captures: the quick matrix's `se` and `17` rows.
+
+## Short titles in the tab strip (2026-12-08, titles-hosts)
+
+- **The strip's tabs and split entries show the gallery's and the sidebar's short title**, from the
+  window's one `ShortTitles` (`BrowserSession.shortTitles`), through the same `ShortTitleBinding`:
+  the full title while it fits, else the longest short form that fits, else the shortest, cut. No
+  second computation: the strip reads the cache, and a title it shows first asks the rules once,
+  off the main thread, as any row does.
+- **The room is the tab's, not the label's.** A strip tab centres its tile and title as one group
+  and sizes the label to its text, so the binding fits against the widest the title can be
+  (`StripTabContent.titleRoom`: the tab less its pads, the tile, and the close button's room on
+  the tab on screen), then the group centres on what it shows. Every width the strip takes (the
+  row's share, down to `FixedChoices.tabStripItemWidth`) is tested, on screen and off, and a
+  split's entry the same way.
+- **Per frame: nothing new.** The fit runs in the cell's layout pass, only when its width, font,
+  text or short form changed (the binding remembers its last inputs), never on a scroll.
+- **A late short form** crossfades in (`Motion.crossfade`) and the group recentres on
+  `Motion.quick`, never under a finger (the strip's scroll, a drag to reorder or combine, a
+  separate pinch: `ShortTitleRefresh`). A combine's drop lands on the split's right icon where the
+  entry will draw it, measured with the text it will show.
+
+## Old-style `xn--` labels and international hosts in the pill (2026-12-08, titles-hosts)
+
+Closes the "Known difference" of "The app maps Unicode hosts as the server does".
+
+- **Site Comments keys take old-style labels, as the server does.** An `xn--` label is accepted
+  under the browser's rule (it is what the URL Standard's mapping makes of its own Unicode form)
+  or under the server's rule before 2026-12-08 (`legacyPunyLabel`: NFKC, lowercase, Punycode,
+  close to IDNA 2003): every character outside ASCII a letter, mark, number, symbol or
+  punctuation, lowercase and NFKC change nothing, the encoding gives the label back. Examples a
+  browser refuses but the server keys: Cherokee small letters (UTS 46 maps them to the capitals),
+  a leading combining mark, a bidi mix. `CommentHost.ascii(forHost:)` stays the browser's rule
+  (the shared vectors' `ascii` column); `key(forHost:)` takes both, so the app and the server key
+  the same set of names. A character newer than the server's Unicode tables (Go 1.27: 17.0) is
+  refused, as the server refuses it (`CommentHost.legacyUnicodeVersion`; raise it with the
+  server's Go). `Punycode.encode` (RFC 3492) is new for the round trip.
+- **Invalid Punycode has no key in any label** (`xn--a`, a delimiter with nothing after it,
+  digits past the last code point), and a name mixing a good label with a bad one has none.
+- **Safe to accept:** a key is shown only in its ASCII form, so an old-style label can never show
+  a look-alike letter, and the server already accepts these keys (the set never shrinks).
+- **The pill never decodes a host.** International names show in their ASCII form, valid,
+  old-style or invalid, whole-script or mixed-script look-alikes alike ("аpple.com" in Cyrillic
+  reads `xn--pple-43d.com`), split by the Public Suffix List like any ASCII name. The one gap was
+  a URL Foundation made from Unicode text (a typed "bücher.de" before WebKit commits it): its
+  `host()` is percent-escaped ("b%C3%BCcher.de"), so the pill showed the escapes. It now shows
+  the ASCII form WebKit loads (`HostDisplay.host(of:)`). Escapes it never decodes: an escaped
+  ASCII character ("exa%2Emple.com" is another name unescaped) and escapes typed by hand (they
+  decode to raw Unicode): both show whole, as escapes, with no site vouched for.
+- **Not taken:** showing Unicode for "safe" scripts (Chrome's IDN policy). It needs a script and
+  confusable table kept current, and the decision of 2026-12 stands: no look-alike letters.
+- **Tests:** shared vectors `comment-host-idna.json` (14 new: old-style, upper case, `www` folded, a label NFKC changes,
+  mixed with a valid or an invalid label, invalid Punycode), run by the server's
+  `TestHostIDNAFixture` and the app's `SiteCommentsRulesTests`; `oldStyleLabels` and
+  `punycodeRoundTrips` there; `HostDisplayTests/internationalHostsShowInASCII` and
+  `escapesStayEscaped` (the pill's table).
+
+## The Nearby mark in chats is dropped (2026-12-08, drop-nearby-mark)
+
+Owner, 2026-12-08: drop it. The mark (People Nearby's plate on a thread's avatar, a group's with a
+count, and on near members in Info; merged as nearby-in-chat, TestFlight 2612080317) almost never
+showed on an iPhone. It only mirrored People Nearby's running session, and People Nearby runs only
+while Add Friends is on top, so a thread could show it only on a wide screen with Add Friends
+beside it. Making it useful would mean running People Nearby while a chat is open, which the owner
+did not want.
+
+- **Removed:** the mark (`ChatNearbyMark`), Info's member mark, `MessagesUIModel.nearby(in:)`, the
+  presence mirror (`NearbyPresence`) and the session's feed into it, the two settle delays in
+  `FixedChoices+Nearby.swift`, ShellUI's dependency on Nearby, the fixture scenarios `nearby` and
+  `nearby-cycle`, their tests and captures, and the docs that described it.
+- **Kept:** People Nearby itself (Add Friends), unchanged from before the mark. Nothing ran on the
+  server for the mark, and nothing runs at launch or in the chat list now.
+
+## Share sheet: the session's end and its memory (2026-12-08, share-ext-session)
+
+The badge review deferred a P1: the Share extension did not learn that the session ended
+elsewhere or that the account was banned. It listed friends and sealed with the old session's
+keys until the server refused, and a refusal it heard was its own alone.
+
+- **Chosen: the session file says why a signed-in device cannot use Messages.**
+  `MessagesSessionFile.ended` is `sign_in_again` or `banned`, written by the app whenever its
+  account state changes (`MessagesEngine.updateSessionFileEnded`, from `emitAccount`). Only
+  `ended` changing keeps the generation: a record saved before a ban waits for the account
+  instead of being dropped, and a lifted ban clears it. The extension also treats a missing
+  session token as "Sign in again" (the app deletes it when the server ends the session).
+- **Chosen: the extension marks what it hears, and the app checks it.** A send that meets
+  `session_invalid` or `account_banned` publishes `Messages/session-ended` (generation, the
+  token's SHA-256, which end). It counts only for that generation and token, so a later sign-in
+  never reads it. The app never trusts the mark itself: at its next activation it asks the server
+  (`GET /v1/account/status` through `banRule`), takes that answer as its own, then deletes the
+  mark. No answer keeps the mark for the next activation, and so does a session file the app
+  could not write. One writer per file: the extension never writes `session`. The mark is
+  written and removed only under an `flock` on `session-ended.lock` (the kernel frees it when an
+  extension is killed), taken without blocking for 300 ms at most; the app removes only the mark
+  it read. The sheet that heard the end also keeps it in memory, so it stops even when the mark
+  could not be written, and it checks the session before every request it makes.
+- **Open (pre-existing, review round 2):** "Send Later from Plain" records of a session the
+  server ended are dropped once the person signs in again: the new enrollment bumps the
+  generation. Keeping them needs a migration of their sealed bundles to the new device; not done
+  here.
+- **What the sheet shows.** Signed out: as before. "Sign in again": "Open Plain and sign in again
+  to send this." with Save for Later (the sheet cannot open Plain; what is saved waits there).
+  Banned: "This account can't use Messages." (the Passport's words), Cancel only: nothing to
+  wait for. No list, no Send, nothing of the session is used.
+- **Memory.** ImageIO thumbnails JPEG, PNG, HEIC, AVIF, TIFF and BMP as it reads them, but
+  decodes a GIF or a WebP whole: measured on macOS 27, a 7000 x 7000 GIF peaked at +382 MB and a
+  WebP at +195 MB for a 1080 px thumbnail, against +11 to +26 MB for the others. The extension now
+  refuses such a picture past 2048 x 2048 (`LinkFetchRules.shareExtensionWholeDecodePixels`), the
+  app past 16 MP; the card goes without it. Measured peaks per format and for a whole send are in
+  `ShareMemoryTests` and `ShareSheetTests.testLargePicturesDecodeLight`.
+- **Not chosen: opening Plain from the sheet.** Share extensions have no supported way to open
+  their app (docs/research/messages-placement.md §4); a responder-chain trick may break or fail
+  review.
+||||||| 7e4c22f6

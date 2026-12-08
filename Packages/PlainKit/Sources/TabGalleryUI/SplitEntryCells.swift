@@ -121,6 +121,9 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     private let iconPlate = UIView()
     private let icons = SplitIcons(side: SplitStripCell.tileSize, iconSide: SplitStripCell.iconSize)
     private let title = UILabel()
+    /// The focused half's title when it doesn't fit: the short form a tab's own title gets
+    /// (`ShortTitleBinding`).
+    private lazy var titleBinding = ShortTitleBinding(label: title)
     private lazy var closeButton = SplitEntryLook.closeSplitButton(textStyle: .caption2) { [weak self] in self?.actions?.closeSplit() }
     var closeControls: [UIView] { [closeButton] }
     private var split: TabListSplit?
@@ -206,12 +209,17 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         }
     }
 
-    func configure(split: TabListSplit, left: TabGalleryItem, right: TabGalleryItem, icons source: any SideTabsDataSource) {
+    func configure(
+        split: TabListSplit, left: TabGalleryItem, right: TabGalleryItem, icons source: any SideTabsDataSource,
+        shortTitles: ShortTitles? = nil
+    ) {
         self.split = split
         isPrivate = left.isPrivate
         let focused = split.focused == 1 ? right : left
-        title.text = focused.compactTitle
-        title.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(split.isOnScreen ? .semibold : .regular)
+        title.font = Self.titleFont(onScreen: split.isOnScreen)
+        titleBinding.show(
+            full: focused.compactTitle, title: focused.title, url: focused.url, isPrivate: focused.isPrivate, shortTitles: shortTitles
+        )
         title.textColor = split.isOnScreen ? Palette.textPrimary : (left.isPrivate ? Palette.privateInactiveTitle : StripLook.flatTitle)
         icons.show(split: split, left: left, right: right, from: source)
         UIView.performWithoutAnimation {
@@ -257,12 +265,33 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         return (icons, title)
     }
 
-    /// Where the right icon of an entry of `bounds` showing `title` stands, in its coordinates: a
-    /// combine's drop lands there before the entry's cell has laid out.
-    static func rightIconFrame(in bounds: CGRect, title: String, onScreen: Bool, rightToLeft: Bool) -> CGRect {
-        let font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(onScreen ? .semibold : .regular)
+    /// The title's font: semibold while the split is on screen.
+    static func titleFont(onScreen: Bool) -> UIFont {
+        UIFont.preferredFont(forTextStyle: .footnote).withWeight(onScreen ? .semibold : .regular)
+    }
+
+    /// The widest the title can be in an entry of `bounds` (`StripTabContent.titleRoom`, the
+    /// joined icons standing for the tile).
+    static func titleRoom(in bounds: CGRect, closeWidth: CGFloat) -> CGFloat {
+        StripTabContent.titleRoom(in: bounds, closeWidth: closeWidth, tile: tileSize * 2 + SplitIcons.joint)
+    }
+
+    /// Where the right icon of an entry of `bounds` showing `focused`'s title stands, in its
+    /// coordinates: a combine's drop lands there before the entry's cell has laid out. The title
+    /// is the one the cell will show: the short form from `shortTitles` when the full one is cut.
+    static func rightIconFrame(
+        in bounds: CGRect, focused: TabGalleryItem?, shortTitles: ShortTitles?, onScreen: Bool, rightToLeft: Bool
+    ) -> CGRect {
+        let font = titleFont(onScreen: onScreen)
+        let closeWidth = onScreen ? Metrics.tapTarget : 0
+        let title = focused.map {
+            ShortTitleBinding.shown(
+                full: $0.compactTitle, title: $0.title, url: $0.url, isPrivate: $0.isPrivate, shortTitles: shortTitles,
+                room: titleRoom(in: bounds, closeWidth: closeWidth), font: font
+            )
+        } ?? ""
         let width = ceil((title as NSString).size(withAttributes: [.font: font]).width)
-        let icons = contentFrames(in: bounds, closeWidth: onScreen ? Metrics.tapTarget : 0, titleWidth: width, rightToLeft: rightToLeft).icons
+        let icons = contentFrames(in: bounds, closeWidth: closeWidth, titleWidth: width, rightToLeft: rightToLeft).icons
         return CGRect(x: icons.maxX - tileSize, y: icons.minY, width: tileSize, height: tileSize)
     }
 
@@ -274,6 +303,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         highlight.frame = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - TabStripViewController.tabHeight) / 2))
         let closeWidth: CGFloat = split?.isOnScreen == true ? Metrics.tapTarget : 0
         closeButton.frame = CGRect(x: rightToLeft ? 0 : bounds.width - closeWidth, y: 0, width: closeWidth, height: bounds.height)
+        titleBinding.fit(animated: false, room: Self.titleRoom(in: bounds, closeWidth: closeWidth))
         let fitted = title.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height)).width
         let frames = Self.contentFrames(in: bounds, closeWidth: closeWidth, titleWidth: fitted, rightToLeft: rightToLeft)
         icons.frame = frames.icons
@@ -283,6 +313,16 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         iconPlate.frame = icons.frame.insetBy(dx: -Self.iconPlateInset, dy: -Self.iconPlateInset)
         // Concentric with the tiles' own corners.
         iconPlate.layer.cornerRadius = (Self.tileSize * CGFloat(FixedChoices.siteIconCornerShare)).rounded() + Self.iconPlateInset
+    }
+
+    /// A short title changed somewhere: the entry refits, crossfading its text, and its icons
+    /// and title center again around the new text.
+    func refitTitle() {
+        guard titleBinding.fit(animated: true) else { return }
+        setNeedsLayout()
+        if window != nil {
+            Motion.animate(Motion.quick) { self.layoutIfNeeded() }
+        }
     }
 }
 

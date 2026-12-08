@@ -35,4 +35,29 @@ final class ShortTitleCaptureTests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Easy Banana Bread Recipe (Moist and Delicious!)")).firstMatch
         XCTAssertTrue(card.exists, "the card's label is the full title")
     }
+
+    /// The tab strip (Tab Layout Above, wide windows: the Duo's inner screen, iPad): the same short
+    /// titles in its tabs. Skips where the window has no strip (a phone).
+    func testCaptureShortTitlesInTheStrip() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+        executionTimeAllowance = 300
+        let server = try startTestServer()
+        defer { server.stop() }
+        let pages = (1...4).map { "http://" + server.address("/longtitle\($0)") }.joined(separator: ",")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainOpen", pages, "-PlainTabLayout", "above"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
+        let strip = app.descendants(matching: .any).matching(identifier: "stripTab").firstMatch
+        try XCTSkipUnless(strip.waitFor(timeout: 10), "no tab strip in this window")
+        let deadline = Date().addingTimeInterval(20)
+        while !app.staticTexts["Long title 4"].exists, Date() < deadline { pause(0.5) }
+        pause(2)
+        attachEveryScreen("st3-strip")
+        // VoiceOver still reads each tab's full title.
+        let full = app.descendants(matching: .any).matching(identifier: "stripTab")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Easy Banana Bread Recipe (Moist and Delicious!)")).firstMatch
+        XCTAssertTrue(full.exists, "the strip tab's label is the full title")
+    }
 }

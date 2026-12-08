@@ -67,8 +67,10 @@ func hostOfURL(raw string) (string, bool) {
 		authority = rest[:i]
 	}
 	// An '@' means a user name; a '[' an IPv6 literal; a backslash is a
-	// path separator to browsers and never part of a host.
-	if authority == "" || strings.ContainsAny(authority, "@[]\\") {
+	// path separator to browsers and never part of a host. A '%' is an
+	// escape: decoded, it could name another host (exa%2emple.com) or end
+	// one early (%00), so a host with one has no thread (never decoded).
+	if authority == "" || strings.ContainsAny(authority, "@[]\\%") {
 		return "", false
 	}
 	host := authority
@@ -91,6 +93,11 @@ func hasPrefixFold(s, prefix string) bool {
 
 // keyOfHost is steps 3 to 5 for a host name.
 func keyOfHost(host string) (string, bool) {
+	// No '%' anywhere: an escape is refused, never decoded (hostOfURL says
+	// why). A '%' the mapping makes (from '％') fails labelToASCII.
+	if strings.ContainsRune(host, '%') {
+		return "", false
+	}
 	// 3. ToASCII, lowercase, one trailing dot removed.
 	ascii, ok := toASCII(host)
 	if !ok {

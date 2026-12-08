@@ -65,7 +65,9 @@ final class AutoFillCaptureTests: XCTestCase {
         attachEveryScreen("autofill-first-show")
         pause(0.8)
         attachEveryScreen("autofill-first-show-rest")
-        app.webViews.textFields["Name on card"].firstMatch.tap()
+        // At its leading edge: where field and Pay can't both fit (the Duo's inner screen), the
+        // capsule may sit on the field's middle.
+        app.webViews.textFields["Name on card"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
         XCTAssertTrue(waitUntil(timeout: 3) { app.webViews.textFields["Name on card"].firstMatch.hasKeyboardFocus })
         pause(0.8)
         attachEveryScreen("autofill-name-pay")

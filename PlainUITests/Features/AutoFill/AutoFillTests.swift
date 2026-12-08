@@ -114,8 +114,9 @@ final class AutoFillTests: XCTestCase {
         for seconds: TimeInterval, _ when: String
     ) {
         let window = app.windows.firstMatch.frame
-        // A wide window has the bar on top (docs/state-rules.md): the page starts under it.
-        let pageTop = app.webViews.firstMatch.frame.minY + (window.width > window.height ? 70 : 0)
+        // A wide window has the bar on top with the tab strip under it (docs/state-rules.md): the
+        // page rests under both, about 118 pt down on the Duo's inner screen.
+        let pageTop = app.webViews.firstMatch.frame.minY + (window.width > window.height ? 120 : 0)
         let end = Date().addingTimeInterval(seconds)
         repeat {
             let capsule = bar.frame

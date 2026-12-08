@@ -544,7 +544,8 @@ Client rules **[app]**:
   turns back). Before that change, and for a DM whose request was deleted, a DM message from `b`
   to `a` without `accepted(a, b)` makes the DM a request for `a`. While it is one, `b` may have one `message` bundle in it (a unique row per conversation and
   sender, inserted in the accepting transaction; a second is 403 `request_pending`) and may not
-  reserve attachments (403 `request_pending`). `POST …/accept` sets `accepted(a, b)`, ends the
+  reserve attachments (403 `request_pending`), except one `card_image` per generation for that
+  message's link card, reserved before the message (2026-12-07, §9). `POST …/accept` sets `accepted(a, b)`, ends the
   request and enqueues `request_accepted` to `b`'s devices. `DELETE …/request` sets the state
   `deleted`: `a`'s **envelope** rows for it become `void` (structural rows stay), and a later message
   from `b` is a new request. Each DM request has a `generation`, raised when a new request starts;
@@ -632,13 +633,24 @@ proof of nearness.
 | `POST /v1/attachments/{id}/finalize` | — | 200 `{"attachment_id", "size", "expires_at"}` |
 | `GET /v1/attachments/{id}` | — | 200 `{"url", "url_expires_at", "expires_at"}`; `expires_at` is the object's deletion time, the same value finalize gave |
 
-**Reserve.** Checks: member, not a request (403 `request_pending`), `size` ≤ 25 MiB for `image`
+**Reserve.** Checks: member, not a request (403 `request_pending`; one exception below), `size` ≤ 25 MiB for `image`
 and `card_image` and ≤ 100 MiB for `video` (encrypted sizes, protocol §9), and the account's day
 quota, 1 GiB and 200 reservations counted at reserve (429 `quota`), and the service's storage
 budget (2026-12-05): when the bytes the bucket holds (rows whose objects are not gone) plus this
 size pass `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB), 429 `quota` with `retry_after_s` 3600. `upload.headers` are exactly the
 signed ones: `Content-Length` and `x-amz-checksum-sha256`; storage refuses any other body (proof in
 plan §14). The URL names a random, single-use staging key and expires in 5 minutes.
+
+**A request's card picture** (owner, 2026-12-07). In a DM that is, or would be, a request for the
+other member, the sender may reserve exactly one `card_image` per request generation (the
+current one while it is a request, else the one its next message starts), and only before that
+generation's one message. Everything else there stays 403 `request_pending`: `image`, `video`, a
+second `card_image`, any reserve after the message, the recipient's own, a pair with a block
+either way, and a request deleted `dmRequestMax` times. Size, day quota and storage budget as
+above. The row records the generation (`attachments.request_generation`, unique per conversation,
+account and generation). The server can't see which message names the object; the bound is the
+count. The recipient, a member, may download it before accepting. A client facing a server
+without this rule sends the card without its picture.
 
 **States.** `reserved` → `finalizing` → `final`, or `failed`. The final key is
 `final/<attachment_id>`, fixed at reserve and written only by the server.

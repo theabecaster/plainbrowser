@@ -11691,7 +11691,9 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   only to be refused. An accept that lands while a reserve is on its way makes the refusal older
   than it (`acceptCounts`): the item asks again at once. A photo an earlier build failed this way
   (`request_pending` on a failed item, within a day) waits now, with no tap.
-- **A link's card into a request goes without its picture, and stays that way.** Its title, host
+- **A link's card into a request goes without its picture, and stays that way.** (Reversed by
+  the owner the same day for the request's one message: "A request's link card shows its
+  picture", below. What follows still holds for an old server and for a later card.) Its title, host
   and text are the request's message; the recipient sees the request with the link. The picture
   does not follow after the accept. An edit can't add one (an edit carries text only, protocol
   §9), and a second bundle would be a second message, or a new body kind that every earlier build
@@ -11726,6 +11728,38 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   the safe form is: the server takes one `card_image` reserve per request generation (the size
   class it already has), and the recipient's phone does not fetch or show it until the accept.
   That is a server rule, a client rule and a fake-server rule; nothing here blocks it.
+
+## A request's link card shows its picture (2026-12-07, request-card-picture)
+
+- **Owner's choice:** asked "should that card show its picture before you accept?", with the
+  trade-off stated (anyone who has your username can show you an image), he chose "Show the
+  picture". This reverses the pending-ux rule above (a request's card is text-only) and the
+  server rule that a request takes no attachment, for one picture only.
+- **Server (api §8, §9):** while a DM is, or would be, a request for the other side, its sender
+  may reserve one `card_image` per request generation, before the generation's one message: the
+  current generation while it is a request, else the one the next message starts. Every other
+  reserve stays 403 `request_pending`: `image` and `video`, a second card picture, any reserve
+  after the message, the recipient's own reserves, a pair with a block either way, and a request
+  deleted `dmRequestMax` times. The card_image size class (25 MiB sealed), the day quota and the
+  storage budget apply as to any reserve. Migration 0026 is additive: a nullable
+  `attachments.request_generation` and a unique index on (conversation, account, generation)
+  where it is set.
+- **What the server can't check:** the body is sealed, so it can't see that the picture is the
+  card's, or the card's at all. The bound is the count: one object beside the one message per
+  generation, and a new generation needs the recipient's delete (at most `dmRequestMax`).
+- **Sender:** unchanged code. The card's picture goes up before the message, as in any
+  conversation; a refusal (an old server, a second card in the request, no network) sends the
+  card as its title, host and text, never failed, and the sender's bubble drops the picture's
+  room so both sides match.
+- **Recipient:** the picture is fetched when the message arrives, as anywhere (the download
+  rule is membership; a request's recipient is a member). The request's row in Add Friends shows
+  the card: the words, the picture at its shape up to 220 pt tall
+  (`messagesRequestCardPictureMaxHeight`), the title and the site. It is not a link there: the
+  page opens from the conversation. A fetched picture republishes the lists, so the row fills in.
+- **Report:** a report carries the message's envelope, as before; the card's text decides it
+  (moderation §15: no image review in phase 1).
+- **Not chosen:** showing the picture only after the accept (the earlier recommendation). The
+  owner wants the request to look like what was sent.
 
 ## A reinstalled phone keeps the old phone's lists (2026-12-07, fix-pending-outbox, hotfix)
 

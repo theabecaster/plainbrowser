@@ -489,7 +489,7 @@ first public build (section 14).
 
 | Requirement | How Plain meets it | Phase |
 |---|---|---|
-| A method for filtering objectionable material | Requests (one text message until accepted), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
+| A method for filtering objectionable material | Requests (one message until accepted; a link card in it may carry its picture, owner 2026-12-07), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
 | A way to report offensive content with a timely response | In-app Report (section 5); 24 hours (section 10) | 1 |
 | The ability to block abusive users | Block (4.3) | 1 |
 | Published contact information | The support address on `plainbrowser.com/support` (also the App Store Connect support URL), shown on the ban notice | 1 |

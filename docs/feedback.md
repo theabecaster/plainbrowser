@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A friend request's link card shows its picture (2026-12-07):** built on branch
+  `request-card-picture` (server and app; the server deploys first). Owner, asked "should that
+  card show its picture before you accept?" with the trade-off (anyone who has your username can
+  show you an image), chose "Show the picture". A link sent as the request's one message now goes
+  with its picture: the person asked sees it in Add Friends, on the request itself, and in the
+  conversation, before accepting. Only that one picture: a photo, a file or a second card's
+  picture still waits for the accept. Report and Block work as before. Until the server is
+  deployed, the card goes as its title and text, as today. docs/decisions.md, "A request's link
+  card shows its picture".
 - **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
   audit and ensure gestures like swiping right going back work in the whole app and all of its
   features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
@@ -20,7 +29,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
   itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
   header says "Hasn't accepted yet" under her name until she does. A link sent as the request
-  goes as its title and text, without the picture, on both phones. A tap on a message that
+  goes as its title and text, without the picture, on both phones (reversed the same day: see
+  "A friend request's link card shows its picture"). A tap on a message that
   really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
   `LivePendingRequestTests` (dev server), `MessagesUITests` and
   `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an

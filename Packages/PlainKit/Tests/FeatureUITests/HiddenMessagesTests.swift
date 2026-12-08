@@ -145,6 +145,35 @@ import UIKit
         #expect(visit2.coverRehidden([photo], hidesMedia: true) == [photo.id])
     }
 
+    @Test func aQuoteIsJudgedByItsTargetAsItIsNow() {
+        // A reply made before its target was hidden (its quote says nothing of it), and one of a
+        // photo in a chat that turned Hide Media on since.
+        let target = Self.text("secret", hidden: true)
+        var reply = Self.text("answer")
+        reply.quote = ChatQuote(messageID: target.id, author: "Ana", text: "secret")
+        #expect(HiddenVisit().apply([target, reply], hidesMedia: false)[1].quote?.text == MessagesWording.hiddenMessage)
+        let photo = Self.photo(caption: "the view")
+        var answer = Self.text("nice")
+        answer.quote = ChatQuote(messageID: photo.id, author: "Ana", text: "the view")
+        #expect(HiddenVisit().apply([photo, answer], hidesMedia: true)[1].quote?.text == MessagesWording.hiddenMessage)
+        #expect(HiddenVisit().apply([photo, answer], hidesMedia: false)[1].quote?.text == "the view")
+    }
+
+    @Test func theFirstChangeAfterAShowIsJudgedAgainstTheShow() {
+        // Shown while hidden by the chat; the next change marks it too: covered again.
+        var photo = Self.photo()
+        var visit = HiddenVisit()
+        visit.show([photo.id], in: [photo], hidesMedia: true)
+        photo.isHidden = true
+        #expect(visit.coverRehidden([photo], hidesMedia: true) == [photo.id])
+        // Shown while marked; the next change turns Hide Media on: covered again.
+        var marked = Self.photo()
+        marked.isHidden = true
+        var other = HiddenVisit()
+        other.show([marked.id], in: [marked], hidesMedia: false)
+        #expect(other.coverRehidden([marked], hidesMedia: true) == [marked.id])
+    }
+
     @Test func theVisitEndsWhenNothingHiddenIsLeft() {
         let a = Self.text("one", hidden: true)
         var visit = HiddenVisit()

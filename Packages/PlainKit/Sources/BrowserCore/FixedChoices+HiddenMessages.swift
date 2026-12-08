@@ -22,7 +22,8 @@ extension FixedChoices {
     /// so its size says nothing of what it holds.
     public static let messagesHiddenCoverAspect = 2.2
     /// How long a Hide set on this device stays applied ahead of the store once the store has
-    /// taken it, when no screen saw the published value catch up first (a chat not open): the
-    /// store publishes within a frame or two, so this only ends a value nothing reads.
-    public static let messagesHiddenAheadSeconds: TimeInterval = 5
+    /// taken it. The list and each conversation publish apart, each within a frame or two; until
+    /// all have, a reader that can't tell what the Hide touches holds back (an empty list line),
+    /// so this is short enough to go unseen in practice and long enough to cover every one.
+    public static let messagesHiddenAheadSeconds: TimeInterval = 2
 }

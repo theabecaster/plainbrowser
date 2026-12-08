@@ -1078,11 +1078,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             cancelContext()
             guard text != editingMessage.text else { return }
             let draft = composer.text
+            let visit = hiddenVisit.generation
             Task { [weak self] in
                 guard let self, await !self.model.edit(editingMessage.id, text: text, in: self.conversationID) else { return }
                 // Refused (too late, too long): the new text is not lost. The edit comes back
                 // with it, unless the field has moved on meanwhile; the failure line says why.
                 guard self.editingMessage == nil, self.replyingTo == nil, self.composer.text == draft else { return }
+                // Not if the message covered meanwhile (Hide Again, the background, a Hide):
+                // neither its words nor the edit's come back.
+                guard visit == self.hiddenVisit.generation,
+                      self.shownMessages().first(where: { $0.id == editingMessage.id }).map({ !$0.isCovered }) ?? false else { return }
                 self.editingMessage = editingMessage
                 self.composer.showEditing(editingMessage.text)
                 self.composer.text = text

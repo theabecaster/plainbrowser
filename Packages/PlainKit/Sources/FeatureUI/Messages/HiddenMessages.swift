@@ -86,11 +86,15 @@ nonisolated struct HiddenVisit: Equatable {
     func apply(_ messages: [ChatMessage], hidesMedia: Bool) -> [ChatMessage] {
         // A chat with nothing hidden (most of them) is shown as it is, with no copy.
         guard touches(messages, hidesMedia: hidesMedia) else { return messages }
+        // A quote's target that is here is judged as it is now, whatever the quote was told when
+        // it was made (a reply sent before its target was hidden, Hide Media turned on since).
+        let covered = Set(messages.lazy.filter { self.isCovered($0, hidesMedia: hidesMedia) }.map(\.id))
         return messages.map { message in
-            if isCovered(message, hidesMedia: hidesMedia) { return HiddenMessages.covered(message) }
+            if covered.contains(message.id) { return HiddenMessages.covered(message) }
             var message = message
             if let mark = marks[message.id] { message.isHidden = mark }
-            if let quote = message.quote, quote.isHidden || marks[quote.messageID] == true, !shown.contains(quote.messageID) {
+            if let quote = message.quote, !shown.contains(quote.messageID),
+               quote.isHidden || marks[quote.messageID] == true || covered.contains(quote.messageID) {
                 message.quote = HiddenMessages.coveredQuote(quote)
             }
             return message
@@ -109,10 +113,16 @@ nonisolated struct HiddenVisit: Equatable {
     /// The owner was confirmed (or there is nothing to ask with): later shows need no ask.
     mutating func confirm() { mayShow = true }
 
-    mutating func show(_ ids: some Sequence<UUID>) {
-        for id in ids {
-            shown.insert(id)
-            shownWasHidden[id] = nil
+    /// - Parameter messages: the history as it is at the show: how each was hidden then is what
+    ///   a later Hide is judged against (`coverRehidden`).
+    mutating func show(_ ids: some Sequence<UUID>, in messages: [ChatMessage] = [], hidesMedia: Bool = false) {
+        let ids = Set(ids)
+        shown.formUnion(ids)
+        for id in ids { shownWasHidden[id] = nil }
+        for message in messages where ids.contains(message.id) {
+            shownWasHidden[message.id] = Seen(
+                marked: marks[message.id] ?? message.isHidden, byChat: HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia)
+            )
         }
     }
 

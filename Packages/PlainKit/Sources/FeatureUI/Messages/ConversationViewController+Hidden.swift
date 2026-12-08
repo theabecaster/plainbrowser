@@ -137,7 +137,7 @@ extension ConversationViewController {
         let raw = model.messages(in: conversationID)
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
         guard !covered.isEmpty else { return }
-        hiddenVisit.show(covered)
+        hiddenVisit.show(covered, in: raw, hidesMedia: hidesMedia)
         lastCovered.subtract(covered)
         for id in covered { coverMoves[id] = false }
         animateNextLayout = true

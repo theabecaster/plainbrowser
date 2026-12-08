@@ -70,9 +70,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
-            let ahead = service.hidesMediaAhead[summary.id.lowercased()]
-            row.hidesMedia = ahead ?? summary.hidesMedia
-            if ahead == summary.hidesMedia { settleAhead(conversationID: summary.id) }
+            row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
             // A Hide set here that the line may not know of yet: no line until it does, rather
             // than the words the Hide was for (its search reads the same).
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
@@ -202,28 +200,23 @@ final class MessagesServiceModel: MessagesUIModel {
         let messages = thread(conversation).messages.compactMap(Self.message)
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
-        // Hide Media set here and not yet in the published quotes: every quote holds back.
+        // Hide Media set here, until every publication has it: a quote of a message outside the
+        // loaded window holds back, as its target can't be judged (the conversation judges the
+        // loaded ones, `HiddenVisit.apply`).
         let quotesAhead = service.hidesMediaAhead[chat] == true
-            && service.conversations.first { $0.id.lowercased() == chat }?.hidesMedia != true
         guard !marks.isEmpty || quotesAhead else { return messages }
+        let loaded = quotesAhead ? Set(messages.map(\.id)) : []
         return messages.map { message in
             var message = message
-            if let ahead = marks[Self.string(message.id)] {
-                if ahead.hidden == message.isHidden { settleAhead(messageID: Self.string(message.id)) }
-                message.isHidden = ahead.hidden
-            }
-            if let quote = message.quote, quotesAhead || marks[Self.string(quote.messageID)]?.hidden == true {
+            if let ahead = marks[Self.string(message.id)] { message.isHidden = ahead.hidden }
+            if let quote = message.quote,
+               (quotesAhead && !loaded.contains(quote.messageID)) || marks[Self.string(quote.messageID)]?.hidden == true {
                 message.quote?.isHidden = true
             }
             return message
         }
     }
 
-    /// Not inside the read a screen is drawing from: the published value caught up, the value
-    /// set ahead goes (`MessagesService.hiddenAhead`).
-    private func settleAhead(conversationID: String? = nil, messageID: String? = nil) {
-        Task { @MainActor [weak self] in self?.service.settleAhead(conversationID: conversationID, messageID: messageID) }
-    }
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }

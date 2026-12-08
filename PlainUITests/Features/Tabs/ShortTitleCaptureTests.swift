@@ -27,9 +27,9 @@ final class ShortTitleCaptureTests: XCTestCase {
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5), "the switcher is open")
         pause(2)
         attachEveryScreen("st2-gallery")
-        // VoiceOver still reads the full title.
+        // VoiceOver still reads the full title (the focused card: the last page opened).
         let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
-            .matching(NSPredicate(format: "label BEGINSWITH %@", "Shop: Apple AirPods Pro")).firstMatch
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Easy Banana Bread Recipe (Moist and Delicious!)")).firstMatch
         XCTAssertTrue(card.exists, "the card's label is the full title")
     }
 }

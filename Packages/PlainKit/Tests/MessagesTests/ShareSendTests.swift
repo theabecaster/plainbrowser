@@ -1,0 +1,502 @@
+import Foundation
+@testable import Messages
+@testable import MessagesCore
+import PlainSQLite
+import Testing
+
+/// The Share extension sends by itself (owner, 2026-12-07: "the share extension should send the
+/// message not have me open the browser to send it"). Its send code (`ShareSession.send`, the one
+/// the sheet calls) runs here against the scripted server beside the app's real engine: two
+/// processes in life, two objects here, sharing only what they share on a phone: the App Group
+/// folder, the Keychain's shared items and the server.
+@Suite(.serialized) struct ShareSendTests {
+    struct World {
+        let pair: Pair
+        let files: MessagesSharedFiles
+        let share: ShareSession
+        let ben: ShareTarget
+
+        func stop() async {
+            await pair.stop()
+            try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent())
+        }
+
+        /// The app's import (`MessagesService.importHandoff`): every record whose lock is free.
+        @discardableResult
+        func importRecords() async -> Int {
+            guard let session = MessagesSessionFile.read(files.session) else { return 0 }
+            let engine = pair.ana.engine
+            return await HandoffStore(files: files).importAll(generation: session.generation, nowMs: UInt64(Date().timeIntervalSince1970 * 1000)) { record in
+                await engine.enqueueHandoff(
+                    clientID: record.clientID.uuidString, message: record.content.message, conversationID: record.conversationID.uuidString,
+                    createdAt: Date(), sealed: record.bundle, sent: record.sent
+                )
+            }
+        }
+
+        var waiting: Int { HandoffStore(files: files).waitingCount }
+
+        /// Ana's own messages in the DM: text and delivery.
+        func mine() async -> [String] {
+            await pair.ana.engine.messages(conversationID: pair.conversation, limit: 200).items.filter { $0.isMine && !$0.isKeyChangeRow }.map {
+                "\($0.text ?? $0.card?.url.absoluteString ?? "?"):\($0.delivery.map { "\($0)" } ?? "-")"
+            }
+        }
+
+        func outbox() async -> Int {
+            let store = await pair.ana.engine.store
+            return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0") } ?? 0) ?? 0)
+        }
+    }
+
+    static func environment(_ files: MessagesSharedFiles, api: URL = Pair.base) -> MessagesSharedEnvironment {
+        MessagesSharedEnvironment(
+            keychain: KeychainConfiguration(bundlePrefix: "com.example.plain", appGroup: "T.app", sharedGroup: "T.shared"),
+            files: files, api: api, bundlePrefix: "com.example.plain"
+        )
+    }
+
+    static func world(activate: Bool = true, requests: Bool = false) async throws -> World {
+        let files = ShareSnapshotTests.folder()
+        let pair = try await Pair.make(activate: activate, shared: files, requests: requests)
+        // The extension's view of the Keychain: it refuses the app-only items (the account key).
+        let share = ShareSession(environment: environment(files), secrets: pair.ana.secrets.view(as: .appExtension), transport: pair.server)
+        var target: ShareTarget?
+        try await eventually("Ben is a target") {
+            guard case .ready(let targets) = share.state(), let ben = targets.first(where: { $0.title == "ben" }) else { return false }
+            target = ben
+            return true
+        }
+        return World(pair: pair, files: files, share: share, ben: try #require(target))
+    }
+
+    static let link = HandoffRecord.Content(url: URL(string: "https://example.com/a"), title: "A", text: "look")
+
+    // MARK: The send
+
+    /// A link with a note goes from the sheet to Ben, with Plain's engine running beside it. The
+    /// app's history shows it once, as sent, whichever came first: its own copy from the queue or
+    /// the record.
+    @Test func aShareGoesFromTheSheetAndShowsOnceInPlain() async throws {
+        let w = try await Self.world()
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result == ShareResult(sent: [w.ben], failed: []))
+        try await eventually("Ben has it") { await w.pair.ben.texts(in: w.pair.conversation) == ["card:https://example.com/a:look"] }
+        await w.importRecords()
+        try await eventually("Plain shows it once, sent") {
+            let mine = await w.mine()
+            return mine.count == 1 && (mine[0] == "look:sent" || mine[0] == "look:delivered") && w.waiting == 0
+        }
+        #expect(await w.outbox() == 0)
+        #expect(await w.pair.server.acceptedBundles == 1)
+        #expect(await w.pair.server.duplicateBundles == 0)
+        #expect(await w.pair.server.reusedIDs == 0)
+        await w.stop()
+    }
+
+    /// Plain is not running. The record carries the server's answer, so the import shows the
+    /// message as sent, at its place, without posting anything; the copy from the queue, which
+    /// comes when Plain connects, adds nothing.
+    @Test func withPlainClosedTheRecordAloneShowsItAsSent() async throws {
+        let w = try await Self.world(activate: false)
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.sent == [w.ben])
+        let posts = await w.pair.server.count("POST /v1/bundles")
+        #expect(await w.importRecords() == 1)
+        try await eventually("sent from the record") { await w.mine() == ["look:sent"] }
+        #expect(await w.outbox() == 0)
+        #expect(await w.pair.server.count("POST /v1/bundles") == posts)
+        // A second import of nothing, then the queue's copy: still one.
+        #expect(await w.importRecords() == 0)
+        await w.pair.ana.engine.setActive(true)
+        await w.pair.ben.engine.setActive(true)
+        try await eventually("Ben has it") { await w.pair.ben.texts(in: w.pair.conversation) == ["card:https://example.com/a:look"] }
+        try await eventually("delivered") { await w.mine() == ["look:delivered"] }
+        #expect(await w.pair.server.reusedIDs == 0)
+        await w.stop()
+    }
+
+    /// The copy from the queue came first (Plain was running and never imported): the record is
+    /// consumed, not a second message.
+    @Test func theQueuesCopyFirstThenTheRecordIsOneMessage() async throws {
+        let w = try await Self.world()
+        _ = await w.share.send(Self.link, to: [w.ben])
+        try await eventually("Plain has its own copy") { await w.mine().count == 1 }
+        #expect(w.waiting == 1)
+        #expect(await w.importRecords() == 1)
+        #expect(await w.mine().count == 1)
+        #expect(await w.outbox() == 0)
+        #expect(await w.pair.server.acceptedBundles == 1)
+        await w.stop()
+    }
+
+    /// A text with no link, and a link that is not https (sent as text, as Plain's composer does).
+    @Test func textAndPlainLinksGoAsText() async throws {
+        let w = try await Self.world()
+        #expect(await w.share.send(.init(url: nil, text: "just words"), to: [w.ben]).failed.isEmpty)
+        #expect(await w.share.send(.init(url: URL(string: "http://example.com/x"), text: "old site"), to: [w.ben]).failed.isEmpty)
+        try await eventually("Ben has both") {
+            await w.pair.ben.texts(in: w.pair.conversation) == ["just words", "old site\nhttp://example.com/x"]
+        }
+        await w.stop()
+    }
+
+    /// The words the extension seals are the words Plain stores for the same record.
+    @Test func theSealedBodyIsTheOnePlainStores() async throws {
+        let w = try await Self.world()
+        await w.pair.server.holdBundles(of: "ana", true)
+        let contents: [HandoffRecord.Content] = [
+            Self.link, .init(url: nil, text: "  just words\u{0007} "), .init(url: URL(string: "http://example.com/x"), text: "old"),
+            .init(url: URL(string: "https://example.com/b"), title: "B", text: nil),
+        ]
+        for content in contents {
+            let id = Identifiers.makeClientID(nowMs: w.pair.clock.now)
+            #expect(await w.pair.ana.engine.enqueueHandoff(clientID: id.uuidString, message: content.message, conversationID: w.pair.conversation, createdAt: Date()))
+            let store = await w.pair.ana.engine.store
+            let stored = try await store?.read { db in try Data.fetchOne(db, sql: "SELECT content FROM outbox WHERE client_id = ?", arguments: [id.bytes]) }
+            let body = try JSONDecoder().decode(OutboxContent.self, from: try #require(stored)).body
+            #expect(ShareSender.body(content) == body)
+        }
+        await w.stop()
+    }
+
+    /// A group is one send to its members; two picks are two sends, never a new group.
+    @Test func aGroupAndAFriendAreTwoSends() async throws {
+        let w = try await Self.world()
+        let group = try await w.pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await w.pair.ben.accountID])
+        var targets: [ShareTarget] = []
+        try await eventually("both are targets") {
+            guard case .ready(let all) = w.share.state(), all.count == 2 else { return false }
+            targets = all
+            return true
+        }
+        try await eventually("Ben is in the group") { await w.pair.ben.probe.conversations.contains { $0.id == group } || w.pair.ben.probe.requests.contains { $0.id == group } }
+        let result = await w.share.send(.init(url: nil, text: "to both"), to: targets)
+        #expect(result.sent.count == 2 && result.failed.isEmpty)
+        try await eventually("Ben has it in each") {
+            let dm = await w.pair.ben.said(in: w.pair.conversation), trip = await w.pair.ben.said(in: group)
+            return dm == ["to both"] && trip == ["to both"]
+        }
+        #expect(await w.pair.server.reusedIDs == 0)
+        await w.stop()
+    }
+
+    // MARK: Two senders, one device
+
+    /// The sheet sends three shares while Plain's own outbox sends five messages and imports
+    /// whatever records it finds, again and again. Everything arrives once; nothing is sealed
+    /// twice under one id; a record under its writer's lock is never imported.
+    @Test func theSheetAndPlainSendAtOnce() async throws {
+        let w = try await Self.world()
+        let importer = Task {
+            while !Task.isCancelled {
+                await w.importRecords()
+                try? await Task.sleep(for: .milliseconds(3))
+            }
+        }
+        async let fromPlain: Void = {
+            for n in 1...5 { _ = await w.pair.ana.send("plain \(n)", in: w.pair.conversation) }
+        }()
+        async let fromSheet: [ShareResult] = {
+            var results: [ShareResult] = []
+            for n in 1...3 { results.append(await w.share.send(.init(url: nil, text: "sheet \(n)"), to: [w.ben])) }
+            return results
+        }()
+        _ = await fromPlain
+        #expect(await fromSheet.allSatisfy { $0.failed.isEmpty })
+        let expected = Set((1...5).map { "plain \($0)" } + (1...3).map { "sheet \($0)" })
+        try await eventually("Ben has all eight, once each") {
+            let got = await w.pair.ben.texts(in: w.pair.conversation)
+            return got.count == 8 && Set(got) == expected
+        }
+        try await eventually("Plain shows all eight, once each, none on its way") {
+            let mine = await w.mine()
+            return mine.count == 8 && Set(mine.map { String($0.split(separator: ":")[0]) }) == expected && mine.allSatisfy { !$0.hasSuffix(":sending") }
+                && w.waiting == 0
+        }
+        importer.cancel()
+        _ = await importer.value
+        #expect(await w.outbox() == 0)
+        #expect(await w.pair.server.reusedIDs == 0)
+        // Each side keeps its order among its own.
+        let got = await w.pair.ben.texts(in: w.pair.conversation)
+        #expect(got.filter { $0.hasPrefix("sheet") } == (1...3).map { "sheet \($0)" })
+        #expect(got.filter { $0.hasPrefix("plain") } == (1...5).map { "plain \($0)" })
+        await w.stop()
+    }
+
+    /// While the sheet holds a record, Plain's import leaves it alone; once let go, it is imported.
+    @Test func aRecordUnderTheSheetsLockIsNotImported() async throws {
+        let w = try await Self.world()
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let open = try HandoffStore(files: w.files).open(HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: UInt64(Date().timeIntervalSince1970 * 1000)), generation: session.generation,
+            conversationID: w.ben.id, content: .init(url: nil, text: "held"), createdAt: UInt64(Date().timeIntervalSince1970 * 1000)
+        ))
+        #expect(await w.importRecords() == 0)
+        #expect(w.waiting == 1)
+        open.release()
+        #expect(await w.importRecords() == 1)
+        try await eventually("Ben has it") { await w.pair.ben.texts(in: w.pair.conversation) == ["held"] }
+        await w.stop()
+    }
+
+    // MARK: Failures
+
+    /// The server took the bundle and the answer was lost. Try Again posts the same bytes: one
+    /// message, and the server never sees the id with other bytes.
+    @Test func aLostAnswerThenTryAgainSendsOnce() async throws {
+        let w = try await Self.world()
+        await w.pair.server.loseAnswer("/v1/bundles", times: 1)
+        let first = await w.share.send(Self.link, to: [w.ben])
+        #expect(first.failed == [.init(target: w.ben, reason: .offline)])
+        #expect(ShareTargets.outcome(first) == "No connection. Not sent to ben.")
+        // Still the sheet's: Plain cannot take it while Try Again is on offer.
+        #expect(await w.importRecords() == 0)
+        let second = await w.share.send(Self.link, to: [w.ben])
+        #expect(second == ShareResult(sent: [w.ben], failed: []))
+        await w.importRecords()
+        try await eventually("once, at both ends") {
+            let ben = await w.pair.ben.texts(in: w.pair.conversation), mine = await w.mine()
+            return ben == ["card:https://example.com/a:look"] && mine.count == 1
+        }
+        #expect(await w.pair.server.acceptedBundles == 1)
+        #expect(await w.pair.server.reusedIDs == 0)
+        await w.stop()
+    }
+
+    /// The same lost answer, then "Send Later from Plain": Plain's outbox posts the stored bytes
+    /// and the server answers with the first place. No second message.
+    @Test func aLostAnswerThenSendLaterSendsOnce() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.loseAnswer("/v1/bundles", times: 1)
+        let first = await w.share.send(Self.link, to: [w.ben])
+        #expect(first.failed.map(\.reason) == [.offline])
+        w.share.sendLater()
+        #expect(await w.importRecords() == 1)
+        await w.pair.ana.engine.setActive(true)
+        await w.pair.ben.engine.setActive(true)
+        try await eventually("once, at both ends") {
+            let ben = await w.pair.ben.texts(in: w.pair.conversation), mine = await w.mine()
+            return ben == ["card:https://example.com/a:look"] && mine.count == 1 && !mine[0].hasSuffix(":sending")
+        }
+        #expect(await w.pair.server.acceptedBundles == 1)
+        #expect(await w.pair.server.duplicateBundles == 1)
+        #expect(await w.pair.server.reusedIDs == 0)
+        await w.stop()
+    }
+
+    /// No network at all: nothing left the phone. Send Later hands the record to Plain, which
+    /// sends it when it can; Cancel instead deletes it, and nothing is ever sent.
+    @Test func offlineThenSendLaterOrCancel() async throws {
+        let w = try await Self.world()
+        await w.pair.server.fail("/devices", times: 1)
+        let first = await w.share.send(.init(url: nil, text: "later"), to: [w.ben])
+        #expect(first.failed.map(\.reason) == [.offline])
+        #expect(await w.pair.server.count("POST /v1/bundles") == 0)
+        w.share.sendLater()
+        #expect(await w.importRecords() == 1)
+        try await eventually("Plain sent it") { await w.pair.ben.texts(in: w.pair.conversation) == ["later"] }
+
+        await w.pair.server.fail("/devices", times: 1)
+        let second = await w.share.send(.init(url: nil, text: "never"), to: [w.ben])
+        #expect(second.failed.map(\.reason) == [.offline])
+        w.share.discardKept()
+        #expect(w.waiting == 0)
+        #expect(await w.importRecords() == 0)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await w.pair.ben.texts(in: w.pair.conversation) == ["later"])
+        await w.stop()
+    }
+
+    /// A request Ben has not accepted takes one message. The share after it is refused by the
+    /// server with nothing accepted: the sheet says so, and Send Later gives it to Plain, which
+    /// holds it and sends it at the accept.
+    @Test func aPendingRequestWaitsInPlain() async throws {
+        let w = try await Self.world(requests: true)
+        _ = await w.pair.ana.send("hi", in: w.pair.conversation)
+        try await eventually("Ben's request") { await w.pair.ben.texts(in: w.pair.conversation) == ["hi"] }
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.waitingForAccept])
+        #expect(ShareTargets.outcome(result) == "ben hasn't accepted your request yet.")
+        // Nothing was accepted, so no bundle is kept: Plain seals it when it may go.
+        let folder = try #require(try FileManager.default.contentsOfDirectory(atPath: w.files.handoff.path).first { !$0.hasPrefix(".") })
+        #expect(!FileManager.default.fileExists(atPath: w.files.handoff.appending(path: folder).appending(path: "bundle.bin").path))
+        w.share.sendLater()
+        #expect(await w.importRecords() == 1)
+        try await eventually("held for the accept") {
+            await w.pair.ana.item("look", in: w.pair.conversation)?.delivery == .waitingForAccept
+        }
+        try await w.pair.ben.acceptRequest(w.pair.conversation)
+        try await eventually("it goes at the accept") { await w.pair.ben.texts(in: w.pair.conversation) == ["hi", "card:https://example.com/a:look"] }
+        #expect(await w.pair.server.reusedIDs == 0)
+        await w.stop()
+    }
+
+    /// Ben set Messages up again on a new phone: the server shows a key the snapshot does not
+    /// pin. The extension seals nothing to it; Plain, which can ask the person, gets the record.
+    @Test func aChangedKeySendsNothingFromTheSheet() async throws {
+        let w = try await Self.world()
+        // Plain is closed, so the snapshot keeps the old pin.
+        await w.pair.ana.engine.setActive(false)
+        let before = await w.pair.server.count("POST /v1/bundles")
+        _ = try await w.pair.replaceKey(of: "ben")
+        let posted = await w.pair.server.count("POST /v1/bundles")
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.keyChanged])
+        #expect(await w.pair.server.count("POST /v1/bundles") == posted)
+        #expect(posted >= before)
+        #expect(w.waiting == 1)
+        w.share.discardKept()
+        #expect(w.waiting == 0)
+        await w.stop()
+    }
+
+    /// A snapshot that marks the friend's key as changed (Plain waits for the person's Accept):
+    /// nothing is asked of the server at all.
+    @Test func aKeyThePersonMustAcceptSendsNothing() async throws {
+        let w = try await Self.world()
+        await w.pair.ana.engine.setActive(false)
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        var snapshot = try #require(w.files.snapshot(secrets: w.pair.ana.secrets, session: session))
+        let ben = try #require(snapshot.contacts.firstIndex { $0.handle == "ben" })
+        snapshot.contacts[ben].keyState = .changed
+        let key = try #require(try w.pair.ana.secrets.read(.snapshotKey))
+        try DurableFile.publish(try #require(snapshot.file(key: key)), at: w.files.trustSnapshot)
+        let requests = await w.pair.server.count("/v1/")
+        // The pick was made before the change showed.
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.keyChanged])
+        #expect(await w.pair.server.count("/v1/") == requests)
+        w.share.discardKept()
+        await w.stop()
+    }
+
+    /// The server shows an older list than the one this device accepted (a rollback, or a server
+    /// that would have the message sealed to a key since replaced): refused, nothing posted.
+    @Test func aServerThatRollsAListBackSendsNothing() async throws {
+        let w = try await Self.world()
+        await w.pair.server.rememberList(of: "ben")
+        // Ben moves to a new phone and key; Plain takes it (a friend nobody verified) and pins it.
+        _ = try await w.pair.replaceKey(of: "ben")
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let ben = try #require(ID16(uuidString: await w.pair.ben.accountID))
+        try await eventually("the snapshot pins Ben's new list") {
+            guard let contact = w.files.snapshot(secrets: w.pair.ana.secrets, session: session)?.contact(ben) else { return false }
+            return contact.list.list.version == 2 && contact.keyState != .changed
+        }
+        await w.pair.ana.engine.setActive(false)
+        await w.pair.server.restoreList(of: "ben")
+        let posted = await w.pair.server.count("POST /v1/bundles")
+        var target: ShareTarget?
+        try await eventually("Ben is a target") {
+            guard case .ready(let targets) = w.share.state(), let first = targets.first(where: { $0.id == w.ben.id }) else { return false }
+            target = first
+            return true
+        }
+        let result = await w.share.send(Self.link, to: [try #require(target)])
+        #expect(result.failed.map(\.reason) == [.needsPlain])
+        #expect(ShareTargets.outcome(result) == "Couldn't send to ben from here.")
+        #expect(await w.pair.server.count("POST /v1/bundles") == posted)
+        w.share.discardKept()
+        await w.stop()
+    }
+
+    /// The extension's Keychain view cannot read the account key, and the send never asks for it.
+    @Test func theExtensionNeverReadsTheAccountKey() async throws {
+        let w = try await Self.world()
+        let account = try #require(ID16(uuidString: await w.pair.ana.accountID))
+        #expect(throws: (any Error).self) { try w.pair.ana.secrets.view(as: .appExtension).read(.accountKey(account)) }
+        // The send works through that same view.
+        #expect(await w.share.send(.init(url: nil, text: "no account key"), to: [w.ben]).failed.isEmpty)
+        await w.stop()
+    }
+
+    /// A sign-out while the sheet is open: nothing is sealed, no record is left.
+    @Test func aSignOutSendsNothing() async throws {
+        let w = try await Self.world()
+        await w.pair.ana.engine.signOut()
+        let posted = await w.pair.server.count("POST /v1/bundles")
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.isSignedOut)
+        #expect(await w.pair.server.count("POST /v1/bundles") == posted)
+        #expect(w.waiting == 0)
+        await w.stop()
+    }
+}
+
+/// The same send against a real server: the Go server run locally, or the dev server
+/// (`PLAIN_MESSAGES_TEST_URL`, `PLAIN_DEV_AUTH_SECRET`). Skipped without them.
+@Suite(.serialized) struct LiveShareSendTests {
+    static let url = ProcessInfo.processInfo.environment["PLAIN_MESSAGES_TEST_URL"].flatMap(URL.init(string:))
+    static let secret = ProcessInfo.processInfo.environment["PLAIN_DEV_AUTH_SECRET"]
+
+    @Test(.enabled(if: url != nil && secret != nil))
+    func theSheetSendsThroughTheRealServer() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        let files = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+        let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, shared: files)
+        let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        defer {
+            Task {
+                await ana.engine.signOut()
+                await ben.engine.signOut()
+            }
+        }
+        try await ana.signUp(name: "sh_ana_\(run)", handle: "shana\(run)")
+        try await ben.signUp(name: "sh_ben_\(run)", handle: "shben\(run)")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both streams", seconds: 20) {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        // Friends first: Ana asks, Ben accepts.
+        let found = try await ana.engine.lookUp(handle: "shben\(run)")
+        let conversation = try await ana.engine.openConversation(withAccount: found.id)
+        _ = await ana.send("hi", in: conversation)
+        try await eventually("Ben's request", seconds: 20) { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
+        try await ben.engine.accept(requestID: conversation)
+        try await eventually("accepted on Ana's side", seconds: 20) {
+            await ana.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept == false
+        }
+
+        // Plain goes to the background; the share sheet opens in another app.
+        await ana.engine.setActive(false)
+        let share = ShareSession(
+            environment: ShareSendTests.environment(files, api: url), secrets: ana.secrets.view(as: .appExtension), transport: URLSessionTransport()
+        )
+        var target: ShareTarget?
+        try await eventually("Ben is a target", seconds: 10) {
+            guard case .ready(let targets) = share.state(), let first = targets.first(where: { $0.id.uuidString == conversation }) else { return false }
+            target = first
+            return true
+        }
+        let content = HandoffRecord.Content(url: URL(string: "https://example.com/share-\(run)"), title: "Shared", text: "from the sheet")
+        let result = await share.send(content, to: [try #require(target)])
+        #expect(result.failed.isEmpty, "\(result.failed.map(\.reason))")
+        try await eventually("Ben gets it, with Plain closed on Ana's phone", seconds: 20) {
+            await ben.texts(in: conversation).last == "card:https://example.com/share-\(run):from the sheet"
+        }
+
+        // Plain opens: the record, then its own copy from the queue. One message, sent.
+        let session = try #require(MessagesSessionFile.read(files.session))
+        let imported = await HandoffStore(files: files).importAll(generation: session.generation, nowMs: UInt64(Date().timeIntervalSince1970 * 1000)) { record in
+            await ana.engine.enqueueHandoff(
+                clientID: record.clientID.uuidString, message: record.content.message, conversationID: record.conversationID.uuidString,
+                createdAt: Date(), sealed: record.bundle, sent: record.sent
+            )
+        }
+        #expect(imported == 1)
+        await ana.engine.setActive(true)
+        try await eventually("Plain shows it once, past sending", seconds: 20) {
+            let mine = await ana.engine.messages(conversationID: conversation, limit: 50).items.filter { $0.text == "from the sheet" }
+            return mine.count == 1 && [.sent, .delivered, .read].contains(mine[0].delivery)
+        }
+        try await Task.sleep(for: .seconds(2))
+        #expect(await ana.engine.messages(conversationID: conversation, limit: 50).items.filter { $0.text == "from the sheet" }.count == 1)
+        #expect(await ben.texts(in: conversation).filter { $0.hasSuffix("from the sheet") }.count == 1)
+    }
+}

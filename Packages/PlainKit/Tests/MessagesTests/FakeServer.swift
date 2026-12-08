@@ -108,6 +108,9 @@ actor FakeServer: MessagesTransport {
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
     private(set) var duplicateBundles = 0
+    /// Bundles that came again under an id already taken, with other bytes (`id_reused`).
+    private(set) var reusedIDs = 0
+    private var dedupHashes: [String: Data] = [:]
     /// Every sealed envelope's bytes, to show no plaintext leaves a device.
     private(set) var ciphertexts: [Data] = []
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
@@ -757,6 +760,9 @@ actor FakeServer: MessagesTransport {
             }
             let key = device.uuidString + bundle.clientID.uuidString
             if var first = dedup[key] {
+                // The same id with other bytes (api §5 check 4, `id_reused`): a second seal of a
+                // bundle that was already in. Counted, so a test can say it never happened.
+                if dedupHashes[key] != bundle.hash.data { reusedIDs += 1 }
                 duplicateBundles += 1
                 first["duplicate"] = true
                 return (200, first)
@@ -781,6 +787,7 @@ actor FakeServer: MessagesTransport {
             }
             let answer: [String: Any] = ["seq": conversation.seq, "accepted_at": at, "duplicate": false]
             dedup[key] = answer
+            dedupHashes[key] = bundle.hash.data
             return (200, answer)
         case (_, "conversations") where parts.count >= 3:
             guard let id = ID16(uuidString: parts[2]) else { return error(404, "not_found") }

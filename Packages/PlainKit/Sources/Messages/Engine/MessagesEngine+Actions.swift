@@ -200,8 +200,12 @@ extension MessagesEngine {
 
     /// Stores a message and its outbox row in one transaction, under the id given. True once
     /// both are durable, or when this device already holds a message with that id.
+    /// - Parameter sealed: a bundle the Share extension sealed and stored for this id before it
+    ///   posted it (storage S6.21): the outbox row starts `sealed` with those bytes, in the same
+    ///   transaction, so the first post from here is the identical bundle and the server's
+    ///   dedup key answers with the first `seq`.
     @discardableResult
-    func store(_ message: OutgoingMessage, id: String, conversationID: String) async -> Bool {
+    func store(_ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
         guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
@@ -294,6 +298,9 @@ extension MessagesEngine {
             try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
             let replyTarget = reply.map { ($0.client, $0.author) }
             try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
+            if let sealed {
+                try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE client_id = ? AND state = 1", arguments: [sealed, client.bytes])
+            }
             if hasPicture {
                 // The picture goes up first; if the app dies meanwhile, the card goes without it
                 // once this wait ends.

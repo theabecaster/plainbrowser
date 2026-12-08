@@ -1,0 +1,186 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+
+/// The Share extension's own send (docs/messages-protocol.md §14; docs/decisions.md, "Share sheet:
+/// Send sends"): it seals one handoff record against the trust snapshot and posts it, without the
+/// app, the database or the account key.
+///
+/// What it reads: the session file and the trust snapshot (public keys and names, MAC'd), and
+/// from the shared Keychain group the snapshot key, the session token and this device's key, all
+/// of which the extensions could already read. What it writes: only the record's own folder. It
+/// never writes trust: a newer device list that passes the pin's rules is used for this one send
+/// and forgotten, and anything it cannot verify sends nothing and leaves the record to the app.
+///
+/// One sender at a time, by the record's lock (`OpenHandoff`): the app imports a record only once
+/// the extension let it go or died. Exactly once, by the stored bundle: it is durable before the
+/// first post, and whoever posts next posts those bytes, which the server's dedup key answers.
+struct ShareSender: Sendable {
+    let files: MessagesSharedFiles
+    let secrets: any SecretStore
+    let api: MessagesAPI
+    var now: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+
+    /// Why nothing was sealed.
+    private enum Refusal: Error { case failed(ShareFailure) }
+
+    /// Seals and posts one record. On `.offline` the stored bundle stays in the record (the
+    /// answer is unknown); on every other failure nothing of this record was accepted and no
+    /// bundle is left, so the app seals it afresh if the record is handed to it.
+    func deliver(_ open: OpenHandoff, session: MessagesSessionFile) async -> Result<HandoffRecord.Sent, ShareFailure> {
+        // An earlier attempt with no answer: the identical bytes (api §14 "Reseal rule").
+        var stored = open.bundle
+        for _ in 0..<ShareSendChoices.attempts {
+            // Before sealing and before sending (protocol §14 "Generations and invalidation").
+            guard MessagesSessionFile.read(files.session) == session, session.signedIn, let token = try? secrets.read(.session) else {
+                open.removeBundle()
+                return .failure(.signedOut)
+            }
+            if stored == nil {
+                let sealed: (bundle: Wire.BundleRequest, generation: UInt64)
+                do { sealed = try await seal(open.record, session: session, token: token) } catch Refusal.failed(let why) {
+                    return .failure(why)
+                } catch { return .failure(.needsPlain) }
+                // The trust state moved while this sealed (a block, a removed device): seal again on it.
+                guard files.snapshot(secrets: secrets, session: session)?.generation == sealed.generation else { continue }
+                guard let data = try? Wire.encode(sealed.bundle), (try? open.publishBundle(data)) != nil else { return .failure(.notSaved) }
+                stored = data
+            }
+            guard let body = stored, MessagesSessionFile.read(files.session) == session else { continue }
+            do {
+                let (data, _) = try await api.send(api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body))
+                guard let answer = try? Wire.decode(Wire.BundleResponse.self, from: data) else { return .failure(.offline) }
+                return .success(.init(seq: answer.seq, acceptedAt: answer.acceptedAt))
+            } catch {
+                // No answer, or a 5xx: the bundle may be in. It stays, and goes again as it is.
+                if error.isUnknownOutcome { return .failure(.offline) }
+                switch error.code ?? "" {
+                case "id_reused":
+                    // A bundle of this device with this id is committed: it is sent (api §14).
+                    return .success(.init(seq: error.wire?.seq ?? 0, acceptedAt: now()))
+                case "prekey_stale", "devices_changed":
+                    // Nothing was accepted: the lists and prekeys are read again, once more.
+                    open.removeBundle()
+                    stored = nil
+                case "session_invalid", "device_required":
+                    open.removeBundle()
+                    return .failure(.signedOut)
+                case "request_pending":
+                    open.removeBundle()
+                    return .failure(.waitingForAccept)
+                default:
+                    // Membership this snapshot is behind on, a limit, a refusal: every 4xx here
+                    // proves nothing was accepted, and the app's outbox knows what each one needs.
+                    open.removeBundle()
+                    return .failure(.needsPlain)
+                }
+            }
+        }
+        open.removeBundle()
+        return .failure(.needsPlain)
+    }
+
+    /// The bundle for one record: the audience is the conversation's members as the snapshot has
+    /// them, each account's devices from the server's current list, checked against the pin.
+    private func seal(_ record: HandoffRecord, session: MessagesSessionFile, token: Data) async throws -> (bundle: Wire.BundleRequest, generation: UInt64) {
+        guard let snapshot = files.snapshot(secrets: secrets, session: session), let conversation = snapshot.conversation(record.conversationID),
+              conversation.state == .accepted, conversation.members.contains(where: { $0.account == snapshot.accountID })
+        else { throw Refusal.failed(.conversationGone) }
+        // This device's key is the one the account's accepted list names for it.
+        guard let key = try? secrets.deviceKey(), snapshot.selfList.list.device(snapshot.deviceID)?.deviceKey == key.publicKey
+        else { throw Refusal.failed(.needsPlain) }
+        guard let body = Self.body(record.content) else { throw Refusal.failed(.needsPlain) }
+
+        let nowMs = now()
+        var trust = [ID16: ContactTrust]()
+        var offered = [ID16: [ID16: AudiencePlanner.Offered]]()
+        let bearer = Base64URL.encode(token)
+        for member in conversation.members.map(\.account) {
+            let own = member == snapshot.accountID
+            var pin: ContactTrust
+            if own {
+                guard let mine = try? ContactTrust(storedChain: [snapshot.selfList], state: .tofu, removed: []) else { throw Refusal.failed(.needsPlain) }
+                pin = mine
+            } else {
+                // Fail closed (protocol §14): a member the snapshot does not vouch for sends nothing.
+                guard let contact = snapshot.contact(member) else { throw Refusal.failed(.needsPlain) }
+                guard contact.keyState != .changed else { throw Refusal.failed(.keyChanged) }
+                if conversation.kind == .dm, contact.blocked { throw Refusal.failed(.conversationGone) }
+                guard let theirs = try? ContactTrust(storedChain: [contact.list], state: contact.keyState, removed: Set(contact.removed))
+                else { throw Refusal.failed(.needsPlain) }
+                pin = theirs
+            }
+            let answer: Wire.DevicesResponse = try await get("/v1/accounts/\(member.uuidString)/devices", bearer)
+            if answer.deleted, !own {
+                // A deleted account is never sealed to (protocol §10 "Deleted accounts").
+                pin.markDeleted()
+                trust[member] = pin
+                continue
+            }
+            guard let list = try? answer.list?.parsed(), list.list.accountID == member else { throw Refusal.failed(.needsPlain) }
+            var outcome = pin.offer([list], source: .outOfBand(nowMs: nowMs))
+            if case .refused(.missingVersions(let after)) = outcome {
+                // The lists between the pinned one and the server's: one page, each one checked.
+                let page: Wire.ListHistoryResponse = try await get("/v1/accounts/\(member.uuidString)/devices/history?after=\(after)&limit=100", bearer)
+                outcome = pin.offer(page.lists.compactMap { try? $0.parsed() }, source: .outOfBand(nowMs: nowMs))
+            }
+            switch outcome {
+            case .unchanged, .accepted: break
+            // A new key or a list that needs the person's say: the app asks, the extension never.
+            case .changed: throw Refusal.failed(own ? .needsPlain : .keyChanged)
+            // Another key, an older or forked list, a removed device back: nothing is sent on it.
+            case .refused: throw Refusal.failed(.needsPlain)
+            }
+            trust[member] = pin
+            offered[member] = Dictionary(
+                (answer.devices ?? []).map { ($0.deviceID, AudiencePlanner.Offered(dormant: $0.dormant, prekeys: $0.prekeys.compactMap { try? $0.parsed() })) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        }
+        let plan = AudiencePlanner.plan(
+            members: conversation.members.map(\.account), ownAccount: snapshot.accountID, trust: { trust[$0] },
+            offered: { offered[$0]?[$1] }, nowMs: nowMs
+        )
+        guard case .success(let audience) = plan, !audience.targets.isEmpty else { throw Refusal.failed(.needsPlain) }
+        // Someone would be left out: the app keeps who missed what and sends it after an Accept.
+        guard audience.excluded.isEmpty else { throw Refusal.failed(.keyChanged) }
+        let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone)
+        do {
+            let bundle = try BundleSealer.seal(
+                content, kind: .message, clientID: record.clientID, conversation: conversation.id, version: conversation.membershipVersion,
+                hash: conversation.membershipHash, sender: .init(account: snapshot.accountID, device: snapshot.deviceID, key: key),
+                targets: audience.targets, excluded: []
+            )
+            return (bundle, snapshot.generation)
+        } catch { throw Refusal.failed(.needsPlain) }
+    }
+
+    private func get<Response: Decodable>(_ path: String, _ bearer: String) async throws -> Response {
+        do { return try await api.call("GET", path, token: bearer) } catch {
+            if error.isUnknownOutcome { throw Refusal.failed(.offline) }
+            throw Refusal.failed(error.code == "session_invalid" ? .signedOut : .needsPlain)
+        }
+    }
+
+    /// The body of a shared link or text, as the app's composer path makes it
+    /// (`MessagesEngine.store`): a link that is not https goes as text, the text is cleaned and
+    /// cut to the protocol's limit.
+    static func body(_ content: HandoffRecord.Content) -> Data? {
+        let message = MessagesEngine.linkAsTextUnlessHTTPS(content.message)
+        let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(MessagesRules.maxTextScalars)))
+        if let card = message.card {
+            return BodyEncoder.card(BodyEncoder.Card(url: card.url.absoluteString, title: card.title), text: text)
+        }
+        return text.isEmpty ? nil : BodyEncoder.text(text)
+    }
+}
+
+/// The values the Share extension's send fixes.
+enum ShareSendChoices {
+    /// One seal, and up to two more after an answer that proves nothing was accepted (prekeys or
+    /// lists that moved): past that the app's outbox, which can ask and wait, takes the record.
+    static let attempts = 3
+    /// A request with no answer for this long has failed: the sheet is open and someone waits
+    /// on it (the app's own 20 s suits a queue nobody watches).
+    static let requestTimeout: TimeInterval = 10
+}

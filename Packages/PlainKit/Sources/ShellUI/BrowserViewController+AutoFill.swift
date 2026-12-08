@@ -36,6 +36,23 @@ final class AutoFillUIState {
     /// The page given room under it for the bar (`UIScrollView.autoFillBarRoom`), taken back when
     /// the bar goes.
     weak var roomedPage: UIScrollView?
+    /// The keyboard is rising, falling or changing size (between `keyboardWillChangeFrame` and
+    /// `keyboardDidChangeFrame`): the page and WebKit's own scroll to the field are not where
+    /// they will rest, so the bar waits to measure and arrive.
+    var keyboardMoving = false
+    /// Some keyboard is on screen, as its last frame said.
+    var keyboardUp = false
+    var keyboardObservers: [any NSObjectProtocol] = []
+    /// The bar's arrival (or its next reveal) waiting for the keyboard to settle, and the turn
+    /// that started it: a newer offer or a hide drops an older one.
+    var arrival: Task<Void, Never>?
+    var arrivalTurn = 0
+    /// The tab the bar is for (`shown`), to measure again when the keyboard moves.
+    weak var shownTab: Tab?
+
+    isolated deinit {
+        keyboardObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 }
 
 extension BrowserViewController {
@@ -44,6 +61,19 @@ extension BrowserViewController {
     /// Settings > AutoFill reads and writes the app's one store.
     func installAutoFill() {
         sheets.autoFillModel = AutoFillSettingsModel(store: autoFillStore)
+        // The keyboard's moves, one notification each (never per frame): the bar measures the
+        // page only once it rests (`arriveAutoFillBar`).
+        let center = NotificationCenter.default
+        autoFillUI.keyboardObservers = [
+            center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+                let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                MainActor.assumeIsolated { self?.keyboardMovedForAutoFill(to: end, moving: true) }
+            },
+            center.addObserver(forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+                let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                MainActor.assumeIsolated { self?.keyboardMovedForAutoFill(to: end, moving: false) }
+            },
+        ]
         #if DEBUG
         // `-PlainAutoFillKeychainProbe` (the device check, `AutoFillDeviceTests`): the real
         // Keychain's answers to a test card and address, shown as one label the test reads.
@@ -160,6 +190,7 @@ extension BrowserViewController {
         }
         autoFillUI.note?.cancel()
         autoFillUI.shown = (tab.id, offer)
+        autoFillUI.shownTab = tab
         bar.onPick = { [weak self, weak tab] action in
             guard let self, let tab else { return }
             pickAutoFill(action, offer: offer, in: tab)
@@ -168,21 +199,107 @@ extension BrowserViewController {
         bar.setPrivate(tab.isPrivate)
         bar.isBusy = false
         view.bringSubviewToFront(bar)
+        arriveAutoFillBar(for: tab)
+    }
+
+    /// Brings the bar in, or keeps it, with the page moved so the bar covers neither the focused
+    /// field nor the control after it nor the form's submit button, at any moment: the page is
+    /// measured only once the keyboard rests (before, WebKit's own scroll to the field and the
+    /// visual viewport are still on their way), and the page and the bar then move in one
+    /// animation, the bar rising from behind the keyboard by as much as the page moves, so the
+    /// two keep their distance throughout.
+    private func arriveAutoFillBar(for tab: Tab) {
+        autoFillUI.arrival?.cancel()
+        autoFillUI.arrivalTurn &+= 1
+        let turn = autoFillUI.arrivalTurn
+        // With no keyboard yet the field's focus is ahead of it: a moment for it to start rising
+        // (a hardware keyboard may never show one).
+        let waitsForKeyboard = autoFillUI.keyboardMoving || !autoFillUI.keyboardUp
+        autoFillUI.arrival = Task { [weak self, weak tab] in
+            if waitsForKeyboard {
+                // `keyboardSettledForAutoFill` ends the wait early; at most this long.
+                try? await Task.sleep(for: FixedChoices.autoFillKeyboardWait)
+            }
+            guard let self, let tab, !Task.isCancelled, autoFillUI.arrivalTurn == turn else { return }
+            await revealForAutoFillBar(tab, turn: turn)
+        }
+    }
+
+    /// Only this window's keyboard counts: the one over this view, while this window holds the
+    /// keys (on an iPad another window's keyboard says nothing about this page).
+    private func keyboardMovedForAutoFill(to end: CGRect?, moving: Bool) {
+        guard let window = view.window, window.isKeyWindow else { return }
+        autoFillUI.keyboardMoving = moving
+        if let end {
+            let frame = view.convert(end, from: window.screen.coordinateSpace)
+            autoFillUI.keyboardUp = end.height > 0 && frame.intersects(view.bounds)
+        }
+        if moving {
+            // A measure taken now would be of a page still moving: it is dropped, and the bar
+            // (or its next reveal) waits for the keyboard to rest again.
+            if autoFillUI.shown != nil, let tab = autoFillUI.shownTab { arriveAutoFillBar(for: tab) }
+        } else {
+            keyboardSettledForAutoFill()
+        }
+    }
+
+    /// The keyboard came to rest: a bar waiting for it arrives now, and a bar on screen keeps the
+    /// field clear after the keyboard changed size (a number pad after a text field, a rotation).
+    private func keyboardSettledForAutoFill() {
+        guard let shown = autoFillUI.shown, let tab = autoFillUI.shownTab, tab.id == shown.tab, autoFillUI.keyboardUp else { return }
+        autoFillUI.arrival?.cancel()
+        autoFillUI.arrivalTurn &+= 1
+        let turn = autoFillUI.arrivalTurn
+        autoFillUI.arrival = Task { [weak self, weak tab] in
+            guard let self, let tab, !Task.isCancelled else { return }
+            await revealForAutoFillBar(tab, turn: turn)
+        }
+    }
+
+    private func revealForAutoFillBar(_ tab: Tab, turn: Int) async {
+        let bar = autoFillUI.bar
         view.layoutIfNeeded()
-        bar.show()
-        // The focused field and the control after it stay in view above the bar, and the page
-        // can scroll its end clear of it.
-        let clearance = bar.bounds.height + Spacing.s * 2
         let page = session.pool.scrollView(for: tab)
         if autoFillUI.roomedPage !== page { autoFillUI.roomedPage?.autoFillBarRoom = 0 }
-        page?.autoFillBarRoom = clearance
+        // The page can scroll its end clear of the bar (`autoFillBarRoom`), set before the
+        // measure so the move can use it. Never less while the bar shows: a page moved into the
+        // room stays where it is.
+        if let page { page.autoFillBarRoom = max(page.autoFillBarRoom, bar.bounds.height + Spacing.s * 2) }
         autoFillUI.roomedPage = page
-        tab.revealAutoFillField(clearance: clearance)
+        // Where the bar rests (its center, not its frame: an arrival's or a leave's transform is
+        // not its place) and the keyboard's top, in the page's own coordinates, a small gap left
+        // above the bar. The engine knows the visible page's top.
+        guard let page else { return }
+        let barTop = bar.center.y - bar.bounds.height / 2
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let band = AutoFillRevealBand(
+            bottom: page.convert(CGPoint(x: 0, y: barTop - Spacing.xs), from: view).y,
+            keyboard: page.convert(CGPoint(x: 0, y: keyboardTop), from: view).y
+        )
+        // nil: the focus moved on while the page was measured; its own offer measures again.
+        guard let offer = autoFillUI.shown?.offer, autoFillUI.shown?.tab == tab.id,
+              let target = await tab.autoFillRevealOffset(for: offer, band: band), !Task.isCancelled,
+              autoFillUI.arrivalTurn == turn, autoFillUI.shown?.tab == tab.id, session.pool.scrollView(for: tab) === page
+        else { return }
+        let lift = max(0, target - page.contentOffset.y)
+        // A page too short to scroll that far (a checkout's last step) gets the rest as room
+        // under it too, while the bar shows.
+        let end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
+        // Never more room than the page's visible height, however often it asks.
+        if target > end + 0.5 { page.autoFillBarRoom = min(page.autoFillBarRoom + target - end, page.bounds.height) }
+        let move: (() -> Void)? = lift > 0.5 ? { page.contentOffset.y = target } : nil
+        if bar.isShowing {
+            if let move { Motion.animate(Motion.reflow, changes: move) }
+        } else {
+            bar.show(rising: lift, alongside: move)
+        }
     }
 
     func hideAutoFillBar() {
         autoFillUI.load?.cancel()
         autoFillUI.note?.cancel()
+        autoFillUI.arrival?.cancel()
+        autoFillUI.arrivalTurn &+= 1
         autoFillUI.shown = nil
         autoFillUI.roomedPage?.autoFillBarRoom = 0
         autoFillUI.roomedPage = nil

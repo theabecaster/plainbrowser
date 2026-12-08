@@ -656,28 +656,118 @@ extension MessagesEngine {
         )
     }
 
-    /// At each connect: an accept this device did not hear of lets the held photos and files
-    /// go. The conversation's state is asked first (one small GET per conversation that holds
-    /// some), so a video is not sealed again at every connect only to be refused.
-    func recheckHeldUploads() async {
+    /// At each connect: the server's word on the requests this device still waits on, so an
+    /// accept it did not hear of is not waited for. Held photos and files go once the other side
+    /// is no longer a request (asked first, so a video is not sealed again at every connect only
+    /// to be refused). A DM that still says "waiting for accept" ends the wait when the other
+    /// member's state is `accepted`: its `request_accepted` row was lost, and a send the server
+    /// took after the accept carried no refusal whose send could end it (`settle`).
+    ///
+    /// One small GET per conversation (api §5), off the connect's path, one pass at a time, never
+    /// in a loop: a window of `messagesRequestRecheckLimit` DMs still waiting, newest first, which
+    /// moves on at each connect so an old request is reached in turn, and those holding uploads.
+    /// The server learns no content: it holds each member's state and device list already. It
+    /// does see which conversations this device still treats as waiting, and when it asks. Only
+    /// `accepted` ends a wait: a request still pending, deleted or under a block reads here as it
+    /// did, so the person learns nothing new.
+    ///
+    /// `accepted` is the server's word, as the `request_accepted` row is: neither is signed by
+    /// the other side's device (api §8).
+    func recheckRequests() async {
+        // A connect while a pass runs asks for one more after it, never a second at once: the
+        // running pass may have read the server before what this connect would see.
+        guard !requestRecheckRunning else { requestRecheckAgain = true; return }
+        requestRecheckRunning = true
+        repeat {
+            requestRecheckAgain = false
+            await recheckRequestsOnce()
+        } while requestRecheckAgain
+        requestRecheckRunning = false
+    }
+
+    private func recheckRequestsOnce() async {
         guard let store, let own else { return }
-        let held = (try? await store.read { db in
-            try Row.fetchAll(
+        let limit = FixedChoices.messagesRequestRecheckLimit, offset = requestRecheckOffset
+        typealias Asked = (row: Int64, id: String, waiting: Bool, uploads: Bool)
+        let (rows, waitingCount) = (try? await store.read { db -> ([Asked], Int) in
+            let waitingCount = Int(try db.int("SELECT count(*) FROM conversation WHERE kind = 0 AND outgoing_request = 1") ?? 0)
+            return (try Row.fetchAll(
                 db,
-                sql: "SELECT DISTINCT c.id, c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state = 6 AND o.last_error = ?",
-                arguments: [Self.uploadHeld]
-            ).map { ($0["id"] as Int64, $0["server_id"] as String) }
-        }) ?? []
+                sql: """
+                    SELECT c.server_id, c.id, c.kind = 0 AND c.outgoing_request = 1 AS waiting,
+                      EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND o.state = 6 AND o.last_error = ?) AS uploads
+                    FROM conversation c
+                    WHERE c.id IN (
+                        SELECT id FROM conversation WHERE kind = 0 AND outgoing_request = 1 ORDER BY last_activity_at DESC, id LIMIT ? OFFSET ?
+                      )
+                       OR c.id IN (SELECT conversation_id FROM outbox WHERE state = 6 AND last_error = ?)
+                    """,
+                arguments: [Self.uploadHeld, limit, offset, Self.uploadHeld]
+            ).map { (row: $0["id"] as Int64, id: $0["server_id"] as String, waiting: ($0["waiting"] as Int64) == 1, uploads: ($0["uploads"] as Int64) == 1) }, waitingCount)
+        }) ?? ([], 0)
+        // The next connect looks at the next window; past the last, it starts again from the newest.
+        requestRecheckOffset = offset + limit < waitingCount ? offset + limit : 0
         var released = false
-        for (row, id) in held {
+        for c in rows {
             let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
-                try await self.api.call("GET", "/v1/conversations/\(id)", token: token)
+                try await self.api.call("GET", "/v1/conversations/\(c.id)", token: token)
             }
-            guard let info, !info.members.contains(where: { $0.accountID != own.account && $0.state == .request }) else { continue }
-            _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: row, in: db) }
-            released = true
+            guard let info else { continue }
+            let others = info.members.filter { $0.accountID != own.account }
+            if c.uploads, !others.contains(where: { $0.state == .request }) {
+                _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: c.row, in: db) }
+                released = true
+            }
+            // The answer must be about this DM: its id, and the one other member whose DM it is
+            // (a DM's id is its two members', protocol §4).
+            if c.waiting, info.kind == .dm, others.count == 1, others[0].state == .accepted, let conversation = ID16(uuidString: c.id),
+               info.id == conversation, Identifiers.dmConversationID(own.account, others[0].accountID) == conversation {
+                await healAccept(conversation, by: others[0].accountID)
+            }
         }
         if released { kickTransfers() }
+    }
+
+    /// The server says the other member accepted a request this device still waits on: what the
+    /// lost `request_accepted` row would have done. Nothing when the row came meanwhile.
+    ///
+    /// `accepted` is taken as an accept only where it can mean one. The request must have begun:
+    /// a message of this account the server took (its `seq`; from either of its phones), since a
+    /// server from before requests at creation lists the other side as accepted until the first
+    /// message (api §8), and an accept read there would send this account's name to someone who
+    /// never accepted. And the other account must not be deleted: the server lists a deleted
+    /// account's memberships as accepted.
+    private func healAccept(_ conversation: ID16, by account: ID16) async {
+        guard let store, let own else { return }
+        let begun = (try? await store.read { db in
+            try db.int(
+                """
+                SELECT 1 FROM conversation c
+                WHERE c.server_id = ? AND c.outgoing_request = 1
+                  AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)
+                  AND EXISTS (SELECT 1 FROM message m JOIN contact k ON k.id = m.author_id
+                              WHERE m.conversation_id = c.id AND k.account_id = ? AND m.seq IS NOT NULL)
+                """,
+                [conversation.uuidString, account.uuidString, own.account.uuidString]
+            ) != nil
+        }) ?? false
+        guard begun, let answer = try? await refreshDevices(account), !answer.deleted else { return }
+        noteAccept(conversation)
+        let now = nowMs
+        let healed = (try? await store.write { db -> Bool in
+            guard try db.int(
+                "SELECT 1 FROM conversation WHERE server_id = ? AND outgoing_request = 1 AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)",
+                [conversation.uuidString, account.uuidString]
+            ) != nil else { return false }
+            try Self.applyAccept(conversation: conversation, by: account, nowMs: now, in: db)
+            return true
+        }) ?? false
+        guard healed else { return }
+        didAccept(conversation, by: account)
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversation.uuidString))
+        wakeOutbox()
+        kickTransfers()
     }
 
     /// "Not Delivered", with Retry: the message and its outbox item fail; the files stay for Retry.

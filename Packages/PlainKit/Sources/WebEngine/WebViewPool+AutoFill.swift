@@ -68,9 +68,24 @@ extension Tab {
         pool?.holdAutoFill(offer, in: self) ?? false
     }
 
-    /// Scrolls the focused field clear of a bar `clearance` points tall over the keyboard.
-    public func revealAutoFillField(clearance: CGFloat) {
-        pool?.revealAutoFillField(in: self, clearance: clearance)
+    /// Where the page must scroll (`contentOffset.y`) so the focused field, the control after
+    /// it and the form's submit button are clear of the bar over the keyboard (`band`, in the
+    /// page's scroll view's content coordinates): where it is when nothing needs to move, nil
+    /// when the focus changed meanwhile.
+    public func autoFillRevealOffset(for offer: AutoFillOffer, band: AutoFillRevealBand) async -> CGFloat? {
+        await pool?.autoFillRevealOffset(in: self, for: offer, band: band)
+    }
+}
+
+/// Where the AutoFill bar sits over the page, in the page's scroll view's content coordinates:
+/// a small gap above the bar, and the keyboard's top.
+public struct AutoFillRevealBand: Sendable, Equatable {
+    public var bottom: CGFloat
+    public var keyboard: CGFloat
+
+    public init(bottom: CGFloat, keyboard: CGFloat) {
+        self.bottom = bottom
+        self.keyboard = keyboard
     }
 }
 
@@ -504,28 +519,45 @@ extension WebViewPool {
         )
     }
 
-    func revealAutoFillField(in tab: Tab, clearance: CGFloat) {
-        guard let slot = slot(for: tab), slot.autoFill.active != nil else { return }
-        let webView = slot.webView
-        let serial = slot.autoFill.serial
-        let measuredAt = webView.scrollView.contentOffset.y
-        webView.callAsyncJavaScript(
-            "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(clearance) : 0", arguments: ["clearance": Double(clearance)],
-            in: nil, in: AutoFillScripts.world
-        ) { [weak webView, weak slot] result in
-            // Scrolled natively: a script's scroll stops at the document's end, short of the room
-            // the shell adds under the page for the bar. Only for the field it measured: another
-            // focus or page since then asks again.
-            guard let webView, let slot, slot.autoFill.serial == serial, slot.autoFill.active != nil, case .success(let value) = result,
-                  let css = (value as? NSNumber)?.doubleValue, css > 0 else { return }
-            let scrollView = webView.scrollView
-            // A scroll since the measure (WebKit's own, for the keyboard) counts toward it.
-            let left = CGFloat(css) * scrollView.zoomScale - (scrollView.contentOffset.y - measuredAt)
-            let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
-            let y = min(scrollView.contentOffset.y + left, end)
-            guard y > scrollView.contentOffset.y + 0.5 else { return }
-            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: true)
+    /// Where the page's scroll view must go (its `contentOffset.y`) so the focused field, the
+    /// control after it and the form's submit button are clear of the bar over the keyboard.
+    /// `band` is in the scroll view's content coordinates, as now: `bottom`, a small gap above
+    /// the bar; `keyboard`, the keyboard's top. Where it is when
+    /// nothing needs to move; nil when the focus or the page changed while the script measured
+    /// (a newer focus measures again). Measures only; the shell moves the page with the bar.
+    func autoFillRevealOffset(in tab: Tab, for offer: AutoFillOffer, band: AutoFillRevealBand) async -> CGFloat? {
+        // Only for the offer on screen, while it is still the slot's current one.
+        func current(_ slot: Slot) -> Bool {
+            slot.autoFill.serial == offer.id && slot.autoFill.active?.offer == offer
         }
+        guard let slot = slot(for: tab), current(slot) else { return nil }
+        let webView = slot.webView
+        let scrollView = webView.scrollView
+        let measuredAt = scrollView.contentOffset.y
+        // Content points to document CSS pixels.
+        let zoomAt = scrollView.zoomScale
+        let zoom = max(zoomAt, 0.01)
+        // The visible page's top: the top bar's edge where one covers the page
+        // (`obscuredContentInsets`; the scroll inset under it rests a page lower), else the
+        // scroll view's own inset (the status bar).
+        let obscured = webView.obscuredContentInsets.top
+        let top = scrollView.contentOffset.y + (obscured > 0 ? obscured : scrollView.adjustedContentInset.top)
+        let value = try? await webView.callAsyncJavaScript(
+            "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(top, bottom, keyboard) : 0",
+            arguments: ["top": Double(top / zoom), "bottom": Double(band.bottom / zoom), "keyboard": Double(band.keyboard / zoom)],
+            in: nil, contentWorld: AutoFillScripts.world
+        )
+        // Only for the field it measured, at the scale it measured: another focus, page or zoom
+        // since then asks again. The script answers -1 when the page's focus is no longer that
+        // field.
+        guard slot.webView === webView, current(slot), abs(scrollView.zoomScale - zoomAt) < 0.001,
+              let css = (value as? NSNumber)?.doubleValue, css.isFinite, css >= 0 else { return nil }
+        guard css > 0 else { return scrollView.contentOffset.y }
+        // Never more than the page's visible height, whatever the page reported.
+        let lift = min(CGFloat(css) * zoom, max(0, band.keyboard - top))
+        // Measured against the page as it was: a scroll since (WebKit's own) counts toward it.
+        // Not held to the scroll range's end: the shell gives a short page the room it needs.
+        return max(measuredAt + lift, scrollView.contentOffset.y)
     }
 }
 #endif

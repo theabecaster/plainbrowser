@@ -12795,6 +12795,59 @@ one, or a checkout's Pay button, while the system's Previous, Next and Done bar 
 - A control further down than the screen holds with the focused field is left where it is: the
   focused field wins, and the user can scroll the rest clear into the added room.
 
+## AutoFill's capsule at its first show (2026-12-08, autofill-polish)
+
+The follow-up above still let the capsule land on the page's next field or its Pay button the
+moment it first showed (reproduced on the SE: the card number's capsule sat on "Name on card"
+and the top of Pay, and the page never moved).
+
+- **Root cause: the page was measured before the keyboard rested.** The offer comes from the
+  field's focus, 20 to 50 ms after the tap, while the keyboard is still rising. The reveal then
+  read the visual viewport without the keyboard in it, found nothing covered and moved nothing;
+  WebKit's own scroll to the field came after, knowing nothing of the capsule. Nothing measured
+  again once the keyboard rested, nor after a rotation or a keyboard of another size (a number
+  pad after a text field).
+- **Chosen: measure once the keyboard rests, then the page and the capsule move as one.** The
+  shell follows the keyboard's frame (one notification per change, never per frame). The capsule
+  waits for the keyboard to rest (at most `FixedChoices.autoFillKeyboardWait`, 0.6 s, for a
+  hardware keyboard that shows none), the page is measured, and in one `Motion.reflow`
+  animation the page scrolls up and the capsule rises by the same distance, out from behind the
+  keyboard: the two keep their distance at every frame, so the capsule never passes over what
+  the page moves clear of it. With nothing to move it rises its usual 12 pt. On screen, each
+  change of the keyboard's frame (rotation, another keyboard) measures again and moves the page
+  alone. It leaves as the toast does: a fade with an 8 pt drop.
+- **The form's submit button counts too.** Besides the first control after the field that the
+  capsule covers, the reveal clears the form's submit button when the move would leave it under
+  the capsule, when it fits on screen with the focused field (`__plainAutoFill.reveal`).
+- **Gaps that let the field and Pay fit on small screens.** The reveal keeps 4 pt between what
+  it clears and the capsule, and lets the focused field's top reach the visible top when that is
+  what it takes (16 and 8 pt before): on the SE field-to-Pay is 284 pt in 292 pt, on the Duo's
+  outer screen 284 in 285. Where they still don't fit, the focused field wins, as before: on the
+  Duo's inner screen with the keyboard up the page rests under the top bar and the tab strip
+  (118 pt) and the card number to the name on card is 215 pt in 207, so the capsule sits on the
+  name's middle there (the keyboard's Next and the field's ends still reach it).
+- **Where things are comes from the shell, in the page's own coordinates.** The script no longer
+  reads the visual viewport for the capsule's place (on the Duo it does not shrink for the
+  keyboard): the shell gives a 4 pt gap above the capsule and the keyboard's top, the engine the
+  visible top (the top bar's edge, `obscuredContentInsets`, else the scroll inset), and the
+  script compares them with the fields in document coordinates.
+- **A short page gets the room to move.** A checkout's last step can be shorter than the screen:
+  the move is no longer held to the scroll range's end, and the shell adds what is missing to
+  the room under the page while the capsule shows (never less while it shows, none after).
+- **Only this window's keyboard counts** (the key window, a keyboard over this view), and a
+  keyboard that starts moving again drops a measure in flight.
+- **A page can't steer the move** (security review, round 2). The measure is for the offer on
+  screen only: the engine checks it is still the slot's current offer before and after, the
+  script checks the page's real focus is that field (else stale, nothing moves), and a zoom
+  change meanwhile drops it. A field the page pins (fixed or sticky) moves nothing, one more
+  than a screen below the keyboard is ignored, the move is never more than the visible page is
+  tall, and the extra room never more than one screen.
+- **The engine measures, the shell moves** (`Tab.autoFillRevealOffset`): one owner for the
+  motion, and a measure taken for a field that has lost the focus since returns nil, so a stale
+  measure never shows or moves anything.
+- **Not chosen:** showing the capsule at once and scrolling after (it sat on Pay for the length
+  of the scroll), or a fixed delay (too long on a fast phone, too short on a slow one).
+
 ## The pill's site on the SE: what could still give way (2026-12-08, followups)
 
 On the SE "stackoverflow.com" fades at its head ("overflow.com"). The pill's ladder (docs/

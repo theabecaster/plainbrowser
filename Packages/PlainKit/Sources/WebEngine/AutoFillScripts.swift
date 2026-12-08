@@ -491,21 +491,37 @@ enum AutoFillScripts {
               if (!again) shownFrame = shown ? new WeakRef(frame) : null;
               return shown;
             },
-            // How far, in CSS pixels, the page must scroll up so the focused field, and the first
-            // control after it that the bar over the keyboard covers (the next field, or the
-            // form's Pay button), are clear of the bar: 0 when nothing needs to move. The engine scrolls natively, into the
-            // room it adds under the page while the bar shows, so a button at the page's very
-            // end comes clear too. Asked of the page's own document: its focused field, or the
-            // frame that holds the keyboard (a provider's card fields), revealed as a whole.
-            reveal(clearance) {
+            // How far, in CSS pixels, the page must scroll up so the focused field, the first
+            // control after it that the bar over the keyboard covers (the next field) and the
+            // form's submit button (a checkout's Pay) are clear of the bar: 0 when nothing needs to
+            // move. The shell says where things are, in document CSS pixels: `top`, the visible
+            // page's top; `bottom`, a small gap above the bar; `keyboard`, the keyboard's top. Not
+            // the visual viewport: it does not shrink for the keyboard everywhere (the Duo), and
+            // it knows nothing of the bar. The engine scrolls natively, into the room the shell
+            // adds under the page while the bar shows. Asked of the page's own document: its
+            // focused field, or the frame that holds the keyboard (a provider's card fields),
+            // revealed as a whole.
+            reveal(top, bottom, keyboard) {
               if (isSub) return 0;
-              let el = focused && focused.isConnected ? focused : document.activeElement;
+              if (![top, bottom, keyboard].every(Number.isFinite) || !(top < bottom && bottom < keyboard)) return 0;
+              // The field that has the focus now, not the one last reported: -1 (stale) when they
+              // differ, so a field that lost the focus never moves the page.
+              let el = document.activeElement;
               while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-              if (!el || (el !== focused && el.localName !== 'iframe')) return 0;
-              const rect = el.getBoundingClientRect();
-              const view = window.visualViewport;
-              const top = view ? view.offsetTop : 0;
-              const bottom = (view ? view.offsetTop + view.height : innerHeight) - clearance;
+              if (!el || (el !== focused && el.localName !== 'iframe')) return -1;
+              // A field the page pins (fixed or sticky) does not move with the page: nothing to do.
+              for (let x = el, n = 0; x && x.nodeType === 1 && n < 40; x = x.parentElement || (x.getRootNode() && x.getRootNode().host), n++) {
+                const position = getComputedStyle(x).position;
+                if (position === 'fixed' || position === 'sticky') return 0;
+              }
+              // In the document's own coordinates, as the shell's numbers are.
+              const box = (x) => {
+                const r = x.getBoundingClientRect();
+                return { top: r.top + scrollY, bottom: r.bottom + scrollY, width: r.width, height: r.height };
+              };
+              const rect = box(el);
+              // A field a screen or more below the keyboard is not what the user is looking at.
+              if (![rect.top, rect.bottom].every(Number.isFinite) || rect.top > keyboard + (keyboard - top)) return 0;
               let want = rect.bottom;
               if (el.localName !== 'iframe') {
                 // The first control after it in the form that the bar covers, when the two fit
@@ -513,17 +529,32 @@ enum AutoFillScripts {
                 const scope = el.form || el.closest('form') || el.getRootNode();
                 const after = [...scope.querySelectorAll('input,select,textarea,button')].filter((x) =>
                   x !== el && x.type !== 'hidden' && !x.disabled && (el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING));
+                // Fits when the field's top can stay on screen, at the visible top if need be.
+                const fits = (r) => r.bottom - rect.top <= bottom - top;
+                // Covered by the bar once the page has moved up by `lift`: under it, not wholly
+                // under the keyboard (the keyboard's own Next reaches those).
+                const covered = (r, lift) => r.width >= 8 && r.height >= 8 && r.bottom - lift > bottom && r.top - lift < keyboard;
+                const lift = () => Math.max(0, want - bottom);
                 for (const x of after.slice(0, 20)) {
-                  const r = x.getBoundingClientRect();
+                  const r = box(x);
                   if (r.width < 8 || r.height < 8 || r.bottom <= bottom) continue;
-                  // Under the keyboard, not the bar: the keyboard's own Next reaches it.
-                  if (r.top >= bottom + clearance) break;
-                  if (r.bottom - rect.top <= bottom - top - 16) want = Math.max(want, r.bottom);
+                  if (r.top >= keyboard) break;
+                  if (fits(r)) want = Math.max(want, r.bottom);
                   break;
                 }
+                // The form's own submit button, also where the move above brings it under the
+                // bar: cleared too when it fits with the field.
+                const submit = after.find((x) => (x.localName === 'button' && (x.type || 'submit') === 'submit')
+                  || (x.localName === 'input' && (x.type === 'submit' || x.type === 'image')));
+                if (submit) {
+                  const r = box(submit);
+                  if (covered(r, lift()) && fits(r)) want = Math.max(want, r.bottom);
+                }
               }
+              // `bottom` already keeps a small gap above the bar. The field's top stays on screen.
               if (want <= bottom) return 0;
-              return Math.min(want - bottom + 8, Math.max(0, rect.top - top - 8));
+              // Never more than the visible page is tall.
+              return Math.min(want - bottom, Math.max(0, rect.top - top), keyboard - top);
             },
           };
           Object.defineProperty(globalThis, '__plainAutoFill', { value: Object.freeze(api) });

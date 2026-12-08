@@ -278,6 +278,14 @@ actor MessagesEngine: MessagesBackend {
     /// refused `request_pending` compares the count from before it asked: an accept that came
     /// meanwhile makes the refusal older than it, and the upload asks again instead of waiting.
     var acceptCounts: [ID16: Int] = [:]
+    /// The connect's request recheck is running (`recheckRequests`): one pass at a time, so a
+    /// connection that drops and comes back quickly does not ask twice at once. A connect
+    /// meanwhile sets `requestRecheckAgain`, and one more pass follows.
+    var requestRecheckRunning = false
+    var requestRecheckAgain = false
+    /// Where the next recheck's window of waiting DMs starts (newest first): each connect looks
+    /// at the next ones, so a request older than the window is reached in turn.
+    var requestRecheckOffset = 0
     /// Accounts whose earlier device lists this run fetched to check an old commit (`chain(of:)`),
     /// and the fetches on their way, which a second caller waits for.
     var listHistoryDone: Set<ID16> = []

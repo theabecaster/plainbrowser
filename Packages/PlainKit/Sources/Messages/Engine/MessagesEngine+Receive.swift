@@ -375,33 +375,12 @@ extension MessagesEngine {
             await self.forget(forget)
             return r.conversationID
         case .requestAccepted(let r):
-            acceptsWhileCreating.insert(r.conversationID)
-            acceptsWhileSending.insert(r.conversationID)
-            acceptCounts[r.conversationID, default: 0] += 1
-            // The other side accepted: held items go (api §14 `request_pending`).
+            noteAccept(r.conversationID)
             try await store.write { db in
-                if let id = try db.conversationRowID(r.conversationID) {
-                    try db.execute(sql: "UPDATE conversation SET outgoing_request = 0 WHERE id = ?", arguments: [id])
-                    try db.execute(
-                        sql: "UPDATE outbox SET state = 1, next_attempt_at = ? WHERE conversation_id = ? AND state = 0", arguments: [Int64(now), id]
-                    )
-                    // Photos and files that waited go up now.
-                    try Self.releaseHeldUploads(conversationRow: id, in: db)
-                }
-                try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [r.accountID.uuidString])
+                try Self.applyAccept(conversation: r.conversationID, by: r.accountID, nowMs: now, in: db)
                 try self.commitQueue(r.q, in: db)
             }
-            // Friends now: the friend who accepted sent their name with the accept, and this
-            // account's name and photo go back (owner 2026-12-07: "I should get their name once
-            // they accept"), again even where a message request carried them: a request deleted
-            // before it was read lost them (api §8, `void`). The photo goes under the ref already
-            // sent while the server keeps it. Off this row's processing: the queue does not wait
-            // for an upload.
-            let conversation = r.conversationID
-            Task { await self.resendProfile(to: conversation) }
-            // People Nearby shows the match live.
-            let accepted = r.accountID.uuidString.lowercased()
-            for c in acceptContinuations.values { c.yield(accepted) }
+            didAccept(r.conversationID, by: r.accountID)
             return r.conversationID
         case .block(let r):
             blockChanges += 1
@@ -1181,5 +1160,45 @@ extension Wire {
             senderDevice = header.senderDevice
             clientID = header.clientID
         }
+    }
+}
+
+// An accept of this account's DM request: from its `request_accepted` row, or from the server's
+// answer at a connect when the row never came (`recheckRequests`).
+extension MessagesEngine {
+    /// Before the accept is stored: a send or reserve refused `request_pending` meanwhile asks
+    /// again at once instead of waiting for an accept that already came.
+    func noteAccept(_ conversation: ID16) {
+        acceptsWhileCreating.insert(conversation)
+        acceptsWhileSending.insert(conversation)
+        acceptCounts[conversation, default: 0] += 1
+    }
+
+    /// The other side accepted, in the caller's transaction: held items go (api §14
+    /// `request_pending`), and the one who accepted is a friend.
+    nonisolated static func applyAccept(conversation: ID16, by account: ID16, nowMs: UInt64, in db: Database) throws {
+        if let id = try db.conversationRowID(conversation) {
+            try db.execute(sql: "UPDATE conversation SET outgoing_request = 0 WHERE id = ?", arguments: [id])
+            try db.execute(
+                sql: "UPDATE outbox SET state = 1, next_attempt_at = ? WHERE conversation_id = ? AND state = 0", arguments: [Int64(nowMs), id]
+            )
+            // Photos and files that waited go up now.
+            try Self.releaseHeldUploads(conversationRow: id, in: db)
+        }
+        try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [account.uuidString])
+    }
+
+    /// After the accept is stored.
+    func didAccept(_ conversation: ID16, by account: ID16) {
+        // Friends now: the friend who accepted sent their name with the accept, and this
+        // account's name and photo go back (owner 2026-12-07: "I should get their name once
+        // they accept"), again even where a message request carried them: a request deleted
+        // before it was read lost them (api §8, `void`). The photo goes under the ref already
+        // sent while the server keeps it. Off this row's processing: the queue does not wait
+        // for an upload.
+        Task { await self.resendProfile(to: conversation) }
+        // People Nearby shows the match live.
+        let accepted = account.uuidString.lowercased()
+        for c in acceptContinuations.values { c.yield(accepted) }
     }
 }

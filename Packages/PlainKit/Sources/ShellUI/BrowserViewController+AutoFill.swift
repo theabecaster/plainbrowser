@@ -110,7 +110,9 @@ extension BrowserViewController {
                 return AutoFillBar.Suggestion(
                     action: .address(address.id), glyph: .address, title: address.title,
                     detail: shared && !address.summary.isEmpty ? address.summary : nil,
-                    accessibilityLabel: AutoFillRules.addressLabel(address)
+                    accessibilityLabel: AutoFillRules.addressLabel(
+                        address, detail: shared && !address.summary.isEmpty ? address.summary : nil
+                    )
                 )
             }
         case .card:
@@ -304,16 +306,18 @@ extension BrowserViewController {
         Signposts.signposter.emitEvent(Signposts.autoFillSave, "shown")
         autoFillUI.saveOffer += 1
         let number = autoFillUI.saveOffer
+        // VoiceOver needs the time to reach the question and its button.
+        let duration = FixedChoices.autoFillSaveOfferDuration * (UIAccessibility.isVoiceOverRunning ? 4 : 1)
         tabsUI.toast.show(
             AutoFillRules.saveQuestion(offers.map(\.capture)), button: AutoFillRules.saveButton,
-            duration: FixedChoices.autoFillSaveOfferDuration
+            duration: duration
         ) { [weak self] in
             self?.autoFillUI.answeredSaveOffer = number
             self?.save(offers)
         }
         // Let pass: counted, so three in a row end the offers.
         Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.autoFillSaveOfferDuration + .seconds(1))
+            try? await Task.sleep(for: duration + .seconds(1))
             guard let self, autoFillUI.answeredSaveOffer != number else { return }
             Signposts.signposter.emitEvent(Signposts.autoFillSave, "passed")
             let defaults = TestIsolation.defaults

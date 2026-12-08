@@ -508,7 +508,7 @@ extension WebViewPool {
         guard let slot = slot(for: tab), let active = slot.autoFill.active else { return }
         slot.webView.callAsyncJavaScript(
             "globalThis.__plainAutoFill && __plainAutoFill.reveal(clearance)", arguments: ["clearance": Double(clearance)],
-            in: active.known.frame, in: AutoFillScripts.world
+            in: nil, in: AutoFillScripts.world
         ) { _ in }
     }
 }

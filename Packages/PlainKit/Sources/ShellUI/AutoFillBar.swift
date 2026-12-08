@@ -117,15 +117,16 @@ final class AutoFillBar: UIView {
             title.append(more)
         }
         configuration.attributedTitle = title
-        configuration.titleLineBreakMode = .byTruncatingTail
+        configuration.titleLineBreakMode = .byClipping
         let button = UIButton(configuration: configuration)
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.maximumContentSizeCategory = .accessibilityMedium
         button.accessibilityLabel = suggestion.accessibilityLabel
         button.accessibilityIdentifier = "autoFill.suggestion.\(index)"
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
-        // One suggestion never takes more than the bar: a long name is cut at its end.
-        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Each suggestion keeps its own width, so a card always shows its last four digits;
+        // more than fit are reached by scrolling the row.
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addAction(UIAction { [weak self] _ in self?.onPick(suggestion.action) }, for: .primaryActionTriggered)
         Pointer.highlight(button, .capsule)
         return button
@@ -141,7 +142,8 @@ final class AutoFillBar: UIView {
         label.text = message
         label.font = .preferredFont(forTextStyle: .subheadline)
         label.adjustsFontForContentSizeCategory = true
-        label.maximumContentSizeCategory = .accessibilityMedium
+        // A line to read, at any text size: it wraps and the capsule grows.
+        label.numberOfLines = 0
         label.textColor = Palette.textPrimary
         label.accessibilityIdentifier = "autoFill.note"
         let inset = UIView()

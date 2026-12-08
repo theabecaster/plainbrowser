@@ -478,13 +478,17 @@ enum AutoFillScripts {
               return shown;
             },
             // Keeps the focused field clear of the bar over the keyboard.
+            // Asked of the page's own document: its focused field, or the frame that holds the
+            // keyboard (a provider's card fields), which is scrolled clear as a whole.
             reveal(clearance) {
-              if (!focused || !focused.isConnected) return;
-              const rect = focused.getBoundingClientRect();
+              if (isSub) return;
+              let el = focused && focused.isConnected ? focused : document.activeElement;
+              while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+              if (!el || (el !== focused && el.localName !== 'iframe')) return;
+              const rect = el.getBoundingClientRect();
               const view = window.visualViewport;
               const bottom = (view ? view.offsetTop + view.height : innerHeight) - clearance;
-              if (isSub) return;
-              if (rect.bottom > bottom) scrollBy({ top: rect.bottom - bottom + 8, behavior: 'smooth' });
+              if (rect.bottom > bottom) scrollBy({ top: Math.min(rect.bottom - bottom + 8, Math.max(0, rect.top - 8)), behavior: 'smooth' });
             },
           };
           Object.defineProperty(globalThis, '__plainAutoFill', { value: Object.freeze(api) });

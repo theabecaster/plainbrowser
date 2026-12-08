@@ -87,7 +87,10 @@ public enum AutoFillRules {
         return site.map { "\(base), on \($0)" } ?? base
     }
 
-    public static func addressLabel(_ address: AutoFillAddress) -> String { "Fill address, \(address.title)" }
+    /// `detail` is the street that tells two addresses under one name apart.
+    public static func addressLabel(_ address: AutoFillAddress, detail: String? = nil) -> String {
+        ["Fill address", address.title, detail].compactMap { $0 }.joined(separator: ", ")
+    }
 
     public static let scanCardTitle = "Scan Card"
     public static let addCardTitle = "Add Card"
@@ -116,5 +119,7 @@ public enum AutoFillRules {
     public static let settingsFooter = "Plain fills addresses and cards into forms with a tap."
     public static let addressesFooter = "Addresses sync with iCloud Keychain."
     public static let cardsFooter = "Cards stay on this device. iOS confirms it’s you before one is filled or shown, and Plain never saves the security code."
+    /// Under a card's own fields: the list before it already said where cards live.
+    public static let cardEditorFooter = "Plain never saves the security code."
     public static let noPasscodeFooter = "Set a passcode on this device to save cards."
 }

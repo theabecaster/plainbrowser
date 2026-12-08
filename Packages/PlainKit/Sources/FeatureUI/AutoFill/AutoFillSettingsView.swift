@@ -198,6 +198,9 @@ struct AutoFillAddressEditor: View {
                 Section {
                     field("Phone", \.phone, .phone, content: .telephoneNumber, keyboard: .phonePad)
                     field("Email", \.email, .email, content: .emailAddress, keyboard: .emailAddress, capitals: .never)
+                } footer: {
+                    // A save that failed says so here; what was typed stays.
+                    if let problem { SettingsFooter(problem) }
                 }
                 if !isNew {
                     Section {
@@ -234,10 +237,12 @@ struct AutoFillAddressEditor: View {
         return out
     }
 
+    @State private var problem: String?
+
     private func save() {
         let address = edited
         Task {
-            if await model.save(address) { dismiss() }
+            if await model.save(address) { dismiss() } else { problem = model.errorMessage }
         }
     }
 
@@ -331,7 +336,7 @@ struct AutoFillCardEditor: View {
                         .onSubmit { if edited != nil { save() } }
                         .accessibilityIdentifier("autoFill.field.name")
                 } footer: {
-                    SettingsFooter(problem ?? AutoFillRules.cardsFooter)
+                    SettingsFooter(problem ?? AutoFillRules.cardEditorFooter)
                 }
                 if let card {
                     Section {

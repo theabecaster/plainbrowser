@@ -54,9 +54,12 @@ struct LivePostPreviewTests {
         let url = try #require(LiveMediaTests.url), secret = try #require(LiveMediaTests.secret)
         let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
         let bensNetwork = RecordingTransport()
-        let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
-        let ben = await TestDevice.make(transport: bensNetwork, baseURL: url, secret: secret)
+        // Each phone keeps its files on disk: a card's picture is a file there.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-pv-\(run)")
+        let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, directory: folder.appending(path: "ana"))
+        let ben = await TestDevice.make(transport: bensNetwork, baseURL: url, secret: secret, directory: folder.appending(path: "ben"))
         defer {
+            try? FileManager.default.removeItem(at: folder)
             Task {
                 await ana.engine.signOut()
                 await ben.engine.signOut()
@@ -96,6 +99,9 @@ struct LivePostPreviewTests {
             return nil
         }
         try await eventually("Ben's card", seconds: 60) { await shown(ben) != nil }
+        // The picture went up from Ana's phone (a card whose picture did not keeps no room for it).
+        let mine = try #require(await shown(ana))
+        #expect(mine.imageAspect != nil && mine.imageFile != nil, "Ana's upload: aspect \(String(describing: mine.imageAspect)), file \(mine.imageFile != nil)")
         try await eventually("the card's picture on Ben's phone", seconds: 90) { await shown(ben)?.imageFile != nil }
         let theirs = try #require(await shown(ben))
         #expect(theirs.url.absoluteString == "https://www.instagram.com/reel/DDmBy_zRria/")

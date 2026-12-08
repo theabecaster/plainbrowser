@@ -188,6 +188,9 @@ Checked against the code and by test:
 Results, 2026-12-07 (after the merge of `dev` at c61c2a06):
 
 - Package tests: `BrowserCoreTests` and `MessagesTests` pass on a test Mac (717 tests).
+- Live round trip (`LivePostPreviewTests`, dev server and its bucket, 2026-12-08): passes. The
+  receiver got the card whole with its picture, and its phone asked two hosts only: Plain's
+  API and Plain's bucket. Nothing was asked of Instagram or its CDN.
 - Captures: all four rows pass, and every capture was read. Each of the 14 live links made its
   card on a simulator: picture, author, two caption lines, the site's mark and name. TikTok gave
   its handle and address only (section 5). What the captures found and this lane fixed: captions

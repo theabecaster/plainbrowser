@@ -154,6 +154,9 @@ import Testing
 
         let apple = try Self.card("https://music.apple.com/us/album/never-gonna-give-you-up/1559885420?i=1559885421", page: "apple-music-song.html").card
         #expect(apple.site?.key == .appleMusic && apple.title == "Never Gonna Give You Up" && apple.authorName == "Rick Astley")
+        var appleLive = PostCard(url: URL(string: "https://music.apple.com/us/album/x/1?i=2")!, platform: nil)
+        appleLive.apply(openGraph: ["og:title": "Never Gonna Give You Up by Rick Astley on Apple\u{00A0}Music"], link: nil)
+        #expect(appleLive.title == "Never Gonna Give You Up" && appleLive.authorName == "Rick Astley")
         #expect(apple.durationSeconds == 213)
         #expect(CardRead.seconds("PT1H2M3S") == 3723 && CardRead.seconds("PT") == nil && CardRead.seconds("soon") == nil)
     }

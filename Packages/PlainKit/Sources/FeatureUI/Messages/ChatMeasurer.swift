@@ -113,8 +113,10 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         mark = CGRect(x: Self.padding, y: y + (headerHeight - markSide) / 2, width: markSide, height: markSide)
         let platformName = Self.siteText(card)
         // The platform's name yields to the author's at large sizes: the mark still says it.
-        // And on the fallback card, where the first line already names it ("Instagram post").
-        let platformWidth = platformName.isEmpty || card.isFallback || fonts.category.isAccessibilityCategory
+        // And on the fallback card whose first line already names it ("Instagram post"); one
+        // that leads with a handle ("@nba") still says where it is from.
+        let namesItself = card.isFallback && Self.authorText(card) == Self.cardKind(card)
+        let platformWidth = platformName.isEmpty || namesItself || fonts.category.isAccessibilityCategory
             ? 0 : ceil((platformName as NSString).size(withAttributes: [.font: fonts.cardMeta]).width)
         platform = CGRect(x: width - Self.padding - platformWidth, y: y, width: platformWidth, height: headerHeight)
         let authorX = mark.maxX + 6
@@ -129,7 +131,10 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         }
         if let text = Self.captionText(card) {
             y += Self.gap
-            let limit = ceil(fonts.cardCaption.lineHeight * CGFloat(Self.captionLines))
+            // The lines' own height as the text system lays them out (the font's leading between
+            // them included: a limit of line heights alone left room for one line only).
+            let lines = Array(repeating: "A", count: Self.captionLines).joined(separator: "\n")
+            let limit = ChatMeasurer.height(of: lines, font: fonts.cardCaption, width: inner)
             let height = min(limit, ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
             caption = CGRect(x: Self.padding, y: y, width: inner, height: height)
             y += height

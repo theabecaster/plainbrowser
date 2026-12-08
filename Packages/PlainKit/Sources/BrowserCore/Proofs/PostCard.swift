@@ -91,8 +91,8 @@ public struct PostCard: Hashable, Sendable, Codable {
                 self.caption = CardText.clean(description, limit: 400)
             }
         case .appleMusic:
-            // "Song by Artist on Apple Music".
-            var name = title
+            // "Song by Artist on Apple Music" (the live page writes it with no-break spaces).
+            var name = title?.replacingOccurrences(of: "\u{00A0}", with: " ")
             if let all = name, let end = all.range(of: " on Apple Music", options: .backwards) { name = String(all[..<end.lowerBound]) }
             if let all = name, let by = all.range(of: " by ", options: .backwards) {
                 self.authorName = CardText.clean(String(all[by.upperBound...]), limit: 80)

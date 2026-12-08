@@ -12836,8 +12836,16 @@ keys until the server refused, and a refusal it heard was its own alone.
   token's SHA-256, which end). It counts only for that generation and token, so a later sign-in
   never reads it. The app never trusts the mark itself: at its next activation it asks the server
   (`GET /v1/account/status` through `banRule`), takes that answer as its own, then deletes the
-  mark. No answer keeps the mark for the next activation. One writer per file: the extension
-  never writes `session`.
+  mark. No answer keeps the mark for the next activation, and so does a session file the app
+  could not write. One writer per file: the extension never writes `session`. The mark is
+  written and removed only under an `flock` on `session-ended.lock` (the kernel frees it when an
+  extension is killed), taken without blocking for 300 ms at most; the app removes only the mark
+  it read. The sheet that heard the end also keeps it in memory, so it stops even when the mark
+  could not be written, and it checks the session before every request it makes.
+- **Open (pre-existing, review round 2):** "Send Later from Plain" records of a session the
+  server ended are dropped once the person signs in again: the new enrollment bumps the
+  generation. Keeping them needs a migration of their sealed bundles to the new device; not done
+  here.
 - **What the sheet shows.** Signed out: as before. "Sign in again": "Open Plain and sign in again
   to send this." with Save for Later (the sheet cannot open Plain; what is saved waits there).
   Banned: "This account can't use Messages." (the Passport's words), Cancel only: nothing to

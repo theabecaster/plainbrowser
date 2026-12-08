@@ -228,8 +228,8 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             }
             endPhase()
             // Reddit's short link (`redd.it`) ends on a post: its title comes from the oEmbed, as
-            // a post's own address does.
-            if tags.isEmpty, let final = page.final, let endpoint = CardRead.redditOEmbed(final),
+            // a post's own address does (whatever the page there said: Reddit's is often a check page).
+            if link == nil, let final = page.final, final != url, let endpoint = CardRead.redditOEmbed(final),
                let answer = try? await fetch(endpoint, limit: 512 * 1024, stopAtHead: false).data,
                let oembed = try? JSONDecoder().decode(OEmbed.self, from: answer) {
                 box.update { build in

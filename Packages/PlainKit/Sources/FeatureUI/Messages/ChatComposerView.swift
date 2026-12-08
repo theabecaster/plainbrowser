@@ -363,14 +363,24 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             if cardBuilding, let building = cardTask {
                 let text = trimmed
                 sendWait = Task { [weak self] in
-                    await withTaskGroup(of: Void.self) { group in
-                        group.addTask { await building.value }
-                        group.addTask { try? await Task.sleep(for: FixedChoices.messagesCardSendWait) }
-                        await group.next()
-                        group.cancelAll()
+                    // Whichever comes first, the card or the wait's end. Not a task group: a
+                    // group would wait for the build itself before returning.
+                    await withCheckedContinuation { (first: CheckedContinuation<Void, Never>) in
+                        let gate = SendGate(first)
+                        Task { @MainActor in
+                            await building.value
+                            gate.open()
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: FixedChoices.messagesCardSendWait)
+                            gate.open()
+                        }
                     }
                     guard !Task.isCancelled, let self else { return }
                     self.sendWait = nil
+                    // The draft changed while Send waited (more typing, an edit begun): that tap
+                    // is over, and nothing goes until Send is tapped again.
+                    guard self.trimmed == text, !self.isEditingMessage, !self.isReadOnly else { return }
                     self.onSend(text, self.cardURL == url ? self.card : nil)
                 }
                 return
@@ -593,6 +603,17 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private func dropCard() {
         if let cardURL { dismissed.insert(cardURL) }
         clearCard()
+    }
+}
+
+/// Opens once: the first of the card and the wait's end lets Send go.
+@MainActor
+private final class SendGate {
+    private var waiting: CheckedContinuation<Void, Never>?
+    init(_ waiting: CheckedContinuation<Void, Never>) { self.waiting = waiting }
+    func open() {
+        waiting?.resume()
+        waiting = nil
     }
 }
 

@@ -15,9 +15,10 @@ import Testing
     static func card(_ address: String, page: String, final: String? = nil) throws -> (card: PostCard, tags: [String: String]) {
         let url = try #require(URL(string: address))
         let finalURL = final.flatMap(URL.init(string:))
-        let walled = CardRead.isWall(original: url, final: finalURL)
-        let tags = walled ? [:] : OpenGraph.parse(try fixture(page))
-        let link = SocialLink(url) ?? CardRead.link(original: url, final: finalURL, tags: tags)
+        let read = OpenGraph.parse(try fixture(page))
+        let link = SocialLink(url) ?? CardRead.link(original: url, final: finalURL, tags: read)
+        let elsewhere = link == nil && CardRead.leftItsSite(original: url, final: finalURL)
+        let tags = elsewhere || CardRead.isWall(original: url, final: finalURL, tags: read) ? [:] : read
         var card = PostCard(url: link?.canonicalURL ?? url, platform: link?.platform, handle: link?.handle, isVideo: link?.isVideoByAddress ?? false)
         if OpenGraph.imageURL(tags) != nil { card.imageAspect = OpenGraph.imageAspect(tags, link: link) }
         card.apply(openGraph: tags, link: link)
@@ -171,6 +172,33 @@ import Testing
         #expect(!CardRead.isWall(original: post, final: nil))
         // A front page shared as itself is no wall.
         #expect(!CardRead.isWall(original: URL(string: "https://arstechnica.com/")!, final: URL(string: "https://arstechnica.com/")))
+        // A wall served at the post's own address says so in its `og:url`.
+        let video = try Self.card("https://www.facebook.com/NASA/videos/10155497958441772/", page: "facebook-login.html").card
+        #expect(video.isFallback && video.title == nil)
+        let thread = try Self.card("https://www.threads.com/@mosseri/post/C8QWTWWxKQH", page: "threads-wall.html").card
+        #expect(thread.isFallback)
+        // An unknown site that names its front page in every `og:url` is still read.
+        let article = try #require(URL(string: "https://blog.example.com/2026/a-post"))
+        #expect(!CardRead.isWall(original: article, final: article, tags: ["og:url": "https://blog.example.com/"]))
+        #expect(CardRead.isWall(original: article, final: article, tags: ["og:url": "https://blog.example.com/login"]))
+    }
+
+    /// A known site's link that ends on another site keeps its mark and address, and takes
+    /// nothing from that page.
+    @Test func anotherSitesPageIsNotReadUnderAKnownSitesMark() throws {
+        let out = try Self.card("https://l.facebook.com/l.php?u=https%3A%2F%2Farstechnica.com%2F", page: "article.html", final: "https://arstechnica.com/").card
+        #expect(out.site?.key == .facebook && out.isFallback && out.authorName == nil)
+        // A shortener has no mark to borrow: it reads where it ends.
+        let short = try Self.card("https://sho.rt/abc", page: "article.html", final: "https://arstechnica.com/").card
+        #expect(short.site == nil && short.title == "Ars Technica" && short.url.absoluteString == "https://sho.rt/abc")
+        #expect(CardRead.leftItsSite(original: URL(string: "https://instagr.am/p/abc/")!, final: URL(string: "https://www.instagram.com/p/abc/")) == false)
+    }
+
+    @Test func aLengthFromAPageCannotOverflow() {
+        #expect(CardRead.seconds("PT9223372036854775807H") == nil)
+        #expect(CardRead.seconds("PT99999H99999M") == nil)
+        #expect(CardRead.seconds("9223372036854775808") == nil)
+        #expect(CardRead.seconds("PT59M59S") == 3599)
     }
 
     @Test func sitesAreReadFromTheHostOnly() {

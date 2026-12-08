@@ -1,4 +1,3 @@
-import BrowserCore
 import Foundation
 import Messages
 import os
@@ -60,11 +59,14 @@ enum SharedInput {
     /// The picture as a card's (`CardBuilder.thumbnail`: at most 1,080 px, JPEG), made off the
     /// main thread; nil when it is too large to read here or no image.
     private static func picture(_ provider: NSItemProvider) async -> Data? {
-        let data: Data? = await withCheckedContinuation { done in
-            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in done.resume(returning: data) }
+        // As a file, checked for size and decoded from disk on the provider's own queue (the
+        // file is gone when the handler returns): the whole picture is never in the extension's
+        // memory.
+        await withCheckedContinuation { done in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { file, _ in
+                done.resume(returning: file.flatMap { CardBuilder.thumbnail(file: $0)?.0 })
+            }
         }
-        guard let data, data.count <= LinkFetchRules.imageBytes else { return nil }
-        return await Task.detached(priority: .userInitiated) { CardBuilder.thumbnail(data)?.0 }.value
     }
 
     private static func url(_ provider: NSItemProvider) async -> URL? {

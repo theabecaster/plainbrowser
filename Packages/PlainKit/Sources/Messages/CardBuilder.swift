@@ -146,9 +146,9 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         // The page is read first and the oEmbed answers when the page says nothing.
         var pageRead = false
         if let link, link.platform == .x, let page = try? await fetch(url, limit: LinkFetchRules.pageBytes, stopAtHead: true),
-           !CardRead.isWall(original: url, final: page.final) {
+           !CardRead.leftItsSite(original: url, final: page.final) {
             let tags = OpenGraph.parse(String(decoding: page.data, as: UTF8.self))
-            if tags["og:title"] != nil || tags["og:description"] != nil {
+            if !CardRead.isWall(original: url, final: page.final, tags: tags), tags["og:title"] != nil || tags["og:description"] != nil {
                 let fetchMs = Self.ms(since: fetchStart)
                 imageURL = OpenGraph.imageURL(tags)
                 box.update { build in
@@ -204,10 +204,13 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             endPhase = phase(Signposts.proofCardParse)
             let parseStart = ContinuousClock.now
             // A sign-in page, or the site's front page in the post's place, says nothing of the link.
-            let walled = CardRead.isWall(original: url, final: page.final)
-            let tags = walled ? [:] : OpenGraph.parse(String(decoding: page.data, as: UTF8.self))
+            // Nor does another site's page, reached through a known site's link.
+            let read = OpenGraph.parse(String(decoding: page.data, as: UTF8.self))
             // A short or share link is the post it leads to (`CardRead.link`).
-            let resolved = link ?? CardRead.link(original: url, final: page.final, tags: tags)
+            let resolved = link ?? CardRead.link(original: url, final: page.final, tags: read)
+            let elsewhere = resolved == nil && CardRead.leftItsSite(original: url, final: page.final)
+            let walled = elsewhere || CardRead.isWall(original: url, final: page.final, tags: read)
+            let tags = walled ? [:] : read
             imageURL = OpenGraph.imageURL(tags)
             let parseMs = Self.ms(since: parseStart)
             box.update { build in
@@ -315,8 +318,22 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// size, then re-encoded as JPEG. Nil for anything that is not a sane image.
     public static func thumbnail(_ data: Data) -> (Data, Double)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, options),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+        return CGImageSourceCreateWithData(data as CFData, options).flatMap(thumbnail)
+    }
+
+    /// The same from a file, read by ImageIO as it decodes: the whole file is never in memory
+    /// (the Share extension's picture). Nil past `LinkFetchRules.imageBytes`.
+    public static func thumbnail(file: URL) -> (Data, Double)? {
+        guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0, size <= LinkFetchRules.imageBytes else {
+            return nil
+        }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        return CGImageSourceCreateWithURL(file as CFURL, options).flatMap(thumbnail)
+    }
+
+    private static func thumbnail(_ source: CGImageSource) -> (Data, Double)? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
               width > 0, height > 0, width * height <= LinkFetchRules.maxDeclaredPixels else { return nil }

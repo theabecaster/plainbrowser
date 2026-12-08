@@ -114,13 +114,36 @@ public enum CardRead {
     /// it goes on the card.
     public static func isWall(original: URL, final: URL?) -> Bool {
         guard let final else { return false }
-        let path = final.path().lowercased()
+        return isWallAddress(final, for: original)
+    }
+
+    /// The same, and a wall served at the post's own address: the page says it is a sign-in page
+    /// or the front page in its `og:url` ("https://www.facebook.com/login/").
+    public static func isWall(original: URL, final: URL?, tags: [String: String]) -> Bool {
+        if isWall(original: original, final: final) { return true }
+        guard let said = tags["og:url"].map(HTMLEntities.decode).flatMap(URL.init(string:)) else { return false }
+        // The front page in a post's place counts only on the sites Plain knows: many other
+        // sites put their front page in every page's `og:url`.
+        return isWallAddress(said, for: original, frontPageCounts: CardSite(original) != nil)
+    }
+
+    private static func isWallAddress(_ address: URL, for original: URL, frontPageCounts: Bool = true) -> Bool {
+        let path = address.path().lowercased()
         if ["/login", "/accounts/login", "/checkpoint", "/challenge", "/signin", "/sign-in", "/consent"].contains(where: path.contains) {
             return true
         }
-        if final.host()?.lowercased().hasPrefix("consent.") == true { return true }
+        if address.host()?.lowercased().hasPrefix("consent.") == true { return true }
         let wasDeep = original.pathComponents.count > 1
-        return wasDeep && final.pathComponents.count <= 1
+        return frontPageCounts && wasDeep && address.pathComponents.count <= 1
+    }
+
+    /// The fetch of a known site's link ended on another site (an outbound link through
+    /// `l.facebook.com`, a profile's link out): that page is not the site's post, so a card
+    /// that keeps the site's mark and address takes nothing from it. A link of no known site (a
+    /// shortener) has no mark to borrow, and reads where it ends.
+    public static func leftItsSite(original: URL, final: URL?) -> Bool {
+        guard let final, let site = CardSite(original) else { return false }
+        return CardSite(final) != site
     }
 
     /// The post the card is of. The address itself when Plain recognizes it; else where the
@@ -150,16 +173,20 @@ public enum CardRead {
     /// An ISO 8601 duration of hours, minutes and seconds ("PT3M33S"), or plain seconds ("214").
     public static func seconds(_ text: String?) -> Int? {
         guard let text = text?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
-        if let plain = Int(text) { return plain >= 0 && plain < 360_000 ? plain : nil }
+        if text.count <= 6, let plain = Int(text) { return plain >= 0 && plain < 360_000 ? plain : nil }
         guard text.uppercased().hasPrefix("PT") else { return nil }
         var total = 0
         var number = ""
         for character in text.uppercased().dropFirst(2) {
-            if character.isNumber {
+            if character.isASCII, character.isNumber {
                 number.append(character)
+                // Six digits is past any length a card shows: a longer run is not a duration
+                // (and could not overflow below).
+                guard number.count <= 6 else { return nil }
             } else if let value = Int(number), let scale = ["H": 3600, "M": 60, "S": 1][character] {
                 total += value * scale
                 number = ""
+                guard total < 360_000 else { return nil }
             } else {
                 return nil
             }

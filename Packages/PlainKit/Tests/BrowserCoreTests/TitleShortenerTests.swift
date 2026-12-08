@@ -51,6 +51,11 @@ struct TitleShortenerTests {
         #expect(TitleShortener.shorten("Reddit - Dive into anything", url: URL(string: "https://www.reddit.com/r/swift")).core == "Dive into anything")
     }
 
+    @Test func oneWordLabelIsNotTheName() {
+        let title = "Shop: Apple AirPods Pro (2nd Generation) Wireless Ear Buds with USB-C Charging, Up to 2X More : Electronics"
+        #expect(TitleShortener.shorten(title, host: "localhost").core == "Shop: Apple AirPods Pro (2nd Generation) Wireless Ear Buds")
+    }
+
     @Test func numberInFrontIsNotATag() {
         #expect(TitleShortener.shorten("1984 - George Orwell - Wikipedia", host: "en.wikipedia.org").core == "1984 – George Orwell")
         #expect(TitleShortener.shorten("ios - Cell not resizing after rotation - Stack Overflow", host: "stackoverflow.com").core == "Cell not resizing after rotation")

@@ -197,7 +197,10 @@ public enum TitleShortener {
         var best: String.Index?
         for (cut, minimum) in cuts {
             guard let range = text.range(of: cut) else { continue }
-            guard wordCount(String(text[..<range.lowerBound])) >= minimum else { continue }
+            let head = String(text[..<range.lowerBound])
+            // A one-word label before a colon ("Shop: …") is not the name; a repo ("owner/repo: …") is.
+            let needed = cut == ": " && !head.contains("/") ? 2 : minimum
+            guard wordCount(head) >= needed else { continue }
             if best == nil || range.lowerBound < best! { best = range.lowerBound }
         }
         guard let best else { return text }

@@ -23,7 +23,10 @@ final class ShortTitleCaptureTests: XCTestCase {
         pause(2)
         attachEveryScreen("st1-sidebar")
 
-        app.buttons["tabs"].firstMatch.tap()
+        // A window with the sidebar's All Tabs (an iPad) has no Tabs button: its rows are the capture.
+        let tabs = app.buttons["tabs"].firstMatch
+        try XCTSkipUnless(tabs.waitFor(timeout: 3), "no Tabs button in this window")
+        tabs.tap()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5), "the switcher is open")
         pause(2)
         attachEveryScreen("st2-gallery")

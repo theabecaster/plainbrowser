@@ -69,8 +69,10 @@ struct TimedOut: Error, CustomStringConvertible {
     var description: String { "timed out waiting for \(what)" }
 }
 
-/// Polls until `condition` holds; throws after `seconds`.
-func eventually(_ what: String, seconds: Double = 10, _ condition: @Sendable () async -> Bool) async throws {
+/// Polls until `condition` holds; throws after `seconds`. It returns as soon as the condition
+/// holds, so the default is roomy: a full parallel run on a loaded test Mac took more than 10 s
+/// for an enrollment or a photo's round trip (2026-12-08).
+func eventually(_ what: String, seconds: Double = 30, _ condition: @Sendable () async -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(seconds)
     while ContinuousClock.now < deadline {
         if await condition() { return }

@@ -123,7 +123,9 @@ if [[ $swift != none ]]; then
     elif (( retry )); then
       rm -rf build/test/swift-rerun && mkdir -p build/test/swift-rerun
       rerun_rc=0
-      (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})\$" \
+      # Each id whole: a Swift Testing id goes on with its source location ("/File.swift:12:6"),
+      # so the pattern ends at a slash or the end, never at the end alone.
+      (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})(/|\$)" \
         --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || rerun_rc=$?
       again=(${(f)"$(python3 $results swift-failed build/test/swift-rerun/swift*.xml(N) | sort -u)"})
       read rerun_run _ <<<"$(python3 $results swift-count build/test/swift-rerun/swift*.xml(N))"

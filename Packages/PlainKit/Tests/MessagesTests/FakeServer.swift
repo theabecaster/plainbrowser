@@ -156,6 +156,10 @@ actor FakeServer: MessagesTransport {
     /// Requests from one account whose path contains the key fail in transport, this many times.
     private(set) var accountFailures: [String: [String: Int]] = [:]
     func fail(_ path: String, times: Int, of name: String) { accountFailures[name, default: [:]][path] = times }
+    /// Requests from one client (its `Plain-Client` header) whose path contains the key fail in
+    /// transport, this many times: the Share extension's alone, whatever the apps ask meanwhile.
+    private(set) var clientFailures: [String: [String: Int]] = [:]
+    func fail(_ path: String, times: Int, by client: String) { clientFailures[client, default: [:]][path] = times }
     /// Accounts, by name, whose bundles fail in transport until released: orders deliveries.
     private var heldSenders: Set<String> = []
     func holdBundles(of name: String, _ held: Bool) { if held { heldSenders.insert(name) } else { heldSenders.remove(name) } }
@@ -439,6 +443,12 @@ actor FakeServer: MessagesTransport {
         if let name = session(request)?.name {
             for (key, left) in accountFailures[name] ?? [:] where left > 0 && path.contains(key) {
                 accountFailures[name]?[key] = left - 1
+                throw URLError(.notConnectedToInternet)
+            }
+        }
+        if let client = request.value(forHTTPHeaderField: "Plain-Client") {
+            for (key, left) in clientFailures[client] ?? [:] where left > 0 && path.contains(key) {
+                clientFailures[client]?[key] = left - 1
                 throw URLError(.notConnectedToInternet)
             }
         }

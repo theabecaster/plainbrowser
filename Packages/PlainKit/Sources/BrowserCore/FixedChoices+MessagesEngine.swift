@@ -79,10 +79,10 @@ extension FixedChoices {
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
     /// person wants to know within minutes.
     public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60
-    /// DMs still waiting for an accept that each connect asks the server about, newest first: an
-    /// accept whose row this phone missed ends the wait at the next connect. A bound, so an
-    /// account with many unanswered requests asks a few small questions per connect, not one per
-    /// request it ever sent; an older one comes back into the window when the person writes in it.
+    /// DMs still waiting for an accept that each connect asks the server about: an accept whose
+    /// row this phone missed ends the wait at a later connect. A bound, so an account with many
+    /// unanswered requests asks a few small questions per connect, not one per request it ever
+    /// sent; the window moves on at each connect (newest first), so an older one is reached in turn.
     public static let messagesRequestRecheckLimit = 20
     /// "Not Delivered" for want of an answer is tried again by itself when the connection comes
     /// back, for messages sent within this long: a message from this morning still goes once the

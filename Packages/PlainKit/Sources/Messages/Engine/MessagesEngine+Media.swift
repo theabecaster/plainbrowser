@@ -663,26 +663,39 @@ extension MessagesEngine {
     /// member's state is `accepted`: its `request_accepted` row was lost, and a send the server
     /// took after the accept carried no refusal whose send could end it (`settle`).
     ///
-    /// One small GET per conversation (api §5), off the connect's path, never in a loop: the
-    /// newest DMs still waiting (`messagesRequestRecheckLimit`) and those holding uploads. It
-    /// tells the server nothing it does not hold (each member's state is its own record). Only
+    /// One small GET per conversation (api §5), off the connect's path, one pass at a time, never
+    /// in a loop: a window of `messagesRequestRecheckLimit` DMs still waiting, newest first, which
+    /// moves on at each connect so an old request is reached in turn, and those holding uploads.
+    /// The server learns no content: it holds each member's state and device list already. It
+    /// does see which conversations this device still treats as waiting, and when it asks. Only
     /// `accepted` ends a wait: a request still pending, deleted or under a block reads here as it
     /// did, so the person learns nothing new.
+    ///
+    /// `accepted` is the server's word, as the `request_accepted` row is: neither is signed by
+    /// the other side's device (api §8).
     func recheckRequests() async {
-        guard let store, let own else { return }
-        let rows = (try? await store.read { db in
-            try Row.fetchAll(
+        guard let store, let own, !requestRecheckRunning else { return }
+        requestRecheckRunning = true
+        defer { requestRecheckRunning = false }
+        let limit = FixedChoices.messagesRequestRecheckLimit, offset = requestRecheckOffset
+        let (rows, waitingCount) = (try? await store.read { db in
+            let waitingCount = Int(try db.int("SELECT count(*) FROM conversation WHERE kind = 0 AND outgoing_request = 1") ?? 0)
+            return (try Row.fetchAll(
                 db,
                 sql: """
                     SELECT c.server_id, c.id, c.kind = 0 AND c.outgoing_request = 1 AS waiting,
                       EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND o.state = 6 AND o.last_error = ?) AS uploads
                     FROM conversation c
-                    WHERE c.id IN (SELECT id FROM conversation WHERE kind = 0 AND outgoing_request = 1 ORDER BY last_activity_at DESC LIMIT ?)
+                    WHERE c.id IN (
+                        SELECT id FROM conversation WHERE kind = 0 AND outgoing_request = 1 ORDER BY last_activity_at DESC, id LIMIT ? OFFSET ?
+                      )
                        OR c.id IN (SELECT conversation_id FROM outbox WHERE state = 6 AND last_error = ?)
                     """,
-                arguments: [Self.uploadHeld, FixedChoices.messagesRequestRecheckLimit, Self.uploadHeld]
-            ).map { (row: $0["id"] as Int64, id: $0["server_id"] as String, waiting: ($0["waiting"] as Int64) == 1, uploads: ($0["uploads"] as Int64) == 1) }
-        }) ?? []
+                arguments: [Self.uploadHeld, limit, offset, Self.uploadHeld]
+            ).map { (row: $0["id"] as Int64, id: $0["server_id"] as String, waiting: ($0["waiting"] as Int64) == 1, uploads: ($0["uploads"] as Int64) == 1) }, waitingCount)
+        }) ?? ([], 0)
+        // The next connect looks at the next window; past the last, it starts again from the newest.
+        requestRecheckOffset = offset + limit < waitingCount ? offset + limit : 0
         var released = false
         for c in rows {
             let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
@@ -694,7 +707,10 @@ extension MessagesEngine {
                 _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: c.row, in: db) }
                 released = true
             }
-            if c.waiting, info.kind == .dm, others.count == 1, others[0].state == .accepted, let conversation = ID16(uuidString: c.id) {
+            // The answer must be about this DM: its id, and the one other member whose DM it is
+            // (a DM's id is its two members', protocol §4).
+            if c.waiting, info.kind == .dm, others.count == 1, others[0].state == .accepted, let conversation = ID16(uuidString: c.id),
+               info.id == conversation, Identifiers.dmConversationID(own.account, others[0].accountID) == conversation {
                 await healAccept(conversation, by: others[0].accountID)
             }
         }

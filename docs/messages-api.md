@@ -560,8 +560,10 @@ Client rules **[app]**:
   usual (`b` is not told) and reach none of `a`'s devices, as under a block; `a` writing or
   accepting ends it (`dmRequestMax`, review M17).
 - **[app]** A lost `request_accepted` row must not leave a DM waiting for good. At each connect
-  the app reads `GET /v1/conversations/{id}` for its newest DMs still waiting for an accept (at
-  most 20) and treats the other member's `accepted` as that row: the wait ends, held items go.
+  the app reads `GET /v1/conversations/{id}` for up to 20 of its DMs still waiting for an accept
+  (newest first, the next 20 at the next connect) and treats the other member's `accepted` as
+  that row: the wait ends, held items go. Both are the server's word: no accept is signed by the
+  other side's device, so a server that lies can end a wait either way.
   `request` and `deleted` change nothing, so a deleted request or a block shows as before.
   `accepted` counts only once a `message` of the app's account in the DM was taken (a server from
   before requests at creation lists the other side as accepted until then) and when

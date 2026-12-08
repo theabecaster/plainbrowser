@@ -191,7 +191,8 @@ struct AddressPillSiteFitTests {
         let se = try pill(width: 163, host: "stackoverflow.com", glyphs: false)
         #expect(se.reloadYields && se.restingHostFits && !se.restingHostFades)
         // The standard phone's (about 190 pt) keeps Reload.
-        #expect(try !pill(width: 190, host: "stackoverflow.com", glyphs: false).reloadYields)
+        let standard = try pill(width: 190, host: "stackoverflow.com", glyphs: false)
+        #expect(!standard.reloadYields)
         // Collapsing, the compact pill takes the row's width: the resting choice stays.
         let collapsing = try pill(width: 163, host: "stackoverflow.com", glyphs: false)
         collapsing.isCompact = true

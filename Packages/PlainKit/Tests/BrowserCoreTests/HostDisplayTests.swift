@@ -199,7 +199,8 @@ struct HostDisplayTests {
         ("https://ꭰ.com/", "xn--58d.com", "", "xn--58d.com"),
     ])
     func internationalHostsShowInASCII(url: String, host: String, subdomain: String, site: String) throws {
-        let shown = try #require(HostDisplay.host(of: try #require(URL(string: url))))
+        let address = try #require(URL(string: url))
+        let shown = try #require(HostDisplay.host(of: address))
         #expect(shown == host, "\(url)")
         #expect(shown.unicodeScalars.allSatisfy(\.isASCII), "\(url)")
         #expect(parts(shown) == (subdomain, site, true), "\(url)")
@@ -214,7 +215,8 @@ struct HostDisplayTests {
         ("https://%D0%B0pple.com/", "%D0%B0pple.com"),
     ])
     func escapesStayEscaped(url: String, host: String) throws {
-        let shown = try #require(HostDisplay.host(of: try #require(URL(string: url))))
+        let address = try #require(URL(string: url))
+        let shown = try #require(HostDisplay.host(of: address))
         #expect(shown == host, "\(url)")
         #expect(parts(shown) == ("", host, false), "\(url)")
     }

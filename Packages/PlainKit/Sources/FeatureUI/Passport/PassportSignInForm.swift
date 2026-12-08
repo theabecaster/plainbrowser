@@ -111,6 +111,7 @@ struct PassportSignInForm: View {
 
     @FocusState private var focus: PassportFormField?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var fit = PassportFormFit()
@@ -416,9 +417,14 @@ struct PassportSignInForm: View {
                     Signposts.signposter.emitEvent(Signposts.passportReveal, "email")
                     flow.startEmail()
                 } label: {
+                    // Its words grow and wrap, never cut ("Continue with…" at the accessibility
+                    // sizes): only fixed-height chrome stops growing (docs/ui-reference.md).
                     Label("Continue with Email", systemImage: "envelope")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Style.accent)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: typeSize.isAccessibilitySize)
+                        .padding(.vertical, typeSize.isAccessibilitySize ? Spacing.s : 0)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(.rect)
                 }
@@ -429,7 +435,8 @@ struct PassportSignInForm: View {
         // Closed, exactly the height of Apple's button: its label fills the capsule for the tap,
         // and must not stretch it into the room the page leaves (it did, to 250 pt, on the sheet
         // and the intro: captures 2026-12-05).
-        .frame(minHeight: open ? 56 : MessagesButtons.height, maxHeight: open ? nil : MessagesButtons.height)
+        // At the accessibility sizes it grows with its words instead.
+        .frame(minHeight: open ? 56 : MessagesButtons.height, maxHeight: open || typeSize.isAccessibilitySize ? nil : MessagesButtons.height)
         .formTop(of: .email, in: fit)
         .background { if open { shape.fill(Style.card) } }
         .overlay { shape.strokeBorder(ring, lineWidth: open && flow.failure == .emailInvalid ? 1.5 : 1) }

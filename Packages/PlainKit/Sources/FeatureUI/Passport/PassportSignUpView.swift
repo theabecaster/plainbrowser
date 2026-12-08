@@ -143,11 +143,17 @@ struct PassportSignUpView: View {
     @State private var settledArt: PassportFlow.Art?
     /// The last page of this screen's own (`page`).
     @State private var kept: PassportPage?
+    /// The page as it was while its ink goes, when the start gives way to the profile or back
+    /// (`cross`).
+    @State private var held: PassportPage?
+    @State private var inkShown = true
+    @State private var crossing: Task<Void, Never>?
 
     /// What the page shows: the flow's own stages as they come. A stage that belongs to another
     /// screen (the Turn On card, the Passport) keeps the last one, so the page leaving in
     /// `PassportView`'s crossfade is never redrawn as something else (review round 2).
     private var page: PassportPage {
+        if let held { return held }
         let live = PassportPage(flow)
         return live.isSignInPage ? live : (kept ?? live)
     }
@@ -200,12 +206,14 @@ struct PassportSignUpView: View {
                     // to the card when an account arrives, the fields, the code.
                     .animation(reduceMotion ? nil : page.stage == .print ? Motion.celebrate : Motion.reveal, value: page.stage)
                     .animation(reduceMotion ? nil : Motion.reveal, value: isShort)
+                    .opacity(inkShown ? 1 : 0)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .visibleRoom($room)
-                .onChange(of: PassportPage(flow), initial: true) { _, live in
+                .onChange(of: PassportPage(flow), initial: true) { old, live in
                     if live.isSignInPage { kept = live }
+                    if old.isSignInPage, live.isSignInPage, old.part != live.part { cross(from: old, to: live) }
                 }
                 .task(id: page.art) {
                     let art = page.art
@@ -231,6 +239,34 @@ struct PassportSignUpView: View {
             }
         }
     }
+
+    /// The start (the buttons, the email and code) giving way to a new account's profile, or back:
+    /// the whole page's ink goes, the page takes its new shape while it is blank, then the new
+    /// page's ink comes in place. Nothing travels through anything and two pages never show at once
+    /// (design lead, 2026-12-08). Interruptible: a change back before the new page is in cancels
+    /// the crossing and the held page fades back.
+    private func cross(from old: PassportPage, to live: PassportPage) {
+        guard old.part != .print, live.part != .print else { return }
+        crossing?.cancel()
+        if let held, held.part == live.part {
+            self.held = nil
+            withAnimation(inkIn) { inkShown = true }
+            return
+        }
+        if held == nil { held = old }
+        let out = reduceMotion ? PassportMotion.stillHalf : PassportMotion.partOut
+        withAnimation(.easeOut(duration: out)) { inkShown = false }
+        crossing = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(out))
+            guard !Task.isCancelled else { return }
+            var blank = Transaction()
+            blank.disablesAnimations = true
+            withTransaction(blank) { held = nil }
+            withAnimation(inkIn) { inkShown = true }
+        }
+    }
+
+    private var inkIn: Animation { reduceMotion ? .easeIn(duration: PassportMotion.stillHalf) : Motion.reveal }
 
     /// The card shows at the start and on the print; on the email and profile parts too where it
     /// fits over the keyboard. At the accessibility text sizes the fields come first.
@@ -292,6 +328,17 @@ struct PassportPage: Equatable {
 
     /// A stage the sign-in page shows itself; the Turn On card and the Passport are other screens.
     var isSignInPage: Bool { stage != .notifications && stage != .home }
+
+    /// The page's shape: the start (buttons, email, code), a new account's profile, the print.
+    enum Part { case start, profile, print }
+
+    var part: Part {
+        switch stage {
+        case .handle, .name: .profile
+        case .print: .print
+        default: .start
+        }
+    }
 }
 
 /// The Passport's crossings: a leaving part's ink goes first, then the arriving one fades in as it
@@ -316,7 +363,7 @@ enum PassportMotion {
         )
     }
 
-    private static let stillHalf: TimeInterval = 0.1
+    static let stillHalf: TimeInterval = 0.1
 }
 
 /// The top of the sign-in page, one place with two contents (`PassportFlow.art`): signed out, a

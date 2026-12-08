@@ -562,6 +562,8 @@ public struct ShareSession: Sendable {
     let secrets: any SecretStore
     let transport: any MessagesTransport
     let clientHeader: String
+    /// The clock: the client id's time, and which prekey window is the current one.
+    let now: @Sendable () -> UInt64
     /// The records of picks that were not sent, each still under its lock: Try Again sends the
     /// same record, Send Later lets it go to the app, Cancel deletes it.
     let kept = KeptRecords()
@@ -570,11 +572,15 @@ public struct ShareSession: Sendable {
         self.init(environment: environment, secrets: secrets, transport: URLSessionTransport(), clientHeader: QueueRowFetch.clientHeader())
     }
 
-    init(environment: MessagesSharedEnvironment, secrets: any SecretStore, transport: any MessagesTransport, clientHeader: String = "ios/1/1") {
+    init(
+        environment: MessagesSharedEnvironment, secrets: any SecretStore, transport: any MessagesTransport, clientHeader: String = "ios/1/1",
+        now: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+    ) {
         self.environment = environment
         self.secrets = secrets
         self.transport = transport
         self.clientHeader = clientHeader
+        self.now = now
     }
 
     public func state() -> State {
@@ -596,7 +602,8 @@ public struct ShareSession: Sendable {
         let store = HandoffStore(files: environment.files)
         let sender = ShareSender(
             files: environment.files, secrets: secrets,
-            api: MessagesAPI(baseURL: environment.api, clientHeader: clientHeader, transport: transport, timeout: ShareSendChoices.requestTimeout)
+            api: MessagesAPI(baseURL: environment.api, clientHeader: clientHeader, transport: transport, timeout: ShareSendChoices.requestTimeout),
+            now: now
         )
         return await send(content, to: targets, open: { try store.open($0) }, deliver: { await sender.deliver($0, session: $1) })
     }
@@ -624,7 +631,7 @@ public struct ShareSession: Sendable {
         let size = (try? FileManager.default.attributesOfItem(atPath: environment.files.trustSnapshot.path)[.size] as? Int) ?? Int.max
         let listed = size < Self.completeSnapshotBytes
             ? environment.files.snapshot(secrets: secrets, session: session).map { Set($0.conversations.map(\.id)) } : nil
-        let now = UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+        let now = now()
         var result = ShareResult(sent: [], failed: [])
         for target in targets {
             // A sign-out between two sends: the picks not yet sent are not sent.

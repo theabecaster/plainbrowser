@@ -95,28 +95,33 @@ struct ShareSender: Sendable {
         guard let body = Self.body(record.content) else { throw Refusal.failed(.needsPlain) }
 
         let nowMs = now()
+        // Everything the snapshot alone decides comes first: nothing is asked of the server for a
+        // send that cannot go (fail closed, protocol §14).
+        var pins = [ID16: ContactTrust]()
+        for member in conversation.members.map(\.account) {
+            if member == snapshot.accountID {
+                // The snapshot keeps no removal history for the own list: a list that changes it
+                // needs the account key's signature, which only the app holds.
+                guard let mine = try? ContactTrust(snapshotHead: snapshot.selfList, state: .tofu, removed: []) else { throw Refusal.failed(.needsPlain) }
+                pins[member] = mine
+            } else {
+                // A member the snapshot does not vouch for sends nothing.
+                guard let contact = snapshot.contact(member) else { throw Refusal.failed(.needsPlain) }
+                guard contact.keyState != .changed else { throw Refusal.failed(.keyChanged) }
+                // A blocked person: a DM with them is not a target any more; a group they are in
+                // is the app's to send (the extension seals to no one it blocked).
+                if contact.blocked { throw Refusal.failed(conversation.kind == .dm ? .conversationGone : .needsPlain) }
+                guard let theirs = try? ContactTrust(snapshotHead: contact.list, state: contact.keyState, removed: Set(contact.removed))
+                else { throw Refusal.failed(.needsPlain) }
+                pins[member] = theirs
+            }
+        }
         var trust = [ID16: ContactTrust]()
         var offered = [ID16: [ID16: AudiencePlanner.Offered]]()
         let bearer = Base64URL.encode(token)
         for member in conversation.members.map(\.account) {
             let own = member == snapshot.accountID
-            var pin: ContactTrust
-            if own {
-                // The snapshot keeps no removal history for the own list: a list that changes it
-                // needs the account key's signature, which only the app holds.
-                guard let mine = try? ContactTrust(snapshotHead: snapshot.selfList, state: .tofu, removed: []) else { throw Refusal.failed(.needsPlain) }
-                pin = mine
-            } else {
-                // Fail closed (protocol §14): a member the snapshot does not vouch for sends nothing.
-                guard let contact = snapshot.contact(member) else { throw Refusal.failed(.needsPlain) }
-                guard contact.keyState != .changed else { throw Refusal.failed(.keyChanged) }
-                // A blocked person: a DM with them is not a target any more; a group they are in
-                // is the app's to send (the extension seals to no one it blocked, protocol §14).
-                if contact.blocked { throw Refusal.failed(conversation.kind == .dm ? .conversationGone : .needsPlain) }
-                guard let theirs = try? ContactTrust(snapshotHead: contact.list, state: contact.keyState, removed: Set(contact.removed))
-                else { throw Refusal.failed(.needsPlain) }
-                pin = theirs
-            }
+            guard var pin = pins[member] else { throw Refusal.failed(.needsPlain) }
             let answer: Wire.DevicesResponse = try await get("/v1/accounts/\(member.uuidString)/devices", bearer)
             if answer.deleted, !own {
                 // A deleted account is never sealed to (protocol §10 "Deleted accounts").

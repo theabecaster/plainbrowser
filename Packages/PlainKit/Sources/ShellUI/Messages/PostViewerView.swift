@@ -27,8 +27,11 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     private let moreButton = UIButton(configuration: .plain())
     private let titleLabel = UILabel()
     private let hostLabel = UILabel()
-    private let progressBar = UIView()
-    private var progress: CGFloat = 0
+    private let progressBar = ProgressBar()
+    private var isLoading = false
+    private let coverSpinner = UIActivityIndicatorView(style: .medium)
+    /// "Open as Tab" with its words, and as its symbol alone where the header is narrow.
+    private var tabConfiguration = UIButton.Configuration.plain()
     /// The card's picture (or the post frame's stand-in) until the page has something to show.
     private var cover: UIView?
 
@@ -46,13 +49,14 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         clipsToBounds = true
 
         closeButton.configuration?.image = UIImage(glyph: .close, size: .header)
-        closeButton.tintColor = Palette.ink
+        closeButton.tintColor = Palette.accentTextOnGlass
         closeButton.accessibilityLabel = String(localized: "Close")
+        closeButton.accessibilityHint = String(localized: "Returns to the conversation.")
         closeButton.accessibilityIdentifier = "postViewer.close"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
 
         backButton.configuration?.image = UIImage(glyph: .back, size: .header)
-        backButton.tintColor = Palette.ink
+        backButton.tintColor = Palette.accentTextOnGlass
         backButton.accessibilityLabel = String(localized: "Back")
         backButton.accessibilityIdentifier = "postViewer.back"
         backButton.isHidden = true
@@ -68,15 +72,17 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
             attributes.font = .preferredFont(forTextStyle: .subheadline)
             return attributes
         }
+        tabConfiguration = tab
         tabButton.configuration = tab
         tabButton.tintColor = Palette.accentTextOnGlass
         tabButton.accessibilityIdentifier = "postViewer.openAsTab"
-        tabButton.accessibilityHint = String(localized: "Keeps this page as a tab.")
+        tabButton.accessibilityLabel = String(localized: "Open as Tab")
+        tabButton.accessibilityHint = String(localized: "Moves this page to a browser tab and leaves Messages.")
         tabButton.maximumContentSizeCategory = .accessibilityMedium
         tabButton.addAction(UIAction { [weak self] _ in self?.onOpenAsTab?() }, for: .primaryActionTriggered)
 
         moreButton.configuration?.image = UIImage(glyph: .more, size: .header)
-        moreButton.tintColor = Palette.ink
+        moreButton.tintColor = Palette.accentTextOnGlass
         moreButton.accessibilityLabel = String(localized: "More")
         moreButton.accessibilityIdentifier = "postViewer.more"
         moreButton.showsMenuAsPrimaryAction = true
@@ -101,9 +107,9 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         hostLabel.lineBreakMode = .byTruncatingHead
 
         hairline.backgroundColor = Palette.paperHairline
-        progressBar.backgroundColor = Palette.accentTextOnGlass
-        progressBar.alpha = 0
         progressBar.isUserInteractionEnabled = false
+        coverSpinner.hidesWhenStopped = true
+        coverSpinner.color = Palette.inkSecondary
 
         header.accessibilityIdentifier = "postViewer.header"
         for view in [closeButton, backButton, titleLabel, hostLabel, tabButton, moreButton, hairline, progressBar] { header.addSubview(view) }
@@ -139,25 +145,33 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         setNeedsLayout()
     }
 
-    /// The load's progress along the header's lower edge; gone once the page is in.
+    /// The load's progress along the header's lower edge (the pill's own bar); gone once the
+    /// page is in.
     func setProgress(_ value: Double, isLoading: Bool) {
-        progress = CGFloat(min(max(value, 0), 1))
-        setNeedsLayout()
-        let alpha: CGFloat = isLoading ? 1 : 0
-        guard progressBar.alpha != alpha else { return }
-        Motion.animate(Motion.quick, changes: { self.progressBar.alpha = alpha })
+        if isLoading {
+            if !self.isLoading { progressBar.begin() }
+            progressBar.setProgress(value)
+        } else if self.isLoading {
+            progressBar.finish()
+        }
+        self.isLoading = isLoading
     }
 
     /// Puts `view` over the page's place until the page shows (`dropCover`).
     func setCover(_ view: UIView?) {
         cover?.removeFromSuperview()
         cover = view
-        guard let view else { return }
+        guard let view else { return coverSpinner.stopAnimating() }
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
         view.frame = pageContainer.bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         pageContainer.addSubview(view)
+        // The picture is not the post yet: a spinner over it says so until the post shows.
+        coverSpinner.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        coverSpinner.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        view.addSubview(coverSpinner)
+        coverSpinner.startAnimating()
     }
 
     /// The pool put the page in: the cover stays over it.
@@ -169,6 +183,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     func dropCover() {
         guard let cover else { return }
         self.cover = nil
+        coverSpinner.stopAnimating()
         Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
     }
 
@@ -220,12 +235,18 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         let buttonY = top + (height - target) / 2
         closeButton.frame = placed(CGRect(x: left, y: buttonY, width: target, height: target))
         moreButton.frame = placed(CGRect(x: right - target, y: buttonY, width: target, height: target))
-        // The words keep at least a third of the row; "Open as Tab" shrinks to its symbol past that.
+        // The words keep a third of the row at least. Where "Open as Tab" would leave them less
+        // (a narrow phone with Back showing, large text), it shows as its symbol alone; its
+        // spoken label stays. Measured before mirroring, so it is the same right to left.
         backButton.frame = placed(CGRect(x: left + target, y: buttonY, width: target, height: target))
         let textLeft = left + target * (backButton.isHidden ? 1 : 2) + Spacing.xs
-        let room = moreButton.frame.minX - textLeft
-        let wanted = ceil(tabButton.sizeThatFits(CGSize(width: room, height: target)).width)
-        let tabWidth = min(wanted, max(target, room * 2 / 3))
+        let room = right - target - textLeft
+        var full = tabConfiguration
+        let fullWidth = ceil(UIButton(configuration: full).sizeThatFits(CGSize(width: room, height: target)).width)
+        let compact = room - fullWidth - Spacing.s < room / 3
+        if compact { full.title = nil }
+        if (tabButton.configuration?.title == nil) != compact { tabButton.configuration = full }
+        let tabWidth = compact ? target : fullWidth
         tabButton.frame = placed(CGRect(x: right - target - tabWidth, y: buttonY, width: tabWidth, height: target))
         let textWidth = max(0, right - target - tabWidth - Spacing.s - textLeft)
         let titleHeight = ceil(titleLabel.font.lineHeight)
@@ -237,8 +258,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         hostLabel.textAlignment = rtl ? .right : .left
         let line = 1 / max(1, traitCollection.displayScale)
         hairline.frame = CGRect(x: 0, y: header.bounds.height - line, width: bounds.width, height: line)
-        let barWidth = bounds.width * progress
-        progressBar.frame = CGRect(x: rtl ? bounds.width - barWidth : 0, y: header.bounds.height - 2, width: barWidth, height: 2)
+        progressBar.frame = CGRect(x: 0, y: header.bounds.height - 2.5, width: bounds.width, height: 2.5)
     }
 
     // MARK: UIGestureRecognizerDelegate

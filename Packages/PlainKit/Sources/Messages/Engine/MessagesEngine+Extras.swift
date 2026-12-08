@@ -484,11 +484,10 @@ extension MessagesEngine {
 
     // MARK: Card pictures (api §9, protocol §9 "Attachment encryption")
 
-    func attachmentsDirectory() -> URL? {
-        guard let directory = store?.directory?.appending(path: "Attachments") else { return nil }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
-    }
+    /// The same folder as `attachmentsFolder()`, which every read joins file names to: an
+    /// in-memory store (test isolation) keeps card pictures in its scratch folder too, rather
+    /// than none at all.
+    func attachmentsDirectory() -> URL? { attachmentsFolder() }
 
     nonisolated static func pixelSize(_ jpeg: Data) -> (w: Int, h: Int)? {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),

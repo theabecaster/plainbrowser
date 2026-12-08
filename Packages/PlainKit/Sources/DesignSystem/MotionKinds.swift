@@ -76,6 +76,23 @@ extension Motion {
     /// bounce the finger's momentum earns.
     public static let zoomReturn = cardReturn
 
+    // MARK: Waiting: someone is typing
+
+    /// A typing bubble's three dots: each rises `typingDotLift` and comes to full ink in turn,
+    /// one wave every `typingDotPeriod`, the dots `typingDotStagger` apart, resting at
+    /// `typingDotRest` between waves. The one loop in a conversation: a wait with no known end,
+    /// shown only while its bubble is on screen. Opacity and transform only, run by Core
+    /// Animation, so it costs the app nothing per frame at 120 Hz. Slow enough to read as a
+    /// person writing, not as loading. Under Reduce Motion the dots stand still at
+    /// `typingDotStill`: the bubble itself says someone is typing.
+    public static let typingDotPeriod: TimeInterval = 1.2
+    public static let typingDotStagger: TimeInterval = 0.16
+    /// A dot's own rise and fall inside the period; the rest of it the dot rests.
+    public static let typingDotActive: TimeInterval = 0.56
+    public static let typingDotLift: CGFloat = 3
+    public static let typingDotRest: CGFloat = 0.35
+    public static let typingDotStill: CGFloat = 0.6
+
     // MARK: Moments
 
     /// A moment the user earned (an account made, the first friend added, the Passport printed):

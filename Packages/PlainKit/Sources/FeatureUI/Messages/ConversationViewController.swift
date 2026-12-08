@@ -103,6 +103,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A quoted message being loaded from further back: the view goes to it once its row is in.
     private var pendingJump: UUID?
 
+    // The typing bubble (docs/decisions.md, "Messages: typing indicators").
+    private let typingView = ChatTypingView()
+    /// Who the model says is typing, and whether the bubble has its room under the rows.
+    private var typingPeople: [ChatPerson] = []
+    private var typingShown = false
+    /// The bubble ended and holds its place a moment for its person's message (`messagesTypingHandoff`).
+    private var typingLeave: Task<Void, Never>?
+    /// Counts the bubble's arrivals and leaves: a finished one never undoes a newer one.
+    private var typingMoves = 0
+
     // The swipe in progress.
     private enum Swipe { case reply(IndexPath), times, stack(IndexPath) }
     private var swipe: Swipe?
@@ -146,6 +156,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         collectionView.accessibilityIdentifier = "chat.messages"
         // Rows a little past the screen are ready before they scroll in.
         collectionView.isPrefetchingEnabled = true
+        typingView.isHidden = true
+        collectionView.addSubview(typingView)
 
         if showsBack {
             header.setLeading(symbol: "chevron.backward", label: MessagesWording.back, identifier: "chat.back") { [weak self] in
@@ -332,6 +344,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
+        typingChanged(summary.isReadOnly ? [] : summary.typing)
         let messages = model.messages(in: conversationID)
         let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
@@ -468,6 +481,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
         if !hasShownFirstRows {
             hasShownFirstRows = true
+            // Someone already typing when the conversation opens: the bubble is simply there.
+            if !typingPeople.isEmpty {
+                typingShown = true
+                typingView.isHidden = false
+                typingView.show(typingPeople, isGroup: isGroup, fonts: fonts, animated: false)
+            }
+            layout.footer = typingShown ? ChatTypingView.height(fonts: fonts) : 0
             layout.setHeights(heights, width: width)
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
@@ -515,6 +535,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // the engine's answer to a send does.)
             let follows = wasAtEnd || ownSend
             let before = collectionView.contentOffset.y
+            // The bubble ended a moment ago and someone's message is here: it becomes the message.
+            let theirs = added.contains { index in
+                if case .bubble(_, let bubble) = new[index.item].row { !bubble.message.isOwn } else { false }
+            }
+            let handoff = typingShown && typingPeople.isEmpty && theirs
+            var bubbleWas: CGRect?
+            if handoff {
+                typingLeave?.cancel()
+                typingLeave = nil
+                typingMoves += 1
+                typingShown = false
+                bubbleWas = typingView.frame
+                layout.footer = 0
+            }
             layout.setHeights(heights, width: width)
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
@@ -526,22 +560,46 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let shift = collectionView.contentOffset.y - before
                 let fresh = Set(added)
                 let cells = collectionView.visibleCells
+                // A message that takes the typing bubble's place arrives where the bubble was: it
+                // does not rise from the composer, and the bubble fades into it (ui-motion §4.2,
+                // a crossfade when the place does not change).
+                let rise = handoff ? 0 : Motion.rowRise
                 for cell in cells {
                     let isNew = collectionView.indexPath(for: cell).map(fresh.contains) ?? false
                     if isNew { cell.alpha = 0 }
-                    if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? Motion.rowRise : 0)) }
+                    if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? rise : 0)) }
                 }
+                if handoff, bubbleWas != nil, !Motion.prefersCrossfade {
+                    // The bubble keeps its frame, which is now the new row's place, and moves
+                    // with the history from where it was on screen.
+                    typingView.transform = CGAffineTransform(translationX: 0, y: shift)
+                }
+                let move = typingMoves
+                let interval = handoff ? Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "message") : nil
                 // No bounce: nothing threw the new message (docs/ui-motion.md §3).
                 Motion.animate(Motion.content) {
                     for cell in cells {
                         cell.alpha = 1
                         cell.transform = .identity
                     }
+                    if handoff {
+                        self.typingView.alpha = 0
+                        self.typingView.transform = .identity
+                    }
+                } completion: {
+                    if let interval { Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval) }
+                    guard handoff, move == self.typingMoves else { return }
+                    self.typingView.isHidden = true
+                    self.typingView.alpha = 1
                 }
             } else {
                 restoreAnchor()
                 newBelow += added.filter { new[$0.item].id.part == .message }.count
                 updateJump()
+                if handoff {
+                    typingView.isHidden = true
+                    typingView.alpha = 1
+                }
             }
             if let sendInterval {
                 Signposts.signposter.endInterval(Signposts.messagesSend, sendInterval)
@@ -555,10 +613,135 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
+        placeTyping()
         updateEdges()
         if let pendingJump, indexByMessage[pendingJump] != nil {
             self.pendingJump = nil
             scroll(to: pendingJump, flash: true)
+        }
+    }
+
+    // MARK: Typing
+
+    /// The bubble's frame is the layout's footer: under the last row, in the messages' column.
+    private func placeTyping() {
+        guard typingShown, typingView.transform.isIdentity else { return }
+        let frame = layout.footerFrame
+        if typingView.frame != frame { typingView.frame = frame }
+    }
+
+    /// Who is typing changed. One arrives: the bubble grows in and the history makes room in the
+    /// same move. All stopped: the bubble holds its place a moment for the message that may
+    /// follow, then fades and its room closes.
+    private func typingChanged(_ people: [ChatPerson]) {
+        guard people != typingPeople else { return }
+        typingPeople = people
+        typingLeave?.cancel()
+        typingLeave = nil
+        // Before the first rows, `apply` shows it with them.
+        guard isViewLoaded, hasShownFirstRows else { return }
+        if people.isEmpty {
+            guard typingShown else { return }
+            typingLeave = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(FixedChoices.messagesTypingHandoff))
+                guard !Task.isCancelled, let self else { return }
+                self.typingLeave = nil
+                self.hideTyping()
+            }
+        } else if typingShown {
+            // Someone joined or stopped while others write: only the faces change.
+            typingView.show(people, isGroup: isGroup, fonts: fonts, animated: true)
+        } else {
+            showTyping(people)
+        }
+    }
+
+    private func showTyping(_ people: [ChatPerson]) {
+        typingMoves += 1
+        let wasAtEnd = isNearEnd
+        typingShown = true
+        // A leave or a handoff still fading: the bubble starts over from here.
+        typingView.layer.removeAllAnimations()
+        typingView.bubbleView.layer.removeAllAnimations()
+        typingView.transform = .identity
+        typingView.bubbleView.transform = .identity
+        typingView.alpha = 1
+        typingView.bubbleView.alpha = 1
+        typingView.isHidden = false
+        let before = collectionView.contentOffset.y
+        layout.footer = ChatTypingView.height(fonts: fonts)
+        typingView.frame = layout.footerFrame
+        typingView.show(people, isGroup: isGroup, fonts: fonts, animated: false)
+        typingView.layoutIfNeeded()
+        collectionView.layoutIfNeeded()
+        // Reading further up: the bubble takes its room below, and nothing on screen moves.
+        guard wasAtEnd, view.window != nil else {
+            updateJump()
+            updateEdges()
+            return
+        }
+        collectionView.contentOffset.y = max(0, layout.contentHeight - collectionView.bounds.height)
+        collectionView.layoutIfNeeded()
+        let shift = collectionView.contentOffset.y - before
+        let cells = collectionView.visibleCells
+        typingView.alpha = 0
+        if !Motion.prefersCrossfade {
+            // Everything starts where it was; the bubble starts small at the avatar's side.
+            for cell in cells { cell.transform = CGAffineTransform(translationX: 0, y: shift) }
+            typingView.transform = CGAffineTransform(translationX: 0, y: shift)
+            typingView.bubbleView.transform = typingView.foldedTransform()
+        }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "in")
+        Motion.animate(Motion.content) {
+            for cell in cells { cell.transform = .identity }
+            self.typingView.alpha = 1
+            self.typingView.transform = .identity
+            self.typingView.bubbleView.transform = .identity
+        } completion: {
+            Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
+        }
+        updateEdges()
+    }
+
+    /// The bubble leaves: its ink goes first and it folds toward the edge it came from
+    /// (`stepFadeOut`), then its room closes (`Motion.content`).
+    private func hideTyping() {
+        guard typingShown else { return }
+        typingMoves += 1
+        let move = typingMoves
+        typingShown = false
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "out")
+        let folds = !Motion.prefersCrossfade && view.window != nil
+        UIView.animate(withDuration: view.window == nil ? 0 : Motion.stepFadeOut, delay: 0, options: [.curveLinear, .beginFromCurrentState]) {
+            self.typingView.alpha = 0
+            if folds { self.typingView.bubbleView.transform = self.typingView.foldedTransform() }
+        } completion: { _ in
+            // The bubble came back meanwhile: this leave is over.
+            guard move == self.typingMoves else {
+                Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
+                return
+            }
+            self.typingView.isHidden = true
+            self.typingView.alpha = 1
+            self.typingView.bubbleView.transform = .identity
+            let before = self.collectionView.contentOffset.y
+            self.layout.footer = 0
+            self.collectionView.layoutIfNeeded()
+            let limit = max(0, self.layout.contentHeight - self.collectionView.bounds.height)
+            if self.collectionView.contentOffset.y > limit { self.collectionView.contentOffset.y = limit }
+            self.collectionView.layoutIfNeeded()
+            let shift = self.collectionView.contentOffset.y - before
+            let cells = self.collectionView.visibleCells
+            if shift != 0, !Motion.prefersCrossfade {
+                for cell in cells { cell.transform = CGAffineTransform(translationX: 0, y: shift) }
+            }
+            Motion.animate(Motion.content) {
+                for cell in cells { cell.transform = .identity }
+            } completion: {
+                Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval)
+            }
+            self.updateJump()
+            self.updateEdges()
         }
     }
 
@@ -857,6 +1040,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func draftChanged(_ text: String) {
         guard editingMessage == nil, summary?.isReadOnly != true else { return }
+        // Writing a message (not editing a sent one): the other side may be told.
+        model.setTyping(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, in: conversationID)
         draftTask?.cancel()
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.messagesDraftSaveDelay)

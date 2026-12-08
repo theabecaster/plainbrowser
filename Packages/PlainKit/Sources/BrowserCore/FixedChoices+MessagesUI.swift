@@ -132,4 +132,12 @@ extension FixedChoices {
     /// The viewer's deepest zoom, and a double tap's.
     public static let messagesViewerMaxZoom = 4.0
     public static let messagesViewerDoubleTapZoom = 2.5
+    /// A typing bubble that ends holds its place this long for its person's message: the signal
+    /// and the message come one after the other, and the bubble turns into the message instead
+    /// of closing its room and opening it again. Under a third of a second, so a bubble that
+    /// ends with no message (the field cleared) still leaves as it should.
+    public static let messagesTypingHandoff = 0.3
+    /// A group's typing bubble shows at most this many faces beside it: three read at a glance,
+    /// and more would push the bubble across the screen.
+    public static let messagesTypingFaces = 3
 }

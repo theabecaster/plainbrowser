@@ -57,5 +57,14 @@ final class MotionKindsTests: XCTestCase {
         XCTAssertTrue((0.95 ..< 1).contains(Motion.pressScale))
         XCTAssertTrue((1 ... 1.05).contains(Motion.pulseScale))
     }
+
+    /// The typing dots make one wave and rest: the wave ends before the next begins, the lift
+    /// stays inside the bubble, and the still dots read between rest and full ink.
+    func testTypingDotsWaveThenRest() {
+        XCTAssertLessThan(2 * Motion.typingDotStagger + Motion.typingDotActive, Motion.typingDotPeriod)
+        XCTAssertGreaterThanOrEqual(Motion.typingDotPeriod, 1, "slower than a spinner: a person writing")
+        XCTAssertLessThanOrEqual(Motion.typingDotLift, 4)
+        XCTAssertTrue((Motion.typingDotRest ..< 1).contains(Motion.typingDotStill))
+    }
 }
 #endif

@@ -8,7 +8,8 @@ import simd
 nonisolated struct SplashUniforms {
     /// Screen centre and size (points).
     var view: SIMD4<Float>
-    /// The ring's centre, the window's radius, unused.
+    /// The ring's centre, the window's radius, how far out the fold line goes when it has gone
+    /// all the way (points).
     var hole: SIMD4<Float>
     /// The pivot the camera closes in on, the zoom, the eye's distance.
     var cam: SIMD4<Float>
@@ -132,7 +133,7 @@ nonisolated struct SplashTimeline: Sendable {
         func color(_ c: SplashColor) -> SIMD4<Float> { SIMD4(Float(c.r), Float(c.g), Float(c.b), Float(c.a)) }
         return SplashUniforms(
             view: SIMD4(Float(layout.size.width / 2), Float(layout.size.height / 2), Float(layout.size.width), Float(layout.size.height)),
-            hole: SIMD4(Float(layout.center.x), Float(layout.center.y), r0, 0),
+            hole: SIMD4(Float(layout.center.x), Float(layout.center.y), r0, Self.foldReach),
             cam: SIMD4(Float(layout.pivot.x), Float(layout.pivot.y), zoom, Self.eye),
             curl: SIMD4(p, roll, wrap, amount),
             flap: SIMD4(Float(n.x), Float(n.y), Float(StemGeometry.creaseDistance) * u, Float(StemGeometry.outer) * u),

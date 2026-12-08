@@ -204,6 +204,33 @@ import Testing
         #expect(MemoryLayout<SplashUniforms>.stride == 15 * 16)
     }
 
+    /// The counter keeps its shape as its edge turns back (owner, 2026-12-08): the roll is whole
+    /// wherever the window's edge shows clear of the flap, none where the flap lies over the
+    /// edge, and its fold line never reaches into the flap.
+    @Test func theRollIsEvenAllRoundAndStopsAtTheFlap() {
+        let reach = CGFloat(SplashTimeline.foldReach) / SplashLayout.unit
+        let c = StemGeometry.center, r0 = StemGeometry.inner
+        var whole = 0
+        for i in 0..<720 {
+            let angle = 2 * CGFloat.pi * CGFloat(i) / 720
+            let share = SplashGeometry.rollShare(at: angle, reach: reach)
+            let dir = CGPoint(x: cos(angle), y: sin(angle))
+            func at(_ rho: CGFloat) -> CGPoint { CGPoint(x: c.x + dir.x * rho, y: c.y + dir.y * rho) }
+            if SplashGeometry.flapContains(at(r0 - 0.5)) { #expect(share == 0) }
+            // Every point the roll lifts is ring paper, never the flap.
+            for k in 0...20 where share > 0 {
+                #expect(!SplashGeometry.flapContains(at(r0 + 0.01 + (reach * share - 0.02) * CGFloat(k) / 20)))
+            }
+            // Clear of the flap by a whole reach: the whole roll.
+            if !(0...Int(reach + 1)).contains(where: { SplashGeometry.flapContains(at(r0 + CGFloat($0))) }) {
+                #expect(share == 1)
+                whole += 1
+            }
+        }
+        // All of the window's edge rolls evenly but the few degrees by the flap.
+        #expect(whole > 720 * 3 / 4)
+    }
+
     @Test func theMeshIsWholeAndFixedInSize() {
         let radii = SplashMesh.radii(window: 53.7, far: 1200)
         #expect(radii.count == SplashMesh.rings)

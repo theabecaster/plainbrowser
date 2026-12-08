@@ -114,6 +114,15 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
   while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
   closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
+- **A link's card in Messages (2026-12-07; docs/research/post-previews.md).** Top line: the
+  site's mark (an SF Symbol from `CardSite`, never a logo), who posted it (the author, else the
+  handle, else what the address is: "Instagram reel", "Reddit", the host), and the site's name at
+  the line's end. Then the picture at its own shape (9:16 for a reel or a Short, never taller than
+  340 pt), with a play glyph for video and the length where the site says it. Then two lines: a
+  post's caption, a page's headline, a song's title. A card with nothing read adds its address
+  and never says only "Link". In the composer the card's row shows as soon as a link settles,
+  with a spinner where the picture goes; Send waits for it 1.5 s at most. Inside a request not
+  accepted yet a card goes without its picture.
 - **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
   + leads the composer's field (Photos, Camera, Files); what is picked waits in a tray above the
   field and goes with the text as its caption. One photo is a rounded bubble at its own shape; two

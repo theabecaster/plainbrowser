@@ -201,6 +201,7 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE attachment SET state = 10 WHERE state = 11")
             }
             await sweepAttachmentFiles()
+            await resumeCardImages()
         }
         if uploadTasks.isEmpty, loadTasks.isEmpty {
             // A sealed object a crash left behind (S13.1's rule for `.tmp` files).

@@ -608,7 +608,8 @@ END;
   the device keys in the Keychain (section 11).
 - `account.queue_committed`: the highest queue number whose effect is committed.
   `queue_acked`: the last acknowledgement the server confirmed.
-- `queue_hold`: one row per required attachment not yet stored, by queue number (S6.4).
+- `queue_hold`: unused (2026-12-08, S6.4): no attachment holds the acknowledgement. The table stays
+  in the schema so no migration is needed; nothing reads or writes it.
 - `reaction.emoji` NULL: the reactor removed the reaction; the row keeps its `seq` (S6.6).
 - `message_edit`: the content before each user edit (text and card), for "history on tap". Card
   edits (D2) write no row.
@@ -779,25 +780,28 @@ Accepted limits:
   whichever comes first. Target: under 50 ms of writer time for 100 text messages on the Duo,
   `fsync` included (section 9).
 - **S6.3 What runs where.** Outside the transaction: HPKE decryption (it needs only this device's
-  prekeys), card parsing and downloading required attachments. Inside the transaction, entry by
+  prekeys) and card parsing. Attachment bytes are fetched after the commit (S6.4). Inside the transaction, entry by
   entry and in order, protocol §8 "Opening" steps 4 to 11: bindings, the sender's signature
   against the pinned device list at the entry's queue number, timestamp skew, the replay check,
   the body, membership at the chain version that covers the entry's `seq`, then the writes. Authorization
   therefore always sees the state left by the entries before it in the same batch, and any user
   action committed before the batch. Verifying inside costs about 0.1 ms an entry (Ed25519),
   inside the S6.2 budget.
-- **S6.4 Required attachments.** Photos up to 2 MB and card images (plan §8) are downloaded,
-  checked against their SHA-256 and decrypted before the batch, then installed (S12.2). Outcomes:
-  - installed: the attachment commits `stored`;
-  - terminal (the server answers the object is gone, or its hash does not match): it commits
-    `expired` or `failed` (terminal), and does not hold the queue;
-  - transient (network, server error): the message commits with the attachment `remote` and one
-    `queue_hold` row per such attachment (queue number, attachment id). The engine retries with
-    backoff; installing deletes the hold;
-  - local write failure (disk full, I/O error): the whole batch rolls back (S11.5).
-
-  This keeps the plan's rule: nothing is acknowledged before every required attachment is stored
-  or known to be gone.
+- **S6.4 Attachments and the acknowledgement (2026-12-08, messages-audit; MS-052, MS-058).** No
+  attachment holds the queue. The transaction that stores a message also writes one `attachment`
+  row per photo, video, file and card picture, state `remote` (0), carrying the ref's server id,
+  key, SHA-256, size and `expires_at`: that row is the pending download, and it is durable before
+  the acknowledgement. The bytes are fetched after the commit (S12.3; card pictures at once, then
+  once per run while their row waits). Why the acknowledgement need not wait: it deletes only the
+  queue row, which the commit already made redundant; the sealed object stays on the server until
+  its own `expires_at` (30 days, api §9) whatever the acknowledgement, and the row names it. A kill
+  at any point is safe: before `COMMIT` the batch is redelivered; after it the row is there, and
+  the next run's transfer loop fetches what is still `remote` (`AckDurabilityTests`). Outcomes of a
+  fetch: installed commits `stored`; gone (410) commits `expired`; a bad object or hash commits
+  `failed`; a network failure leaves the row `remote` for a later try. The earlier design (hold
+  the acknowledgement at the lowest unfetched photo up to 2 MB or card picture, `queue_hold`) is
+  dropped: it bought no durability the row does not already give, and it held every later
+  message's acknowledgement behind one slow picture.
 - **S6.5 One outcome per entry.** The results are protocol §8's and §11's (D17). Each envelope
   entry ends as exactly one of:
   - **`undecryptable`** (no private prekey, or HPKE fails; for example the prekey is gone after
@@ -900,11 +904,10 @@ Accepted limits:
   active again.
 - **S6.7 Cursor.** The same transaction sets `account.queue_committed = max(queue_committed,
   last queue number of the batch)`; it never decreases. Invariant: every queue number at or below
-  `queue_committed` is complete or has a `queue_hold` row. A crash before `COMMIT` loses the
+  `queue_committed` is complete (its attachments as durable `remote` rows, S6.4). A crash before `COMMIT` loses the
   batch and nothing was acknowledged.
 - **S6.8 Acknowledgement after commit.** After `COMMIT` returns, the ingest actor acknowledges up
-  to `ack_floor = min(queue_hold.queue_number) - 1`, or `queue_committed` when there is no hold,
-  and only when that is above `queue_acked`. It never acknowledges above `queue_committed`. On the
+  to `queue_committed` (no attachment holds it, S6.4), and only when that is above `queue_acked`. It never acknowledges above `queue_committed`. On the
   server's answer it stores `queue_acked = max(queue_acked, floor)` in its next write. A crash
   between commit and acknowledgement makes the server redeliver; S6.5 turns every redelivered
   entry into a replay.
@@ -1416,13 +1419,13 @@ and the session token are this-device-only Keychain items.
 - **S12.2 Install.** Downloaded files are stored decrypted (the database is too) under
   `Attachments/<first 2 hex of name>/<name>`, where `name` is 32 random hex characters. Install is:
   write `<name>.tmp`, `fsync` it, rename to `<name>`, `fsync` the directory; only then does the
-  row commit `stored` and only after that commit is the entry acknowledged. A crash before the
+  row commit `stored` (the entry was acknowledged before, its `remote` row holding the ref, S6.4). A crash before the
   commit leaves a file with no row, which S13.1 deletes once it is an hour old; the engine keeps an
   in-memory set of names being installed, which S13.1 never deletes.
 - **S12.3** Larger photos and videos download on arrival over Wi-Fi, otherwise on tap (plan §8).
   At most 3 downloads at once. **Built (2026-12-07, media-send):** photos and videos up to 25 MiB load
-  on arrival on any network, after their batch commits (as card pictures do, not before the
-  acknowledgement: S6.4's hold is not built); larger videos and every file load on a tap. A load that
+  on arrival on any network, after their batch commits (as card pictures do; the acknowledgement
+  does not wait for them, S6.4); larger videos and every file load on a tap. A load that
   fails for the network goes back to `remote` and, if it loads by itself, retries on
   `messagesTransferRetries`; a tap asks again at any time. Outgoing files live in
   `Attachments/Outgoing/` (`file_name` "Outgoing/<name>") from the pick until the message is

@@ -249,7 +249,10 @@ extension MessagesEngine {
                         arguments: [messageID, Int64(fields.seq), fields.senderDevice.uuidString, evidence, Int64(now + 30 * MessagesRules.dayMs)]
                     )
                     result.deliveredTo = history == nil ? fields.senderAccount : nil
-                    result.image = card?.image.map { (messageID, $0) }
+                    if let ref = card?.image {
+                        try Self.recordCardImage(ref, messageID: messageID, nowMs: now, in: db)
+                        result.image = messageID
+                    }
                 }
                 // A new message brings a deleted conversation back, without what was cleared.
                 try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
@@ -384,7 +387,10 @@ extension MessagesEngine {
                     arguments: [card.title, card.caption, card.author, try? JSONEncoder().encode(extras), id]
                 )
                 if !fromMe {
-                    result.image = card.image.map { (id, $0) }
+                    if let ref = card.image {
+                        try Self.recordCardImage(ref, messageID: id, nowMs: now, in: db)
+                        result.image = id
+                    }
                     try db.execute(
                         sql: "INSERT INTO message_evidence (message_id, seq, author_device, evidence, keep_until) VALUES (?, ?, ?, ?, ?)",
                         arguments: [id, Int64(fields.seq), fields.senderDevice.uuidString, evidence, Int64(now + 30 * MessagesRules.dayMs)]
@@ -545,7 +551,7 @@ extension MessagesEngine {
             }
         }
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
-        if let (messageID, ref) = result.image { fetchCardImage(messageID: messageID, ref: ref, conversation: fields.conversationID) }
+        if let messageID = result.image { fetchCardImage(messageID: messageID, conversation: fields.conversationID) }
         if !result.loads.isEmpty { startLoads(result.loads, conversation: fields.conversationID) }
         // A held message released outside a queue batch (an Accept) is read now.
         if result.readNow, heldID != nil { await flushReceipts() }
@@ -667,7 +673,8 @@ extension MessagesEngine {
         var parked: [ParkedEffect] = []
         var wake = false
         var erased = false
-        var image: (Int64, AttachmentRef)?
+        /// A received card's picture, its pending row written (`recordCardImage`): fetched after the batch.
+        var image: Int64?
         /// Attachment rows to load after the batch: photos and small videos load by themselves.
         var loads: [Int64] = []
         /// Written to `history_out`: the uploader runs after the batch.

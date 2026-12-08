@@ -7954,7 +7954,7 @@ the choices where they were silent, or where phase 1 does less than they describ
   requests for messages that could not be opened (they show as such), the trust snapshot and
   handoff records for the extensions (the push and share lanes), typing, search on the seam (the
   FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
-  failed for lack of network.
+  failed for lack of network (built 2026-12-08: once per run, `resumeCardImages`).
 
 ## Messages: dev sign-in (2026-12-05, msg-core lane)
 
@@ -10660,8 +10660,9 @@ unsent available time frame or however iMessage does this."
   viewer would run as a page (HTML, XML, SVG, scripts) are stored as text, so a name or type can't
   make Quick Look render active content.
 - **Loading.** Photos and videos up to 25 MiB load on arrival after their batch commits; larger
-  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement (S6.4's hold
-  is not built, as for card pictures): a message is never held back by its picture.
+  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement: a message
+  is never held back by its picture. Safe because the commit writes each attachment's ref as a
+  `remote` row first (storage S6.4, 2026-12-08 below).
 - **Permissions.** Photos come from the system picker, which needs no photo library access;
   `NSPhotoLibraryUsageDescription` stays out for good (WebKit's prohibited list). Save to Photos is
   add-only (`NSPhotoLibraryAddUsageDescription`, not on the list, checked against WebKit main
@@ -11777,3 +11778,41 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## Every reply accepts a DM request, whatever it carries (2026-12-08, messages-audit)
+
+Owner question OQ-55, decided by the lead: fix the media path, do not keep the quirk.
+
+- **The gap.** A text or card reply in a DM request accepted it on this phone and, through its
+  bundle, on the server (api §8). A reply with photos, a video or a file did neither. Worse, its
+  reserve was refused (`request_pending`, the server's rule for a request's own member too), so
+  the reply waited for "Ana to accept" a request Ana had sent: it never went.
+- **One path.** `MessagesEngine.replyAccepts` makes the DM active and its peer accepted in the
+  transaction that stores any reply (`store` for text and cards, `storeMedia` for photos, videos
+  and files). `reserveAttachment` is the one reserve for a reply's photos, files and card
+  picture: on `request_pending` in a DM this phone has not asked (`outgoing_request = 0`) and
+  that is now active, it calls `POST …/accept` (safe to repeat) and reserves once more. Still
+  refused: the other side has not accepted, and the item waits as before. A kill anywhere repeats
+  the accept at the next try. A profile photo is not a reply and never accepts.
+- **Groups** are unchanged: a group request is accepted with Accept, as before.
+- **Wire:** none. Tests: `ReplyAcceptsTests` (text, card with picture, photo, video, file; a
+  profile photo never accepts). The fake server now ends the sender's own request on a `message`
+  bundle, as the server does.
+
+## Attachment bytes never hold the queue acknowledgement (2026-12-08, messages-audit)
+
+MS-052/MS-058: storage S6.4 and S6.8 said photos up to 2 MB and card pictures are fetched before
+their queue row is acknowledged (`queue_hold`); the code acknowledged after the commit without
+waiting. The code's design is the right one, with one fix:
+
+- **Why no hold.** The acknowledgement deletes the queue row only. The sealed object stays on the
+  server until its own `expires_at` whatever the acknowledgement, so what a kill could lose is the
+  ref (id, key, hash), not the object. Photos, videos and files already wrote their ref as a
+  `remote` row in the message's transaction, and the next run's transfer loop fetches it.
+- **The fix.** A card's picture kept its ref in memory until the fetch ended: a kill after the
+  acknowledgement lost the picture for good. Its row (`recordCardImage`) is now written `remote`
+  in the message's transaction too, and each run fetches the card pictures still waiting
+  (`resumeCardImages`), which also retries one a network failure left (it used to wait forever).
+- `queue_hold` stays in the schema, unused. Storage S6.4, S6.7, S6.8 and S12 say so. Test:
+  `AckDurabilityTests` (kill after the acknowledgement with the fetch in flight: the card picture
+  and a photo both arrive on the next run).

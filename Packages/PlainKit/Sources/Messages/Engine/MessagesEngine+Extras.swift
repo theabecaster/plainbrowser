@@ -613,57 +613,100 @@ extension MessagesEngine {
         return Uploaded(id: reserved.attachmentID, key: key, sha256: hash, sealedSize: sealed.count, expiresAt: final.expiresAt)
     }
 
-    /// Fetches, checks and opens a received card's picture, off the receive path: the message
-    /// is already stored and shown with its stand-in.
-    nonisolated func fetchCardImage(messageID: Int64, ref: AttachmentRef, conversation: ID16) {
-        Task { await self.downloadCardImage(messageID: messageID, ref: ref, conversation: conversation) }
+    /// A received card's picture, written as its pending download in the transaction that stores
+    /// the message (state 0 `remote`, with the ref's id, key and hash). The queue row is
+    /// acknowledged after that commit without waiting for the bytes: the row, not the queue,
+    /// carries the picture until it is stored, and the object stays on the server for its 30 days
+    /// whatever the acknowledgement (api §9). A quit at any point leaves the row, and the next run
+    /// fetches it (`resumeCardImages`). Storage S6.4, MS-052/MS-058.
+    nonisolated static func recordCardImage(_ ref: AttachmentRef, messageID: Int64, nowMs: UInt64, in db: Database) throws {
+        try db.execute(sql: "DELETE FROM attachment WHERE message_id = ? AND kind = 2", arguments: [messageID])
+        try db.execute(
+            sql: """
+                INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, expires_at, updated_at)
+                VALUES (?, ?, 2, 0, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+            arguments: [
+                messageID, ref.id.uuidString, Int64(clamping: ref.size), ref.sha256.raw, ref.key, ref.type.rawValue, Int64(clamping: ref.w),
+                Int64(clamping: ref.h), Int64(clamping: ref.expiresAt), Int64(nowMs),
+            ]
+        )
     }
 
-    private func downloadCardImage(messageID: Int64, ref: AttachmentRef, conversation: ID16) async {
-        guard let store, let token else { return }
+    /// Fetches, checks and opens a received card's picture, off the receive path: the message
+    /// is already stored and shown with its stand-in, and its pending row (`recordCardImage`)
+    /// names what to fetch.
+    nonisolated func fetchCardImage(messageID: Int64, conversation: ID16) {
+        Task { await self.downloadCardImage(messageID: messageID, conversation: conversation) }
+    }
+
+    /// Card pictures a previous run left waiting (it quit, or the network failed): one try each
+    /// per run, off the launch path.
+    func resumeCardImages() async {
+        guard let store else { return }
+        let waiting = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT a.message_id, c.server_id FROM attachment a JOIN message m ON m.id = a.message_id
+                      JOIN conversation c ON c.id = m.conversation_id
+                    WHERE a.kind = 2 AND a.direction = 0 AND a.state = 0 ORDER BY a.id
+                    """
+            ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
+        }) ?? []
+        for (message, conversation) in waiting { fetchCardImage(messageID: message, conversation: conversation) }
+    }
+
+    private func downloadCardImage(messageID: Int64, conversation: ID16) async {
+        guard let store, let token, cardImageLoads.insert(messageID).inserted else { return }
+        defer { cardImageLoads.remove(messageID) }
+        struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
+        let read = try? await store.read { db -> Pending? in
+            try Row.fetchOne(
+                db, sql: "SELECT server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
+                arguments: [messageID]
+            ).flatMap { r in
+                guard let id: String = r["server_id"], let key: Data = r["key"], let sha: Data = r["sha256"] else { return nil }
+                return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
+            }
+        }
+        guard let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return }
         let now = nowMs
         func record(state: Int64, file: String?) async {
             _ = try? await store.write { db in
-                // A message unsent or deleted while its picture was on its way keeps none.
+                // A message unsent or deleted while its picture was on its way keeps none: its
+                // row is gone or no longer waiting.
                 guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }
-                try db.execute(sql: "DELETE FROM attachment WHERE message_id = ? AND kind = 2", arguments: [messageID])
                 try db.execute(
-                    sql: """
-                        INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
-                        VALUES (?, ?, 2, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [
-                        messageID, ref.id.uuidString, Int64(ref.size), ref.sha256.raw, ref.key, ref.type.rawValue, Int64(ref.w), Int64(ref.h), state, file,
-                        Int64(ref.expiresAt), Int64(now),
-                    ]
+                    sql: "UPDATE attachment SET state = ?, file_name = ?, updated_at = ? WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
+                    arguments: [state, file, Int64(now), messageID]
                 )
             }
         }
         // Only a picture of a sane size is fetched (card images are at most 25 MiB encrypted).
-        guard ref.size <= 25 << 20, ref.expiresAt > now else {
+        guard pending.size > 0, pending.size <= 25 << 20, pending.expiresAt > Int64(now) else {
             await record(state: 4, file: nil)
             emit(.messagesChanged(conversationID: conversation.uuidString))
             return
         }
         do {
-            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(ref.id.uuidString)", token: token)
+            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
             guard let url = URL(string: answer.url) else { throw APIError.transport }
             // Read no further than the sealed size the card states: a bigger object is refused as
             // it arrives, never downloaded whole first (round 2 security minor).
-            let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(ref.size))
+            let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
             let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
             guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
-            let plain = try AttachmentCipher.open(object, key: ref.key, expectedSize: Int(ref.size), expectedSHA256: ref.sha256)
+            let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
             // Never trusted as an image until ImageIO reads its size.
             guard Self.pixelSize(plain) != nil, let directory = attachmentsDirectory() else { throw APIError.transport }
-            let file = ref.id.uuidString + ".jpg"
+            let file = pending.id + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
             await sweepAttachmentFiles()
         } catch let error as APIError where error.isUnknownOutcome {
-            // The stand-in stays; the next open of the conversation does not retry by itself in
-            // phase 1 (docs/decisions.md).
-            await record(state: 0, file: nil)
+            // The stand-in stays and the row keeps waiting: the next run tries again
+            // (`resumeCardImages`).
         } catch {
             await record(state: 3, file: nil)
         }

@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A photo, video or file reply to a message request never went (2026-12-08, audit):** fixed on
+  branch messages-audit, not on dev yet. Found by the Android audit (OQ-55), not by a tester. A
+  text reply in a DM request accepted it; a reply with photos, a video or a file did not, and the
+  server refused its upload while the request stood, so it waited "for Ana to accept" a request
+  Ana had sent, for good. Every reply now accepts the request through one path, as text does
+  (`ReplyAcceptsTests`).
+- **A card's picture could be lost to a kill right after it arrived (2026-12-08, audit):** fixed
+  on branch messages-audit, not on dev yet. The picture's key lived in memory until it was
+  fetched, and the queue row was already acknowledged: Plain killed in that moment kept the card
+  without its picture for good, and one the network failed never tried again. The key is now
+  stored with the message, and each run fetches what still waits (`AckDurabilityTests`).
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

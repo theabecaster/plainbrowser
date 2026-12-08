@@ -82,6 +82,54 @@ import Testing
         await pair.stop()
     }
 
+    private func waits(_ pair: Pair) async -> Bool? {
+        await pair.ana.probe.conversations.first { $0.id == pair.conversation }?.isWaitingForAccept
+    }
+
+    /// Ben accepts while Ana's next message is on its way, and the `request_accepted` row never
+    /// reaches Ana. The server takes the message (the request is accepted by then), so no refusal
+    /// marks it and its send cannot end the wait: the server's word at her next connect does.
+    @Test func aMissedAcceptDuringASendEndsTheWaitAtTheNextConnect() async throws {
+        let pair = try await requestWithOneMessage()
+        try await eventually("waits") { await waits(pair) == true }
+        await pair.server.hold("/v1/bundles", of: "ana")
+        _ = await pair.ana.send("two", in: pair.conversation)
+        try await eventually("on its way") { await pair.server.waitingCount("/v1/bundles") == 1 }
+        await pair.server.loseRequestAccepted(true)
+        try await pair.ben.acceptRequest(pair.conversation)
+        await pair.server.release("/v1/bundles")
+        try await eventually("Ben has it", seconds: 15) { await pair.ben.texts(in: pair.conversation) == ["hi", "two"] }
+        try await eventually("sent") { await [.sent, .delivered, .read].contains(pair.ana.item("two", in: pair.conversation)?.delivery) }
+        try await eventually("Ana's outbox is empty") { await outboxRows(pair.ana) == 0 }
+        #expect(await waits(pair) == true)
+
+        await pair.server.dropStreams()
+        try await eventually("no longer waits", seconds: 15) { await waits(pair) == false }
+        await pair.stop()
+    }
+
+    /// Still a request at a connect, with nothing held: the conversation is asked about once and
+    /// still waits. A block hides nothing new either: the request stays as it was for Ana.
+    @Test func aStillPendingRequestKeepsWaitingAtTheConnect() async throws {
+        let pair = try await requestWithOneMessage()
+        try await eventually("waits") { await waits(pair) == true }
+        let path = "GET /v1/conversations/\(pair.conversation)"
+        let asked = await pair.server.exact(path)
+        await pair.server.dropStreams()
+        try await eventually("asked at the connect") { await pair.server.exact(path) == asked + 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await pair.server.exact(path) == asked + 1)
+        #expect(await waits(pair) == true)
+
+        let anaID = await pair.ana.accountID
+        try await pair.ben.engine.setBlocked(true, accountID: anaID)
+        await pair.server.dropStreams()
+        try await eventually("asked again") { await pair.server.exact(path) == asked + 2 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await waits(pair) == true)
+        await pair.stop()
+    }
+
     /// A message that failed never holds the ones after it.
     @Test func aFailedSendNeverBlocksTheNext() async throws {
         let pair = try await Pair.make()

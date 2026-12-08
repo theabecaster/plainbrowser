@@ -11758,6 +11758,10 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   page opens from the conversation. A fetched picture republishes the lists, so the row fills in.
 - **Report:** a report carries the message's envelope, as before; the card's text decides it
   (moderation §15: no image review in phase 1).
+- **Group invites stay text:** a group invite's row shows the group's latest message, which
+  any member may have sent; only a DM request's row shows a card (Codex review).
+- **The count survives cleanup:** the cleanup job deletes only `failed` rows (nothing to
+  download). A final picture's row stays, so its generation stays taken (Codex review, checked).
 - **Not chosen:** showing the picture only after the accept (the earlier recommendation). The
   owner wants the request to look like what was sent.
 

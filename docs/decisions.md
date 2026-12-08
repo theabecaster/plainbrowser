@@ -9542,6 +9542,16 @@ it doesn't break apart and make conversations incoherent."
   with the keyboard up, so the heading stayed and was cut. The form scrolls again whenever that
   room changes (the keyboard rising or settling) and whenever it grows (a line, the spam line);
   each newer scroll cancels the one waiting.
+- **The hidden bar's Messages glyph and dots change without animation** (2026-12-07,
+  fix-composer-return). On a phone Messages is a full-screen surface over the bar (alpha 0).
+  Reading a conversation there changed the unread count, and the pill's glyph fade and More's dot
+  (`AddressPill.updateLeadingGlyphs`, `UnreadBadge.setShown`) animated out of sight: UIKit never
+  closed their animation states, so XCUITest waited 60 s before each later step and
+  `KeyboardReturnTests.testComposerReturn` ran past its 2 minutes on the iPhone 17 (the Duo shows
+  Messages beside the bar and was fine). Found with `-PlainIdleProbe`; the same on `perf-baseline`,
+  so not from the send fix. `applyMessagesEntry` now runs under `performWithoutAnimation` while
+  the surface is shown, and both fades honor `UIView.areAnimationsEnabled`. Nothing a user could
+  see changed.
 - **Hardware Return is a key command** (`ComposerTextView.keyCommands`, priority over the text
   system, refused while text is being composed) and, in SwiftUI, `onKeyPress` with the first
   responder asked about marked text (`KeyboardComposition`). Known gap: the test Macs' simulator

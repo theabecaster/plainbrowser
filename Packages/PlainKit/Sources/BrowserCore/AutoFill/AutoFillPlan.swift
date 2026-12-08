@@ -151,6 +151,9 @@ public enum AutoFillCapture: Sendable, Equatable {
                 }
             }
             if name.isEmpty { name = [given, family].filter { !$0.isEmpty }.joined(separator: " ") }
+            // A name with no letter in it is not a name: a page that calls its security code
+            // field a name field gets nothing kept from it.
+            if !name.contains(where: \.isLetter) { name = "" }
             if let month, let year {
                 let card = PaymentCard(number: number, expiryMonth: month, expiryYear: year, holderName: name)
                 if card.isValid { out.append(.card(card)) }
@@ -164,6 +167,9 @@ public enum AutoFillCapture: Sendable, Equatable {
                 guard let match = form.matches[index], fields[index]?.isVisible == true else { continue }
                 let text = value(index)
                 guard !text.isEmpty else { continue }
+                // A card's number in an address field is never kept: addresses sync, cards don't.
+                let digits = text.filter(\.isNumber)
+                if (13...19).contains(digits.count), match.kind != .phone, CardNumber.passesLuhn(digits) { continue }
                 kinds.insert(match.kind)
                 switch match.kind {
                 case .name:

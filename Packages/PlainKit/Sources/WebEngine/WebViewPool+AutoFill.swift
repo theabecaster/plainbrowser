@@ -130,7 +130,7 @@ struct SlotAutoFill {
     var active: (known: Known, focused: Int, offer: AutoFillOffer?, isShown: Bool)?
     /// The form of an offer the user tapped, kept while the system asks who holds the phone
     /// (`Tab.holdAutoFill`), until `until`.
-    var held: (known: Known, focused: Int, offer: AutoFillOffer, until: ContinuousClock.Instant)?
+    var held: (known: Known, focused: Int, offer: AutoFillOffer, siblings: [Known], until: ContinuousClock.Instant)?
     /// Frames of other documents that announced their fields, by document.
     var frames: [String: Known] = [:]
     /// What a sent form held, waiting for its page to move on.
@@ -308,10 +308,10 @@ extension WebViewPool {
     /// Whether the frame that holds the keyboard's field is visible in the page's own document:
     /// laid out, not transparent, not tiny, not covered (`AutoFillScripts`, `frameShown`). Asked
     /// of the main frame's script, which a frame's own script can't answer for.
-    private func frameIsShown(in slot: Slot) async -> Bool {
+    private func frameIsShown(in slot: Slot, again: Bool = false) async -> Bool {
         let answer = try? await slot.webView.callAsyncJavaScript(
-            "return globalThis.__plainAutoFill ? __plainAutoFill.frameShown() : false", in: nil,
-            contentWorld: AutoFillScripts.world
+            "return globalThis.__plainAutoFill ? __plainAutoFill.frameShown(again) : false", arguments: ["again": again],
+            in: nil, contentWorld: AutoFillScripts.world
         )
         return answer as? Bool ?? false
     }
@@ -403,9 +403,22 @@ extension WebViewPool {
 
     // MARK: - Fill
 
+    /// The other frames of `known`'s own origin that announced fields: a provider's
+    /// field-per-frame card form. Never a frame of another origin.
+    private func autoFillSiblings(of known: SlotAutoFill.Known, group: AutoFillGroup, in slot: Slot) -> [SlotAutoFill.Known] {
+        slot.autoFill.frames.values.filter {
+            $0.document != known.document && $0.origin == known.origin && (group == .address || $0.isSecure)
+        }
+    }
+
     func holdAutoFill(_ offer: AutoFillOffer, in tab: Tab) -> Bool {
         guard let slot = slot(for: tab), let active = slot.autoFill.active, active.offer == offer else { return false }
-        slot.autoFill.held = (active.known, active.focused, offer, ContinuousClock.now + FixedChoices.autoFillHold)
+        // The provider's other frames as they are at the tap: one that turns up while the
+        // system asks gets nothing.
+        slot.autoFill.held = (
+            active.known, active.focused, offer, autoFillSiblings(of: active.known, group: offer.group, in: slot),
+            ContinuousClock.now + FixedChoices.autoFillHold
+        )
         return true
     }
 
@@ -413,10 +426,13 @@ extension WebViewPool {
         guard let slot = slot(for: tab), source.group == offer.group else { return .nothing }
         // The focused form, or the one held for this offer while the system asked.
         let target: (known: SlotAutoFill.Known, focused: Int)
-        if let active = slot.autoFill.active, active.offer == offer {
-            target = (active.known, active.focused)
-        } else if let held = slot.autoFill.held, held.offer == offer, held.until > ContinuousClock.now {
+        let siblings: [SlotAutoFill.Known]
+        if let held = slot.autoFill.held, held.offer == offer, held.until > ContinuousClock.now {
             target = (held.known, held.focused)
+            siblings = held.siblings
+        } else if let active = slot.autoFill.active, active.offer == offer {
+            target = (active.known, active.focused)
+            siblings = autoFillSiblings(of: active.known, group: offer.group, in: slot)
         } else {
             return .nothing
         }
@@ -426,15 +442,11 @@ extension WebViewPool {
         // Decided again at the fill, from the same facts as the offer.
         if source.group == .card, !known.isSecure { return .nothing }
         if source.group == .address, !known.isPageOrigin { return .nothing }
-        // The page and its frames as they are now, before anything is awaited: a new page, or a
-        // frame that turns up while the fill runs, gets nothing.
+        // The page as it is now, before anything is awaited: a new page gets nothing.
         let commits = slot.autoFill.commits
-        let siblings = slot.autoFill.frames.values.filter {
-            $0.document != known.document && $0.origin == known.origin && (source.group == .address || $0.isSecure)
-        }
         // And the frame is still one a person can see: a page may not hide it after the offer.
         if !known.frame.isMainFrame {
-            guard await frameIsShown(in: slot), slot.tab === tab, slot.autoFill.commits == commits else { return .nothing }
+            guard await frameIsShown(in: slot, again: true), slot.tab === tab, slot.autoFill.commits == commits else { return .nothing }
         }
         let interval = Signposts.signposter.beginInterval(Signposts.autoFillFill)
         let instructions = AutoFillPlan.instructions(for: source, in: known.form, focused: active.focused)
@@ -452,8 +464,9 @@ extension WebViewPool {
                 return !placed.contains(kind)
             }
             guard let from = more.first?.field else { continue }
+            // Placed as soon as it is sent: a frame that took the number and wiped it has had it.
+            placed.formUnion(more.compactMap { sibling.form.matches[$0.field]?.kind })
             let filled = await runFill(more, next: nil, from: from, in: sibling, slot: slot)
-            if filled.filled > 0 { placed.formUnion(more.compactMap { sibling.form.matches[$0.field]?.kind }) }
             outcome = AutoFillOutcome(filled: outcome.filled + filled.filled, movedToSecurityCode: outcome.movedToSecurityCode)
         }
         Signposts.signposter.endInterval(

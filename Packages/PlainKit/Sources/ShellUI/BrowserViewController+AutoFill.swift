@@ -29,6 +29,10 @@ final class AutoFillUIState {
     /// unanswered counts as passed.
     var saveOffer = 0
     var answeredSaveOffer = 0
+    /// What a sent form held, while its offer waits behind a sheet or the tab switcher. Emptied
+    /// when the offer is made or its time is up, so a card's number never waits in memory.
+    var waitingToSave: [(capture: AutoFillCapture, replacing: UUID?)] = []
+    var waitingToSaveExpiry: Task<Void, Never>?
 }
 
 extension BrowserViewController {
@@ -276,8 +280,19 @@ extension BrowserViewController {
             }
             guard let self, !offers.isEmpty else { return }
             offers.forEach { autoFillUI.asked.insert(AutoFillRules.key($0.capture)) }
+            autoFillUI.waitingToSave = offers
+            autoFillUI.waitingToSaveExpiry?.cancel()
+            autoFillUI.waitingToSaveExpiry = Task { [weak self] in
+                try? await Task.sleep(until: deadline)
+                guard !Task.isCancelled else { return }
+                self?.autoFillUI.waitingToSave = []
+            }
             showToastWhenFree { [weak self] in
-                guard let self, ContinuousClock.now < deadline, currentTab?.id == tabID || isShownInOtherPane(tabID)
+                guard let self else { return }
+                let offers = autoFillUI.waitingToSave
+                autoFillUI.waitingToSave = []
+                autoFillUI.waitingToSaveExpiry?.cancel()
+                guard !offers.isEmpty, ContinuousClock.now < deadline, currentTab?.id == tabID || isShownInOtherPane(tabID)
                 else { return }
                 offerToSave(offers)
             }

@@ -80,8 +80,18 @@ enum AutoFillScripts {
           const forms = new Map();
           // The newest snapshot of a form (or of the document's formless fields).
           const keys = new WeakMap();
-          // Fields the user typed in or chose in themselves.
-          const typed = new WeakSet();
+          // Fields the user typed in or chose in themselves, each with a digest of what it held
+          // when they last did (letters and digits only, so a site's own spacing of a card
+          // number changes nothing). A value a page wrote there later is not the user's.
+          const typed = new WeakMap();
+          const digest = (text) => {
+            const plain = String(text).toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, '');
+            let hash = 2166136261;
+            for (let i = 0; i < plain.length; i++) hash = Math.imul(hash ^ plain.charCodeAt(i), 16777619) >>> 0;
+            return plain.length + ':' + hash;
+          };
+          const heldText = (el) => el.localName === 'select'
+            ? (el.selectedIndex >= 0 ? (el.options[el.selectedIndex].text || el.value) : '') : el.value;
           let serial = 0;
           let focused = null;
 
@@ -136,15 +146,21 @@ enum AutoFillScripts {
             }
             if (!hit) return false;
             if (hit === el || el.contains(hit) || hit.contains(el)) return false;
-            // The field's own label laid over it (a floating label) is not a cover.
+            // See-through text over the field is not a cover: the field's own label (a floating
+            // label), or text beside it (a placeholder a site draws itself). It must paint
+            // nothing but its words, itself and in its ::before and ::after.
             const label = hit.closest ? hit.closest('label') : null;
-            if (label && el.labels && [...el.labels].includes(label)) return false;
-            // Nor is see-through text beside it (a placeholder a site draws itself).
-            if (hit.parentElement === el.parentElement && !REPLACED.has(hit.localName) && !hit.firstElementChild) {
-              const style = getComputedStyle(hit);
-              const clear = style.backgroundImage === 'none'
-                && /^(transparent|rgba\\(.*,\\s*0\\))$/.test(style.backgroundColor) && style.backdropFilter === 'none';
-              if (clear) return false;
+            const own = label && label === hit && el.labels && [...el.labels].includes(label);
+            const beside = hit.parentElement === el.parentElement;
+            if ((own || beside) && !REPLACED.has(hit.localName) && !hit.firstElementChild) {
+              const paints = (style, pseudo) => {
+                if (pseudo && (style.content === 'none' || style.content === 'normal')) return false;
+                return style.backgroundImage !== 'none' || style.backdropFilter !== 'none'
+                  || !/^(transparent|rgba\\(.*,\\s*0\\))$/.test(style.backgroundColor)
+                  || (pseudo && /url\\(|gradient\\(/.test(style.content));
+              };
+              if (!paints(getComputedStyle(hit), false) && !paints(getComputedStyle(hit, '::before'), true)
+                  && !paints(getComputedStyle(hit, '::after'), true)) return false;
             }
             return true;
           };
@@ -152,10 +168,10 @@ enum AutoFillScripts {
           // Close enough to the field the user is in to be part of what they see as its form, and
           // not parked off to the side of the screen.
           const near = (el, from) => {
-            if (el === from || !from || !from.isConnected) return true;
-            const rect = el.getBoundingClientRect(), base = from.getBoundingClientRect();
+            const rect = el.getBoundingClientRect();
             if (rect.right <= 0 || rect.left >= innerWidth) return false;
-            return Math.abs(rect.top - base.top) <= FAR;
+            if (el === from || !from || !from.isConnected) return true;
+            return Math.abs(rect.top - from.getBoundingClientRect().top) <= FAR;
           };
 
           // A label's own words: not the choices of a list it wraps, nor another field's text.
@@ -267,7 +283,9 @@ enum AutoFillScripts {
           const same = (entry, index) => {
             const el = entry.els[index];
             if (!el || !isField(el) || !el.isConnected) return null;
-            return signature(describe(el, null)) === entry.sigs[index] ? el : null;
+            // Still in the form it was read in.
+            if ((el.form || document) !== entry.owner) return null;
+            return signature(describe(el, el)) === entry.sigs[index] ? el : null;
           };
           const newest = (key, entry) => keys.get(entry.owner) === key;
 
@@ -276,13 +294,24 @@ enum AutoFillScripts {
             return path.length ? path[0] : event.target;
           };
 
+          // A frame is offered something only when it is the page's own direct frame, holds the
+          // keyboard, and the user has tapped inside it: a frame can't take the bar by focusing
+          // one of its fields itself.
+          const frameMayOffer = () => {
+            if (!isSub || SYNTHETIC) return true;
+            if (window.parent !== window.top || !document.hasFocus()) return false;
+            return !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+          };
+
           const offer = (el) => {
+            if (!frameMayOffer()) return;
             focused = el;
             const shot = snapshot(el);
             post({ t: 'focus', doc, key: shot.key, focused: shot.focused, fields: shot.fields, sub: isSub });
           };
 
           addEventListener('focusin', (event) => {
+            if (!event.isTrusted) return;
             const el = target(event);
             if (isField(el)) { offer(el); return; }
             if (focused) { focused = null; post({ t: 'blur', doc }); }
@@ -305,7 +334,7 @@ enum AutoFillScripts {
             filled.delete(el);
             if (el === focused) post({ t: 'edit', doc, empty: el.value === '' });
             if (!CAPTURES) return;
-            typed.add(el);
+            typed.set(el, digest(heldText(el)));
             for (const entry of forms.values()) {
               if (entry.els.includes(el)) entry.touched = true;
             }
@@ -314,6 +343,8 @@ enum AutoFillScripts {
           // Fields Plain filled: sending them again is not something new to save.
           const filled = new WeakSet();
           let filling = false;
+          // The frame `frameShown` found visible at the last offer.
+          let shownFrame = null;
 
           const normalized = (text) => String(text).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
 
@@ -348,7 +379,7 @@ enum AutoFillScripts {
             return null;
           };
 
-          const put = (el, values) => {
+          const put = (el, values, still) => {
             if (el.localName === 'select') {
               const option = pick(el, values);
               if (!option) return false;
@@ -362,6 +393,8 @@ enum AutoFillScripts {
             }
             const value = values[0];
             fire(el, 'keydown');
+            // The page heard that: the field must still be what was checked before it gets a value.
+            if (!still()) return false;
             // This world's own wrapper of the element: the native setter, whatever the page did
             // to its copy, so React, Vue and Angular see a change when `input` arrives.
             el.value = value;
@@ -389,12 +422,16 @@ enum AutoFillScripts {
               filling = true;
               try {
                 for (const instruction of instructions) {
-                  const el = same(entry, instruction.i);
-                  if (!el || el.disabled || el.readOnly || !visible(el) || !near(el, base) || covered(el)) {
+                  const fits = () => {
+                    const el = same(entry, instruction.i);
+                    return el && !el.disabled && !el.readOnly && visible(el) && near(el, base) && !covered(el) ? el : null;
+                  };
+                  const el = fits();
+                  if (!el) {
                     skipped++;
                     continue;
                   }
-                  if (put(el, instruction.v)) {
+                  if (put(el, instruction.v, () => fits() === el)) {
                     count++;
                     filled.add(el);
                     try { if ('autofilled' in el) el.autofilled = true; } catch (e) {}
@@ -422,11 +459,20 @@ enum AutoFillScripts {
             // Asked of the page's own document when a field in one of its frames has the
             // keyboard: is that frame something a person can see? A frame laid transparent over
             // the page's own fields would otherwise take a tap meant for them.
-            frameShown() {
-              const frame = document.activeElement;
-              if (!frame || (frame.localName !== 'iframe' && frame.localName !== 'frame')) return false;
+            // `again` is the check at the fill: the system's ask may have taken the keyboard
+            // from the page, so the frame checked at the offer is checked again.
+            frameShown(again) {
+              let frame = document.activeElement;
+              while (frame && frame.shadowRoot && frame.shadowRoot.activeElement) frame = frame.shadowRoot.activeElement;
+              const isFrame = frame && (frame.localName === 'iframe' || frame.localName === 'frame');
+              if (!isFrame) frame = again && shownFrame ? shownFrame.deref() : null;
+              else if (again && shownFrame && shownFrame.deref() !== frame) return false;
+              if (!frame || !frame.isConnected) return false;
               const rect = frame.getBoundingClientRect();
-              return rect.width >= 40 && rect.height >= 20 && visible(frame) && !covered(frame);
+              const shown = rect.width >= 40 && rect.height >= 20 && rect.right > 0 && rect.left < innerWidth
+                && rect.bottom > 0 && rect.top < innerHeight && visible(frame) && !covered(frame);
+              if (!again) shownFrame = shown ? new WeakRef(frame) : null;
+              return shown;
             },
             // Keeps the focused field clear of the bar over the keyboard.
             reveal(clearance) {
@@ -464,11 +510,11 @@ enum AutoFillScripts {
               // Only a field that is still what the engine read (a name field turned into a
               // security code field is not), and only what the user put in it themselves.
               const el = same(entry, index);
-              if (!el || filled.has(el) || !typed.has(el) || el.type === 'password') continue;
-              const value = el.localName === 'select'
-                ? (el.selectedIndex >= 0 ? (el.options[el.selectedIndex].text || el.value) : '')
-                : el.value;
-              if (!value) continue;
+              if (!el || filled.has(el) || el.type === 'password') continue;
+              const value = heldText(el);
+              if (!value || typed.get(el) !== digest(value)) continue;
+              // WebKit's own word on it, where this world is given it.
+              if ('lastChangeWasUserEdit' in el && !el.lastChangeWasUserEdit && !SYNTHETIC) continue;
               out[index] = String(value).slice(0, TEXT);
               any = true;
             }
@@ -499,7 +545,7 @@ enum AutoFillScripts {
               if (!gone && ++checks <= 40) return;
               clearInterval(timer);
               entry.watching = false;
-              if (!gone) { entry.held = null; return; }
+              if (!gone || !newest(key, entry)) { entry.held = null; return; }
               if (hold) send(key, entry, 'gone'); else post({ t: 'gone', doc, key });
             }, 500);
           };

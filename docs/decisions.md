@@ -11929,7 +11929,9 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
   - A snapshot never changes. Every focus makes a new one with its own key, and keeps each
     field's own words (tag, type, `autocomplete`, name, id, label, placeholder). At the fill, a
     field whose words changed since gets nothing, and if the focused field changed nothing fills
-    at all: a page can't swap fields under an offer while Face ID is up.
+    at all: a page can't swap fields under an offer while Face ID is up. The same holds for a
+    field moved to another form, and each field is checked once more after the `keydown` the fill
+    sends, the one moment the page's code runs before a value is written.
   - Fields the user already typed in are left (the focused one is replaced).
   - Cards only on HTTPS pages, in HTTPS frames (`autoFillCardsNeedHTTPS`); the offer is not made
     and a fill asked for anyway is refused.
@@ -11942,8 +11944,13 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
   - A frame must itself be something a person can see. A frame laid transparent over the page's
     own fields would take the tap meant for them, and the card with it; so when a field inside a
     frame takes the keyboard, the page's own document is asked whether that frame is visible, of
-    a real size and not covered (`frameShown`), at the offer and again at the fill. A frame that
-    is not gets no offer and no fill.
+    a real size and not covered (`frameShown`), at the offer and again at the fill (the same
+    frame element, remembered). A frame that is not gets no offer and no fill. And a frame can't
+    take the bar by focusing a field itself: it is offered something only when it is the page's
+    direct frame (not a frame inside a frame), holds the keyboard, and the user has tapped inside
+    it (`navigator.userActivation.hasBeenActive`). A checkout that nests its card fields two
+    frames deep gets no suggestion; the frames known when the user tapped are the only siblings
+    filled.
   - The fill is for one document and one form: a page or frame that navigated since the offer
     gets nothing (the script instance's id and its origin are both checked).
   - Private tabs fill and never save: their script is built without the part that reports a sent
@@ -11957,10 +11964,14 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
 - **Saving.** The script reports a form's values (only the classified fields the engine marked,
   never the security code) once the form was sent: a `submit`, the fields gone after a button
   press (a checkout sent by script), or the page leaving on a form navigation. Only what the user
-  put in a field themselves is reported (a trusted `input` on that field), only from a field that
+  put in a field themselves is reported (a trusted `input` on that field, and the field still
+  holds what it held then, spacing aside: a value the page wrote there later is not reported),
+  only from a field that
   still says what it said when the engine read it (a name field turned into a code field reports
   nothing), and only on events the browser made itself. Typing a page dispatches counts in Debug
-  builds only, for the tests. An offer waits at most 30 seconds behind a sheet and is dropped when
+  builds only, for the tests. A card's name with no letter in it is dropped (a code field called
+  a name field), and a card number typed into an address field is never kept (addresses sync).
+  An offer waits at most 30 seconds behind a sheet and is dropped when
   its tab is no longer on screen (`autoFillSaveOfferWait`). A card open in Settings closes when
   the app goes to the background. The shell asks in
   one toast, 8 seconds, with Save ("Save Visa •••• 4242 and this address?"), once per set of

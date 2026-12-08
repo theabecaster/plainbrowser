@@ -282,6 +282,8 @@ struct AutoFillCardEditor: View {
     @State private var name = ""
     @State private var isScanning = false
     @State private var didAppear = false
+    /// The app is not in front: the card is not drawn, so the app switcher's picture has none.
+    @State private var isCovered = false
     @FocusState private var focus: Field?
 
     enum Field { case number, expiry, name }
@@ -346,7 +348,10 @@ struct AutoFillCardEditor: View {
             }
             .paperRows()
         }
+        .opacity(isCovered ? 0 : 1)
         .paperSheet()
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in isCovered = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in isCovered = false }
         .scrollDismissesKeyboard(.interactively)
         .sheetTitle(card == nil ? AutoFillRules.addCardTitle : "Card", leading: { EditorBack(isSheetRoot: isSheetRoot) }, trailing: {
             Button("Save") { save() }

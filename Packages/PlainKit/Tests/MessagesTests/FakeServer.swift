@@ -108,6 +108,10 @@ actor FakeServer: MessagesTransport {
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
     private(set) var duplicateBundles = 0
+    /// The `notify` values of each accepted bundle's `message` envelopes, in order (bundles
+    /// without one, such as receipts, are left out): what the server would push on
+    /// (notifications spec §5).
+    private(set) var messageNotifies: [[String]] = []
     /// Every sealed envelope's bytes, to show no plaintext leaves a device.
     private(set) var ciphertexts: [Data] = []
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
@@ -769,6 +773,8 @@ actor FakeServer: MessagesTransport {
             conversation.seq += 1
             conversations[bundle.conversationID] = conversation
             acceptedBundles += 1
+            let notifies = bundle.envelopes.filter { $0.envelopeClass == .message }.map(\.notify.wireName)
+            if !notifies.isEmpty { messageNotifies.append(notifies) }
             let at = nowMs()
             for e in bundle.envelopes {
                 ciphertexts.append(e.ct.data)

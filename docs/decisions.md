@@ -1520,9 +1520,9 @@ Research and sources: docs/research/print-pdf.md.
 
 Research and sources: docs/research/cookie-banners.md.
 
-- **Chosen:** DuckDuckGo's autoconsent 18.12.0 (MPL-2.0), unmodified, bundled by
+- **Chosen:** DuckDuckGo's autoconsent 18.20.0 (MPL-2.0, bumped 2026-12-08), unmodified, bundled by
   `tools/autoconsent` (npm + esbuild, pinned) into `ContentBlocking/Resources/CookieBanners`: a
-  129 KB script (engine and Plain's 40-line bridge) and 736 KB of rules. It finds the consent
+  131 KB script (engine and Plain's 40-line bridge) and 845 KB of rules. It finds the consent
   manager (OneTrust, Cookiebot, Didomi, Sourcepoint, TrustArc, Usercentrics and about 1,600
   rules for the long tail), clicks through to "reject all" including second-layer settings
   screens, and checks the result. Default on (`FixedChoices.cookieBannersHandled`); "Turn Off
@@ -11778,6 +11778,31 @@ and didn't add it to my wallet at all."
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
 
+## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
+
+Owner: "make reactions quote the message like iMessage does".
+
+- **Words:** `Reacted ❤️ to “see you at 8”`; "your photo", "your photos", "your video", "your
+  videos", "your photos and videos", "your link"; a caption's or a link's text quoted; a file by
+  its caption, else its name. The quote is the first line, sanitized, at most
+  `NotificationChoices.reactionQuoteScalars` (80) scalars with "…". Nothing readable: "your
+  message". Table and iMessage's words: notifications spec §8, "Reaction quotes".
+- **No source in the extension yet.** The reaction body names its target by id; the extension
+  never opens the database (storage S3.1, S4.5) and the snapshot holds no messages. The words are
+  built and tested behind `reactionText(_:me:target:)`; the extension passes no target, so rows
+  say "your message" as before. Two sources are proposed in the spec (a sealed
+  `target_preview` in the reaction body, recommended; or a local quote file). Either needs the
+  lead's decision: one changes the protocol, the other the storage contract.
+- **Never "your" for someone else's message.** The server's `quiet` is the sender's claim; the
+  row now checks the signed `target_author` and says "Reacted ❤️ to a message" otherwise.
+- **A removal pushes nothing.** The sender now sends a reaction removal with `notify: none`
+  (the matrix allows both values for a reaction, so the wire is unchanged; protocol §8's sender
+  rule now says `quiet` only for an add). Before, a removal went
+  `quiet`, and the extension, which cannot show nothing without the filtering entitlement, showed
+  "New message".
+- **Rejected:** quoting from a copy of the database in the App Group (S3.1 forbids it: a second
+  reader of the message store, outside its `secure_delete`).
+
 ## Server audit fixes (2026-12-08, server-audit)
 
 An audit for the Android plan (`~/plainbrowserAndroid/docs/inventory/07-server.md` SV-022, SV-023,
@@ -11815,3 +11840,4 @@ plan 05 §2.10) found five server gaps on `dev`. Each was checked against the co
 - **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
   Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
   the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
+||||||| 2eaef683

@@ -170,7 +170,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         signposter.webView(webView, didStartProvisionalNavigation: navigation)
         tab?.set(\.loadError, nil)
-        // Not the tab's page until it commits: its state is not saved meanwhile (`skipsSave`).
+        // Not the tab's page until it commits: its state is not saved meanwhile (`currentState`).
         if let tab, let pool, let slot = pool.slot(for: tab) { pool.navigationBecameProvisional(slot, navigation) }
     }
 

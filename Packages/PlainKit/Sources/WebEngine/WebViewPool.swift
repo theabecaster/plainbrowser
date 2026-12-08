@@ -775,7 +775,8 @@ public final class WebViewPool {
     public func interactionState(ofPrivate tab: Tab) -> Data? {
         guard tab.isPrivate else { return nil }
         if let slot = slots[tab.id] {
-            return slot.pendingRestore?.interactionState ?? slot.webView.interactionState as? Data
+            return slot.pendingRestore?.interactionState
+                ?? currentState(of: slot, tab: tab, sessionStorage: nil).interactionState
         }
         return tab.restoration?.interactionState
     }
@@ -864,12 +865,7 @@ public final class WebViewPool {
         if let slot = slots.removeValue(forKey: tab.id) {
             // A saved file still being read holds more than the web view does: leave it as it is.
             if keep, !tab.readsSavedState, let tabStates {
-                let state = currentState(of: slot, tab: tab, sessionStorage: nil)
-                let id = tab.id
-                enqueueStateWork {
-                    guard let data = try? await Self.encode(state) else { return }
-                    try? await tabStates.write(data, for: id)
-                }
+                write(currentState(of: slot, tab: tab, sessionStorage: nil), for: tab.id, to: tabStates)
             }
             tearDown(slot)
         }
@@ -1070,6 +1066,9 @@ public final class WebViewPool {
             }
         }
     }
+
+    /// How many times a kept page (`Slot.committed`) was read from its web view, for tests.
+    var keptStateReads = 0
 
     /// How many tabs hold a web view, for tests and debugging.
     var liveWebViewCount: Int { slots.count }
@@ -1288,10 +1287,19 @@ public final class WebViewPool {
 
     /// The tab's state now. Read after any sessionStorage round trip to the WebContent process:
     /// by then its latest scroll position has reached the history item.
+    ///
+    /// While a main-frame navigation has not committed, this is the page the tab still shows
+    /// (`Slot.committed`), never the navigation: `interactionState` then carries the navigation's
+    /// address as WebKit's provisional URL, and a restore loads that address instead of the page.
+    /// When the navigation became a download, the restore downloaded the file again by itself
+    /// (docs/feedback.md, 2026-12-06). Title and form result are the page's until the commit.
     private func currentState(of slot: Slot, tab: Tab, sessionStorage: Data?) -> TabRestorationState {
         if let pending = slot.pendingRestore { return pending }
+        // Under a post frame the tab's address is the post's, whatever its web view does.
+        let page = slot.hasProvisionalNavigation && !tab.showsPostFrame ? slot.committed : nil
         return TabRestorationState(
-            url: tab.url, title: tab.title, interactionState: slot.webView.interactionState as? Data,
+            url: page?.url ?? tab.url, title: tab.title,
+            interactionState: page?.interactionState ?? slot.webView.interactionState as? Data,
             sessionStorage: sessionStorage ?? slot.lastSessionStorage, isFormResult: tab.isFormResult
         )
     }
@@ -1309,13 +1317,22 @@ public final class WebViewPool {
 
     /// Saves the tab a second after its last main-frame load or detach, so a burst of loads
     /// writes once. `interactionState` is UI-process data: reading it wakes nothing.
+    ///
+    /// A tab that is never saved (a private tab) has only its kept page read again, for a close
+    /// or discard during its next navigation (`currentState`).
     func scheduleSave(_ slot: Slot) {
-        guard tabStates != nil, slot.tab?.isPrivate == false else { return }
+        guard let tab = slot.tab else { return }
+        let saves = tabStates != nil && !tab.isPrivate
         slot.pendingSave?.cancel()
         slot.pendingSave = Task { [weak self, weak slot] in
             try? await Task.sleep(for: EngineChoices.saveDebounce)
             guard !Task.isCancelled, let self, let slot else { return }
-            await self.save(slot, fetchingSessionStorage: false)
+            if saves {
+                await self.save(slot, fetchingSessionStorage: false)
+            } else if !slot.isNavigationProvisional, !slot.webView.isLoading, slot.pendingRestore == nil {
+                // Only while nothing loads: a navigation on its way would be in what is read.
+                self.keepCommittedState(of: slot)
+            }
         }
     }
 
@@ -1323,36 +1340,75 @@ public final class WebViewPool {
         // A tab whose saved file is still being read must not overwrite it with less.
         guard let tabStates, let tab = slot.tab, slots[tab.id] === slot, !tab.isPrivate, !tab.readsSavedState
         else { return }
-        guard !skipsSave(of: slot, fetchingSessionStorage: fetchingSessionStorage) else { return }
+        guard !defersSave(of: slot, tab: tab, to: tabStates, fetchingSessionStorage: fetchingSessionStorage) else { return }
         let session = fetchingSessionStorage ? await fetchSessionStorage(slot.webView) : nil
         // Closed or discarded meanwhile: a write now would bring its file back.
         guard slots[tab.id] === slot else { return }
         // A navigation may have started during the sessionStorage round trip.
-        guard !skipsSave(of: slot, fetchingSessionStorage: fetchingSessionStorage) else { return }
+        guard !defersSave(of: slot, tab: tab, to: tabStates, fetchingSessionStorage: fetchingSessionStorage) else { return }
         if let session { slot.lastSessionStorage = session }
         let state = currentState(of: slot, tab: tab, sessionStorage: session)
-        let id = tab.id
+        // The page as saved: what a save during its next navigation finds already in the file.
+        if slot.pendingRestore == nil {
+            keepCommittedState(of: slot, interactionState: state.interactionState)
+            slot.committedIsSaved = true
+            // A navigation WebKit never reported the end of.
+            tab.set(\.uncommittedFrom, nil)
+        }
+        write(state, for: tab.id, to: tabStates)
+    }
+
+    private func write(_ state: TabRestorationState, for id: UUID, to tabStates: TabStateStore) {
         enqueueStateWork {
             guard let data = try? await Self.encode(state) else { return }
             try? await tabStates.write(data, for: id)
         }
     }
 
-    /// A navigation that has not committed is never saved. `interactionState` carries its address
-    /// as WebKit's provisional URL, and a restore loads that address instead of the page the tab
-    /// showed. When the navigation became a download after the save, the relaunch downloaded the
-    /// file again by itself (docs/feedback.md, 2026-12-06). The file keeps the last committed
-    /// page, and the save runs when the navigation ends (`navigationLeftProvisional`).
-    private func skipsSave(of slot: Slot, fetchingSessionStorage: Bool) -> Bool {
+    /// A navigation that has not committed is never saved (`currentState`). The full save, with
+    /// its sessionStorage read, runs when the navigation ends (`navigationLeftProvisional`). The
+    /// app may be killed before that (it left the screen), so the page the tab still shows is
+    /// written now, unless the file already holds it: a save came due before the page's own save
+    /// (a second after its load) had run.
+    private func defersSave(
+        of slot: Slot, tab: Tab, to tabStates: TabStateStore, fetchingSessionStorage: Bool
+    ) -> Bool {
         guard slot.hasProvisionalNavigation else { return false }
         // A save with sessionStorage (the app left the screen) is not replaced by one without.
         slot.skippedSaveFetchesSessionStorage = fetchingSessionStorage || slot.skippedSaveFetchesSessionStorage == true
+        if slot.committed != nil, !slot.committedIsSaved, slot.pendingRestore == nil {
+            slot.committedIsSaved = true
+            write(currentState(of: slot, tab: tab, sessionStorage: nil), for: tab.id, to: tabStates)
+        }
         return true
+    }
+
+    /// The page the tab shows, kept for as long as a navigation away from it is provisional. Read
+    /// only while none is: at a commit, and when a navigation ended another way.
+    private func keepCommittedState(of slot: Slot, interactionState: Data? = nil) {
+        // No address: no page (a fresh tab, or its process died). The web view's state stands.
+        if interactionState == nil { keptStateReads += 1 }
+        slot.committed = slot.webView.url.map { ($0, interactionState ?? slot.webView.interactionState as? Data) }
+        slot.committedIsSaved = false
+    }
+
+    /// `pushState`, `replaceState` or a move within the document changed the address: no
+    /// navigation ends, so the kept page is read again by the save this schedules, once after
+    /// the last of a burst (a feed or a map moves many times a second, and each read encodes the
+    /// whole back-forward list on the main thread). Until then the kept page, address and
+    /// history together, is the one before the moves.
+    func pageMovedWithinDocument(_ slot: Slot) {
+        scheduleSave(slot)
     }
 
     func navigationBecameProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
         slot.isNavigationProvisional = true
         slot.provisionalNavigation = navigation
+        // The tab's record keeps the page until the commit (`Tab.savedURL`). A tab with no page
+        // yet has nothing to keep.
+        if let committed = slot.committed, let tab = slot.tab, !tab.showsPostFrame {
+            tab.set(\.uncommittedFrom, .some(committed.url))
+        }
     }
 
     /// The main-frame navigation committed, failed before it committed, was stopped or became a
@@ -1363,6 +1419,8 @@ public final class WebViewPool {
         if let navigation, let current = slot.provisionalNavigation, current !== navigation { return }
         slot.isNavigationProvisional = false
         slot.provisionalNavigation = nil
+        keepCommittedState(of: slot)
+        slot.tab?.set(\.uncommittedFrom, nil)
         guard let fetchingSessionStorage = slot.skippedSaveFetchesSessionStorage else { return }
         slot.skippedSaveFetchesSessionStorage = nil
         slot.pendingSave?.cancel()
@@ -1549,6 +1607,11 @@ public final class WebViewPool {
             // A restore still in flight has not applied its state yet: `currentState` keeps that
             // state, not the empty web view's.
             let state = self.currentState(of: slot, tab: tab, sessionStorage: session)
+            // A navigation in flight ends with the web view: the tab is on the page it showed.
+            if tab.uncommittedFrom != nil {
+                tab.set(\.url, state.url)
+                tab.set(\.uncommittedFrom, nil)
+            }
             self.slots[tab.id] = nil
             self.tearDown(slot)
             tab.restoration = state
@@ -1556,11 +1619,7 @@ public final class WebViewPool {
             tab.set(\.isLoading, false)
             tab.setProgress(0)
             if let tabStates = self.tabStates, !tab.isPrivate, !tab.readsSavedState {
-                let id = tab.id
-                self.enqueueStateWork {
-                    guard let data = try? await Self.encode(state) else { return }
-                    try? await tabStates.write(data, for: id)
-                }
+                self.write(state, for: tab.id, to: tabStates)
             }
         }
         if !fetchingSessionStorage || slot.pendingRestore != nil || webView.url == nil {
@@ -2044,6 +2103,12 @@ extension WebViewPool {
         /// Set when a save was due while a navigation was provisional: whether that save read
         /// sessionStorage. It runs when the navigation ends.
         var skippedSaveFetchesSessionStorage: Bool?
+        /// The page the tab shows, as it was when its navigation ended or it was last saved: what
+        /// is saved in place of the web view's state while a navigation is provisional
+        /// (`currentState`). Nil until the tab has a page.
+        var committed: (url: URL, interactionState: Data?)?
+        /// The tab's file holds `committed`.
+        var committedIsSaved = false
         /// `isLoading` too, so a navigation WebKit never reported the end of (a WebContent
         /// process that died) can't stop the tab's saves for good.
         var hasProvisionalNavigation: Bool { isNavigationProvisional && webView.isLoading }
@@ -2365,7 +2430,10 @@ extension WebViewPool {
                         let previous = tab.url
                         let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)
-                        if sameDocument { tab.pool?.darkPagesAddressChanged(in: self) }
+                        if sameDocument {
+                            tab.pool?.darkPagesAddressChanged(in: self)
+                            tab.pool?.pageMovedWithinDocument(self)
+                        }
                         self.handler.updateSecurity(of: webView)
                         // `pushState` never ends a load: its new back-forward item is a visit
                         // here (`replaceState` keeps the item, so it adds none). A jump to an

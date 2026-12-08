@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Gallery perf budgets were set for the old spring (2026-12-08, inventory review):** changed on
+  branch small-fixes, the device pass must confirm them. `galleryMs` and `galleryTabMs` were 610
+  target / 750 fail, set for the 0.42 s spring; the spring has been 0.3 s since 2026-11-28. The
+  Duo's 15 device rows since then read 323.9-332.8 ms (gallery) and 306.4-313.4 ms (gallery tab).
+  Now 330/410 and 315/390 (perf/budgets.json, docs/research/perf-goals.md): target the Duo's best
+  plus under a frame, fail about 25% over its median for a slower phone.
 - **Sidebar and side pane flicks disagreed (2026-12-08, inventory review):** fixed on branch
   small-fixes. `FixedChoices.sidePaneFlickVelocity` (500 pt/s) said it was the sidebar's flick
   speed too, but the sidebar's drag hard-coded 600 pt/s. The sidebar now reads the same constant,

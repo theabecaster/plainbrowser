@@ -571,7 +571,7 @@ private struct RequestCardPreview: View {
     @State private var width: CGFloat = 0
 
     private var aspect: Double? {
-        card.imageUnavailable ? nil : card.imageAspect.map { min(max($0, ChatMeasurer.aspects.lowerBound), ChatMeasurer.aspects.upperBound) }
+        card.imageUnavailable ? nil : card.imageAspect.map { min(max($0, ChatCardLayout.aspects.lowerBound), ChatCardLayout.aspects.upperBound) }
     }
 
     var body: some View {
@@ -593,7 +593,7 @@ private struct RequestCardPreview: View {
                 if let title = card.title ?? card.caption, !title.isEmpty {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Style.ink).lineLimit(2)
                 }
-                Text(ChatMeasurer.addressText(card.url)).font(.footnote).foregroundStyle(Style.inkSecondary).lineLimit(1)
+                Text(ChatCardLayout.addressText(card.url)).font(.footnote).foregroundStyle(Style.inkSecondary).lineLimit(1)
             }
             .padding(Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -601,7 +601,7 @@ private struct RequestCardPreview: View {
         .background(Style.card)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .clipShape(.rect(cornerRadius: 12, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Style.hairline) }
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Style.hairline, lineWidth: 1))
         .task(id: card.imageFile ?? URL(fileURLWithPath: "/")) {
             let file = card.imageFile, thumb = card.imageThumb
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in

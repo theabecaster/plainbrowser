@@ -8,8 +8,7 @@ import simd
 nonisolated struct SplashUniforms {
     /// Screen centre and size (points).
     var view: SIMD4<Float>
-    /// The ring's centre, the window's radius, how far out the fold line goes when it has gone
-    /// all the way (points).
+    /// The ring's centre, the window's radius, unused.
     var hole: SIMD4<Float>
     /// The pivot the camera closes in on, the zoom, the eye's distance.
     var cam: SIMD4<Float>
@@ -133,7 +132,7 @@ nonisolated struct SplashTimeline: Sendable {
         func color(_ c: SplashColor) -> SIMD4<Float> { SIMD4(Float(c.r), Float(c.g), Float(c.b), Float(c.a)) }
         return SplashUniforms(
             view: SIMD4(Float(layout.size.width / 2), Float(layout.size.height / 2), Float(layout.size.width), Float(layout.size.height)),
-            hole: SIMD4(Float(layout.center.x), Float(layout.center.y), r0, Self.foldReach),
+            hole: SIMD4(Float(layout.center.x), Float(layout.center.y), r0, 0),
             cam: SIMD4(Float(layout.pivot.x), Float(layout.pivot.y), zoom, Self.eye),
             curl: SIMD4(p, roll, wrap, amount),
             flap: SIMD4(Float(n.x), Float(n.y), Float(StemGeometry.creaseDistance) * u, Float(StemGeometry.outer) * u),
@@ -178,12 +177,28 @@ nonisolated enum SplashMesh {
         return out
     }
 
-    static func vertices(window r0: Float, far: Float) -> [SIMD2<Float>] {
+    /// How much of the roll each of the mesh's angles takes (`SplashGeometry.rollShare`), the
+    /// least of its own and its two neighbours': a cell beside the flap then never bends the
+    /// flap's paper, as the roll a vertex has is spread over the cells on both sides of it.
+    static func shares() -> [Float] {
+        let reach = CGFloat(SplashTimeline.foldReach) / SplashLayout.unit
+        let own = (0...segments).map { s in
+            SplashGeometry.rollShare(at: 2 * .pi * CGFloat(s) / CGFloat(segments), reach: reach)
+        }
+        return (0...segments).map { s in
+            let before = own[s == 0 ? segments - 1 : s - 1], after = own[s == segments ? 1 : s + 1]
+            return Float(min(own[s], before, after))
+        }
+    }
+
+    /// Each vertex: its distance and angle from the ring's centre, and its angle's share of the roll.
+    static func vertices(window r0: Float, far: Float) -> [SIMD4<Float>] {
         let radii = radii(window: r0, far: far)
-        var out: [SIMD2<Float>] = []
+        let shares = shares()
+        var out: [SIMD4<Float>] = []
         out.reserveCapacity(radii.count * (segments + 1))
         for rho in radii {
-            for s in 0...segments { out.append(SIMD2(rho, 2 * .pi * Float(s) / Float(segments))) }
+            for s in 0...segments { out.append(SIMD4(rho, 2 * .pi * Float(s) / Float(segments), shares[s], 0)) }
         }
         return out
     }

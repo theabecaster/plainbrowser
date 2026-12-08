@@ -8,9 +8,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled
   back unevenly: fully on the left and bottom, tapering to nothing over thirty-four degrees on
   either side of the coral fold, so the counter turned lopsided (a flat shelf at the top, a
-  point at the right). Now the edge rolls back the same all the way round and stops at the
-  fold's edge, so the counter stays a circle with the fold's bite. The turned-back edge, the
-  corner fold and the dive's timing are unchanged (docs/decisions.md, "The dive").
+  point at the right). Now the edge rolls back the same all along the part that shows and stops short of the
+  fold's edge, so the counter stays a circle with the fold's bite. The roll's size, the corner
+  fold and the dive's timing are unchanged (docs/decisions.md, "The dive").
 
 - **Nearby mark in chats dropped (2026-12-08, branch `drop-nearby-mark`):** owner: it rarely
   shows on an iPhone, drop it. Removed from chats, Info and the code that fed it, not merged yet.

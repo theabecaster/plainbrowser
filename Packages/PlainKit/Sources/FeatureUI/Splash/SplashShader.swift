@@ -10,7 +10,8 @@
 ///   as a straight tail lying back over the sheet, underside up. The roll is the same all the
 ///   way round, so the counter keeps its shape (a circle with the fold's bite) as its edge turns
 ///   back. Under the icon's own fold the edge stays down (the fold already holds it), and beside
-///   it the fold line stops at the fold's edge (`lift`): a smaller roll there, never a torn one.
+///   it the fold line stops short of the fold's edge: a smaller roll there, never a torn one.
+///   How much of the roll each angle takes is in the mesh (`SplashMesh.shares`), worked out once.
 /// - the camera goes through: everything scales about the opening's pivot, and the lifted rim,
 ///   being nearer, grows a little faster (perspective about the screen's centre).
 ///
@@ -29,7 +30,7 @@ using namespace metal;
 
 struct Uniforms {
     float4 view;       // screen centre.xy, size.wh (points)
-    float4 hole;       // ring centre.xy, window radius, the roll's full reach (points)
+    float4 hole;       // ring centre.xy, window radius, unused
     float4 cam;        // pivot.xy, zoom, eye distance
     float4 curl;       // fold line radius p, roll radius R, max wrap angle, amount lifted (0...1)
     float4 flap;       // crease normal.xy, crease distance, ring outer radius (points)
@@ -54,19 +55,6 @@ static float flapCover(float2 q, constant Uniforms &u, float px) {
     return saturate((u.flap.w - length(m)) / px + 0.5) * saturate((u.flap.z - a) / px + 0.5);
 }
 
-// How much of the full roll the window's edge takes in direction `dir` (from the ring's centre):
-// all of it, except next to the icon's fold, where the fold line stops at the fold's inner edge
-// (the ring's outer circle mirrored over the crease, met along `dir`), and none where the fold
-// lies over the window's edge. So the counter keeps its shape as its edge turns back: the same
-// circle all round, with the fold's bite. `SplashGeometry.rollShare` is the same math, tested.
-static float lift(float2 dir, constant Uniforms &u) {
-    float b = 2.0 * u.flap.z * dot(dir, u.flap.xy);
-    float disc = b * b - (4.0 * u.flap.z * u.flap.z - u.flap.w * u.flap.w);
-    if (b <= 0.0 || disc < 0.0) { return 1.0; }
-    float meets = b - sqrt(disc);
-    return saturate((meets - u.hole.z) / max(u.hole.w, 1e-3));
-}
-
 // The camera: scale about the pivot, then perspective about the screen's centre with the eye D
 // points away. z = 0 maps 1:1 onto points at zoom 1; w carries the depth.
 static float4 project(float3 pos, constant Uniforms &u) {
@@ -85,13 +73,13 @@ struct SheetOut {
     float lifted;   // how much this angle lifts (0 under the icon's fold)
 };
 
-vertex SheetOut sheet_vertex(uint vid [[vertex_id]], const device float2 *mesh [[buffer(1)]],
+vertex SheetOut sheet_vertex(uint vid [[vertex_id]], const device float4 *mesh [[buffer(1)]],
                              constant Uniforms &u [[buffer(0)]]) {
     float rho = mesh[vid].x, theta = mesh[vid].y;
     float2 dir = float2(cos(theta), sin(theta));
     float2 c = u.hole.xy;
     float2 at = c + dir * rho;
-    float lifted = lift(dir, u) * u.curl.w;
+    float lifted = mesh[vid].z * u.curl.w;
     // Where the edge lifts less, the same roll is smaller: its fold line stays nearer the
     // window's edge and its radius shrinks with it, down to nothing under the icon's fold.
     float r0 = u.hole.z, phiMax = u.curl.z;
@@ -152,7 +140,7 @@ fragment float4 sheet_fragment(SheetOut in [[stage_in]], bool front [[front_faci
             // from the light.
             float2 dir = q / max(rho, 1e-3);
             float away = 0.5 + 0.5 * dot(dir, normalize(float2(0.35, 0.6)));
-            float k = lift(dir, u);
+            float k = in.lifted / max(u.curl.w, 1e-3);    // this angle's share of the roll
             float reach = r0 + (u.lip.x - r0) * k;        // the rim's outer edge at this angle
             float shadow = u.lip.y * k * exp(-max(rho - reach, 0.0) / (1.0 + 2.6 * away));
             c = mix(c, u.shadeColor.rgb, shadow);

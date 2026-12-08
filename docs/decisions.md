@@ -2788,11 +2788,14 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
      showing the paper's underside in the fold's own color (coral; Lagoon blue for Coral). It
      is kept narrow, a third of the ring's band, so the icon's own fold stays the one strong
      accent (design review: a thicker roll read as an inflated tube). The roll is the same all
-     the way round, so the counter keeps its shape as the dawn clears: the same circle with the
-     fold's bite, only larger (owner, 2026-12-08: a roll that tapered over thirty-four degrees on
-     either side of the fold turned the counter lopsided, a flat shelf at the top and a point at
-     the right). Under the fold that is already there the edge stays down, and beside it the
-     fold line stops at the fold's edge, so the roll tucks under the fold. This is Plain's
+     along the edge that shows, so the counter keeps its shape as the dawn clears: a circle with
+     the fold's bite (owner, 2026-12-08: a roll that tapered over thirty-four degrees on either
+     side of the fold turned the counter lopsided, a flat shelf at the top and a point at the
+     right). Under the fold that is already there the edge stays down; beside it the fold line
+     stops short of the fold's edge, a transition of about seven degrees (three mesh cells) at each
+     end. Each angle's share of the roll is worked out once, into the mesh
+     (`SplashMesh.shares`), the least of its own and its neighbours', so no cell bends the
+     fold's paper. This is Plain's
      own touch: the brand's one gesture (Brand/identity.md: "its edge folds once as the first
      page loads"), it says the sheet is paper with a back, and the rolled rim is a real lit edge
      that marks the opening against any page, a cream page under the Paper icon included.

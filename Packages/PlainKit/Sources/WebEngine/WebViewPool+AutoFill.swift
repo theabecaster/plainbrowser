@@ -72,8 +72,8 @@ extension Tab {
     /// it and the form's submit button are clear of the bar over the keyboard (`band`, in the
     /// page's scroll view's content coordinates): where it is when nothing needs to move, nil
     /// when the focus changed meanwhile.
-    public func autoFillRevealOffset(band: AutoFillRevealBand) async -> CGFloat? {
-        await pool?.autoFillRevealOffset(in: self, band: band)
+    public func autoFillRevealOffset(for offer: AutoFillOffer, band: AutoFillRevealBand) async -> CGFloat? {
+        await pool?.autoFillRevealOffset(in: self, for: offer, band: band)
     }
 }
 
@@ -525,14 +525,18 @@ extension WebViewPool {
     /// the bar; `keyboard`, the keyboard's top. Where it is when
     /// nothing needs to move; nil when the focus or the page changed while the script measured
     /// (a newer focus measures again). Measures only; the shell moves the page with the bar.
-    func autoFillRevealOffset(in tab: Tab, band: AutoFillRevealBand) async -> CGFloat? {
-        guard let slot = slot(for: tab), slot.autoFill.active != nil else { return nil }
+    func autoFillRevealOffset(in tab: Tab, for offer: AutoFillOffer, band: AutoFillRevealBand) async -> CGFloat? {
+        // Only for the offer on screen, while it is still the slot's current one.
+        func current(_ slot: Slot) -> Bool {
+            slot.autoFill.serial == offer.id && slot.autoFill.active?.offer == offer
+        }
+        guard let slot = slot(for: tab), current(slot) else { return nil }
         let webView = slot.webView
-        let serial = slot.autoFill.serial
         let scrollView = webView.scrollView
         let measuredAt = scrollView.contentOffset.y
         // Content points to document CSS pixels.
-        let zoom = max(scrollView.zoomScale, 0.01)
+        let zoomAt = scrollView.zoomScale
+        let zoom = max(zoomAt, 0.01)
         // The visible page's top: the top bar's edge where one covers the page
         // (`obscuredContentInsets`; the scroll inset under it rests a page lower), else the
         // scroll view's own inset (the status bar).
@@ -543,12 +547,17 @@ extension WebViewPool {
             arguments: ["top": Double(top / zoom), "bottom": Double(band.bottom / zoom), "keyboard": Double(band.keyboard / zoom)],
             in: nil, contentWorld: AutoFillScripts.world
         )
-        // Only for the field it measured: another focus or page since then asks again.
-        guard slot.webView === webView, slot.autoFill.serial == serial, slot.autoFill.active != nil else { return nil }
-        guard let css = (value as? NSNumber)?.doubleValue, css > 0 else { return scrollView.contentOffset.y }
+        // Only for the field it measured, at the scale it measured: another focus, page or zoom
+        // since then asks again. The script answers -1 when the page's focus is no longer that
+        // field.
+        guard slot.webView === webView, current(slot), abs(scrollView.zoomScale - zoomAt) < 0.001,
+              let css = (value as? NSNumber)?.doubleValue, css.isFinite, css >= 0 else { return nil }
+        guard css > 0 else { return scrollView.contentOffset.y }
+        // Never more than the page's visible height, whatever the page reported.
+        let lift = min(CGFloat(css) * zoom, max(0, band.keyboard - top))
         // Measured against the page as it was: a scroll since (WebKit's own) counts toward it.
         // Not held to the scroll range's end: the shell gives a short page the room it needs.
-        return max(measuredAt + CGFloat(css) * zoom, scrollView.contentOffset.y)
+        return max(measuredAt + lift, scrollView.contentOffset.y)
     }
 }
 #endif

@@ -12836,6 +12836,12 @@ and the top of Pay, and the page never moved).
   the room under the page while the capsule shows (never less while it shows, none after).
 - **Only this window's keyboard counts** (the key window, a keyboard over this view), and a
   keyboard that starts moving again drops a measure in flight.
+- **A page can't steer the move** (security review, round 2). The measure is for the offer on
+  screen only: the engine checks it is still the slot's current offer before and after, the
+  script checks the page's real focus is that field (else stale, nothing moves), and a zoom
+  change meanwhile drops it. A field the page pins (fixed or sticky) moves nothing, one more
+  than a screen below the keyboard is ignored, the move is never more than the visible page is
+  tall, and the extra room never more than one screen.
 - **The engine measures, the shell moves** (`Tab.autoFillRevealOffset`): one owner for the
   motion, and a measure taken for a field that has lost the focus since returns nil, so a stale
   measure never shows or moves anything.

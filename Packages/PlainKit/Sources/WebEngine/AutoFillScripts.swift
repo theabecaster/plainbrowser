@@ -504,15 +504,24 @@ enum AutoFillScripts {
             reveal(top, bottom, keyboard) {
               if (isSub) return 0;
               if (![top, bottom, keyboard].every(Number.isFinite) || !(top < bottom && bottom < keyboard)) return 0;
-              let el = focused && focused.isConnected ? focused : document.activeElement;
+              // The field that has the focus now, not the one last reported: -1 (stale) when they
+              // differ, so a field that lost the focus never moves the page.
+              let el = document.activeElement;
               while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-              if (!el || (el !== focused && el.localName !== 'iframe')) return 0;
+              if (!el || (el !== focused && el.localName !== 'iframe')) return -1;
+              // A field the page pins (fixed or sticky) does not move with the page: nothing to do.
+              for (let x = el, n = 0; x && x.nodeType === 1 && n < 40; x = x.parentElement || (x.getRootNode() && x.getRootNode().host), n++) {
+                const position = getComputedStyle(x).position;
+                if (position === 'fixed' || position === 'sticky') return 0;
+              }
               // In the document's own coordinates, as the shell's numbers are.
               const box = (x) => {
                 const r = x.getBoundingClientRect();
                 return { top: r.top + scrollY, bottom: r.bottom + scrollY, width: r.width, height: r.height };
               };
               const rect = box(el);
+              // A field a screen or more below the keyboard is not what the user is looking at.
+              if (![rect.top, rect.bottom].every(Number.isFinite) || rect.top > keyboard + (keyboard - top)) return 0;
               let want = rect.bottom;
               if (el.localName !== 'iframe') {
                 // The first control after it in the form that the bar covers, when the two fit
@@ -544,7 +553,8 @@ enum AutoFillScripts {
               }
               // `bottom` already keeps a small gap above the bar. The field's top stays on screen.
               if (want <= bottom) return 0;
-              return Math.min(want - bottom, Math.max(0, rect.top - top));
+              // Never more than the visible page is tall.
+              return Math.min(want - bottom, Math.max(0, rect.top - top), keyboard - top);
             },
           };
           Object.defineProperty(globalThis, '__plainAutoFill', { value: Object.freeze(api) });

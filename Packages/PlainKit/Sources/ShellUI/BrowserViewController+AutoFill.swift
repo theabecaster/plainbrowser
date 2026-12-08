@@ -277,14 +277,16 @@ extension BrowserViewController {
             keyboard: page.convert(CGPoint(x: 0, y: keyboardTop), from: view).y
         )
         // nil: the focus moved on while the page was measured; its own offer measures again.
-        guard let target = await tab.autoFillRevealOffset(band: band), !Task.isCancelled,
+        guard let offer = autoFillUI.shown?.offer, autoFillUI.shown?.tab == tab.id,
+              let target = await tab.autoFillRevealOffset(for: offer, band: band), !Task.isCancelled,
               autoFillUI.arrivalTurn == turn, autoFillUI.shown?.tab == tab.id, session.pool.scrollView(for: tab) === page
         else { return }
         let lift = max(0, target - page.contentOffset.y)
         // A page too short to scroll that far (a checkout's last step) gets the rest as room
         // under it too, while the bar shows.
         let end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
-        if target > end + 0.5 { page.autoFillBarRoom += target - end }
+        // Never more room than the page's visible height, however often it asks.
+        if target > end + 0.5 { page.autoFillBarRoom = min(page.autoFillBarRoom + target - end, page.bounds.height) }
         let move: (() -> Void)? = lift > 0.5 ? { page.contentOffset.y = target } : nil
         if bar.isShowing {
             if let move { Motion.animate(Motion.reflow, changes: move) }

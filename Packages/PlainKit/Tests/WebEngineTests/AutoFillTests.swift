@@ -211,7 +211,8 @@ struct AutoFillEngineTests {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
         let tab = try await open("/reveal", in: harness, trusted: true)
-        #expect(try await focus("number", in: harness, tab: tab)?.group == .card)
+        let offer = try #require(try await focus("number", in: harness, tab: tab))
+        #expect(offer.group == .card)
         // In the document's coordinates: the visible bottom, the name's and Pay's bottoms.
         let rects = try #require(try await page("""
             const r = (id) => document.getElementById(id).getBoundingClientRect().bottom + scrollY;
@@ -224,9 +225,15 @@ struct AutoFillEngineTests {
         let zoom = scrollView.zoomScale
         let before = scrollView.contentOffset.y
         let band = AutoFillRevealBand(bottom: barTop * zoom, keyboard: viewBottom * zoom)
-        let target = try #require(await tab.autoFillRevealOffset(band: band))
+        let target = try #require(await tab.autoFillRevealOffset(for: offer, band: band))
         let lift = (target - before) / zoom
         #expect(abs(lift - (payBottom - barTop)) < 1.5, "moved \(lift), Pay's bottom \(payBottom), bar \(barTop)")
+        // A field that lost the focus moves nothing, and neither does an older offer.
+        try await page("document.activeElement.blur()", in: harness, tab: tab)
+        #expect(await tab.autoFillRevealOffset(for: offer, band: band) == nil)
+        let name = try #require(try await focus("name", in: harness, tab: tab))
+        #expect(await tab.autoFillRevealOffset(for: offer, band: band) == nil)
+        #expect(await tab.autoFillRevealOffset(for: name, band: band) != nil)
     }
 
     @Test func typingPutsTheOfferAwayAndAnEmptyFieldBringsItBack() async throws {

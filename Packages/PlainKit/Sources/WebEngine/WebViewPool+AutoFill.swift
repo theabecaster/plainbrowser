@@ -120,6 +120,10 @@ struct SlotAutoFill {
     /// has already moved on by the time it is read needs no more waiting.
     var commits = 0
     var lastCommit: ContinuousClock.Instant?
+    /// The origin of the main frame's committed document: what a frame's origin is compared
+    /// with. Taken when the document commits and from the main frame's own messages, never from
+    /// `WKWebView.url` later, which names a page that is still only loading.
+    var pageOrigin: Origin?
     /// The forms described lately, by document and key, oldest first.
     var known: [(id: String, form: Known)] = []
     /// The focused field's form and the offer made for it.
@@ -175,6 +179,7 @@ extension WebViewPool {
         slot.autoFill.serial += 1
         slot.autoFill.commits += 1
         slot.autoFill.lastCommit = .now
+        slot.autoFill.pageOrigin = SlotAutoFill.Origin(slot.webView.url)
         slot.autoFill.frames = [:]
         slot.autoFill.held = nil
         if slot.autoFill.active != nil {
@@ -198,6 +203,11 @@ extension WebViewPool {
         let hadOffer = slot.autoFill.active?.offer != nil
         slot.autoFill = SlotAutoFill()
         if hadOffer, let tab = slot.tab { host?.tab(tab, offersAutoFill: nil) }
+    }
+
+    /// The main frame's document, as far as AutoFill knows it (tests).
+    func autoFillPageOrigin(in tab: Tab) -> String? {
+        slot(for: tab)?.autoFill.pageOrigin?.text
     }
 
     private func deliverAutoFill(_ captures: [AutoFillCapture], in slot: Slot) {
@@ -230,7 +240,8 @@ extension WebViewPool {
             let serial = slot.autoFill.serial
             let frame = message.frameInfo
             let origin = SlotAutoFill.Origin(frame.securityOrigin)
-            let page = SlotAutoFill.Origin(message.webView?.url)
+            if frame.isMainFrame { slot.autoFill.pageOrigin = origin }
+            let page = slot.autoFill.pageOrigin
             Task { [weak self, weak slot, weak tab] in
                 // The classifier's word lists run off the main thread.
                 let form = await Task.detached(priority: .userInitiated) { AutoFillForm(fields: fields) }.value

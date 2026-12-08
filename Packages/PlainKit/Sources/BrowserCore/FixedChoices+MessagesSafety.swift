@@ -7,8 +7,10 @@ extension FixedChoices {
 
     /// There is no "who can add me" setting. Anyone with your handle or your link can send one
     /// request (one text message until you accept), and a group add by someone you have not
-    /// accepted becomes a request too (wire §8). Requests never push, and Block stops a person for
-    /// good. That already keeps strangers quiet without a choice to make (lead, 2026-12-05).
+    /// accepted becomes a request too (wire §8). A request gets one quiet notification at most,
+    /// once per person and never past a block or a report (owner, 2026-12-07), and Block stops a
+    /// person for good. That already keeps strangers quiet without a choice to make (lead,
+    /// 2026-12-05).
     public static let messagesRequestsFromAnyone = true
 
     // MARK: Reports (moderation §5.1)

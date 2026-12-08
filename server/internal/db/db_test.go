@@ -294,8 +294,8 @@ func TestRetriesExhaustedIsUnavailable(t *testing.T) {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = 5f5c7b2e, promoted 2026-12-07. Move it, and productionSums, after each promotion.
-const prodVersion = 23
+// server-prod = 53ba1a58, promoted 2026-12-07. Move it, and productionSums, after each promotion.
+const prodVersion = 24
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
@@ -450,6 +450,7 @@ var productionSums = map[int]string{
 	21: "54ba4912e6cbbe00941367fc78652c90a4325d84cafeca4c1b8895ac82dd04ae",
 	22: "1ff662f3b863e71afdf912c5c7f69e06112a7c3dbc81efe08112356d12a6f356",
 	23: "0f53f59357b4f1258a87e09cf6ee42243320773d3ff4633a6f2975e7e8a2c36b",
+	24: "89adcd0cb5f6a0d88181935025da2c325d2bafe909d33678dddb550412c7cd1a",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

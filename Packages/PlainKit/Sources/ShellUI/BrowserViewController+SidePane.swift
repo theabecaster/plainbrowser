@@ -136,6 +136,8 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.sidePaneSection, "\(section.rawValue)")
             sidePaneUI.controller?.paneWillHide()
         }
+        // Messages picked in the moment before its service exists: made now, as the pill's tap does.
+        if section == .messages, messagesModel == nil { MessagesEntry.makeService?() }
         sidePaneUI.section = section
         sidePaneUI.controller?.show(section)
         saveSidePaneState()

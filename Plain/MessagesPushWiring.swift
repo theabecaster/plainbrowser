@@ -7,8 +7,13 @@ import UIKit
 /// extension's records. Call `install` once, where the app makes its `MessagesService`.
 @MainActor
 enum MessagesPushWiring {
-    /// - Parameter open: shows a conversation (a tap on its notification).
-    static func install(service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void) {
+    /// - Parameters:
+    ///   - open: shows a conversation (a tap on its notification).
+    ///   - openRequests: shows the friend requests (a tap on a request's notification).
+    static func install(
+        service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
+        openRequests: @escaping @MainActor () -> Void
+    ) {
         // The fixtures service has no account on a server: nothing shared, nothing registered.
         let environment = MessagesService.wantsFixtures ? nil : MessagesSharedEnvironment.current(
             api: service.apiBaseURL, bundlePrefix: Bundle.main.bundleIdentifier
@@ -23,7 +28,8 @@ enum MessagesPushWiring {
                 let task = ReplyBackgroundTask()
                 return { task.end() }
             },
-            open: open
+            open: open,
+            openRequests: openRequests
         )
     }
 }

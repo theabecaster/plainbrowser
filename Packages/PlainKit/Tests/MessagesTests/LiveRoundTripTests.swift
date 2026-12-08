@@ -1,6 +1,7 @@
 import Foundation
 @testable import Messages
 import MessagesCore
+import PlainSQLite
 import Testing
 
 /// Two accounts against a real server: the Go server run locally, or the dev server
@@ -209,7 +210,8 @@ struct LiveRoundTripTests {
     func newPhoneWithoutTheKeyOnTheLivePath() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
         let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
-        let email = "mk\(run)@example.com"
+        // The dev mailer (Resend) refuses example.com with a 422; resend.dev is its test domain and takes any tag.
+        let email = "delivered+mk\(run)@resend.dev"
         let first = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
         try await Self.pacing { try await first.engine.emailSignInStart(email: email) }
         let firstCode = try await Self.pacing { try await first.engine.developmentEmailCode(email: email) }
@@ -279,6 +281,60 @@ struct LiveRoundTripTests {
         await ben.engine.setActive(false)
         await ana.engine.signOut()
         await ben.engine.signOut()
+    }
+
+    /// Owner feedback 2026-12-07: Ana adds Ben by username and Ben accepts; each then shows the
+    /// other's name, with no message written. Before the accept, Ana knows only Ben's handle and
+    /// Ben only Ana's. A rename after it reaches the friend.
+    @Test(.enabled(if: url != nil && secret != nil))
+    func anAcceptedAddShowsNamesBothWays() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        try await Self.pacing { try await ana.signUp(name: "fn_ana_\(run)", handle: "fnana\(run)") }
+        try await Self.pacing { try await ben.signUp(name: "fn_ben_\(run)", handle: "fnben\(run)") }
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana \(run)"))
+        try await ben.engine.setProfile(MessagesProfile(name: "Ben \(run)"))
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both streams", seconds: 20) {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let anaID = await ana.accountID, benID = await ben.accountID
+
+        let check = try await ana.engine.check(handle: "fnben\(run)", k: nil, scanned: false)
+        let conversation = try await ana.engine.add(check, n: nil)
+        try await eventually("Ben's request", seconds: 20) {
+            await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming }
+        }
+        try await Task.sleep(for: .seconds(1))
+        #expect(await Self.name(ana, of: benID) == nil)
+        #expect(await Self.name(ben, of: anaID) == nil)
+        #expect(await ben.probe.requests.first { $0.id == conversation }?.from.shownName == "fnana\(run)")
+
+        try await ben.engine.accept(requestID: conversation)
+        try await eventually("Ana shows Ben's name", seconds: 30) {
+            await ana.probe.conversations.first { $0.id == conversation }?.title == "Ben \(run)"
+        }
+        try await eventually("Ben shows Ana's name", seconds: 30) {
+            await ben.probe.conversations.first { $0.id == conversation }?.title == "Ana \(run)"
+        }
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana R \(run)"))
+        try await eventually("Ben shows the new name", seconds: 30) { await Self.name(ben, of: anaID) == "Ana R \(run)" }
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.engine.signOut()
+        await ben.engine.signOut()
+    }
+
+    /// The name `d` keeps for `account` (nil: none came).
+    static func name(_ d: TestDevice, of account: String) async -> String? {
+        let store = await d.engine.store
+        return (try? await store?.read { db in
+            try String.fetchOne(db, sql: "SELECT display_name FROM contact WHERE account_id = ?", arguments: [account])
+        }) ?? nil
     }
 
     /// The server's per-address limits (the whole suite signs in from one address): a refused

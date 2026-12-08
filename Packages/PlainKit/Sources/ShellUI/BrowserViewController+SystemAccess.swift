@@ -38,7 +38,7 @@ extension BrowserViewController {
         if engineUI.networkBlockedTab == tab.id, pool.systemAccess.networkBlock == nil {
             // Cellular data is back on for Plain: the page the user wanted loads by itself.
             engineUI.networkBlockedTab = nil
-            if let url = tab.loadError?.url ?? tab.url { tab.load(url) } else { tab.reload() }
+            reloadFailedPage(tab, address: tab.loadError?.url ?? tab.url)
         } else {
             updatePageState()
         }

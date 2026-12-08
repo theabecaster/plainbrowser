@@ -94,6 +94,8 @@ type State struct {
 	Convs          map[proto.ID]*ConvState
 	Replay         map[string]int64 // sender|device|client -> ms seen
 	GroupWith      map[string]bool  // the people the host made a group with (account id)
+	Welcomed       map[string]bool  // review mode: the review accounts greeted (account id)
+	CommentsSeeded bool             // review mode: the comments were posted
 	// Before GroupWith: the one person the host made its one group with.
 	Owner     proto.ID `json:",omitempty"`
 	GroupMade bool     `json:",omitempty"`
@@ -162,6 +164,9 @@ func (s *State) init() {
 	}
 	if s.GroupWith == nil {
 		s.GroupWith = map[string]bool{}
+	}
+	if s.Welcomed == nil {
+		s.Welcomed = map[string]bool{}
 	}
 }
 

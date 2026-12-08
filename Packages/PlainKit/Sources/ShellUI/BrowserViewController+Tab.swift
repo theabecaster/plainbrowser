@@ -34,6 +34,9 @@ final class EngineUIState {
     private(set) var madePageState: PageStateView?
     /// Tabs whose next visit the address bar asked for (`VisitKind.typed`).
     var typedVisitTabs: Set<UUID> = []
+    /// Typed addresses whose site can't be found: the checks and "Did you mean" pages
+    /// (`+DidYouMean`).
+    let corrections = AddressCorrectionState()
     /// Tabs whose page kept crashing after the engine's automatic reloads.
     var crashedTabs: Set<UUID> = []
     let prompts = PromptQueue()
@@ -403,6 +406,8 @@ extension BrowserViewController {
             closeReader(animated: false)
             engineUI.observation?.cancel()
             current.onProgress = nil
+            // A check for a typed address ends when its tab leaves the screen.
+            engineUI.corrections.checks.removeValue(forKey: current.id)?.cancel()
             if !isShownInOtherPane(current.id) {
                 keepPreview(of: current, beside: tab)
                 session.pool.detach(current)
@@ -415,7 +420,10 @@ extension BrowserViewController {
         self.currentTab = tab
         setPrivateChrome(tab.isPrivate)
         // A typed load that ended while the tab was off screen left its marker behind.
-        if !tab.isLoading { engineUI.typedVisitTabs.remove(tab.id) }
+        if !tab.isLoading {
+            engineUI.typedVisitTabs.remove(tab.id)
+            engineUI.corrections.typed[tab.id] = nil
+        }
         // The store may have changed the panes with the tab: a split goes off screen for a tab of
         // its own, or comes back with one of its halves (docs/research/split-tab-entry.md). The
         // layout reads only how many panes there are and which has the focus, so an ordinary
@@ -427,6 +435,7 @@ extension BrowserViewController {
         updateStatusGround()
         record(tab.id, inSlot: session.tabs.focusedPane)
         keepLaunchCoverOnTop()
+        if let didYouMean = engineUI.corrections.madeView { webContainer.bringSubviewToFront(didYouMean) }
         if let state = engineUI.madePageState { webContainer.bringSubviewToFront(state) }
         if let scrollView = session.pool.scrollView(for: tab) {
             scrollView.delegate = self
@@ -486,6 +495,7 @@ extension BrowserViewController {
         guard tab !== currentTab, session.tabs.isEmpty(tab.id), !isShownInOtherPane(tab.id) else { return }
         engineUI.crashedTabs.remove(tab.id)
         engineUI.typedVisitTabs.remove(tab.id)
+        engineUI.corrections.forget(tab.id)
         session.tabs.discard(tab.id)
     }
 
@@ -499,6 +509,7 @@ extension BrowserViewController {
             engineUI.observation?.cancel()
             engineUI.observation = nil
             current.onProgress = nil
+            engineUI.corrections.checks.removeValue(forKey: current.id)?.cancel()
             if !isShownInOtherPane(current.id) {
                 session.pool.detach(current)
                 forgetAttachment(of: current.id)
@@ -553,6 +564,7 @@ extension BrowserViewController {
         for closed in closing {
             engineUI.crashedTabs.remove(closed.id)
             engineUI.typedVisitTabs.remove(closed.id)
+            engineUI.corrections.forget(closed.id)
             // The opener is Next only for a child still on its first page.
             if closed.canGoBack { session.tabs.store.forgetOpener(of: closed.id) }
         }
@@ -617,6 +629,7 @@ extension BrowserViewController {
         for id in closing {
             engineUI.crashedTabs.remove(id)
             engineUI.typedVisitTabs.remove(id)
+            engineUI.corrections.forget(id)
         }
         let batchBefore = session.tabs.lastClosedBatchID
         session.tabs.closeOthers(keeping: tab.id, confirmed: Array(closing), source: source)
@@ -758,6 +771,7 @@ extension BrowserViewController {
         if old != nil, old?.canTranslate == false, new.canTranslate { offerTranslationOnce() }
         darkPagesPageChanged(from: old, to: new)
         if old?.statusGround != new.statusGround { updateStatusGround() }
+        if let tab = currentTab { followTypedAddress(of: tab, from: old, to: new) }
         updateButtons()
         updatePageState()
         updateHandoff(page: new.isFailed ? nil : new.url, title: new.title, isPrivate: currentTab?.isPrivate ?? false)
@@ -786,27 +800,38 @@ extension BrowserViewController {
             webContainer.addSubview(state)
         }
         updateStartScreen()
-        guard let tab = currentTab else { return state.show(nil) }
+        guard let tab = currentTab else {
+            hideDidYouMean()
+            return state.show(nil)
+        }
         if engineUI.crashedTabs.contains(tab.id) {
+            hideDidYouMean()
             state.show(.init(message: "This page stopped working.", button: "Reload") { [weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "reload after crash")
                 tab?.reload()
             })
         } else if tab.isAwaitingResubmit {
+            hideDidYouMean()
             state.show(.init(message: "Reload to send the form again.", button: "Reload") { [weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "resend form")
                 tab?.reload()
             })
+        } else if let error = tab.loadError, !tab.isLoading, showsAddressCorrection(for: tab, error: error) {
+            // A typed address being corrected, or its "Did you mean" page (`+DidYouMean`).
+            state.show(nil)
         } else if let error = tab.loadError, !tab.isLoading {
             let retry = error.url ?? tab.url
             let tryAgain = { [weak self, weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again")
                 guard let tab else { return }
                 self?.engineUI.retry.begin(tab.id, address: retry, failures: tab.loadFailures)
-                if let retry { tab.load(retry) } else { tab.reload() }
+                self?.reloadFailedPage(tab, address: retry)
             }
             let access = session.pool.systemAccess
-            if PageStateView.isNetworkFailure(error, simulated: access.simulatesNetworkBlock),
+            // A name that can't be found while the device has no network: the network is why.
+            let isOffline = error.failure == .offline || (error.failure == .notFound && !access.isOnline)
+            if isOffline { noteOfflineFailure(of: tab) }
+            if PageStateView.isNetworkFailure(error, simulated: access.simulatesNetworkBlock) || isOffline,
                let block = access.networkBlock {
                 // A switch of Plain's, not the connection: say which, and where to turn it on.
                 engineUI.networkBlockedTab = tab.id
@@ -841,9 +866,11 @@ extension BrowserViewController {
                     state.show(.init(message: PageStateView.message(for: error), button: "Open Anyway", action: openAnyway))
                 }
             } else {
-                state.show(.init(message: PageStateView.message(for: error), button: "Try Again", action: tryAgain))
+                let message = isOffline ? LoadFailure.offline.message : PageStateView.message(for: error)
+                state.show(.init(message: message, button: "Try Again", action: tryAgain))
             }
         } else {
+            hideDidYouMean()
             state.show(nil)
         }
         if engineUI.networkBlockedTab == tab.id, state.isHidden || tab.loadError == nil { engineUI.networkBlockedTab = nil }

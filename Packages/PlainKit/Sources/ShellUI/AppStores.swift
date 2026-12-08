@@ -54,6 +54,11 @@ public final class AppStores {
         downloads = DownloadCoordinator(
             directory: folders.directory, stagingDirectory: folders.staging, store: StorageDownloadStore(database: database)
         )
+        #if DEBUG
+        // UI tests: PassKit reads only passes Apple's certificates signed, so a stand-in reads the
+        // test server's unsigned passes by their structure (`WalletPassReader.standIn`).
+        if ProcessInfo.processInfo.arguments.contains("-PlainTestWalletPasses") { downloads.walletPasses = .standIn }
+        #endif
         // Storage never sees UIKit: the app tells every open database when to free its memory.
         memoryRelease = DatabaseMemoryRelease(
             events: [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification]

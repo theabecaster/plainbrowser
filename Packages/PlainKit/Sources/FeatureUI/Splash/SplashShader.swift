@@ -187,8 +187,8 @@ fragment float4 hole_fragment(HoleOut in [[stage_in]], texture2d<float> dawn [[t
 }
 """
 
-/// Metal source for the first-run launch's fold (docs/decisions.md, "Launch splash: the fold
-/// first"), compiled only on that launch, so no other launch pays for it. Pteron's sticker peel
+/// Metal source for the splash's fold (docs/decisions.md, "Launch splash: the fold first", "the
+/// fold on every splash"), compiled only for a splash that folds. Pteron's sticker peel
 /// (~/pteron, `StickerPeelShader.swift`, AGPL-3.0), adapted to the P's corner: the corner is a
 /// `SplashFold.grid` x `grid` vertex mesh over its picture, in UIKit points; a cylinder of
 /// radius R rolls from the corner's tip toward the crease along `d`. Points behind the fold line

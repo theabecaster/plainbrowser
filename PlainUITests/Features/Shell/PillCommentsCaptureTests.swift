@@ -30,15 +30,11 @@ final class PillCommentsCaptureTests: XCTestCase {
             var app = launch(scenario, [])
             app.go(to: server.address("/article"), heading: "The Quiet Page")
             let comments = app.buttons["pill.comments"].firstMatch
-            let messages = app.buttons["pill.messages"].firstMatch
+            let messages = app.buttons["bar.messages"].firstMatch
             XCTAssertTrue(comments.waitFor(timeout: 10), "a page with a thread has Site Comments")
             pause(2)
-            if unread {
-                // On the narrower pills Messages gives way to Site Comments; More's dot says it.
-                _ = messages.waitFor(timeout: 3)
-            } else {
-                XCTAssertFalse(messages.exists && messages.isHittable, "nothing unread: no Messages glyph")
-            }
+            // Messages is the bar's button now, read or unread.
+            XCTAssertTrue(messages.waitFor(timeout: 5), "the bar has Messages")
             shot("pill-page-\(name)")
 
             // Editing: the field takes the pill.

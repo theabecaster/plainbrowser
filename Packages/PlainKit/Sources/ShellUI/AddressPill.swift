@@ -160,6 +160,11 @@ final class AddressPill: UIView {
     /// A private page that is not secure: its short form ("⚠ host") without the private mark,
     /// for the same fit (`fitPrivateHost`).
     private var privateCompactUnmarked: NSAttributedString?
+    /// A private page that is not secure: the host alone, the last the narrow pill falls back to
+    /// (`fitPrivateHost`). Nil otherwise.
+    private var privateHostOnly: NSAttributedString?
+    /// The private page's lead word is Not Secure (not Reader or Translated, whose symbols stay).
+    private var privateLeadIsNotSecure: Bool { lead == .notSecure && privateHostOnly != nil }
     /// The least of the text the phone bar's narrow pill keeps beside the Page Appearance glyph:
     /// the host cut at its head down to its last `FixedChoices.privatePillKeepsHostCharacters`
     /// characters ("…apple.com"), with a private page's mark. The glyph yields only when not even
@@ -407,14 +412,12 @@ final class AddressPill: UIView {
         let plain = compact ?? whole
         // The warning's symbol and its space lead the short form and are never cut.
         let keep = compact.map { Self.warningPrefixLength($0) } ?? 0
-        let hostLength = plain.length - keep
-        let characters = plain.string as NSString
-        // The host's characters as people count them (composed: an emoji, a letter with its accent).
-        let hostCharacters = characters.substring(from: keep).count
         // With the word, the host cut at its head; when that leaves fewer than ten of its
         // characters, or when even the shortest cut does not fit beside it, the word gives its
         // room to the host (the mark and the Night glass still say private; design review, round 3).
-        func fitted(word: Bool) -> (text: NSAttributedString, kept: Int, fits: Bool) {
+        func fitted(_ plain: NSAttributedString, keep: Int, word: Bool) -> (text: NSAttributedString, kept: Int, fits: Bool) {
+            let hostLength = plain.length - keep
+            let characters = plain.string as NSString
             // Where the kept end starts for a cut of `cut` UTF-16 units: whole characters only,
             // never half an emoji or a letter without its accent. The last character stays whole
             // too, even where nothing more fits.
@@ -445,9 +448,21 @@ final class AddressPill: UIView {
             }
             return fit(end: end(cut: low))
         }
-        var result = fitted(word: true)
-        if !result.fits || result.kept < min(FixedChoices.privatePillKeepsHostCharacters, hostCharacters) {
-            result = fitted(word: false)
+        // The host's characters as people count them (composed: an emoji, a letter with its accent).
+        let hostCharacters = (plain.string as NSString).substring(from: keep).count
+        let enough = min(FixedChoices.privatePillKeepsHostCharacters, hostCharacters)
+        var result = fitted(plain, keep: keep, word: true)
+        if !result.fits || result.kept < enough {
+            result = fitted(plain, keep: keep, word: false)
+        }
+        // A private page that is not secure, on a pill so narrow the host would still be cut below
+        // ten characters (the SE's phone bar since the bar's Messages button): the warning's
+        // symbol gives its room to the host, which says where the user is. Not Secure stays in
+        // the page sheet's address row; a pill that is not private
+        // never drops it (docs/decisions.md, "The SE's phone bar"; the lead's call, 2026-12-07).
+        if result.kept < enough, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
+            let bare = fitted(host, keep: 0, word: false)
+            if bare.kept > result.kept { result = bare }
         }
         let wanted = result.text
         privateFit = (whole, room, hostLabel.font, wanted)
@@ -939,6 +954,9 @@ final class AddressPill: UIView {
         privateCompactUnmarked = privateUnmarked != nil
             ? Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
             : nil
+        privateHostOnly = privateUnmarked != nil && lead == .notSecure
+            ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: nil, placeholder: "Search or enter address")
+            : nil
         if let compact = privateCompactUnmarked {
             // A private page with a lead word: its short form, the host cut behind the symbol.
             shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
@@ -953,7 +971,9 @@ final class AddressPill: UIView {
         hostLabel.attributedText = text
         updateAppearanceYield()
         // The full text's truncation (`fitHostText` changes it for the short form).
-        let truncation: NSLineBreakMode = isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
+        // The placeholder reads from its start: cut at its head it read "…rch or enter address" on
+        // the SE at the largest text sizes (design review, 2026-12-07).
+        let truncation: NSLineBreakMode = url == nil ? .byTruncatingTail : isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
         if hostLabel.lineBreakMode != truncation { hostLabel.lineBreakMode = truncation }
         fitHostText()
         // VoiceOver hears a mode as the pill shows it ("Reader, https://…"), without the private

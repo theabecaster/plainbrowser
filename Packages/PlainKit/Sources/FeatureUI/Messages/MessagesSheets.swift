@@ -64,13 +64,18 @@ struct ChatInfoView: View {
                         ChatAvatar(summary: summary)
                             .frame(width: 84, height: 84)
                             .accessibilityHidden(true)
+                        // The person's name, large, with the username under it (the Passport's
+                        // header); a name that arrives (their accept) replaces the handle in place.
                         Text(summary.title)
-                            .font(.system(.title2, design: .serif).weight(.semibold))
+                            .font(.system(.title, design: .serif).weight(.semibold))
+                            .foregroundStyle(Style.ink)
                             .multilineTextAlignment(.center)
+                            .contentTransition(.opacity)
+                            .animation(.linear(duration: Motion.crossfadeDuration), value: summary.title)
                         if summary.isGroup {
-                            Text(MessagesWording.memberCount(summary.memberCount)).font(.subheadline).foregroundStyle(.secondary)
-                        } else if let handle = summary.people.first?.handle {
-                            Text("@\(handle)").font(.subheadline).foregroundStyle(.secondary)
+                            Text(MessagesWording.memberCount(summary.memberCount)).font(.subheadline).foregroundStyle(Style.inkSecondary)
+                        } else if let line = summary.people.first?.handleLine {
+                            Text(line).font(.subheadline).foregroundStyle(Style.inkSecondary)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -271,7 +276,9 @@ struct ChatInfoView: View {
             ChatAvatar(person: member.person).frame(width: 36, height: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(member.isMe ? MessagesWording.youName : member.person.name)
-                Text("@\(member.person.handle)").font(.footnote).foregroundStyle(.secondary)
+                if let line = member.person.handleLine {
+                    Text(line).font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: Spacing.s)
             if member.isAdmin {

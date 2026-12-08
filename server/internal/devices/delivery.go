@@ -124,6 +124,11 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 					if err := s.stateRow(ctx, tx, c.ID, other, nil, now); err != nil {
 						return nil, err
 					}
+					// Its notification: at most once per pair, so a request asked
+					// again after a delete is quiet.
+					if err := s.pushRequest(ctx, tx, c.ID, other, sender, now); err != nil {
+						return nil, err
+					}
 					st.State, st.Generation = "request", &gen
 					d.pending = gen
 				case !acc:

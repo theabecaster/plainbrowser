@@ -15,6 +15,21 @@ public enum NotificationDecision: Equatable, Sendable {
     case unsend(thread: String, seq: UInt64, rebuild: NotificationPlan?)
     /// A filtered push that fails a step: change nothing, show nothing.
     case nothing
+    /// A friend request: one quiet row with this text, which opens Add Friends.
+    case request(RequestRow)
+}
+
+/// A friend request's row, as plain values (kind `r`).
+public struct RequestRow: Equatable, Sendable {
+    public var body: String
+    public var requester: ID16
+    public var conversation: ID16
+
+    public init(body: String, requester: ID16, conversation: ID16) {
+        self.body = body
+        self.requester = requester
+        self.conversation = conversation
+    }
 }
 
 /// The extension's procedure (protocol §8 "Opening in the NSE"), without UserNotifications: it
@@ -49,6 +64,7 @@ public struct NotificationProcessor: Sendable {
 
     public func decide(userInfo: [AnyHashable: Any], presentation: PushPresentation) async -> NotificationDecision {
         guard let info = Self.info(userInfo: userInfo) else { return .untouched }
+        if info.k == .request { return request(info) }
         let filtered = info.k == .clear || info.k == .unsend
         let failure: NotificationDecision = filtered ? .nothing : .show(.generic)
 
@@ -102,6 +118,37 @@ public struct NotificationProcessor: Sendable {
     }
 }
 
+extension NotificationProcessor {
+    /// A friend request (kind `r`): who asks, opened with this device's push secret. A name only
+    /// when the snapshot already knows the person; nothing when they are blocked here; the
+    /// server's own words ("New friend request") when the push cannot be opened. The request's
+    /// message is never read.
+    func request(_ info: Wire.PushPayload.Info) -> NotificationDecision {
+        guard let sealed = info.h?.data, let pushSecret = try? secrets.read(.pushSecret),
+              let opened = RequestPushSeal.open(sealed, pushSecret: pushSecret)
+        else { return .untouched }
+        let snapshot = MessagesSessionFile.read(files.session).flatMap { files.snapshot(secrets: secrets, session: $0) }
+        let contact = snapshot?.contact(opened.account)
+        if contact?.blocked == true { return .nothing }
+        return .request(RequestRow(
+            body: NotificationChoices.requestBody(name: contact?.name, handle: opened.handle),
+            requester: opened.account, conversation: opened.conversation
+        ))
+    }
+
+    /// The plan still stands after a wait (the picture's fetch): the same session as when the push
+    /// was opened (`before`: account, device and generation) is signed in,
+    /// the chat is still in its snapshot and its sender is a contact who is not blocked. Read
+    /// fresh from the shared files, as `decide` read them.
+    public func stillShows(_ plan: NotificationPlan, session before: MessagesSessionFile?) -> Bool {
+        guard let conversation = plan.conversation, let sender = plan.sender, let session = MessagesSessionFile.read(files.session),
+              session.signedIn, let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session), snapshot.conversation(conversation) != nil,
+              let contact = snapshot.contact(sender.accountID), !contact.blocked
+        else { return false }
+        return true
+    }
+}
+
 /// The extension's one network call: `GET /v1/queue/rows/{q}` with the shared session token
 /// (wire §6). It never acknowledges and never retries.
 public enum QueueRowFetch {
@@ -148,6 +195,13 @@ public enum NotificationRows {
     /// cannot be judged could hide a newer message.
     public static func read(_ rows: [DeliveredRow], thread: String, through: UInt64) -> [String] {
         rows.filter { $0.thread == thread && ($0.seq.map { $0 <= through } ?? false) }.map(\.identifier)
+    }
+
+    /// A request row whose asker no longer waits. A row without an asker (the extension could
+    /// not open it) goes only once no request waits at all.
+    public static func requestAnswered(requester: String?, asking: Set<String>) -> Bool {
+        guard let requester else { return asking.isEmpty }
+        return !asking.contains(requester.lowercased())
     }
 
     /// Rows of `thread` that show exactly `seq`.

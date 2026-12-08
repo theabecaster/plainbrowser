@@ -65,10 +65,8 @@ final class NearbyPairTests: XCTestCase {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 15))
         if field.hasKeyboardFocus { app.closeSearchSheet() }
-        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 5))
-        app.buttons["more"].tap()
-        let messages = app.buttons["menu.messages"]
-        XCTAssertTrue(messages.waitFor(timeout: 5), "Messages in More")
+        let messages = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messages.waitFor(timeout: 5), "Messages in the bar")
         messages.tap()
         let testSignIn = app.buttons["passportTestSignIn"].firstMatch
         for _ in 0..<6 where !testSignIn.waitFor(timeout: 2) {

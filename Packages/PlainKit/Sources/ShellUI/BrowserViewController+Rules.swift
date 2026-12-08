@@ -15,6 +15,7 @@ extension BrowserViewController {
         var state = ChromeState()
         state.usesVerticalBar = usesVerticalBar
         state.usesTopBar = chromeOnTop
+        state.isNarrowWindow = view.bounds.width > 0 && Double(view.bounds.width) < FixedChoices.phoneBarForwardMinWidth
         state.isEditing = isEditingAddress
         state.hasDownloads = !session.pool.downloads.downloads.isEmpty
         state.sideTabs = duo.layout?.showsSidebar ?? false
@@ -27,6 +28,7 @@ extension BrowserViewController {
         state.offersImport = offersImport
         state.offersMessages = offersMessages
         state.isMessagesInPane = isMessagesInPane
+        state.isMessagesSurfaceOpen = messagesUI.isSurfaceShown
         state.usesAssistiveTech = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = isEditingAddress && Self.isSearch(pill.textField.text ?? "")
@@ -139,20 +141,27 @@ extension BrowserViewController {
         // Under the gallery the page's own buttons rest; Tabs goes back to the page.
         let onPage = !isShowingGallery
         let tabsSlot: ControlVisibility = rules.tabsSlot == .hidden ? .hidden : .shown
+        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons: dim
+        // in their places, so the Messages button, selected, stays where it was and is the way
+        // back to the page (design review: a lone button jumped to the bar's end).
+        let rests = rules.barRestsForMessages
+        func resting(_ rule: ControlVisibility) -> ControlVisibility { rests && rule.isVisible ? .dimmed : rule }
         let visibility: [PageButton: ControlVisibility] = [
-            .back: rules.back,
-            .forward: rules.forward,
-            .tabs: tabsSlot,
-            .newTab: rules.newTab,
-            .more: rules.more,
+            .back: resting(rules.back),
+            .forward: resting(rules.forward),
+            .messages: rules.messagesButton,
+            .tabs: resting(tabsSlot),
+            .newTab: resting(rules.newTab),
+            .more: resting(rules.more),
         ]
         let phoneBar = usesSingleRow
         var forwardInBar = ControlVisibility.hidden
         for (kind, rule) in visibility {
             let applied = onPage || kind == .tabs ? rule : (rule.isVisible ? .dimmed : .hidden)
             if kind == .forward, phoneBar {
-                // The phone bar places Forward itself, after the others (`placeForward`).
-                forwardInBar = applied
+                // The phone bar places Forward itself, after the others (`placeForward`); a narrow
+                // phone's bar has no room for it (Back's long press and the page sheet have it).
+                forwardInBar = rules.forwardInPhoneBar ? applied : .hidden
             } else {
                 buttonBar.setVisibility(applied, for: kind)
             }

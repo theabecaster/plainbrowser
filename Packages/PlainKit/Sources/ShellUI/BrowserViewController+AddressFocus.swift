@@ -180,7 +180,8 @@ extension BrowserViewController {
                 return true
             }
             focusUI.copiedLink.markUsed()
-            load(url, kind: .typed)
+            // A pasted address, as a typed one: corrected if its site can't be found.
+            load(url, kind: .typed, typed: url.absoluteString)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")
             endAddressEditing()

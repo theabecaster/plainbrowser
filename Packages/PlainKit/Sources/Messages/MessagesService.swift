@@ -49,6 +49,8 @@ public final class MessagesService {
     /// Why the session ended, when the server said: the line on "Sign in again", or on the
     /// signed-out Passport after the account was deleted elsewhere. Nil once read.
     public private(set) var sessionEnd: MessagesSessionEnd?
+    /// Uploads and downloads under way, by message id: how far each has come (0 to 1).
+    public private(set) var transfers: [String: Double] = [:]
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -105,6 +107,8 @@ public final class MessagesService {
             if sessionEnd != end { sessionEnd = end }
         case .messagesChanged(let id):
             threads[id]?.thread?.reload()
+        case .transfer(_, let message, let fraction):
+            if transfers[message] != fraction { transfers[message] = fraction }
         }
     }
 
@@ -315,12 +319,29 @@ public final class MessagesService {
                 MessageItem(
                     id: id, conversationID: conversationID,
                     sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
-                    content: message.card.map { .card($0, text: message.text.isEmpty ? nil : message.text) } ?? .text(message.text),
+                    content: Self.optimisticContent(message),
                     reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
                 )
             )
         }
         return (id, now)
+    }
+
+    /// What the bubble shows before the store answers: the picked items with their small
+    /// pictures, uploading.
+    nonisolated static func optimisticContent(_ message: OutgoingMessage) -> MessageItem.Content {
+        let text = message.text.isEmpty ? nil : message.text
+        let items = message.attachments.enumerated().map { index, a in
+            MessageAttachment(
+                index: index, kind: a.kind == .photo ? .photo : a.kind == .video ? .video : .file, width: a.width ?? 0, height: a.height ?? 0,
+                durationMs: a.durationMs, thumb: a.thumb, file: a.kind == .file ? nil : a.file, state: .uploading, name: a.name,
+                mimeType: a.mimeType ?? "application/octet-stream",
+                byteSize: Int64((try? a.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            )
+        }
+        if let file = items.first, file.kind == .file { return .file(file, text: text) }
+        if !items.isEmpty { return .media(items, text: text) }
+        return message.card.map { .card($0, text: text) } ?? .text(message.text)
     }
 
     /// Stores a send. One that could not be stored shows "Not Delivered" and keeps what it
@@ -351,7 +372,12 @@ public final class MessagesService {
         try await backend.edit(messageID: message.id, conversationID: message.conversationID, text: text)
     }
 
-    /// Throws `.tooLate` after 24 hours.
+    /// Loads an attachment that waits for a tap (a large video, a file).
+    public func loadAttachment(_ message: MessageItem, index: Int) {
+        Task { await backend.loadAttachment(messageID: message.id, index: index, conversationID: message.conversationID) }
+    }
+
+    /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
         try await backend.unsend(messageID: message.id, conversationID: message.conversationID)
     }

@@ -1,0 +1,25 @@
+#if os(iOS)
+import BrowserCore
+import Foundation
+import Photos
+
+/// Save in the viewer: a photo or video added to Photos with add-only access
+/// (`NSPhotoLibraryAddUsageDescription`). Plain never asks to read the library: the browser
+/// may not carry `NSPhotoLibraryUsageDescription` (WebKit's `hasProhibitedUsageStrings`).
+nonisolated enum MediaSaving {
+    static func save(_ file: URL, video: Bool) async -> Bool {
+        // An isolated test run never adds to the owner's photo library.
+        if TestIsolation.isActive { return true }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return false }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: video ? .video : .photo, fileURL: file, options: nil)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+#endif

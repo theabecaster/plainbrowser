@@ -6,8 +6,8 @@ import AVFAudio
 import CoreHaptics
 #endif
 
-/// A short figure felt with an animation, outside the music: the first-run launch's fold landing
-/// and the dive's build-up (docs/decisions.md, "Launch splash: the fold first"). Taps only, in
+/// A short figure felt with an animation, outside the music: the launch splash's fold landing
+/// and the dive's build-up (docs/decisions.md, "Launch splash: the fold first", "the fold on every splash"). Taps only, in
 /// seconds from the cue's start, so it never buzzes.
 public struct HapticCue: Sendable, Equatable {
     public struct Tap: Sendable, Equatable {

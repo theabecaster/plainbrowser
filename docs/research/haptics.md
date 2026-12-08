@@ -57,7 +57,7 @@ Five lessons shape the rules in §2:
 
 ### Accessibility and devices
 - **System Haptics** (Settings > Sounds & Haptics) silences every generator. Plain has no switch of its own (`FixedChoices` line 41: "Haptics follow the iOS system setting"). This stays. One exception, scoped to decorative music haptics: the intro's haptic music has a glyph on the screens it plays on (`intro-haptics.md` §6); every UI haptic still follows System Haptics alone.
-- **Reduce Motion does not mute haptics.** docs/plan.md line 150 says "Haptics and motion follow the system's Reduce Motion setting". Change it to "Haptics follow System Haptics; under Reduce Motion they play with the crossfade". With motion reduced, the haptic often carries more of the meaning, not less.
+- **Reduce Motion does not mute haptics.** docs/plan.md line 150 says "Haptics and motion follow the system's Reduce Motion setting". Change it to "Haptics follow System Haptics; under Reduce Motion they play with the crossfade". With motion reduced, the haptic often carries more of the meaning, not less. That holds for UI haptics, which report something. Haptics scored to a motion (the launch splash's fold and dive taps) go with the motion under Reduce Motion (docs/ui-motion.md §4.4; decisions.md, "Haptics under Reduce Motion").
 - **VoiceOver.** Outcome haptics (success, failed, nothing there) still play when an action comes from a VoiceOver custom action, such as the bar's swipe actions in the gestures lane. Threshold haptics do not, because no finger is crossing anything. VoiceOver's own sounds handle focus.
 - **iPad.** No iPad has a Taptic Engine, so generators are silent there. View-attached generators with a location do play on Apple Pencil Pro, and on haptic trackpads where the system supports it. So Plain **does not gate on `CHHapticEngine.capabilitiesForHardware().supportsHaptics`**. It always calls the generator, which costs nothing when there is no hardware. Pointer hover gets none: the system's pointer effects are the feedback (iPad lane, `DesignSystem/Pointer.swift`).
 - **Hardware keyboard.** Key commands play nothing (§2, rule 8).
@@ -196,7 +196,9 @@ No surface is clearly better with a custom pattern:
   "charge-up" continuous pattern while pulling would be a long-running haptic during a scroll,
   which rule 5 and the HIG both advise against.
 - **Launch splash.** decisions.md line 2351 already settles this: "No haptic, no sound: it plays
-  on every cold launch". Agreed.
+  on every cold launch". Agreed. (Reversed by the owner, 2026-12-07: every splash has the fold's
+  tap and the dive's build-up, on Core Haptics under the haptic music's rules; decisions.md,
+  "Launch splash: the fold on every splash".)
 - **Intro mark landing.** A single `.tap` on landing is enough.
 
 Cost of Core Haptics: `CHHapticEngine` start latency, audio-session interplay with page media
@@ -480,7 +482,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 
 | Interaction | Haptic | Exact moment | Strength | Where | Lane |
 |---|---|---|---|---|---|
-| Launch splash (Metal dive) | none (decisions.md line 2351) | — | — | `FeatureUI/Splash/LaunchSplash.swift` | — |
+| Launch splash (fold and dive) | the fold's tap and the dive's build-up, Core Haptics (`SplashHaptics`; decisions.md, "Launch splash: the fold on every splash", 2026-12-07) | the corner landing; the dive's movement to its end | 0.8; 0.3 to 1.0 | `FeatureUI/Splash/LaunchSplash.swift` | — |
 | Start screen shortcuts (Private Tab, Reopen Tab, Archive) | Private Tab: none (the violet is the change). Reopen Tab: `.tap` via `reopenLastClosed`, **add**. Archive: none | after reopen succeeds | light | `BVC+Tabs.swift` `reopenLastClosed(source:)` | G, P, F. Phase 4 |
 | Spin the start-screen mark | none: a toy in continuous momentum (rule 5) | — | — | `TabGalleryUI/MarkView.swift` | P edits `EmptyTabView` |
 | New Private Tab (menus, "+" long press, start screen, a link's Open in Private Tab) | none: the chrome turns Night | — | — | `BVC+Tabs.swift` `openNewTab(private:)` | P |
@@ -506,6 +508,18 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Trackpad or Apple Pencil Pro (iPad) | location-aware plays come for free from §3.1 (`in:at:`) | — | — | — | I |
 | Tab dragged out to a new window (I) | none: the system's drag and new scene | — | system | I `TabDrag.swift` | I |
 | VoiceOver custom actions (bar swipe actions in G) | outcome haptics only. Wrap threshold-producing code paths with `withoutFeedback`, or call the commit path directly (G's actions already call `goBack`, `presentGallery`, …, which have no threshold haptics) | — | — | G `updatePillAccessibilityActions` | G |
+
+### 4.12a Messages: photos, videos and files (media-ui lane, 2026-12-07)
+
+| Interaction | Haptic | Exact moment | Strength | Where | Lane |
+|---|---|---|---|---|---|
+| A stack's top card swiped to the back | **add** `.selection`: a value changed in place (which photo is on top) | the release that commits (past 60 pt or a 400 pt/s flick); none when it settles back | selection | `FeatureUI/Messages/ConversationViewController.swift` `panned(_:)` | media-ui |
+| Save in the viewer or a photo's menu | **add** `.success` (it worked and the result is invisible), or `.failed` with "Couldn't save…" | when Photos answers | notification | `MediaViewerController.save()`, `ConversationViewController.saveAction(for:)` | media-ui |
+| A pick refused (a file over 100 MB, an item that can't be read, more than 10 photos) | **add** `.nothingThere` with its line | when the line shows | soft 0.5 | `ConversationViewController` `picking.onRefused` | media-ui |
+| A tap on "No longer available", a file still loading | **add** `.nothingThere` | the tap | soft 0.5 | `ConversationViewController.tappedMedia` | media-ui |
+| Bubble zooming into the viewer, the viewer's swipe down and its close, the carousel, the grid opening | none: the motion says it (ui-motion §4.1 rule 7, §4.5) | — | — | `MediaViewerController`, `ChatMediaView` | media-ui |
+| The + menu, the pickers, Quick Look, the message menu | none: system controls keep their own (rule 7) | — | system | `ChatComposerView`, `ChatAttachmentPicking` | media-ui |
+| Double tap: the quick reactions, a pick | none: a tap whose result shows on screen (rule 1) | — | — | `ChatTapbackView` | media-ui |
 
 ### 4.13 Counts
 

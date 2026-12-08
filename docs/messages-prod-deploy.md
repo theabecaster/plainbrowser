@@ -65,6 +65,11 @@ Leave unset (the prod defaults are right): `PORT` (Railway sets it), `PLAIN_ADDR
 `PLAIN_HISTORY_READ_TOTAL_BYTES` (4 GiB a day; review N17), `PLAIN_DB_MAX_CONNS`, `PLAIN_LOG_LEVEL`,
 `PLAIN_SHUTDOWN_GRACE_S`, `GET_PLAIN_AUTO`.
 
+Set while the app is in App Review (and kept for later submissions): `PLAIN_REVIEW_EMAIL`,
+`PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_EMAIL`, `PLAIN_REVIEW_TEAM_CODE`, from
+`scripts/review-account.sh railway` (docs/app-review-guide.md, "The review accounts"). Remove all
+four to turn the review sign-in off.
+
 Never set in prod: `PLAIN_DEV_AUTH_SECRET` (prod refuses to start with it). Set only by the
 restore runbook: `PLAIN_RESTORE_ID`, `PLAIN_DB_MOVED` (operations 7.6).
 

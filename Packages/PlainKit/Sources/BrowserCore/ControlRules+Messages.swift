@@ -22,16 +22,33 @@ extension ControlRules {
     /// alone. Selected while Messages is the side pane's section: a tap there hides the pane, as
     /// Safari's sidebar button does. Nothing unread: the start screen's shortcut, More's dot and
     /// the page sheet's chip are the ways in.
-    public func pillMessages(_ unread: MessagesUnread) -> PillMessagesFace {
-        guard state.offersMessages, unread.showsDot, !state.isEditing, !state.isHidingItems else { return .hidden }
-        return state.isMessagesInPane ? .selected : .shown
-    }
+    ///
+    /// Since 2026-12-07 (later, owner: "add the messages button to the side bar and equivalent in
+    /// other screens and take messages out from in the three dots menu"): the bar's own Messages
+    /// button (`messagesButton`) is the way in everywhere, so the pill's glyph is gone.
+    public func pillMessages(_ unread: MessagesUnread) -> PillMessagesFace { .hidden }
 
-    /// The red dot on More (`ellipsis`) while something is unread: the page sheet it opens holds
-    /// Messages' chip. Only where More shows.
-    public func moreShowsUnread(_ unread: MessagesUnread) -> Bool {
-        state.offersMessages && unread.showsDot && more.isVisible
-    }
+    /// More carries no Messages dot: the page sheet no longer holds Messages; the bar's Messages
+    /// button carries the unread itself.
+    public func moreShowsUnread(_ unread: MessagesUnread) -> Bool { false }
+
+    /// The bar's Messages button (owner, 2026-12-07): in every bar Plain draws (the phone's bottom
+    /// row, the top bar, the skinny bar, the Duo's vertical bar), on pages and the start screen,
+    /// in private tabs too (Messages is a place, not a page: nothing of the tab reaches it),
+    /// wherever the app has Messages. The bar steps away while editing, finding and picking, and
+    /// the button with it.
+    public var messagesButton: ControlVisibility { state.offersMessages ? .shown : .hidden }
+
+    /// The button's face: selected while Messages is on screen (the side pane's section, or its
+    /// full-screen surface beside the Duo's vertical bar). A tap then goes back to the page.
+    public var messagesButtonSelected: Bool { state.isMessagesInPane || state.isMessagesSurfaceOpen }
+
+    /// Messages fills the window beside the Duo's vertical bar (the outer screen): the bar's page
+    /// buttons rest, dim in their places (they act on a page that is not on screen, and the bar
+    /// keeps its shape), and the Messages button, selected,
+    /// is the way back (owner, 2026-12-07: "the side button in the duo outer screen should change
+    /// when in messages").
+    public var barRestsForMessages: Bool { state.isMessagesSurfaceOpen && state.usesVerticalBar }
 }
 
 /// The Messages glyph in the pill (`ControlRules.pillMessages`).

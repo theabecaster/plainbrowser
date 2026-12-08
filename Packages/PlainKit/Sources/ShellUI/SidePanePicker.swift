@@ -16,7 +16,7 @@ import UIKit
 /// section moves the pill and the segments on one spring (`Motion.selection`) while the old
 /// word fades and the new one arrives. A tap mid-flight retargets from where everything is.
 final class SidePanePicker: UIControl {
-    let sections: [SidePaneSection]
+    private(set) var sections: [SidePaneSection]
     private(set) var selectedIndex = 0
     /// A segment was tapped (not called for `select(_:animated:)`).
     var onSelect: (Int) -> Void = { _ in }
@@ -44,13 +44,7 @@ final class SidePanePicker: UIControl {
         pill.layer.shadowOffset = CGSize(width: 0, height: 1)
         pill.layer.shadowRadius = 3
         track.addSubview(pill)
-        for (index, section) in sections.enumerated() {
-            let segment = SidePanePickerSegment(section: section)
-            segment.addAction(UIAction { [weak self] _ in self?.tapped(index) }, for: .primaryActionTriggered)
-            Pointer.highlight(segment)
-            track.addSubview(segment)
-            segments.append(segment)
-        }
+        segments = sections.map(makeSegment)
         accessibilityElements = segments
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
             (picker: SidePanePicker, _) in picker.restyle()
@@ -60,6 +54,69 @@ final class SidePanePicker: UIControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    private func makeSegment(_ section: SidePaneSection) -> SidePanePickerSegment {
+        let segment = SidePanePickerSegment(section: section)
+        segment.addAction(UIAction { [weak self, weak segment] _ in
+            guard let self, let segment, let index = segments.firstIndex(of: segment) else { return }
+            tapped(index)
+        }, for: .primaryActionTriggered)
+        Pointer.highlight(segment)
+        track.addSubview(segment)
+        return segment
+    }
+
+    /// The sections change (Messages arrives after the picker was built): segments kept for the
+    /// sections that stay, new ones made, `selected` the one on screen. Animated (on screen), the
+    /// segments and the pill move to their new places on the picker's spring (`Motion.selection`)
+    /// while a new segment fades in where it lands; Reduce Motion: a crossfade. Never a jump.
+    func setSections(_ sections: [SidePaneSection], selected: Int, animated: Bool) {
+        guard sections != self.sections else { return select(selected, animated: animated) }
+        let kept = Dictionary(uniqueKeysWithValues: segments.map { ($0.section, $0) })
+        for segment in segments where !sections.contains(segment.section) { segment.removeFromSuperview() }
+        var arriving: [SidePanePickerSegment] = []
+        segments = sections.map { section in
+            if let segment = kept[section] { return segment }
+            let segment = makeSegment(section)
+            segment.restyle(traits: traitCollection)
+            arriving.append(segment)
+            return segment
+        }
+        self.sections = sections
+        accessibilityElements = segments
+        selectedIndex = sections.indices.contains(selected) ? selected : 0
+        for (i, segment) in segments.enumerated() { segment.isSelected = i == selectedIndex }
+        applyDots()
+        let layout = makeLayout()
+        guard animated, window != nil, !bounds.isEmpty else {
+            UIView.performWithoutAnimation { apply(layout, labels: true) }
+            return
+        }
+        // The new segments start where they land, unseen, so only the others and the pill travel.
+        UIView.performWithoutAnimation {
+            for (i, span) in layout.spans.enumerated() where arriving.contains(segments[i]) {
+                let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+                segments[i].frame = CGRect(
+                    x: rtl ? layout.trackWidth - span.maxX : span.x, y: 0, width: span.width, height: track.bounds.height
+                )
+                segments[i].place(labelled: layout.showsLabel && i == selectedIndex)
+                segments[i].alpha = 0
+            }
+        }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.sidePanePicker, id: signposter.makeSignpostID(), "sections")
+        let changes = {
+            self.apply(layout, labels: true)
+            for segment in arriving { segment.alpha = 1 }
+        }
+        if Motion.prefersCrossfade {
+            Motion.crossfade(self, changes: changes) { signposter.endInterval(Signposts.sidePanePicker, interval) }
+            return
+        }
+        UIView.animate(Motion.selection, changes: changes, completion: {
+            signposter.endInterval(Signposts.sidePanePicker, interval)
+        })
+    }
 
     /// The paper card in light, a lifted white in dark: the thumb the system's control draws.
     private static let pillColor = UIColor { traits in

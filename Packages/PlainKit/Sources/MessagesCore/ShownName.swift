@@ -12,8 +12,15 @@ public enum ShownName {
     static let blank = CharacterSet(charactersIn: " \t\n\r")
 
     public static func of(name: String?, handle: String) -> String {
-        if let name = name?.trimmingCharacters(in: blank), !name.isEmpty { return name }
-        return bare(handle)
+        given(name) ?? bare(handle)
+    }
+
+    /// The name the person set, trimmed; nil when they set none (blank counts as none). Screens
+    /// that write a missing name as "@username" (Add Friends) ask this, so every screen agrees on
+    /// who has a name.
+    public static func given(_ name: String?) -> String? {
+        guard let name = name?.trimmingCharacters(in: blank), !name.isEmpty else { return nil }
+        return name
     }
 
     /// The handle without the `plain.` namespace (the whole handle when stripping leaves nothing).

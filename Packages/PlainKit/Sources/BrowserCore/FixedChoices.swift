@@ -121,19 +121,38 @@ public enum FixedChoices {
     /// its keyboard stays down until this far into the dive: iOS draws the keyboard above every
     /// window of the app, so it would lie over the splash. It rises as the dive lands, when the
     /// opening has cleared the screen: a keyboard coming up through the moving sheet was a third
-    /// motion over the other two (design review). A touch brings it at once.
-    public static let splashKeyboardAt: TimeInterval = 0.6
+    /// motion over the other two (design review). A touch brings it at once. 0.45, not 0.6: the
+    /// keyboard shows its first rows ~0.1 s (device) to ~0.25 s (simulator) after it is asked
+    /// for, so at 0.6 it started rising ~0.2 s after the dive had cleared, a beat late (captures,
+    /// 2026-12-07). Asked for at 0.45, it comes up as the dive's last edge leaves the screen.
+    public static let splashKeyboardAt: TimeInterval = 0.45
+    /// The status bar turns from the icon field's text color to the app's this far into the dive,
+    /// as the opening's edge passes the top of the screen (captures, 2026-12-07: the hole covers
+    /// the status bar from about two thirds of the dive). Left to the splash window's removal,
+    /// dark text sat over a dark app for ~0.3 s.
+    public static let splashStatusBarAt: TimeInterval = 0.45
     /// The app starts this much larger under the hole and settles to its size as the hole opens,
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
 
     // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
 
-    /// On the first-run launch only (the intro is under the splash), the P's corner lies flat as
-    /// paper on the first frame and turns over to the icon's fold before the dive (the owner's
-    /// ask, 2026-12-05). Every other launch is unchanged: no fold, no extra pictures, no delay.
-    public static let splashFoldsOnFirstRun = true
-    /// On that launch only, the most the first frame waits for the splash's and the fold's
+    /// Every splash folds: the P's corner lies flat as paper on the first frame and turns over
+    /// to the icon's fold before the dive (the owner's ask, 2026-12-05, for the first run; every
+    /// splash since 2026-12-07: "All should do this"). When a splash shows is unchanged
+    /// (`SplashGate`: cold launches only). Reduce Motion: no fold.
+    public static let splashFolds = true
+    /// Every splash is felt: a tap as the corner lands and a build-up through the dive (owner,
+    /// 2026-12-07). The haptic music's rules still apply (`HapticCuePlayer`: the music glyph,
+    /// Low Power Mode, a hot phone, another app's audio); Reduce Motion has none.
+    public static let splashHaptics = true
+    /// A splash that folds starts turning the corner this long after its first frame, against
+    /// `splashHandoff`'s 0.3 s for the dive: iOS's fade from the launch screen to the first frame
+    /// took 4 to 5 frames (0.13 to 0.17 s) in the simulator strips, and the turn starts slowly
+    /// on its eased curve, so it never shows inside the fade. A longer still mark read as waiting
+    /// on a launch seen every day (design review, 2026-12-07).
+    public static let splashFoldHandoff: TimeInterval = 0.2
+    /// On the first-run launch only, the most the first frame waits for the splash's and the fold's
     /// pictures (drawn off the main thread as the scene connects). The intro is up far sooner
     /// than the browser, so without it the fresh install outran them and had no fold and no
     /// haptics (owner's Duo, 2026-12-05). The system's launch screen covers the wait; past it
@@ -1438,6 +1457,12 @@ public enum FixedChoices {
     /// glyph yields only when fewer characters than this would be left (2026-11-29: it came and
     /// went by site on a 6.3" phone, where whole hosts rarely fit beside it).
     public static let privatePillKeepsHostCharacters = 10
+    /// The phone bar keeps Forward in its row only from this window width (points): narrower (the
+    /// SE and the mini, 375 pt), Back, the pill, Messages, Tabs and More already fill it, and with
+    /// Forward too the pill was about 119 pt, a host cut to a few letters. There Forward is in
+    /// Back's long press and the page sheet's address row (the lead's call, 2026-12-07, open to
+    /// the owner's veto; docs/decisions.md, "The SE's phone bar").
+    public static let phoneBarForwardMinWidth: Double = 390
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

@@ -108,7 +108,7 @@ Top to bottom, first match wins. Counting in the badge follows the same row.
 
 | Case | Push | Sound | Counts |
 |---|---|---|---|
-| Sender blocked, or conversation is a request | none | — | no |
+| Sender blocked, or conversation is a request | none (a new request: one kind `r` push, below) | — | no |
 | `self`, `control` other than `retract`, typing, `notify: none` | none | — | no |
 | DM, muted (any `notify`) | none | — | no |
 | Group, muted, `normal` or `quiet` | none | — | no |
@@ -117,6 +117,12 @@ Top to bottom, first match wins. Counting in the badge follows the same row.
 | Unmuted, `quiet` (a reaction to your message), nothing unread | Messages row, passive | no | no |
 | Unmuted, `quiet`, something unread | none | — | no |
 | `retract` | Filtered push if the entitlement exists, else none (below) | no | recount |
+
+**Friend requests (owner, 2026-12-07).** A request's envelopes still never push. A new request
+queues one quiet push of kind `r`, once per (recipient, sender) pair, never past a block or the
+recipient's report, at most 10 a day per recipient: "Ana wants to add you" (or "@ana …"), never
+the message. Wire format: `docs/messages-api.md` §13; rules: `docs/decisions.md`, "Friend-request
+notifications".
 
 **Presentation override.** After eligibility and counting, while Plain is active,
 `userNotificationCenter(_:willPresent:)` returns no options: no banner, list row or sound. It
@@ -171,7 +177,9 @@ without it the server never sends them.
 | Unnamed group | "Ana, Ben and 2 more" (system) | as group | |
 | Mentions row | Trip | "Ana: @you are you in?" | "2 mentions" |
 | Reaction | Ana | "Reacted ❤️ to your message" (the reaction names its target by id only, and the extension holds no history to quote) | — |
-| Card, photo, video | Ana | caption's first line, else "Sent a link"; "Photo"; "Video" | — |
+| Card, photo, video | Ana | caption's first line, else "Sent a link"; "Photo", "3 Photos"; "Video"; "2 Photos, 1 Video" | — |
+| File | Ana | caption's first line, else the file's name ("Packing list.pdf") | — |
+| Photo's picture (2026-12-07) | | The first photo of a `media` message shows as the row's picture: the extension fetches its object (`GET /v1/attachments/{id}`, then the presigned URL; not on Low Data Mode, not with Show Previews: Never), checks its length and SHA-256, opens it chunk by chunk to a file and hands iOS a JPEG of at most 1,024 px made by ImageIO's thumbnail path. Only up to 4 MiB sealed and 8 s (`NotificationChoices.picture*`); else, and for videos and files, text only | |
 | Unverified or not decrypted | Plain | "New message" | — |
 
 No exclamation marks, no "You have", no emoji added by Plain. No haptics of Plain's: the
@@ -263,7 +271,7 @@ for every case.
 3. §8 "Sending, exactly once": notification jobs are created for every recipient device, open
    stream or not; the foreground delegate shows nothing.
 4. §8 "What gets a push": the mention flag becomes the `notify` value; contract v1 (section 10)
-   replaces the prose; requests and blocks never push.
+   replaces the prose; blocks never push, and a request pushes once, kind `r` (2026-12-07).
 5. §8 "Push": rows, the reservation before sending and silent retries, sound gates, busy jobs,
    the visible signal, priorities and expirations. "Silent pushes are not used" stays; clear and
    unsend pushes are filtered alert pushes, sent only with the entitlement.

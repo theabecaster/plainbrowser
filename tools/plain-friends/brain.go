@@ -65,7 +65,7 @@ func (f *Friend) onCommit(ctx context.Context, r rowCommit) {
 	if f.observe != nil {
 		return
 	}
-	if head == nil || !head.IsMember(f.st.AccountID) || c.ActorAccount == f.st.AccountID || cs.Accepted {
+	if head == nil || !head.IsMember(f.st.AccountID) || c.ActorAccount == f.st.AccountID || cs.Accepted || f.cfg.Review != nil {
 		return
 	}
 	f.logf("joined %s %s, accepting", map[uint8]string{1: "dm", 2: "group"}[c.Kind], r.conv)
@@ -99,6 +99,10 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 		f.logf("got %s in %s", b.T, h.ConversationID)
 		return
 	}
+	if f.cfg.Review != nil && !f.isReviewer(ctx, from) {
+		f.logf("ignored a %s from %s (not @%s)", b.T, from, f.cfg.Review.Handle)
+		return
+	}
 	cs.Seen++
 	text := ""
 	if b.Text != nil {
@@ -106,7 +110,7 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 	}
 	link := b.T == "card" || strings.Contains(text, "https://")
 	f.logf("got %s in %s", b.T, h.ConversationID)
-	if f.isFriend(from) {
+	if f.isFriend(from) && f.cfg.Review == nil {
 		if cs.Kind == proto.KindGroup && cs.Seen == 1 && cs.Replies == 0 {
 			cs.Replies++ // counted now: a second friend's line arriving meanwhile is not answered too
 			line := pick(persona(f.st.Name).Group)
@@ -171,6 +175,11 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 func (f *Friend) reply(ctx context.Context, conv, person proto.ID, text string, link bool, quote *proto.Reply) error {
 	cs := f.conv(conv)
 	answer := replyTo(f.st.Name, text, link)
+	if f.cfg.Review != nil {
+		// Review mode: a plain answer, nothing that could read as a glitch.
+		cs.Replies++
+		return f.say(ctx, conv, answer, quote)
+	}
 	switch {
 	case !cs.Edited && cs.Replies >= 1:
 		cs.Edited = true
@@ -286,7 +295,11 @@ func (f *Friend) profile(ctx context.Context, conv proto.ID) {
 	if cs.Profiled {
 		return
 	}
-	body := mustJSON(map[string]any{"t": "profile", "name": title(f.st.Name)})
+	name := persona(f.st.Name).Display
+	if name == "" {
+		name = title(f.st.Name)
+	}
+	body := mustJSON(map[string]any{"t": "profile", "name": name})
 	if _, _, err := f.send(ctx, Send{Conv: conv, Body: body, Class: proto.ClassControl, SelfCopy: true}); err != nil {
 		f.logf("profile: %v", err)
 		return

@@ -138,6 +138,8 @@ public enum AutoFillCapture: Sendable, Equatable {
             for index in form.block(around: start) {
                 guard let match = form.matches[index], fields[index]?.isVisible == true else { continue }
                 let text = value(index)
+                // A list left alone beside a typed "MM / YY" says nothing about the card.
+                guard !text.isEmpty else { continue }
                 switch match.kind {
                 case .cardNumber: number += text.filter(\.isNumber)
                 case .cardName: name = text

@@ -230,7 +230,7 @@ struct AutoFillEngineTests {
         let tab = try await open("/checkout", in: harness)
         let offer = try #require(try await focus("first", in: harness, tab: tab))
         let outcome = await tab.fill(.address(Self.address), for: offer)
-        #expect(outcome.filled == 6)
+        #expect(outcome.filled == 7)
         #expect(try await values(["email", "first", "last", "street", "city", "state", "zip"], in: harness, tab: tab)
             == ["ada@example.com", "Ada", "Lovelace", "1 Infinite Loop", "Cupertino", "CA", "95014"])
         // Nothing of the card moved.

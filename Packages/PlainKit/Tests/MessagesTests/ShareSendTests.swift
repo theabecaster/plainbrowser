@@ -177,7 +177,10 @@ import Testing
         let w = try await Self.world()
         let group = try await w.pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await w.pair.ben.accountID])
         let targets = try await Self.targets(w.share, count: 2)
-        try await eventually("Ben is in the group") { await w.pair.ben.probe.conversations.contains { $0.id == group } || w.pair.ben.probe.requests.contains { $0.id == group } }
+        try await eventually("Ben is in the group") {
+            let chats = await w.pair.ben.probe.conversations, asks = await w.pair.ben.probe.requests
+            return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+        }
         let result = await w.share.send(.init(url: nil, text: "to both"), to: targets)
         #expect(result.sent.count == 2 && result.failed.isEmpty)
         try await eventually("Ben has it in each") {

@@ -311,16 +311,20 @@ final class NoticeView: UIView {
         label.adjustsFontForContentSizeCategory = true
         label.textColor = Palette.textPrimary
         label.numberOfLines = 0
-        let row = UIStackView(arrangedSubviews: [symbol, label])
-        row.alignment = .firstBaseline
-        row.spacing = Spacing.s
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        // The label alone gives the height: a baseline-aligned stack came out one line short
+        // when the sentence took more than one line (the last line was cut).
+        symbol.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
+        addSubview(symbol)
+        addSubview(label)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            symbol.leadingAnchor.constraint(equalTo: leadingAnchor),
+            symbol.firstBaselineAnchor.constraint(equalTo: label.firstBaselineAnchor),
+            label.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: Spacing.s),
+            label.topAnchor.constraint(equalTo: topAnchor),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         isAccessibilityElement = true
     }

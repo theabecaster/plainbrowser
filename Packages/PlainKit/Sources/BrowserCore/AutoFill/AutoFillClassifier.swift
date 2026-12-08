@@ -22,7 +22,10 @@ public enum AutoFillClassifier {
             guard isCandidate(field) else { continue }
             switch declared(field) {
             case .kind(let kind, let section):
-                matches[field.index] = AutoFillMatch(kind: kind, isDeclared: true, section: section)
+                // A field whose own words say "security code" is one, whatever its token says:
+                // a page can't have a code filled, or kept, by calling its field a name.
+                let read = kind != .cardCode && saysSecurityCode(field) ? AutoFillKind.cardCode : kind
+                matches[field.index] = AutoFillMatch(kind: read, isDeclared: true, section: section)
             case .other:
                 // The site said what it is, and it is nothing Plain fills (a password, a
                 // one-time code, a birthday): never second-guessed from words.
@@ -251,6 +254,14 @@ public enum AutoFillClassifier {
 
     /// The field's name and id are the strongest words (a developer wrote them for this field);
     /// then its label, its accessibility label and its placeholder.
+    /// The field's name, id, label or placeholder names a card's security code.
+    static func saysSecurityCode(_ field: AutoFillField) -> Bool {
+        guard let rule = rules.first(where: { $0.kind == .cardCode }) else { return false }
+        return [field.name, field.id, field.label, field.ariaLabel, field.placeholder]
+            .filter { !$0.isEmpty }.map(normalized)
+            .contains { text in rule.words.contains(where: text.contains) && !rule.unless.contains(where: text.contains) }
+    }
+
     static func guessed(_ field: AutoFillField) -> AutoFillKind? {
         if field.type == "month" { return .cardExpiry }
         let texts = [field.name, field.id, field.label, field.ariaLabel, field.placeholder]

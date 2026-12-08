@@ -152,9 +152,11 @@ public enum AutoFillCapture: Sendable, Equatable {
                 default: break
                 }
             }
-            if name.isEmpty { name = [given, family].filter { !$0.isEmpty }.joined(separator: " ") }
-            // A name with no letter in it is not a name: a page that calls its security code
-            // field a name field gets nothing kept from it.
+            // A name, or a part of one, with no letter in it is not a name: a page that calls
+            // its security code field a name field gets nothing kept from it.
+            if name.isEmpty {
+                name = [given, family].filter { $0.contains(where: \.isLetter) }.joined(separator: " ")
+            }
             if !name.contains(where: \.isLetter) { name = "" }
             if let month, let year {
                 let card = PaymentCard(number: number, expiryMonth: month, expiryYear: year, holderName: name)

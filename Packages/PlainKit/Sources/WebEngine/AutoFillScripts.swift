@@ -158,6 +158,10 @@ enum AutoFillScripts {
             if ((own || beside) && !REPLACED.has(hit.localName) && !hit.firstElementChild) {
               const paints = (style, pseudo) => {
                 if (pseudo && (style.content === 'none' || style.content === 'normal')) return false;
+                // A border, an outline or a shadow can be drawn as wide as a field.
+                const edged = ['Top', 'Right', 'Bottom', 'Left'].some((side) =>
+                  style['border' + side + 'Style'] !== 'none' && parseFloat(style['border' + side + 'Width']) > 0);
+                if (edged || style.boxShadow !== 'none' || (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0)) return true;
                 return style.backgroundImage !== 'none' || style.backdropFilter !== 'none'
                   || !/^(transparent|rgba\\(.*,\\s*0\\))$/.test(style.backgroundColor)
                   || (pseudo && /url\\(|gradient\\(/.test(style.content));
@@ -270,6 +274,7 @@ enum AutoFillScripts {
             const before = forms.get(keys.get(owner));
             const entry = {
               els: Object.freeze(list.slice()), sigs: Object.freeze(fields.map(signature)), owner, pinned,
+              roots: Object.freeze(list.map((field) => field.getRootNode())),
               marked: null, touched: before ? before.touched : false, held: null, watching: false,
             };
             keys.set(owner, key);
@@ -286,8 +291,8 @@ enum AutoFillScripts {
           const same = (entry, index) => {
             const el = entry.els[index];
             if (!el || !isField(el) || !el.isConnected) return null;
-            // Still in the form it was read in.
-            if ((el.form || document) !== entry.owner) return null;
+            // Still in the form, and in the document or component, it was read in.
+            if ((el.form || document) !== entry.owner || el.getRootNode() !== entry.roots[index]) return null;
             return signature(describe(el, el)) === entry.sigs[index] ? el : null;
           };
           // The snapshot a sent form is read from: its form's newest that the engine has marked.
@@ -344,7 +349,9 @@ enum AutoFillScripts {
             filled.delete(el);
             if (el === focused) post({ t: 'edit', doc, empty: el.value === '' });
             if (!CAPTURES) return;
-            typed.set(el, digest(heldText(el)));
+            typed.set(el, {
+              digest: digest(heldText(el)), sig: signature(describe(el, el)), form: el.form || document, root: el.getRootNode(),
+            });
             for (const entry of forms.values()) {
               if (entry.els.includes(el)) entry.touched = true;
             }
@@ -526,7 +533,12 @@ enum AutoFillScripts {
               const el = same(entry, index);
               if (!el || filled.has(el) || el.type === 'password') continue;
               const value = heldText(el);
-              if (!value || typed.get(el) !== digest(value)) continue;
+              // Typed by the user, still what they typed, and typed into the field as it is
+              // now: a code typed into a code field that then calls itself a ZIP field is not
+              // reported under its new name.
+              const mine = typed.get(el);
+              if (!value || !mine || mine.digest !== digest(value) || mine.sig !== entry.sigs[index]
+                  || mine.form !== entry.owner || mine.root !== entry.roots[index]) continue;
               out[index] = String(value).slice(0, TEXT);
               any = true;
             }

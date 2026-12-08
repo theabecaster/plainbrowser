@@ -306,6 +306,32 @@ struct AutoFillPlanTests {
         #expect(Set(stored.keys) == ["id", "number", "expiryMonth", "expiryYear", "holderName"])
     }
 
+    @Test func aCodeFieldCalledANameFieldIsACodeField() throws {
+        // The token says name, the field's own words say security code: the words win, so the
+        // code is neither filled nor kept.
+        let form = AutoFillForm(fields: [
+            AutoFillField(index: 0, autocomplete: "cc-given-name", label: "Security code", value: "123"),
+            AutoFillField(index: 1, autocomplete: "cc-family-name", value: "Lovelace"),
+            AutoFillField(index: 2, autocomplete: "cc-number", value: "4242 4242 4242 4242"),
+            AutoFillField(index: 3, autocomplete: "cc-exp", value: "03 / 29"),
+            AutoFillField(index: 4, autocomplete: "postal-code", placeholder: "CVC"),
+        ])
+        #expect(form.matches[0]?.kind == .cardCode)
+        #expect(form.matches[4]?.kind == .cardCode)
+        #expect(form.group(at: 0) == nil)
+        guard case .card(let kept) = try #require(AutoFillCapture.captures(from: form).first) else { Issue.record("no card"); return }
+        #expect(kept.holderName == "Lovelace")
+        // And a part of a name that is only digits is dropped even with no such words.
+        let bare = AutoFillForm(fields: [
+            AutoFillField(index: 0, autocomplete: "cc-given-name", value: "123"),
+            AutoFillField(index: 1, autocomplete: "cc-family-name", value: "Lovelace"),
+            AutoFillField(index: 2, autocomplete: "cc-number", value: "4242 4242 4242 4242"),
+            AutoFillField(index: 3, autocomplete: "cc-exp", value: "03 / 29"),
+        ])
+        guard case .card(let other) = try #require(AutoFillCapture.captures(from: bare).first) else { Issue.record("no card"); return }
+        #expect(other.holderName == "Lovelace")
+    }
+
     @Test func aSentFormWithABadNumberKeepsNothing() {
         func captures(_ number: String, _ expiry: String) -> [AutoFillCapture] {
             AutoFillCapture.captures(from: AutoFillForm(fields: [

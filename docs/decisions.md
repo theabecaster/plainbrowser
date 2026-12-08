@@ -11883,7 +11883,8 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
     (under 10% with its ancestors), smaller than 8 px, pushed off the page, clipped away by an
     ancestor, `aria-hidden`, covered by another element, disabled or read-only fields get nothing.
     A cover is anything a tap on the field's middle would land on, except the field's own label
-    and see-through text beside it (a placeholder a site draws itself). So is a field more than
+    and see-through text beside it (a placeholder a site draws itself). See-through means no
+    background, border, outline or shadow, on it or its `::before` and `::after`. So is a field more than
     1500 px above or below the focused one, or off to the side of the screen: a page made tall or
     wide to park fields where nobody looked. This is the hidden-field phishing attack answered.
     Two holes stay, as in every browser: a cover drawn with `pointer-events:none` hides a field
@@ -11894,7 +11895,7 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
     field's own words (tag, type, `autocomplete`, name, id, label, placeholder). At the fill, a
     field whose words changed since gets nothing, and if the focused field changed nothing fills
     at all: a page can't swap fields under an offer while Face ID is up. The same holds for a
-    field moved to another form, and each field is checked once more after the `keydown` the fill
+    field moved to another form or another component, and each field is checked once more after the `keydown` the fill
     sends, the one moment the page's code runs before a value is written.
   - Fields the user already typed in are left (the focused one is replaced).
   - Cards only on HTTPS pages, in HTTPS frames (`autoFillCardsNeedHTTPS`); the offer is not made
@@ -11933,8 +11934,11 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
   only from a field that
   still says what it said when the engine read it (a name field turned into a code field reports
   nothing), and only on events the browser made itself. Typing a page dispatches counts in Debug
-  builds only, for the tests. A card's name with no letter in it is dropped (a code field called
-  a name field), and a card number typed into an address field is never kept (addresses sync).
+  builds only, for the tests. What a field said about itself when the user typed in it must be
+  what it says when the form is read (a code typed into a code field that then calls itself a ZIP
+  field is not reported). A field whose own words say "security code" is one whatever its
+  `autocomplete` token says, a part of a card's name with no letter in it is dropped, and a card
+  number typed into an address field is never kept (addresses sync).
   An offer waits at most 30 seconds behind a sheet and is dropped when
   its tab is no longer on screen (`autoFillSaveOfferWait`). A card open in Settings closes when
   the app goes to the background. The shell asks in

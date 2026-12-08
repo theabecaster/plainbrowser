@@ -526,10 +526,9 @@ extension WebViewPool {
         guard let css = (value as? NSNumber)?.doubleValue, css > 0 else { return scrollView.contentOffset.y }
         // Scrolled natively: a script's scroll stops at the document's end, short of the room
         // the shell adds under the page for the bar. A scroll since the measure counts toward it.
+        // Not held to the scroll range's end: the shell gives a short page the room it needs.
         let left = CGFloat(css) * scrollView.zoomScale - (scrollView.contentOffset.y - measuredAt)
-        let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
-        let y = min(scrollView.contentOffset.y + left, end)
-        return max(y, scrollView.contentOffset.y)
+        return max(scrollView.contentOffset.y + left, scrollView.contentOffset.y)
     }
 }
 #endif

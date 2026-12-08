@@ -218,13 +218,13 @@ struct AutoFillEngineTests {
             return [view ? view.offsetTop + view.height : innerHeight, r('name').bottom, r('pay').bottom]
             """, in: harness, tab: tab) as? [Double])
         let (viewBottom, nameBottom, payBottom) = (rects[0], rects[1], rects[2])
-        // The bar's top 10 px above the name's bottom.
+        // The bar (with its gap) from 10 px above the name's bottom.
         let barTop = nameBottom - 10
         let scrollView = try #require(harness.pool.scrollView(for: tab))
         let before = scrollView.contentOffset.y
         let target = try #require(await tab.autoFillRevealOffset(clearance: viewBottom - barTop))
         let lift = (target - before) / scrollView.zoomScale
-        #expect(abs(lift - (payBottom - barTop + 8)) < 1.5, "moved \(lift), Pay's bottom \(payBottom), bar \(barTop)")
+        #expect(abs(lift - (payBottom - barTop)) < 1.5, "moved \(lift), Pay's bottom \(payBottom), bar \(barTop)")
     }
 
     @Test func typingPutsTheOfferAwayAndAnEmptyFieldBringsItBack() async throws {

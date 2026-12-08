@@ -513,12 +513,12 @@ enum AutoFillScripts {
                 const scope = el.form || el.closest('form') || el.getRootNode();
                 const after = [...scope.querySelectorAll('input,select,textarea,button')].filter((x) =>
                   x !== el && x.type !== 'hidden' && !x.disabled && (el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING));
-                const fits = (r) => r.bottom - rect.top <= bottom - top - 16;
+                const fits = (r) => r.bottom - rect.top <= bottom - top - 4;
                 // Covered by the bar once the page has moved up by `lift`: under it, not wholly
                 // under the keyboard (the keyboard's own Next reaches those).
                 const covered = (r, lift) => r.width >= 8 && r.height >= 8 && r.bottom - lift > bottom
                   && r.top - lift < bottom + clearance;
-                const lift = () => Math.max(0, want - bottom + 8);
+                const lift = () => Math.max(0, want - bottom);
                 for (const x of after.slice(0, 20)) {
                   const r = x.getBoundingClientRect();
                   if (r.width < 8 || r.height < 8 || r.bottom <= bottom) continue;
@@ -535,8 +535,9 @@ enum AutoFillScripts {
                   if (covered(r, lift()) && fits(r)) want = Math.max(want, r.bottom);
                 }
               }
+              // `clearance` already keeps a small gap above the bar; the field keeps one above it.
               if (want <= bottom) return 0;
-              return Math.min(want - bottom + 8, Math.max(0, rect.top - top - 8));
+              return Math.min(want - bottom, Math.max(0, rect.top - top - 4));
             },
           };
           Object.defineProperty(globalThis, '__plainAutoFill', { value: Object.freeze(api) });

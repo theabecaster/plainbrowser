@@ -95,10 +95,14 @@ final class AutoFillTests: XCTestCase {
         assertClear(bar, of: number, and: next, for: 1.5, "at its first show")
         XCUIDevice.shared.orientation = .landscapeLeft
         pause(1.5)
+        // In landscape the field still has the keyboard and the capsule stays off it.
+        XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left in landscape")
+        assertClear(bar, of: number, and: [], for: 0.5, "in landscape")
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width })
         pause(1)
-        if bar.exists { assertClear(bar, of: number, and: next, for: 0.5, "after a turn") }
+        XCTAssertTrue(bar.waitFor(timeout: 3), "the capsule left after a turn")
+        assertClear(bar, of: number, and: next, for: 0.5, "after a turn")
     }
 
     /// Samples the capsule's place for `seconds`: never on `focused`; never on a control of
@@ -110,7 +114,7 @@ final class AutoFillTests: XCTestCase {
         let end = Date().addingTimeInterval(seconds)
         repeat {
             let capsule = bar.frame
-            guard !capsule.isEmpty else { continue }
+            XCTAssertFalse(capsule.isEmpty, "the capsule has no place \(when)")
             XCTAssertFalse(capsule.intersects(focused.frame), "the capsule covers the focused field \(when): \(capsule) \(focused.frame)")
             for control in next {
                 let frame = control.frame

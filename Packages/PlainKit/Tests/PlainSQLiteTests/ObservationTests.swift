@@ -107,6 +107,75 @@ import Testing
         #expect(try await values.wait(timeout: 10) { $0.count >= 2 } == [1, 2])
     }
 
+    // MARK: Changes a failed statement committed
+
+    /// The writer connection of either kind.
+    func nativeWriter(_ database: TestDatabase) -> SerialConnection {
+        if let pool = (database.writer as? DatabasePool)?.base as? NativeDatabasePool { return pool.writer }
+        return ((database.writer as? InMemoryDatabase)!.base as! NativeInMemoryDatabase).writer
+    }
+
+    /// Outside a transaction, `INSERT OR FAIL` keeps (and commits) the rows before the failing
+    /// one. As on GRDB, that failed statement notifies no one: its changes wait for the next
+    /// commit. Here they must not be lost on the way.
+    func commitTwoRowsThenFail(_ database: TestDatabase) async {
+        await #expect(throws: DatabaseError.self) {
+            try await database.writer.writeWithoutTransaction { db in
+                try db.execute(sql: "INSERT OR FAIL INTO syncOutbox VALUES ('a', 'x'), ('b', 'x'), ('a', 'y')")
+            }
+        }
+    }
+
+    /// Another observer stopping used to clear every pending change.
+    @Test(arguments: WriterKind.allCases)
+    func pendingChangesSurviveAnotherObserverStopping(_ kind: WriterKind) async throws {
+        let database = try make(kind)
+        let values = countStream(database, tracking: ["syncOutbox"], removeDuplicates: false)
+        try await values.wait { $0 == [0] }
+        let other = Collector(database.writer.observe(tracking: ["other"], removeDuplicates: false) { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM other")!
+        })
+        try await other.wait { $0 == [0] }
+        await commitTwoRowsThenFail(database)
+        other.cancel()
+        let writer = nativeWriter(database)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await writer.onQueue({ $0.registry!.tables.count }) != 1, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(await writer.onQueue { $0.registry!.tables.count } == 1, "the stopped observer is still registered")
+        // A commit to a table no one observes now delivers what was pending.
+        try await database.writer.write { db in try db.execute(sql: "INSERT INTO other VALUES (1)") }
+        #expect(try await values.wait(timeout: 10) { $0.last == 2 }.last == 2)
+    }
+
+    /// An in-memory read's end used to drop every pending change.
+    @Test(arguments: WriterKind.allCases)
+    func pendingChangesSurviveARead(_ kind: WriterKind) async throws {
+        let database = try make(kind)
+        let values = countStream(database, tracking: ["syncOutbox"], removeDuplicates: false)
+        try await values.wait { $0 == [0] }
+        await commitTwoRowsThenFail(database)
+        #expect(try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM syncOutbox") } == 2)
+        try await database.writer.write { db in try db.execute(sql: "INSERT INTO other VALUES (1)") }
+        #expect(try await values.wait(timeout: 10) { $0.last == 2 }.last == 2)
+    }
+
+    /// An autocommit `INSERT … RETURNING` read only to its first row commits when the operation
+    /// resets it. That commit used to wait for some later statement to be delivered.
+    @Test(arguments: WriterKind.allCases)
+    func aCommitAtTheOperationsEndIsDelivered(_ kind: WriterKind) async throws {
+        let database = try make(kind)
+        let values = countStream(database, tracking: ["syncOutbox"], removeDuplicates: false)
+        try await values.wait { $0 == [0] }
+        let entity = try await database.writer.writeWithoutTransaction { db in
+            try String.fetchOne(db, sql: "INSERT INTO syncOutbox VALUES ('a', 'x') RETURNING entity")
+        }
+        #expect(entity == "a")
+        // No other statement runs: the operation's own end must deliver the commit.
+        #expect(try await values.wait(timeout: 10) { $0.last == 1 }.last == 1)
+    }
+
     @Test(arguments: WriterKind.allCases)
     func aFetchErrorEndsTheStream(_ kind: WriterKind) async throws {
         let database = try make(kind)

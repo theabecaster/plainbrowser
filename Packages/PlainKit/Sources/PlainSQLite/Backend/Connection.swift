@@ -199,6 +199,9 @@ final class NativeConnection {
     /// `Database`'s life for this operation.
     private func endOperation() {
         resetActiveStatements()
+        // A reset can end an autocommit statement's transaction (an `INSERT … RETURNING` read
+        // only to its first row commits there). Deliver it now, not with some later statement.
+        if registry != nil { deliverIfNeeded(wasInTransaction: false, outcome: .succeeded) }
         deliverDeferred()
         resetActiveStatements()
         database.isLive = false
@@ -505,8 +508,12 @@ final class NativeConnection {
         // transaction's COMMIT, which GRDB reports as a commit.
         let committed = end.completion != .rollback
         // Read-only transactions are not notified (GRDB enters query_only before its read
-        // transaction for that reason); their callbacks wait for the next transaction.
-        if queryOnlyDepth > 0 { return }
+        // transaction for that reason); their callbacks wait for the next transaction. A read
+        // changes nothing, so its `dirty` is what a failed statement left pending: keep it.
+        if queryOnlyDepth > 0 {
+            registry.dirty |= end.dirty
+            return
+        }
         // Only the callbacks registered before the transaction ended: one registered later, from
         // another callback, waits for the next transaction, as on GRDB.
         let count = registry.pending.firstIndex { $0.registration >= end.registrationLimit } ?? registry.pending.count

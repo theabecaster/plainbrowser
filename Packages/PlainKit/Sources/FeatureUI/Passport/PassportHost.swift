@@ -114,7 +114,9 @@ public final class PassportHost {
         // string (In-App Browser Privacy, docs/decisions.md).
         nearby = BonjourNearbyTransport.isAvailable() ? { service in
             PassportNearby(session: NearbySession(
-                transport: BonjourNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service)
+                transport: BonjourNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service),
+                // Conversations mark who is near while this runs, and only then.
+                presence: .shared
             ), service: service)
         } : nil
         let safety = MessagesSafety(engine: messages)

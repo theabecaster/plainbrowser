@@ -3,6 +3,7 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 import ImageIO
+import Nearby
 import Observation
 import UniformTypeIdentifiers
 
@@ -43,6 +44,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// card, without a picture) went, and a text and a photo wait for her accept. A message
         /// that is exactly "accept" makes her accept.
         case pending
+        /// The standard and crowd worlds with People Nearby running (docs/research/nearby.md, "In a
+        /// conversation"): Ana near (a DM), two of Run club, six of Climbing, and Ben, who was
+        /// asked and has not accepted, near too: his mark never shows.
+        case nearby
+        /// The same people coming and going: near for 6 s, gone for 6 s, over and over (the
+        /// motion strips).
+        case nearbyCycle = "nearby-cycle"
     }
 
     public private(set) var me: ChatPerson
@@ -60,6 +68,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// Uploads and downloads in progress, by message.
     private var transfers: [UUID: Double] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
+    /// Who People Nearby shows near now (the `nearby` scenarios), before the conversation's rules.
+    public private(set) var nearbyPeople: Set<UUID> = []
+    @ObservationIgnored private var nearbyTask: Task<Void, Never>?
     private var drafts: [UUID: String] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
     private var held: [UUID: [UUID: [ChatMessage]]] = [:]
@@ -91,6 +102,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .keychange { buildKeyChange() }
         if scenario == .crowd { buildCrowd() }
         if scenario == .pending { buildPending() }
+        if scenario == .nearby || scenario == .nearbyCycle { buildNearby(cycles: scenario == .nearbyCycle) }
         loadPictures()
     }
 
@@ -112,6 +124,23 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func messages(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
     public func members(of conversation: UUID) -> [ChatMember] { membership[conversation] ?? [] }
+
+    /// The service's rules on the made-up data (`NearbyPresence.qualifying`): friends only, never
+    /// someone asked who has not accepted, never a DM waiting for its accept.
+    public func nearby(in conversation: UUID) -> Set<UUID> {
+        guard !nearbyPeople.isEmpty, let summary = summary(conversation), !summary.isWaitingForAccept else { return [] }
+        let candidates = summary.isGroup ? members(of: conversation).filter { !$0.isMe }.map(\.person) : summary.people
+        let ids = NearbyPresence.qualifying(
+            candidates.map(\.id.uuidString), near: Set(nearbyPeople.map { $0.uuidString.lowercased() }), me: me.id.uuidString,
+            friends: Set(friends.map(\.id.uuidString)), blocked: [], requests: Set(requested.map(\.id.uuidString))
+        )
+        return Set(ids.compactMap(UUID.init(uuidString:)))
+    }
+
+    /// Sets who is near (tests, the strips).
+    public func setNearby(_ people: Set<UUID>) {
+        if nearbyPeople != people { nearbyPeople = people }
+    }
     public func draft(in conversation: UUID) -> String { drafts[conversation] ?? "" }
 
     public func setDraft(_ text: String, in conversation: UUID) {
@@ -520,6 +549,8 @@ extension MessagesFixtureModel {
         public static let bookClub = MessagesFixtureModel.id(108)
         /// The pending scenario's request Gabriela has not accepted.
         public static let gabriela = MessagesFixtureModel.id(110)
+        /// The nearby scenarios' big group.
+        public static let climbing = MessagesFixtureModel.id(111)
     }
 
     private func build() {
@@ -823,6 +854,33 @@ extension MessagesFixtureModel {
 
     /// The crowd scenario's extras, over the standard world: fourteen more friends, each with a
     /// chat a little older than the last, and a group of four.
+    /// The `nearby` scenarios: the crowd's friends, a bigger group, and who is near.
+    private func buildNearby(cycles: Bool) {
+        buildCrowd()
+        let crowd = (0..<14).map { Self.id(20 + $0) }
+        let people = friends.filter { crowd.contains($0.id) }
+        let ben = requested.first
+        let date = Calendar.current.date(byAdding: .hour, value: -2, to: now) ?? now
+        // Ben was asked and has not accepted; Lucía is in the group but not near.
+        add(Conversation.climbing, title: "Climbing", people: Array(people.prefix(8)) + (ben.map { [$0] } ?? []), group: true, messages: [
+            ChatMessage(id: Self.id(9240), sender: people[2], isOwn: false, text: "Wall at 6?", date: date),
+        ], pinned: true)
+        conversations.sort { $0.date > $1.date }
+        let near: Set<UUID> = [Self.id(1), Self.id(5), Self.id(7)] // Ana; Sam and Noor of Run club
+            .union(people[1...6].map(\.id)).union(ben.map { [$0.id] } ?? [])
+        guard cycles else {
+            nearbyPeople = near
+            return
+        }
+        nearbyTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(6))
+                guard let self else { return }
+                self.nearbyPeople = self.nearbyPeople.isEmpty ? near : []
+            }
+        }
+    }
+
     private func buildCrowd() {
         let names = [
             ("Lucía Fernández", "lucia"), ("Tomás Okonkwo-Bright", "tomas"), ("Hana Sato", "hana"), ("Omar Haddad", "omar"),

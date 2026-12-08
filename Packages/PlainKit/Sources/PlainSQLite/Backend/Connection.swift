@@ -45,11 +45,29 @@ extension DatabaseError {
     }
 }
 
+/// How long a reader waits for a lock: GRDB's pool default.
+let readerBusyTimeoutMilliseconds: Int32 = 10_000
+
+/// How long the writer waits for SQLite's WAL write lock before its write fails with
+/// `SQLITE_BUSY`. The writer is the only connection that writes, but a READONLY reader takes the
+/// write lock for a moment when it reads the WAL index header while the writer rewrites it
+/// (SQLite's `walIndexReadHdr`: a torn read retries under the write lock). Without a wait, a
+/// write that starts in that moment failed ("database is locked"): twice in about 155,000 fuzz
+/// pool runs under load, and on demand when the reader is held there (2026-12-08). That moment is
+/// microseconds, stretched by preemption to milliseconds; SQLite retries after 1, 2, 5, 10 ms and
+/// so on. 5 s is hundreds of times any preemption, so a real write is never lost to it, and short
+/// enough that a lock that never frees (a bug, or some other process writing) still surfaces as
+/// an error rather than a stalled writer queue. Writes run on the writer's own queue, never the
+/// main thread, so a wait cannot freeze the UI. Checkpoints do not wait (`checkpoint`).
+let writerBusyTimeoutMilliseconds: Int32 = 5_000
+
 /// One connection. Not thread-safe: `SerialConnection` owns it and touches it only on its queue.
 final class NativeConnection {
     let handle: OpaquePointer
     let role: ConnectionRole
     let path: String
+    /// The busy timeout set at open (0: none): `checkpoint` lifts it and puts it back.
+    private let busyTimeout: Int32
     /// The contract object closures receive; one per connection, live only inside an operation.
     private(set) var database: Database!
     /// Change tracking: writer and in-memory connections only.
@@ -78,16 +96,20 @@ final class NativeConnection {
     fileprivate var traceBody: (@Sendable (TraceEvent) -> Void)?
     private(set) var isClosed = false
 
-    private init(handle: OpaquePointer, role: ConnectionRole, path: String) {
+    private init(handle: OpaquePointer, role: ConnectionRole, path: String, busyTimeout: Int32) {
         self.handle = handle
         self.role = role
         self.path = path
+        self.busyTimeout = busyTimeout
         registry = role == .reader ? nil : ObservationRegistry()
         database = Database(native: self)
     }
 
-    /// Opens and sets up a connection, in the order of design section 2's table.
-    static func open(path: String, role: ConnectionRole, prepare: (Database) throws -> Void) throws -> NativeConnection {
+    /// Opens and sets up a connection, in the order of design section 2's table. `busyTimeout`
+    /// (milliseconds) replaces the role's own, for tests.
+    static func open(
+        path: String, role: ConnectionRole, busyTimeout: Int32? = nil, prepare: (Database) throws -> Void
+    ) throws -> NativeConnection {
         var flags = SQLITE_OPEN_NOMUTEX | sqliteOpenExtendedResultCodes
         flags |= role == .reader ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
         var handle: OpaquePointer?
@@ -98,7 +120,12 @@ final class NativeConnection {
             throw DatabaseError(resultCode: code, message: message)
         }
         // From here on, a failure closes the handle in deinit.
-        let connection = NativeConnection(handle: handle, role: role, path: path)
+        let roleTimeout: Int32 = switch role {
+        case .reader: readerBusyTimeoutMilliseconds
+        case .writer: writerBusyTimeoutMilliseconds
+        case .memory: 0
+        }
+        let connection = NativeConnection(handle: handle, role: role, path: path, busyTimeout: busyTimeout ?? roleTimeout)
         try connection.setUp(prepare: prepare)
         return connection
     }
@@ -106,7 +133,7 @@ final class NativeConnection {
     private func setUp(prepare: (Database) throws -> Void) throws {
         database.isLive = true
         defer { database.isLive = false }
-        if role == .reader { sqlite3_busy_timeout(handle, 10_000) }
+        if busyTimeout > 0 { sqlite3_busy_timeout(handle, busyTimeout) }
         plain_sqlite_disable_double_quoted_strings(handle)
         try executeUncached("PRAGMA foreign_keys = ON")
         installAuthorizer()
@@ -720,6 +747,11 @@ final class NativeConnection {
         }
         var walFrames: Int32 = -1
         var checkpointed: Int32 = -1
+        // A checkpoint answers SQLITE_BUSY at once when a reader holds an old snapshot, as before
+        // the writer had a busy timeout: its callers retry later (Maintenance, messages-storage
+        // S10.4) and must not hold the writer queue while a long read finishes.
+        if busyTimeout > 0 { sqlite3_busy_timeout(handle, 0) }
+        defer { if busyTimeout > 0 { sqlite3_busy_timeout(handle, busyTimeout) } }
         let code = sqlite3_wal_checkpoint_v2(handle, "main", kind, &walFrames, &checkpointed)
         switch code {
         case SQLITE_OK: return

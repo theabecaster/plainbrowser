@@ -118,12 +118,18 @@ public struct AIReport: Sendable, Equatable {
     /// address literal's ":" "[" "]") is nil too: no percent escape, zone or non-ASCII byte, so
     /// the phone and the server write every address alike.
     public static func sanitizedURL(_ string: String) -> String? {
+        // A percent escape or a zone in the address's authority is refused as the server does,
+        // before Foundation decodes it.
+        if let start = string.range(of: "://") {
+            let authority = string[start.upperBound...].prefix { !"/?#".contains($0) }
+            if authority.contains("%") { return nil }
+        }
         guard var parts = URLComponents(string: string), let scheme = parts.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", let host = parts.percentEncodedHost, !host.isEmpty,
+              scheme == "http" || scheme == "https", let host = parts.encodedHost, !host.isEmpty,
               host.utf8.allSatisfy(Self.isHostByte)
         else { return nil }
         parts.scheme = scheme
-        parts.percentEncodedHost = host.lowercased()
+        parts.encodedHost = host.lowercased()
         parts.user = nil
         parts.password = nil
         parts.query = nil

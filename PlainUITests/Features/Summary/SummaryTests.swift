@@ -161,6 +161,9 @@ final class SummaryTests: XCTestCase {
         reason.tap()
         XCTAssertTrue(send.isEnabled)
         send.tap()
+        // The footer sits under the reasons, below the fold on a phone.
+        pause(0.8)
+        app.swipeUp()
         let failed = app.staticTexts.matching(NSPredicate(format: "label == %@", "Couldn't send the report.")).firstMatch
         XCTAssertTrue(failed.waitFor(timeout: 3), "a failed send says so and the sheet stays")
         attachMainScreen("r3-failed")

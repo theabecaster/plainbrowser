@@ -747,6 +747,43 @@ Items carry no opening secret: the sender's signature covers the plaintext (prot
 `report_id` is the idempotency key (moderation: same hash returns the first answer, other hash 409
 `report_conflict`). 202 `{"report_id", "status": "received"}`.
 
+### 12a. AI summary reports
+
+`POST /v1/ai-reports` (32 KiB), the Report row of a summary (docs/privacy.md, "Reporting a
+summary"; shared with Android, whose plan calls it SRV-24). **No session is read**: the request
+has no `Authorization`, no account and no device id, signed in or not. `Plain-Client` is required
+as on every route. Every member below is required and no other is accepted (400 `malformed`);
+`summarize` carries `page_url` only, `browse` carries `query` and `sources` only.
+
+```json
+{"report_id": "<UUIDv7>", "feature": "summarize" | "browse", "reason": 1,
+ "answer": "Heading\n• A point.", "model": "apple-intelligence 27.2", "platform": "ios",
+ "created_at": 1796745600,
+ "page_url": "https://example.com/a"}
+{"…common…", "feature": "browse", "query": "trail shoes", "sources": ["https://a.example/x"]}
+```
+
+- `reason` 1 Wrong or misleading, 2 Offensive, 3 Harmful or dangerous, 4 Something else.
+- `answer` 1 to 8,192 bytes of UTF-8 (no NUL): the text as shown, without citation numbers. `model`
+  1 to 64 printable ASCII bytes. `platform` `ios` or `android`. `created_at` Unix seconds, 1 to
+  2^53 - 1.
+- `page_url` the page's address by the URL rule, or `""` when it is not http or https. `sources`
+  0 to 5 addresses by the URL rule, in citation order. The **URL rule**: http or https only;
+  user info, query and fragment removed; scheme and host lowercased; an ASCII host only; over
+  2,048 bytes, cut to scheme and host (port kept). The server refuses an address the rule
+  would change.
+- `query` 1 to 512 bytes. The **query rule** (device only): trimmed; up to 512 bytes as is;
+  longer, the longest prefix of whole extended grapheme clusters within 509 bytes, then `…`
+  (U+2026). The search itself is never cut.
+- 200 `{"report_id", "status": "received"}`; the same `report_id` again is 200 and changes
+  nothing (and counts nothing). 429 `rate_limited`: 10 a day per source address (its keyed hash in
+  `rate_limits`) and 500 a day for everyone (health code `ai_reports_cap` while reached).
+- Stored in `ai_reports` (migration 0028), listed by `plain-server reports list` after comment
+  reports, shown by `reports show <id>`, closed with `--outcome no_action`; the owner's "New
+  report" push as for other reports. Deleted 90 days after receipt (job `expire_ai_reports`).
+- Fixture: `docs/messages-fixtures/ai-reports.json` (query cuts, URL cases, bodies and answers),
+  read by the Go handler tests and the app's tests.
+
 ## 13. Push payloads
 
 Contract v1, moved here from the notifications spec §10:

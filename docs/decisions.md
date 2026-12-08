@@ -12970,7 +12970,6 @@ keys until the server refused, and a refusal it heard was its own alone.
 - **Not chosen: opening Plain from the sheet.** Share extensions have no supported way to open
   their app (docs/research/messages-placement.md §4); a responder-chain trick may break or fail
   review.
-||||||| 7e4c22f6
 
 
 ## Delete for me follows the account (2026-12-08, delete-for-me-account, MS-212)
@@ -12995,4 +12994,31 @@ phone only: nothing was recorded, the log kept the words, and a new phone restor
   more than 90 days ago at the bound, and if still full deletes the records anyway without
   remembering the new ids (a late copy may then be stored again; phones forget it again when they
   see it). The app drops a batch the server refuses as such, instead of retrying it forever.
-||||||| dd1eec6d
+## Reporting a summary (2026-12-08, summary-report)
+
+Owner-approved 2026-12-08. App Store 1.2 (and Play's AI-content rule) asks apps that generate
+content for a way to flag it without leaving the app. Summarize Page and Browse for Me write on
+the phone, so the summary sheet gets one quiet Report row (docs/state-rules.md, "Summary →
+Report").
+
+- **Its own route, anonymous.** `POST /v1/ai-reports` (docs/messages-api.md §12a), not
+  `/v1/reports`, which needs reported accounts and signed evidence. No session is read and no
+  account or device id is sent: a report never ties a page or a search to a person, and it works
+  signed out, as summaries do. The design is the Android plan's (06-delivery-roadmap 5.8, SRV-24)
+  so both platforms send one body; Android follows iOS.
+- **What is sent is what the sheet shows.** The answer's text (the owner needs it to judge the
+  report: the model's output is not kept anywhere else), the reason, and the page's address or
+  the search's copy with the cited addresses, after the URL rule (no query, fragment or user
+  info). The page's text is never sent. Reasons are four, no note: a note invites personal data,
+  and a summary has no person to describe.
+- **Differences from the Android plan's wording, chosen for iOS.** A row at the end of the
+  summary, not a sheet menu (the sheet has no menu, and a menu for one item hides it). The
+  failure is the sheet's footer line, not a toast (a toast would sit under the sheet), worded as
+  Site Comments' report: "Couldn't send the report." `page_url` may be `""` when the page's
+  address is not http or https, so such a summary can still be reported. A host that is not ASCII
+  is dropped by the URL rule on both sides. The answer is cut by the query rule at 8,192 bytes.
+- **Abuse.** 10 a day per source address (keyed hash, deleted within two days by the limits' sweep) and 500 a day overall, with the
+  `ai_reports_cap` health code; the same report id twice is stored once. Kept 90 days.
+- **Deploy order.** The server first: a build with the row against a server without the route
+  answers 404, which the sheet shows as "Couldn't send the report." Older builds never call it.
+

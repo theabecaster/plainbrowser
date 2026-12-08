@@ -54,7 +54,9 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 |---|---|---|---|
 | Swipe the address bar left / right | Next / previous tab; past the last, New Tab | Every bottom bar; the pill in the top bar | Tabs menu: Previous Tab, Next Tab |
 | Swipe up from the address bar | All tabs | Bottom bars (not the top bar, not with side tabs) | Tabs button, Show All Tabs |
-| Edge swipe from the leading edge | Back; on a link's first page, back to its opener | Every page | Back |
+| Edge swipe from the leading edge | Back: in Reader, closes it (the reader follows the finger); then the page's history; on a link's first page, back to its opener | Every page | Back |
+| Edge swipe, or a swipe toward the trailing edge from anywhere (iOS 26's full-width swipe) | Back to the screen before, following the finger; let go short and it stays. In a conversation a swipe right on a message is a reply; off a message, or from the edge, it is Back (iMessage's rule) | Every pushed screen: Messages' conversations (also in the side pane, where it goes before the pane's close swipe), Settings' and the Passport's pages, About's credits | Back |
+| Swipe down on a sheet | Close it (the system's) | Every sheet without a Back; a sheet that must not lose work holds (Report while sending) | Done |
 | Edge swipe from the trailing edge | Forward while the page has somewhere forward; else, on the Duo's inner screen, opens the side pane | Every page | Forward; More: Show Side Pane |
 | Pull the page down | Reload: the arrow runs through the brand's colors, fills with Lagoon when armed (haptic) and spins until the load ends | Loaded pages, not the reader or an error | More: Reload |
 | Pinch in on a page at its smallest zoom | Summarize the page (Arc Search's): a firm tap as the fingers close past 70 %, a tick if they open back; lift armed and the summary opens. It was All Tabs on the inner screen (Safari on iPad) until 2026-12-02 | Every screen, wherever Summarize Page is offered; a pinch that starts zoomed in stays zoom | More: Summarize |

@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import os
 import PerfSignposts
 import Storage
 import UIKit
@@ -197,8 +198,15 @@ extension BrowserViewController {
             beginAddressEditing()
         case .addTab(let dropsFallback):
             // The new tab stays whatever its field does next: closing the field untouched leaves it
-            // on its start screen (owner, 2026-11-30: "It stays").
-            let tab = session.tabs.newTab(isPrivate: isPrivate)
+            // on its start screen (owner, 2026-11-30: "It stays"). A list with no tab but its
+            // fallback, off screen, gets that one as the new tab, so no empty tab is left beside it.
+            let tab: Tab
+            if let lone = offscreenLoneFallback(private: isPrivate, profile: nil) {
+                session.tabs.store.endFallback(lone.id)
+                tab = lone
+            } else {
+                tab = session.tabs.newTab(isPrivate: isPrivate)
+            }
             show(tab)
             beginAddressEditing()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
@@ -494,4 +502,54 @@ extension BrowserViewController {
         }
     }
 }
+
+#if DEBUG
+extension BrowserViewController {
+    /// Debug builds only (`-PlainPrivateWalk <seconds>`): after `delay`, walks into private and
+    /// out again the ways a person does, with pauses, for frame strips of the mode change
+    /// (docs/state-rules.md, "Leave Private"): New Private Tab from a page, its field closed,
+    /// Leave Private from the private start screen; a private page opened, then Leave Private
+    /// from it. `page` is the address the private page loads (`-PlainPrivateWalkPage`).
+    public func debugPrivateWalk(after delay: Double, page: URL?) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
+            let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
+            // Each step's time on the main thread, and how late the pause after it woke (a hang
+            // shows there), as `[plain-walk]` lines.
+            func settle(_ name: String, from start: CFTimeInterval, pause seconds: Double = 1.8) async {
+                let ran = CACurrentMediaTime() - start
+                try? await Task.sleep(for: .seconds(seconds))
+                let late = CACurrentMediaTime() - start - ran - seconds
+                logger.log("[plain-walk] \(name, privacy: .public) ran \(Int(ran * 1000)) ms, pause late \(Int(late * 1000)) ms")
+            }
+            guard let self else { return }
+            var start = CACurrentMediaTime()
+            openNewTab(private: true)
+            await settle("enter", from: start)
+            start = CACurrentMediaTime()
+            endAddressEditing()
+            await settle("close field", from: start)
+            start = CACurrentMediaTime()
+            leavePrivate()
+            await settle("leave from start", from: start)
+            start = CACurrentMediaTime()
+            endAddressEditing()
+            await settle("close field", from: start)
+            guard let page else { return }
+            start = CACurrentMediaTime()
+            let tab = session.tabs.newTab(isPrivate: true)
+            tab.load(page)
+            show(tab)
+            await settle("private page", from: start, pause: 3)
+            start = CACurrentMediaTime()
+            leavePrivate()
+            await settle("leave from page", from: start)
+            start = CACurrentMediaTime()
+            endAddressEditing()
+            await settle("close field", from: start)
+        }
+    }
+}
+#endif
 #endif

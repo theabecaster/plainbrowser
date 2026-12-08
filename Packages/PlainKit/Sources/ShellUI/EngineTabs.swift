@@ -287,12 +287,26 @@ final class EngineTabs {
     }
 
     /// Open tabs besides `id`, regular and private together, empty tabs too (the rules' `others`).
+    /// A list that holds only its fallback holds no tab (`loneFallback`): closing a list's last
+    /// tab leaves it with none, whichever list is on screen (owner, 2026-12-07).
     func otherTabCount(besides id: TabID?) -> Int {
         var count = 0
-        for isPrivate in [false, true] {
+        for isPrivate in [false, true] where loneFallback(private: isPrivate) == nil {
             count += entries(private: isPrivate).count { $0.id != id }
         }
         return count
+    }
+
+    /// The list's fallback when it is all the list holds, still untouched
+    /// (`TabStore.loneFallback`): that list has no tab of the user's. It stays the tab on screen
+    /// where it shows, but no card, row or count stands for it.
+    func loneFallback(private isPrivate: Bool, profile: ProfileID? = nil) -> TabID? {
+        store.loneFallback(in: window, private: isPrivate, profile: profile).flatMap { isEmpty($0) ? $0 : nil }
+    }
+
+    /// The tabs the user has in a list: none while it holds only its fallback.
+    func userTabCount(private isPrivate: Bool, profile: ProfileID? = nil) -> Int {
+        loneFallback(private: isPrivate, profile: profile) == nil ? entries(private: isPrivate, profile: profile).count : 0
     }
 
     /// The tab of a list the user saw last.

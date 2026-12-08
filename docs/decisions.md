@@ -12839,12 +12839,15 @@ and the top of Pay, and the page never moved).
 - **Gaps that let the field and Pay fit on small screens.** The reveal keeps 4 pt between what
   it clears and the capsule, and lets the focused field's top reach the visible top when that is
   what it takes (16 and 8 pt before): on the SE field-to-Pay is 284 pt in 292 pt, on the Duo's
-  outer screen 284 in 285. Where they still don't fit (the Duo's inner screen with the keyboard
-  up), the focused field wins, as before.
+  outer screen 284 in 285. Where they still don't fit, the focused field wins, as before: on the
+  Duo's inner screen with the keyboard up the page rests under the top bar and the tab strip
+  (118 pt) and the card number to the name on card is 215 pt in 207, so the capsule sits on the
+  name's middle there (the keyboard's Next and the field's ends still reach it).
 - **Where things are comes from the shell, in the page's own coordinates.** The script no longer
-  reads the visual viewport for the capsule's place: the shell gives the visible top (under a
-  top bar too, `obscuredContentInsets`), a 4 pt gap above the capsule and the keyboard's top, and
-  the script compares them with the fields in document coordinates.
+  reads the visual viewport for the capsule's place (on the Duo it does not shrink for the
+  keyboard): the shell gives a 4 pt gap above the capsule and the keyboard's top, the engine the
+  visible top (the top bar's edge, `obscuredContentInsets`, else the scroll inset), and the
+  script compares them with the fields in document coordinates.
 - **A short page gets the room to move.** A checkout's last step can be shorter than the screen:
   the move is no longer held to the scroll range's end, and the shell adds what is missing to
   the room under the page while the capsule shows (never less while it shows, none after).

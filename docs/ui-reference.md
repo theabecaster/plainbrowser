@@ -140,6 +140,11 @@ Every text field lays out on every screen Plain supports with the keyboard up
   card. "Open as Tab" is the only way a post becomes a tab, and it moves the page as it is:
   nothing reloads and a playing video keeps playing. Beside the side pane the viewer takes the
   page area and the chat stays (docs/state-rules.md, "The post viewer").
+- **Post View** (docs/decisions.md, "Post View"): Plain's own view of a social post, the
+  platform's official embed under Plain's header (who posted, where) with **Show Website**, a
+  tinted capsule, always on screen. The pill leads with "Post View", as with "Reader". It shows
+  by itself when a post's link stays in Plain, never in place of the platform's app; Show
+  Website, Back or the platform's refusal leave it for the real page in one crossfade.
 - **A message's actions are where Messages has them**: the long press (reactions on top, then
   Reply, Copy, Save, Edit, Undo Send), a swipe toward the trailing edge to reply, a double tap on
   its text for the reactions alone. Undo Send for 2 minutes and Edit for 15 (5 times), as in

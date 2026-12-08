@@ -8,13 +8,13 @@ import XCTest
 final class PostViewTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil { server = try startTestServer() }
         var origin = server.address("")
         if origin.hasSuffix("/") { origin.removeLast() }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore", "-PlainPostViewTestSite", origin]
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainPostViewTestSite", origin] + extra
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         go(app, to: "/post-links")
@@ -99,5 +99,31 @@ final class PostViewTests: XCTestCase {
         app.webViews.links["Removed post"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15), "the real page took its place")
         XCTAssertFalse(postView(app).exists, "never a broken frame")
+    }
+
+    /// The motion, slowed ten times (`-PlainAnimationSpeed 0.1`), as a strip of frames: the
+    /// link's page crossfading to Post View, Show Website holding Post View's picture until the
+    /// page has drawn and crossfading to it, and Back. Runs on request (`PLAIN_CAPTURE=1`).
+    func testCaptureMotionStrip() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch(extra: ["-PlainAnimationSpeed", "0.1"])
+        func strip(_ name: String, frames: Int) {
+            for index in 1...frames {
+                shot("\(name)-\(index)")
+                pause(0.25)
+            }
+        }
+        app.webViews.links["Shared post"].tap()
+        strip("1-open", frames: 8)
+        XCTAssertTrue(postView(app).waitFor(timeout: 10))
+        pause(2)
+        shot("2-post-view")
+        app.buttons["postFrame.open"].firstMatch.tap()
+        strip("3-website", frames: 12)
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10))
+        app.buttons["back"].firstMatch.tap()
+        strip("4-back", frames: 6)
+        app.webViews.links["Removed post"].tap()
+        strip("5-unavailable", frames: 20)
     }
 }

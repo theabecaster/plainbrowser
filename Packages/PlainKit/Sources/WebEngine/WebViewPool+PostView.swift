@@ -64,10 +64,23 @@ extension WebViewPool {
         Signposts.signposter.emitEvent(Signposts.postViewShow, "\(link.platform.rawValue, privacy: .public) \(coversPage ? "over" : "new", privacy: .public)")
         framePost(FramedPost(link: link), in: tab)
         tab.postFrame?.coversPage = coversPage
+        // A change of what the page area shows, in place: a crossfade from the page the link was
+        // on (ui-motion §4.2), never a cut.
+        if let surface = tab.postFrame?.surface, surface.window != nil {
+            surface.alpha = 0
+            UIView.animate(
+                withDuration: EngineChoices.postViewRevealFade, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                surface.alpha = 1
+            }
+        }
         if coversPage { tab.set(\.canGoBack, true) }
         // The tab shows the post now: its title, its address (`showPostFrame`) and, once the
         // frame is on screen, its embed. The page under it is no longer loading.
         tab.set(\.isLoading, tab.postFrame?.phase == .loading)
+        // A visit to the post, as its page would have been: History finds it later (the shell
+        // keeps none for a private tab, and a viewer's page in no list reports nothing).
+        if let post = tab.postFrame?.post { tab.onVisit?(post.url, post.title) }
     }
 
     /// Show Website (or the platform would not show the post): the post's own page loads in

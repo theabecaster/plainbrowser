@@ -106,6 +106,8 @@ final class PostViewerCaptureTests: XCTestCase {
     func testCapture5Platforms() throws {
         let posts: [(String, String, CGFloat)] = [
             ("instagram-post", "https://www.instagram.com/p/BJBGjUSDf2T/", 0.5),
+            ("instagram-reel", "https://www.instagram.com/reel/DDmBy_zRria/", 0.5),
+            ("youtube-video", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", 0.4),
             ("tiktok", "https://www.tiktok.com/@nba/video/7255379108241198378", 0.5),
             ("youtube-short", "https://www.youtube.com/shorts/tPEE9ZwTmy0", 0.5),
             ("x", "https://x.com/NASA/status/1383221042504638464", 0),

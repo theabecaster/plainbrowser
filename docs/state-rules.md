@@ -1120,20 +1120,29 @@ Code: `BrowserCore/PostViewer/`, `ShellUI/Messages/PostViewerView.swift`,
 | Reader, Find on Page, Translate, Zoom, Page Appearance and the page sheet's other items | Never in the viewer: they are a tab's, one tap away ("Open as Tab") | |
 | The card's picture over the page's place | Until the page's load ends or the embed shows, at most 15 s | A page kept warm from the last close: it shows at once |
 
-### The post frame (msg-post-frame lane, 2026-12-05)
+### Post View: the post frame (msg-post-frame lane, 2026-12-05; post-view lane, 2026-12-08)
 
-A card of Instagram, TikTok or X opens in Plain's post frame, in the post viewer and in the tab "Open as Tab" makes of it (`FixedChoices.postFramePlatforms`;
-`docs/research/messages.md` §4 and §6). YouTube and every other address open as pages. Code:
-`WebEngine/PostFrame.swift`, `ShellUI/Messages/PostFrameView.swift`. Signposts: `Signposts+PostFrame.swift`.
+A post of Instagram, TikTok, X or YouTube shows in Post View, Plain's own view of it: the
+platform's official embed under Plain's header (`FixedChoices.postFramePlatforms`;
+`docs/research/post-viewing.md`, "Post View"; `docs/decisions.md`, "Post View"). From a card, in
+the post viewer after iOS had its chance to open the app; in a tab, by itself when the tab goes
+to such a post from outside the platform's site. Code: `WebEngine/PostFrame.swift`,
+`WebEngine/WebViewPool+PostView.swift`, `ShellUI/Messages/PostFrameView.swift`,
+`BrowserCore/PostViewer/PostViewRules.swift`. Signposts: `Signposts+PostFrame.swift`.
 
 | Control or state | Shows when | Not when |
 |---|---|---|
+| A card's tap opens the platform's app | An installed app claims the card's link (iOS's universal links). Nothing of Plain's shows | No app claims it: the viewer opens |
+| Post View in a tab, in place of the page | The tab's navigation was answered with a post of a Post View platform, coming from outside that platform's site: a link from another app or a chat, a tapped link on another site, a typed address, a share link's redirect. It fades in over the page the link was on | Back, Forward, Reload, a form, a restore; a navigation inside the platform's site; the user chose Show Website for that post in that tab; an app took the link |
 | The frame: header (platform symbol, author, handle and platform) over the embed | The tab's page is the frame (`Tab.showsPostFrame`). Black under a video, Plain's ground under a post. The address field shows the post's real address | The user went on to the full site |
-| "Open in <platform>" (header) | The frame shows the embed, loads it, or waits for a tap to reload. The platform's app when it is installed and claims the address, else the full site in this tab (`postFrame.openInApp`, `postFrame.leave`) | The fallback is up: it has the button itself |
+| The pill's lead "Post View" (its glyph where narrow) | Post View is the tab's page | Private: "Private" leads |
+| Show Website (header, a tinted capsule) | Always while Post View shows. Loads the post's page in the tab (or the viewer); Post View's picture stays until the page has drawn, then crossfades. Kept for that post in that tab | The fallback card is up (it has the same button) |
+| Show Website pulses | A tap inside the embed went to the post on screen (Instagram's picture, "View more on Instagram") | Reduce Motion: a haptic only |
 | A spinner in the stage, the bar's progress and Stop | The embed is loading (`postFrame.load`). Stop ends the bar's wait only | |
-| The fallback: "<Platform> can't show this post here.", Open in <platform>, Try Again | The platform will not show the post (removed, private, age-gated, embedding off, a wall, no answer in 15 s) | |
+| The post's real page in Post View's place | The platform will not show the post (removed, private, age-gated, embedding off, a wall, no answer in 15 s): it loads by itself | |
+| The fallback: "<Platform> can't show this post here.", Show Website, Try Again | Only for a frame that settled off screen | On screen: the real page loads instead |
 | "Tap to reload" | The embed's web view went: its process ended, or a third embed took its place (`postFrame.reload`) | |
 | Reload | Reloads the embed | |
-| Back | In the viewer: on the full site's first page, the frame again (`postFrame.return`); the frame itself has Close. In a tab (after "Open as Tab", or a post tab made before the viewer): the full site's first page returns to the frame | |
+| Back | Over the page a post's link was tapped on: that page, as it was. In the viewer: on the full site's first page, the frame again (`postFrame.return`); the frame itself has Close. In a tab whose first page was the post: the full site's first page returns to the frame | |
 | Share, Copy Link, Send in Plain, Favorite, Read Later | As on a page, with the post's real address | |
 | Reader, Find on Page, Translate, Zoom, Hide Distracting Items, Page Appearance, Desktop Site, Cookie Banners, Print, Summarize Page | Never in the frame (`ChromeState.isPostFrame`): they act on a web page, and the frame is Plain's own. They return on the full site | |

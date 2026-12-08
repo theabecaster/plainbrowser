@@ -78,14 +78,12 @@ extension Tab {
 }
 
 /// Where the AutoFill bar sits over the page, in the page's scroll view's content coordinates:
-/// the visible page's top, a small gap above the bar, and the keyboard's top.
+/// a small gap above the bar, and the keyboard's top.
 public struct AutoFillRevealBand: Sendable, Equatable {
-    public var top: CGFloat
     public var bottom: CGFloat
     public var keyboard: CGFloat
 
-    public init(top: CGFloat, bottom: CGFloat, keyboard: CGFloat) {
-        self.top = top
+    public init(bottom: CGFloat, keyboard: CGFloat) {
         self.bottom = bottom
         self.keyboard = keyboard
     }
@@ -523,8 +521,8 @@ extension WebViewPool {
 
     /// Where the page's scroll view must go (its `contentOffset.y`) so the focused field, the
     /// control after it and the form's submit button are clear of the bar over the keyboard.
-    /// `band` is in the scroll view's content coordinates, as now: `top`, the visible page's
-    /// top; `bottom`, a small gap above the bar; `keyboard`, the keyboard's top. Where it is when
+    /// `band` is in the scroll view's content coordinates, as now: `bottom`, a small gap above
+    /// the bar; `keyboard`, the keyboard's top. Where it is when
     /// nothing needs to move; nil when the focus or the page changed while the script measured
     /// (a newer focus measures again). Measures only; the shell moves the page with the bar.
     func autoFillRevealOffset(in tab: Tab, band: AutoFillRevealBand) async -> CGFloat? {
@@ -535,13 +533,14 @@ extension WebViewPool {
         let measuredAt = scrollView.contentOffset.y
         // Content points to document CSS pixels.
         let zoom = max(scrollView.zoomScale, 0.01)
-        // The visible page's top is under a top bar too (`obscuredContentInsets`), not only
-        // under the scroll view's own inset.
-        var band = band
-        band.top = max(band.top, scrollView.contentOffset.y + webView.obscuredContentInsets.top)
+        // The visible page's top: the top bar's edge where one covers the page
+        // (`obscuredContentInsets`; the scroll inset under it rests a page lower), else the
+        // scroll view's own inset (the status bar).
+        let obscured = webView.obscuredContentInsets.top
+        let top = scrollView.contentOffset.y + (obscured > 0 ? obscured : scrollView.adjustedContentInset.top)
         let value = try? await webView.callAsyncJavaScript(
             "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(top, bottom, keyboard) : 0",
-            arguments: ["top": Double(band.top / zoom), "bottom": Double(band.bottom / zoom), "keyboard": Double(band.keyboard / zoom)],
+            arguments: ["top": Double(top / zoom), "bottom": Double(band.bottom / zoom), "keyboard": Double(band.keyboard / zoom)],
             in: nil, contentWorld: AutoFillScripts.world
         )
         // Only for the field it measured: another focus or page since then asks again.

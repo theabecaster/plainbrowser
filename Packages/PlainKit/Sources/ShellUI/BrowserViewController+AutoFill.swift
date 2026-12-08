@@ -268,12 +268,11 @@ extension BrowserViewController {
         autoFillUI.roomedPage = page
         // Where the bar rests (its center, not its frame: an arrival's or a leave's transform is
         // not its place) and the keyboard's top, in the page's own coordinates, a small gap left
-        // above the bar.
+        // above the bar. The engine knows the visible page's top.
         guard let page else { return }
         let barTop = bar.center.y - bar.bounds.height / 2
         let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
         let band = AutoFillRevealBand(
-            top: page.contentOffset.y + page.adjustedContentInset.top,
             bottom: page.convert(CGPoint(x: 0, y: barTop - Spacing.xs), from: view).y,
             keyboard: page.convert(CGPoint(x: 0, y: keyboardTop), from: view).y
         )

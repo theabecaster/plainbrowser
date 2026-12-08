@@ -223,9 +223,7 @@ struct AutoFillEngineTests {
         let scrollView = try #require(harness.pool.scrollView(for: tab))
         let zoom = scrollView.zoomScale
         let before = scrollView.contentOffset.y
-        let band = AutoFillRevealBand(
-            top: before + scrollView.adjustedContentInset.top, bottom: barTop * zoom, keyboard: viewBottom * zoom
-        )
+        let band = AutoFillRevealBand(bottom: barTop * zoom, keyboard: viewBottom * zoom)
         let target = try #require(await tab.autoFillRevealOffset(band: band))
         let lift = (target - before) / zoom
         #expect(abs(lift - (payBottom - barTop)) < 1.5, "moved \(lift), Pay's bottom \(payBottom), bar \(barTop)")

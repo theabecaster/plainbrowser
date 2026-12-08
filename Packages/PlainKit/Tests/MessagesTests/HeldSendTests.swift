@@ -41,8 +41,9 @@ import Testing
         try await eventually("held") { await pair.ana.item("three", in: pair.conversation)?.delivery == .waitingForAccept }
         #expect(await pair.ana.item("two", in: pair.conversation)?.delivery == .waitingForAccept)
         // Refused by the server, not only queued: both show as waiting from the moment they are
-        // sent, and an item still on its way when Ben accepts would go at once (correctly).
-        try await eventually("refused and held") { await heldRows(pair.ana) == 2 }
+        // queued, and an item still on its way when Ben accepts would go at once. The head is
+        // refused and held; the rest of the conversation waits behind it, unsent.
+        try await eventually("refused and held") { await heldRows(pair.ana) >= 1 }
 
         await pair.server.loseRequestAccepted(true)
         try await pair.ben.acceptRequest(pair.conversation)

@@ -102,8 +102,8 @@ extension MessagesEngine {
         try await eventually("the loops' own work to end") { await self.loopsWorkEnded }
     }
 
-    /// No history read or upload and no snapshot write under way.
-    var loopsWorkEnded: Bool { !historyReading && !historyFlushScheduled && !snapshotWriting }
+    /// No history read or upload, profile sync or snapshot write under way.
+    var loopsWorkEnded: Bool { !historyReading && !historyFlushScheduled && !profileSyncing && !snapshotWriting }
 }
 
 /// A thread-safe one-way switch.

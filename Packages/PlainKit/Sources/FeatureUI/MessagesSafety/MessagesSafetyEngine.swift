@@ -19,9 +19,24 @@ public protocol MessagesSafetyEngine: AnyObject {
     func setReadReceipts(_ on: Bool) async throws
     /// The ban's rule, or nil while the account is active (moderation §7.4).
     func banRule() async throws -> Int?
+    /// Hide Media and Hides set on this device that the published messages may not show yet
+    /// (`MessagesService.hiddenAhead`): Report leaves them out at once. Ids lowercased.
+    func mediaHiddenAhead(in conversationID: String) -> Bool?
+    func hiddenAheadIDs(in conversationID: String) -> Set<String>
 }
 
-extension MessagesService: MessagesSafetyEngine {}
+extension MessagesService: MessagesSafetyEngine {
+    public func mediaHiddenAhead(in conversationID: String) -> Bool? { hidesMediaAhead[conversationID.lowercased()] }
+    public func hiddenAheadIDs(in conversationID: String) -> Set<String> {
+        let id = conversationID.lowercased()
+        return Set(hiddenAhead.filter { $0.value.conversationID == id && $0.value.hidden }.keys)
+    }
+}
+
+extension MessagesSafetyEngine {
+    public func mediaHiddenAhead(in conversationID: String) -> Bool? { nil }
+    public func hiddenAheadIDs(in conversationID: String) -> Set<String> { [] }
+}
 
 /// What a report is about. Msg-ui's menus build it from what was long-pressed.
 public enum ReportTarget: Hashable, Sendable {

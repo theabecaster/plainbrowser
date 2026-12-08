@@ -95,13 +95,13 @@ import Testing
 
         func seal(
             _ json: String, from sender: Account, in conversation: ID16, notify: Notify = .normal, class c: EnvelopeClass = .message,
-            reply: ReplyTarget? = nil, key: DeviceKey? = nil
+            reply: ReplyTarget? = nil, key: DeviceKey? = nil, clientID: ID16? = nil
         ) throws -> SealedEnvelope {
             let body = Data(json.utf8)
             let h = EnvelopeHeader(
                 envelopeClass: c, notify: notify, conversationID: conversation, membershipVersion: 1, membershipHash: hash,
                 senderAccount: sender.id, senderDevice: sender.device, recipientAccount: me.id, recipientDevice: me.device,
-                prekeyID: prekey.prekeyID, clientID: Identifiers.makeClientID(nowMs: NotificationsTests.now), senderTs: NotificationsTests.now,
+                prekeyID: prekey.prekeyID, clientID: clientID ?? Identifiers.makeClientID(nowMs: NotificationsTests.now), senderTs: NotificationsTests.now,
                 reply: reply, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
             )
             return try Envelope.seal(header: h, body: body, deviceKey: key ?? sender.deviceKey, recipientPrekey: prekey.publicKey)

@@ -13220,7 +13220,11 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   sheet would show what the cover hides, and a report is a deliberate act that can wait for an
   Unhide (round 1). Hide Media and Hide take effect on every screen in the tap's frame, ahead of
   the store's write, and a row covers in place before a long chat's new layout is measured
-  (round 2). New messages carry no mark, and reaction rows never quote ("your message").
+  (round 2). That state lives in `MessagesService` (`hiddenAhead`, `hidesMediaAhead`), so the
+  conversation, the list, its search and Report all read it; a reader that cannot tell which
+  message a pending Hide touches holds back (an empty list line, every quote covered) until the
+  store answers, at most `messagesHiddenAheadSeconds`. The notification extension's snapshot
+  carries each chat's hidden message ids, so a push is judged by its own message (round 3). New messages carry no mark, and reaction rows never quote ("your message").
   Rows of a message already delivered go when the chat is read, which is where Hide is reached.
   A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.
   What the user copied or saved outside Plain while it was shown stays there.

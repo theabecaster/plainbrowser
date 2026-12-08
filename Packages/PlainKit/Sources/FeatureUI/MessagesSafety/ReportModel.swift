@@ -96,7 +96,7 @@ public final class ReportModel {
         // nearby messages would show what its cover hides (docs/state-rules.md, "Messages: hidden
         // messages"). Unhide it first to report it.
         let hidden = hiddenNow
-        candidates = thread.messages.filter { $0.isReportable(now: date) && !hidden.contains($0.id) }
+        candidates = thread.messages.filter { $0.isReportable(now: date) && !hidden.contains($0.id.lowercased()) }
         let first: String? = switch target {
         case .message(let m): candidates.contains { $0.id == m.id } ? m.id : nil
         case .conversation: candidates.last?.id
@@ -113,22 +113,25 @@ public final class ReportModel {
 
     /// The loaded window's messages that are hidden now, read live: one hidden while the sheet is
     /// open (another window, another device) leaves it (`dropHidden`).
+    /// Ids lowercased; a Hide set on this device that is not published yet counts.
     public var hiddenNow: Set<String> {
         guard let thread, let conversationID = target.conversationID else { return [] }
-        let hidesMedia = engine.conversations.first { $0.id == conversationID }?.hidesMedia ?? false
-        return Set(thread.messages.lazy.filter { $0.isHiddenHere(hidesMedia: hidesMedia) }.map(\.id))
+        let hidesMedia = engine.mediaHiddenAhead(in: conversationID)
+            ?? engine.conversations.first { $0.id == conversationID }?.hidesMedia ?? false
+        return Set(thread.messages.lazy.filter { $0.isHiddenHere(hidesMedia: hidesMedia) }.map { $0.id.lowercased() })
+            .union(engine.hiddenAheadIDs(in: conversationID))
     }
 
     /// Takes messages hidden since the sheet loaded out of the choices and the nearby messages.
     public func dropHidden() {
         let hidden = hiddenNow
-        guard candidates.contains(where: { hidden.contains($0.id) }) else { return }
-        candidates.removeAll { hidden.contains($0.id) }
+        guard candidates.contains(where: { hidden.contains($0.id.lowercased()) }) else { return }
+        candidates.removeAll { hidden.contains($0.id.lowercased()) }
         selection = ReportSelection(
             candidates: candidates.map {
                 ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt, items: 1 + $0.editCount)
             },
-            chosen: selection.chosen.filter { !hidden.contains($0) }
+            chosen: selection.chosen.filter { !hidden.contains($0.lowercased()) }
         )
         if selection.chosen.isEmpty, phase == .ready || phase == .failed { phase = .empty }
     }

@@ -58,7 +58,12 @@ final class HiddenMessagesTests: XCTestCase {
         XCTAssertTrue(waitForCoverCount(app, before.count - 2), "the next one shows")
         // Hide Again: everything covers again.
         app.buttons["chat.hideAgain"].tap()
-        XCTAssertTrue(waitForCoverCount(app, before.count), "Hide Again covers every message again")
+        XCTAssertTrue(app.buttons["chat.hideAgain"].waitForNonExistence(timeout: 4), "Hide Again goes with what it covered")
+        // The history is shorter again and keeps its place, so as many covers show as at the
+        // start, or more (one scrolled in above).
+        let end = Date().addingTimeInterval(6)
+        while visibleCovers(app).count < before.count, Date() < end { pause(0.2) }
+        XCTAssertGreaterThanOrEqual(visibleCovers(app).count, before.count, "Hide Again covers every message again")
     }
 
     /// Cancel leaves the cover where it was, and the next tap asks again.

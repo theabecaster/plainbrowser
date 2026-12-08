@@ -141,7 +141,7 @@ extension MessagesEngine: HandoffOutbox {
             var contacts: [(account: String, handle: String, name: String, photo: String?)] = []
             var blocked: Set<String> = []
             var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?, hides: Bool)] = []
-            var marked: [String: UInt64] = [:]
+            var marked: [String: Set<String>] = [:]
         }
         guard let read = try? await store.read({ db -> Read in
             var out = Read()
@@ -159,8 +159,8 @@ extension MessagesEngine: HandoffOutbox {
             out.conversations = try Row.fetchAll(
                 db, sql: "SELECT server_id, kind, state, title, muted_until, hides_media FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
             ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"], ($0["hides_media"] as Int64) == 1) }
-            for row in try Row.fetchAll(db, sql: "SELECT conversation, COUNT(*) AS n FROM hidden_mark GROUP BY conversation") {
-                out.marked[row["conversation"]] = UInt64(row["n"] as Int64)
+            for row in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark") {
+                out.marked[row["conversation"], default: []].insert(row["message"])
             }
             return out
         }) else { return }
@@ -192,7 +192,8 @@ extension MessagesEngine: HandoffOutbox {
                 id: id, kind: chain.kind, name: c.title, avatar: nil, membershipVersion: state.version, membershipHash: state.hash,
                 members: state.members, state: c.state == StoredConversationState.request.rawValue ? .request : .accepted,
                 mutedUntil: c.muted.map { $0 == Int64.max ? UInt64(Int64.max) : UInt64(max(0, $0)) },
-                hidesMedia: c.hides, hiddenMarks: read.marked[c.id] ?? 0
+                hidesMedia: c.hides, hasHidden: read.marked[c.id] != nil,
+                hiddenMessages: Set((read.marked[c.id] ?? []).compactMap(ID16.init(uuidString:)))
             ))
         }
         guard let selfList = await pin(of: own.account)?.head else { return }
@@ -303,8 +304,8 @@ struct SnapshotInputs: Equatable, Sendable {
     /// The conversations' ids, most recently active first.
     var order: [String]
     var blocked: Set<String>
-    /// Chats with Hide Media, and each chat's count of hidden marks: the extension's
-    /// notifications read them, so a change writes the snapshot again.
+    /// Chats with Hide Media, and each chat's hidden messages: the extension's notifications
+    /// read them, so a change writes the snapshot again.
     var hidden: Set<String> = []
-    var marked: [String: UInt64] = [:]
+    var marked: [String: Set<String>] = [:]
 }

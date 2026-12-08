@@ -70,8 +70,12 @@ final class MessagesServiceModel: MessagesUIModel {
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
-            row.hidesMedia = hidesMediaAhead[id] ?? summary.hidesMedia
-            if hidesMediaAhead[id] == summary.hidesMedia { settleAhead(chat: id) }
+            let ahead = service.hidesMediaAhead[summary.id.lowercased()]
+            row.hidesMedia = ahead ?? summary.hidesMedia
+            if ahead == summary.hidesMedia { settleAhead(conversationID: summary.id) }
+            // A Hide set here that the line may not know of yet: no line until it does, rather
+            // than the words the Hide was for (its search reads the same).
+            if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
             row.isWaitingForAccept = summary.kind != .group && summary.isWaitingForAccept
             if summary.isReadOnly, summary.draft != nil {
                 // A chat that became read-only keeps no draft (review N11): the row never says
@@ -196,33 +200,29 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func messages(in conversation: UUID) -> [ChatMessage] {
         let messages = thread(conversation).messages.compactMap(Self.message)
-        guard !hiddenAhead.isEmpty else { return messages }
+        let chat = Self.string(conversation)
+        let marks = service.hiddenAhead
+        // Hide Media set here and not yet in the published quotes: every quote holds back.
+        let quotesAhead = service.hidesMediaAhead[chat] == true
+            && service.conversations.first { $0.id.lowercased() == chat }?.hidesMedia != true
+        guard !marks.isEmpty || quotesAhead else { return messages }
         return messages.map { message in
             var message = message
-            if let ahead = hiddenAhead[message.id] {
-                if ahead == message.isHidden { settleAhead(message: message.id) }
-                message.isHidden = ahead
+            if let ahead = marks[Self.string(message.id)] {
+                if ahead.hidden == message.isHidden { settleAhead(messageID: Self.string(message.id)) }
+                message.isHidden = ahead.hidden
             }
-            if let quote = message.quote, let ahead = hiddenAhead[quote.messageID] { message.quote?.isHidden = ahead }
+            if let quote = message.quote, quotesAhead || marks[Self.string(quote.messageID)]?.hidden == true {
+                message.quote?.isHidden = true
+            }
             return message
         }
     }
 
-    // MARK: Hiding, ahead of the engine
-
-    /// Hide Media and Hide as set here, until the engine's write comes back: every screen of
-    /// the chat (the Duo's other window too) covers in the same frame, not after the store's
-    /// round trip (Codex code round 2).
-    private var hidesMediaAhead: [UUID: Bool] = [:]
-    private var hiddenAhead: [UUID: Bool] = [:]
-
-    /// Not inside the read a screen is drawing from: the engine caught up, the value goes.
-    private func settleAhead(chat: UUID? = nil, message: UUID? = nil) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let chat { self.hidesMediaAhead[chat] = nil }
-            if let message { self.hiddenAhead[message] = nil }
-        }
+    /// Not inside the read a screen is drawing from: the published value caught up, the value
+    /// set ahead goes (`MessagesService.hiddenAhead`).
+    private func settleAhead(conversationID: String? = nil, messageID: String? = nil) {
+        Task { @MainActor [weak self] in self?.service.settleAhead(conversationID: conversationID, messageID: messageID) }
     }
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
@@ -443,12 +443,10 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func setHidesMedia(_ on: Bool, for conversation: UUID) {
-        hidesMediaAhead[conversation] = on
         service.setHidesMedia(on, conversationID: Self.string(conversation))
     }
 
     func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID) {
-        hiddenAhead[message] = hidden
         service.setHidden(hidden, messageID: Self.string(message), conversationID: Self.string(conversation))
     }
 

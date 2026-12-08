@@ -115,9 +115,10 @@ public struct NotificationPlan: Equatable, Sendable {
     /// (`NotificationProcessor.stillShows`).
     public var carriesMedia = false
     public var madeHidingMedia = false
-    /// The chat's hidden marks when the push was opened: more by the time it shows, and the row
-    /// says only "New message" (the message may be the one just hidden).
-    public var madeWithHiddenMarks: UInt64 = 0
+    /// The message's client id, and whether its row was made as "Hidden message": a row made
+    /// before its Hide never shows after (`NotificationProcessor.stillShows`).
+    public var messageID: ID16?
+    public var madeHidden = false
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -130,9 +131,12 @@ public enum NotificationComposer {
         info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
     ) -> NotificationPlan {
         guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID),
-              let text = conversation.hidesMedia ? (hiddenText(opened.body) ?? bodyText(opened.body, me: snapshot.accountID))
+              let shown = conversation.hidesMedia ? (hiddenText(opened.body) ?? bodyText(opened.body, me: snapshot.accountID))
                   : bodyText(opened.body, me: snapshot.accountID)
         else { return .generic }
+        // A message marked hidden (on any device of the account) says only that.
+        let marked = conversation.hiddenMessages.contains(opened.header.clientID)
+        let text = marked ? HiddenLines.message : shown
         let h = opened.header
         let contact = snapshot.contact(h.senderAccount)
         // A push for this account's own message is never sent (`self` pushes nothing); fail closed.
@@ -160,10 +164,11 @@ public enum NotificationComposer {
         plan.conversation = h.conversationID
         plan.sender = sender
         // Hide Media: the kind only, and no picture (docs/decisions.md, "Hidden messages").
-        plan.picture = conversation.hidesMedia ? nil : NotificationPicture(opened.body)
+        plan.picture = conversation.hidesMedia || marked ? nil : NotificationPicture(opened.body)
         plan.carriesMedia = hiddenText(opened.body) != nil
-        plan.madeHidingMedia = conversation.hidesMedia
-        plan.madeWithHiddenMarks = conversation.hiddenMarks
+        plan.madeHidingMedia = conversation.hidesMedia || marked
+        plan.messageID = opened.header.clientID
+        plan.madeHidden = marked
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,

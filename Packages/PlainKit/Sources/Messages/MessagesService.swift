@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import Observation
@@ -457,12 +458,59 @@ public final class MessagesService {
 
     /// Hide Media: the chat's photos, videos, files and links stay covered until shown.
     public func setHidesMedia(_ on: Bool, conversationID: String) {
-        Task { await backend.setHidesMedia(on, conversationID: conversationID) }
+        hidesMediaAhead[conversationID.lowercased()] = on
+        Task {
+            await backend.setHidesMedia(on, conversationID: conversationID)
+            await settleLater(conversationID: conversationID.lowercased(), on: on)
+        }
     }
 
     /// Marks a message hidden on every device of the account, or takes the mark away.
     public func setHidden(_ hidden: Bool, messageID: String, conversationID: String) {
-        Task { await backend.setHidden(hidden, messageID: messageID, conversationID: conversationID) }
+        let ahead = HiddenAhead(conversationID: conversationID.lowercased(), hidden: hidden)
+        hiddenAhead[messageID.lowercased()] = ahead
+        Task {
+            await backend.setHidden(hidden, messageID: messageID, conversationID: conversationID)
+            await settleLater(messageID: messageID.lowercased(), ahead: ahead)
+        }
+    }
+
+    // MARK: Hiding, ahead of the store
+
+    /// A Hide or Unhide made on this device that the published messages may not show yet.
+    public struct HiddenAhead: Equatable, Sendable {
+        public var conversationID: String
+        public var hidden: Bool
+    }
+
+    /// Hide Media and Hide as set on this device, until the store's write is published: every
+    /// reader (a conversation, the list, its search, Report) applies them in the tap's frame,
+    /// not after the round trip (docs/decisions.md, "Hidden messages"). Keyed by conversation
+    /// and by message id, both lowercased; each goes once the published value matches
+    /// (`settleAhead`).
+    public private(set) var hidesMediaAhead: [String: Bool] = [:]
+    public private(set) var hiddenAhead: [String: HiddenAhead] = [:]
+
+    /// The store took it: the value set ahead ends a moment later if no reader ended it first,
+    /// unless a newer one replaced it.
+    private func settleLater(conversationID: String? = nil, on: Bool? = nil, messageID: String? = nil, ahead: HiddenAhead? = nil) async {
+        try? await Task.sleep(for: .seconds(FixedChoices.messagesHiddenAheadSeconds))
+        if let conversationID, hidesMediaAhead[conversationID] == on { hidesMediaAhead[conversationID] = nil }
+        if let messageID, let ahead, hiddenAhead[messageID] == ahead { hiddenAhead[messageID] = nil }
+    }
+
+    /// The published value caught up: the value set ahead goes.
+    public func settleAhead(conversationID: String? = nil, messageID: String? = nil) {
+        if let id = conversationID?.lowercased(), hidesMediaAhead[id] != nil { hidesMediaAhead[id] = nil }
+        if let id = messageID?.lowercased(), hiddenAhead[id] != nil { hiddenAhead[id] = nil }
+    }
+
+    /// A Hide (or Hide Media) set here is still on its way into this chat's published messages:
+    /// a reader that cannot tell which message it touches holds back what it would show.
+    public func hidesAhead(in conversationID: String, published hidesMedia: Bool) -> Bool {
+        let id = conversationID.lowercased()
+        if hidesMediaAhead[id] == true, !hidesMedia { return true }
+        return hiddenAhead.values.contains { $0.conversationID == id && $0.hidden }
     }
 
     /// Marks the conversation unread (or not) on every device of the account.

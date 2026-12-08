@@ -156,8 +156,8 @@ extension NotificationProcessor {
         else { return false }
         // Hide Media turned on meanwhile: the row falls back to "New message".
         if chat.hidesMedia, plan.carriesMedia, !plan.madeHidingMedia { return false }
-        // A message hidden meanwhile may be this one.
-        if chat.hiddenMarks > plan.madeWithHiddenMarks { return false }
+        // This message was hidden meanwhile.
+        if let id = plan.messageID, chat.hiddenMessages.contains(id), !plan.madeHidden { return false }
         // A rebuilt row's message may be hidden now: the row goes instead.
         if plan.shownSeq != nil, chat.hidesMedia || chat.hasHidden { return false }
         return true

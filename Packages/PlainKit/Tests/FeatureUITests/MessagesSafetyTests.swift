@@ -155,7 +155,7 @@ import Testing
             try await Task.sleep(for: .milliseconds(10))
         }
         // The sheet that was open lets it go; one opened now never lists it.
-        #expect(first.hiddenNow.contains(hidden))
+        #expect(first.hiddenNow.contains(hidden.lowercased()))
         first.dropHidden()
         #expect(!first.candidates.contains { $0.id == hidden } && !first.selection.context.contains(hidden))
         let model = ReportModel(target: .conversation(id: dm.id), engine: engine)

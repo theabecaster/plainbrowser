@@ -61,9 +61,14 @@ nonisolated struct HiddenVisit: Equatable {
     private(set) var marks: [UUID: Bool] = [:]
     /// Bumped whenever the visit ends: an ask that started before is answered into nothing.
     private(set) var generation = 0
-    /// Whether each shown message was hidden when last looked at: one that becomes hidden while
-    /// shown (another device's Hide after an Unhide, a Hide of an own send) covers again.
-    private var shownWasHidden: [UUID: Bool] = [:]
+    /// How each shown message was hidden when last looked at, by its own mark and by the chat's
+    /// Hide Media apart: one that gains either while shown (another device's Hide after an
+    /// Unhide, a Hide of an own send) covers again.
+    private var shownWasHidden: [UUID: Seen] = [:]
+    private struct Seen: Equatable {
+        var marked: Bool
+        var byChat: Bool
+    }
 
     /// Whether `message` (as the model has it) is hidden, with this visit's own Hide and Unhide on top.
     func isHidden(_ message: ChatMessage, hidesMedia: Bool) -> Bool {
@@ -107,7 +112,7 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func show(_ ids: some Sequence<UUID>) {
         for id in ids {
             shown.insert(id)
-            shownWasHidden[id] = true
+            shownWasHidden[id] = nil
         }
     }
 
@@ -148,9 +153,12 @@ nonisolated struct HiddenVisit: Equatable {
         guard !shown.isEmpty else { return [] }
         var again = Set<UUID>()
         for message in messages where shown.contains(message.id) {
-            let hidden = isHidden(message, hidesMedia: hidesMedia)
-            if hidden, shownWasHidden[message.id] == false { again.insert(message.id) }
-            shownWasHidden[message.id] = hidden
+            let marked = marks[message.id] ?? message.isHidden
+            let byChat = HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia)
+            if let was = shownWasHidden[message.id], (marked && !was.marked) || (byChat && !was.byChat) {
+                again.insert(message.id)
+            }
+            shownWasHidden[message.id] = Seen(marked: marked, byChat: byChat)
         }
         shown.subtract(again)
         for id in again { shownWasHidden[id] = nil }

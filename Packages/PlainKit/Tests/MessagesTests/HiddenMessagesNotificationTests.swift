@@ -74,8 +74,24 @@ import Testing
         let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
         let opened = MessagesSessionFile.read(w.files.session)
         #expect(processor.stillShows(p, session: opened))
-        try w.change(w.dm) { $0.hiddenMarks += 1 }
+        // Another message hidden meanwhile changes nothing; this one being hidden drops the row.
+        try w.change(w.dm) { $0.hiddenMessages.insert(ID16.random()) }
+        #expect(processor.stillShows(p, session: opened))
+        let id = try #require(p.messageID)
+        try w.change(w.dm) { $0.hiddenMessages.insert(id) }
         #expect(!processor.stillShows(p, session: opened))
+    }
+
+    @Test func aMessageHiddenBeforeItsPushSaysOnlyThat() async throws {
+        let w = try World()
+        let id = Identifiers.makeClientID(nowMs: NotificationsTests.now)
+        try w.change(w.dm) { $0.hiddenMessages.insert(id) }
+        let sealed = try w.seal(NotificationsTests.text("just between us"), from: w.ana, in: w.dm, clientID: id)
+        guard case .show(let p) = await w.decide(w.push(sealed, k: "m", conversation: w.dm)) else {
+            Issue.record("a row shows")
+            return
+        }
+        #expect(p.body == HiddenLines.message && p.picture == nil)
     }
 
     @Test func aRebuiltRowIsDroppedOnceTheChatHasHiddenMessages() async throws {

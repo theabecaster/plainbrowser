@@ -135,6 +135,14 @@ import UIKit
         other.isHidden = true
         #expect(visit.coverRehidden([other], hidesMedia: false) == [other.id])
         #expect(visit.apply([other], hidesMedia: false)[0].isCovered)
+        // An own photo in a Hide Media chat, then marked from a phone that hadn't Hide Media yet.
+        var visit2 = HiddenVisit()
+        var photo = Self.photo()
+        photo.isOwn = true
+        visit2.sent([photo.id])
+        #expect(visit2.coverRehidden([photo], hidesMedia: true).isEmpty)
+        photo.isHidden = true
+        #expect(visit2.coverRehidden([photo], hidesMedia: true) == [photo.id])
     }
 
     @Test func theVisitEndsWhenNothingHiddenIsLeft() {

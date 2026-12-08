@@ -678,7 +678,8 @@ extension MessagesEngine {
         requestRecheckRunning = true
         defer { requestRecheckRunning = false }
         let limit = FixedChoices.messagesRequestRecheckLimit, offset = requestRecheckOffset
-        let (rows, waitingCount) = (try? await store.read { db in
+        typealias Asked = (row: Int64, id: String, waiting: Bool, uploads: Bool)
+        let (rows, waitingCount) = (try? await store.read { db -> ([Asked], Int) in
             let waitingCount = Int(try db.int("SELECT count(*) FROM conversation WHERE kind = 0 AND outgoing_request = 1") ?? 0)
             return (try Row.fetchAll(
                 db,

@@ -208,6 +208,19 @@ public final class WebViewPool {
     private(set) var isAppActive = true
     /// Presses a page dispatched itself count (tests only, `UserScripts.trustCheck`).
     let allowsSyntheticPresses: Bool
+    /// Whether a loopback page over plain HTTP counts as secure for cards: the local server of a
+    /// test run only (`AutoFillScripts.trustsLoopbackArgument`, read in Debug builds; the package
+    /// tests set it). Everywhere else cards need HTTPS.
+    var autoFillTrustsLoopback = AutoFillScripts.trustsLoopbackByArgument
+    /// Typing a page dispatched itself counts as the user's for AutoFill (what a sent form
+    /// reports): Debug builds only, where the tests type with `dispatchEvent`. Never in Release.
+    private var autoFillAllowsSynthetic: Bool {
+        #if DEBUG
+        allowsSyntheticPresses
+        #else
+        false
+        #endif
+    }
     /// The official embeds' web views (the post frame and the Debug proofs,
     /// `WebViewPool+Embeds`): at most `EmbedChoices.maxLive`, oldest first.
     var embeds: [EmbedEntry] = []
@@ -335,6 +348,9 @@ public final class WebViewPool {
 
     isolated deinit {
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        // The pool goes with its window: a redirect hop still waiting for the app check is
+        // cancelled now, while its web view is still there (as in `tearDown`).
+        for slot in slots.values { endAppLinkWindow(slot) }
     }
 
     // MARK: - Configuration
@@ -401,6 +417,10 @@ public final class WebViewPool {
             controller.addUserScript(signInScripts.passkeyFallback)
             controller.addUserScript(signInScripts.passkeyRelay)
         }
+        // AutoFill: a private tab's script has no part that reports a sent form.
+        controller.addUserScript(AutoFillScripts.script(
+            captures: FixedChoices.autoFillSavesInPrivate || !isPrivate, allowsSynthetic: autoFillAllowsSynthetic
+        ))
         pageScripts?.install(in: controller)
         controller.addUserScript(darkPagesScript(isPrivate: isPrivate))
         controller.addUserScript(DarkPages.frameScript)
@@ -1748,6 +1768,7 @@ public final class WebViewPool {
         webView.uiDelegate = nil
         webView.removeFromSuperview()
         contentRules?.release(slot.controller)
+        autoFillDidDiscard(slot)
         slot.controller.removeAllUserScripts()
         slot.controller.removeAllScriptMessageHandlers()
         // No web view, no media: a restored page starts silent.
@@ -2144,6 +2165,8 @@ extension WebViewPool {
         var appLinks = SlotAppLinks()
         /// Translate Page on the current document.
         var translation = SlotTranslation()
+        /// AutoFill: the focused form, the offer and what a sent form held (`WebViewPool+AutoFill`).
+        var autoFill = SlotAutoFill()
         /// What each frame's media script last reported, by the frame's own id.
         private var frameMedia: [String: (playing: Bool, audible: Bool, pictureInPicture: Bool)] = [:]
         private var afterRestore: [(WKWebView) -> Void] = []
@@ -2167,6 +2190,7 @@ extension WebViewPool {
             controller.addScriptMessageHandler(
                 TranslationMessageHandler(slot: self), contentWorld: PageTranslation.world, name: PageTranslation.handlerName
             )
+            controller.add(AutoFillMessageHandler(slot: self), contentWorld: AutoFillScripts.world, name: AutoFillScripts.handlerName)
             setWatchesAccess(!pool.accessWatch.isEmpty)
             observe()
             pool.installTapWatch(on: self)

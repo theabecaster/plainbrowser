@@ -128,6 +128,7 @@ extension BrowserViewController {
     func updateButtons() {
         // Picking ends as Done once its page is no longer the one on screen.
         endHidingItemsIfLeft()
+        endAutoFillIfLeft()
         rules = currentRules()
         // The reader follows the page's translation (Translate Page acts on both).
         syncReaderTranslation()

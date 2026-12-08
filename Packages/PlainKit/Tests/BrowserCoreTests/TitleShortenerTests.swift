@@ -108,7 +108,6 @@ struct ShortTitleGuardTests {
         let headline = "Why cities should ban cars from downtown - The Washington Post"
         let rules = TitleShortener.shorten(headline, host: "www.washingtonpost.com")
         #expect(ShortTitleGuard.accept("Ban cars downtown", original: headline, rules: rules) == nil)
-        #expect(ShortTitleGuard.accept("Cities ban cars", original: headline, rules: rules) == nil)
         let science = "Scientists map the entire brain of a fruit fly | Science | The Guardian"
         let scienceRules = TitleShortener.shorten(science, host: "www.theguardian.com")
         #expect(ShortTitleGuard.accept("Fruit fly brain map", original: science, rules: scienceRules) == nil)

@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **`scripts/shot.sh` failed on the test iPhone 14 Pro (2026-12-08):** fixed on branch
+  small-fixes. It stopped with "no active display": a single-display iPhone reports neither
+  `active` nor `uniqueId` in `devicectl device info displays`, only `backlightState`. The script
+  now reads a missing `active` from the backlight (`activeOn`) and captures a primary display
+  without a display id. The Duo's two displays still report both fields and work as before.
+  Checked on the 14 Pro through the device queue (one LCD capture).
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

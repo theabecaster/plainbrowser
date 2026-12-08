@@ -50,7 +50,7 @@ extension MessagesEngine {
         let store = await d.engine.store
         let text = (try? await store?.read { db -> String? in
             try Row.fetchOne(db, sql: "SELECT outgoing_request, accept_proven, accept_owed FROM conversation WHERE server_id = ?", arguments: [conversation])
-                .map { "waits=\($0["outgoing_request"] as Int64) proven=\($0["accept_proven"] as Int64) owed=\($0["accept_owed"] as Int64)" }
+                .map { "waits=\($0["outgoing_request"] as Int64) proven=\($0["accept_proven"] as Int64) owed=\(($0["accept_owed"] as Int64) == 0 ? 0 : 1)" }
         }) ?? nil
         return text ?? "none"
     }
@@ -287,8 +287,8 @@ extension MessagesEngine {
         await stop(t.ana, t.ben)
     }
 
-    /// Past the cut-over, a new phone of Ana's that first learns of the DM takes neither "Ben
-    /// accepted" nor a member list without Ben as an accept: it waits.
+    /// Past the cut-over, a new phone of Ana's that first learns of the DM does not take the
+    /// server's "Ben accepted" as an accept: it waits.
     @Test func aNewPhoneTakesNoBareAcceptPastTheCutOver() async throws {
         let t = try await asked()
         let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
@@ -332,6 +332,25 @@ extension MessagesEngine {
         await other.engine.setAcceptProofFrom(.max)
         #expect(await other.engine.acceptProofRequired() == false)
         await stop(again, other)
+    }
+
+    /// A statement still owed is not sent once Ben blocked Ana: the Accept is taken back.
+    @Test func anOwedStatementIsDroppedByABlock() async throws {
+        let t = try await asked(proofsFrom: .max)
+        await server.setKeepsProofs(false)
+        try await t.ben.acceptRequest(t.conversation)
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=1"))
+        try await t.ben.engine.setBlocked(true, accountID: t.anaID)
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=0"))
+        await server.setKeepsProofs(true)
+        let posts = await server.count("/accept")
+        await server.dropStreams()
+        try await eventually("connected again") { await t.ben.probe.connection == .connected }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await server.count("/accept") == posts)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        #expect(await server.proof(of: benID, in: id) == nil)
+        await stop(t.ana, t.ben)
     }
 
     // MARK: Several phones

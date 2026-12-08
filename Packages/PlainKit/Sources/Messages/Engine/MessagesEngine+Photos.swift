@@ -61,7 +61,7 @@ extension MessagesEngine {
     func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false, withMessage: Bool = false) async {
         // Past the cut-over, accepts never proved wait again before anything is told to anyone
         // (a connection open across the date; protocol §10A).
-        _ = await acceptProofRequired()
+        guard await acceptSweepDone() else { return }
         guard let store, let session else { return }
         let name = session.profileName
         let photo = photoForFriends()
@@ -112,6 +112,7 @@ extension MessagesEngine {
         }) ?? false
         if needsUpload {
             if !photoUploadQueue.contains(conversation) { photoUploadQueue.append(conversation) }
+            if withMessage { photoUploadsWithMessage.insert(conversation) }
             if !photoUploading { Task { await self.runPhotoUploads() } }
         }
         wakeOutbox()
@@ -133,11 +134,12 @@ extension MessagesEngine {
         photoUploading = true
         defer { photoUploading = false }
         while !photoUploadQueue.isEmpty {
-            await uploadProfilePhoto(photoUploadQueue.removeFirst())
+            let conversation = photoUploadQueue.removeFirst()
+            await uploadProfilePhoto(conversation, withMessage: photoUploadsWithMessage.remove(conversation) != nil)
         }
     }
 
-    private func uploadProfilePhoto(_ conversation: ID16) async {
+    private func uploadProfilePhoto(_ conversation: ID16, withMessage: Bool) async {
         guard let store, let photo = photoForFriends() else {
             // Removed meanwhile: the plain path says so.
             await sendProfileIfNeeded(conversation)
@@ -165,9 +167,12 @@ extension MessagesEngine {
         let now = nowMs
         let ref = uploaded?.ref(w: photo.w, h: photo.h)
         let expiresAt = uploaded?.expiresAt
+        // The cut-over may have passed while the photo went up: decided again, as at the start.
+        guard await acceptSweepDone() else { return }
         _ = try? await store.write { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
                   (row["state"] as Int64) == StoredConversationState.active.rawValue,
+                  withMessage || (row["outgoing_request"] as Int64) == 0,
                   // Blocked while the photo went up: nothing is told (as `sendProfileIfNeeded`).
                   try db.int(
                       """

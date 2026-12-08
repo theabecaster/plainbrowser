@@ -689,13 +689,13 @@ extension MessagesEngine {
     private func recheckRequestsOnce() async {
         guard let store, let own else { return }
         let limit = FixedChoices.messagesRequestRecheckLimit, offset = requestRecheckOffset
-        typealias Asked = (row: Int64, id: String, waiting: Bool, uploads: Bool)
+        typealias Asked = (row: Int64, id: String, dm: Bool, waiting: Bool, uploads: Bool)
         let (rows, waitingCount) = (try? await store.read { db -> ([Asked], Int) in
             let waitingCount = Int(try db.int("SELECT count(*) FROM conversation WHERE kind = 0 AND outgoing_request = 1") ?? 0)
             return (try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT c.server_id, c.id, c.kind = 0 AND c.outgoing_request = 1 AS waiting,
+                    SELECT c.server_id, c.id, c.kind = 0 AS dm, c.kind = 0 AND c.outgoing_request = 1 AS waiting,
                       EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND o.state = 6 AND o.last_error = ?) AS uploads
                     FROM conversation c
                     WHERE c.id IN (
@@ -704,7 +704,7 @@ extension MessagesEngine {
                        OR c.id IN (SELECT conversation_id FROM outbox WHERE state = 6 AND last_error = ?)
                     """,
                 arguments: [Self.uploadHeld, limit, offset, Self.uploadHeld]
-            ).map { (row: $0["id"] as Int64, id: $0["server_id"] as String, waiting: ($0["waiting"] as Int64) == 1, uploads: ($0["uploads"] as Int64) == 1) }, waitingCount)
+            ).map { (row: $0["id"] as Int64, id: $0["server_id"] as String, dm: ($0["dm"] as Int64) == 1, waiting: ($0["waiting"] as Int64) == 1, uploads: ($0["uploads"] as Int64) == 1) }, waitingCount)
         }) ?? ([], 0)
         // The next connect looks at the next window; past the last, it starts again from the newest.
         requestRecheckOffset = offset + limit < waitingCount ? offset + limit : 0
@@ -714,35 +714,45 @@ extension MessagesEngine {
                 try await self.api.call("GET", "/v1/conversations/\(c.id)", token: token)
             }
             guard let info else { continue }
-            var waits = c.waiting, refused = false
             let others = info.members.filter { $0.accountID != own.account }
-            // The answer must be about this DM: its id, and the one other member whose DM it is
-            // (a DM's id is its two members', protocol §4).
-            if c.waiting, info.kind == .dm, others.count == 1, let conversation = ID16(uuidString: c.id),
-               info.id == conversation, Identifiers.dmConversationID(own.account, others[0].accountID) == conversation {
-                switch await judgeAccept(others[0].proof, conversation: conversation, peer: others[0].accountID) {
-                case .proven: waits = !(await healAccept(conversation, by: others[0].accountID, proven: true))
-                case .bare:
-                    // Proved already by what this device holds (a message of theirs), or the
-                    // server's word while that still counts.
-                    if await acceptEvident(conversation) {
-                        waits = !(await healAccept(conversation, by: others[0].accountID, proven: true))
-                    } else if others[0].state == .accepted, !(await acceptProofRequired()) {
-                        waits = !(await healAccept(conversation, by: others[0].accountID, proven: false))
-                    }
-                case .refused:
-                    refused = true
+            if c.dm {
+                // The answer must be about this DM: its id, and the one other member whose DM it
+                // is (a DM's id is its two members', protocol §4). Any other answer does nothing.
+                guard info.kind == .dm, others.count == 1, let conversation = ID16(uuidString: c.id), info.id == conversation,
+                      Identifiers.dmConversationID(own.account, others[0].accountID) == conversation
+                else { continue }
+                let verdict = await judgeAccept(others[0].proof, conversation: conversation, peer: others[0].accountID)
+                if verdict == .refused {
+                    // A statement that does not hold: no accept and no release, at any date.
                     Self.log.error("a conversation's accept statement does not hold; ignored")
+                    continue
+                }
+                if c.waiting {
+                    if verdict == .proven {
+                        await healAccept(conversation, by: others[0].accountID, proven: true)
+                    } else if await acceptEvident(conversation) {
+                        // Proved already by what this device holds (a message of theirs).
+                        await healAccept(conversation, by: others[0].accountID, proven: true)
+                    } else if others[0].state == .accepted, !(await acceptProofRequired()) {
+                        // The server's word while that still counts.
+                        await healAccept(conversation, by: others[0].accountID, proven: false)
+                    }
                 }
             }
             // Held photos and files ask again once nobody there is a request. Past the cut-over,
             // in a DM that still waits for a proved accept, "nobody is a request" is the server's
-            // word, and they stay held. An answer whose statement did not hold releases nothing,
-            // at any date.
-            if c.uploads, !refused, !others.contains(where: { $0.state == .request }) {
-                if waits, await acceptProofRequired() { continue }
-                _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: c.row, in: db) }
-                released = true
+            // word, and they stay held: read in the transaction that would release them.
+            if c.uploads, !others.contains(where: { $0.state == .request }) {
+                let required = await acceptProofRequired()
+                let row = c.row
+                let letGo = (try? await store.write { db -> Bool in
+                    if try required || !Self.bareAcceptCounts(in: db) {
+                        guard try db.int("SELECT 1 FROM conversation WHERE id = ? AND (kind != 0 OR outgoing_request = 0)", [row]) != nil else { return false }
+                    }
+                    try Self.releaseHeldUploads(conversationRow: row, in: db)
+                    return true
+                }) ?? false
+                if letGo { released = true }
             }
         }
         if released { kickTransfers() }

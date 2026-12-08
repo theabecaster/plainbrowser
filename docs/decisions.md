@@ -13216,5 +13216,17 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   check a statement signed on a phone since replaced (earlier lists are fetched). A block made
   while the profile photo went up did not stop the name (checked again when it is queued). A
   statement verified while creating a DM was not kept (kept).
+- **Code review round 2 (Codex): 6 blocking, 2 polish.** Fixed: callers did not wait for the
+  cut-over's sweep (one shared sweep; nothing is told to anyone until it is stored). The sweep
+  skipped DMs not shown as conversations (every state now). A DM being created looked accepted
+  until the server was read (it waits from its first row). A profile photo upload begun before
+  the sweep could finish after it and send the name (decided again when it is queued). The
+  connect's release of held photos skipped the proof check on a malformed member list and used
+  an old read of the wait (a malformed answer does nothing; the wait is read in the releasing
+  transaction). A retry of an owed Accept could sign for a request since deleted or replaced
+  (the mark names the request's generation and is read again before signing; a block ends it).
+  The phone's mark file is written again when missing. Not changed: a profile already queued
+  when the person blocks someone is still delivered, as every queued item is (blocks stop
+  queueing; this was so before, and is not about accepts).
 - **Open for the owner before 2027-03-15.** Whether a phone on which the person accepted Ana in a
   group may sign for a later DM with her by itself, so that case does not show as Requested.

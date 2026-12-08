@@ -93,15 +93,28 @@ extension MessagesEngine {
     }
 
     /// The server took the accept: the request is a conversation here, and its sender a friend.
-    func finishAccept(_ conversation: ID16) async {
+    /// `owedOnly`: after a retry of an owed Accept. Only the request that Accept was for, still
+    /// shown as one (the mark stands, or the retry just cleared it for this request).
+    func finishAccept(_ conversation: ID16, owedOnly: Bool = false) async {
         guard let store else { return }
-        _ = try? await store.write { db in
+        let done = (try? await store.write { db -> Bool in
+            if owedOnly {
+                guard try db.int(
+                    """
+                    SELECT 1 FROM conversation c WHERE c.server_id = ? AND c.kind = 0 AND c.state = 1
+                      AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
+                    """,
+                    [conversation.uuidString]
+                ) != nil else { return false }
+            }
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])
             try db.execute(
                 sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE server_id = ?)",
                 arguments: [conversation.uuidString]
             )
-        }
+            return true
+        }) ?? false
+        guard done else { return }
         await sendProfileIfNeeded(conversation)
         await recheckHeldInConversation(conversation)
         await publishAll()
@@ -167,6 +180,7 @@ extension MessagesEngine {
         _ = try? await store.write { db in
             if blocked {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
+                try Self.dropOwedAccepts(of: account.uuidString, in: db)
             } else {
                 try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
             }

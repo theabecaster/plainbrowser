@@ -812,11 +812,21 @@ extension MessagesEngine {
         guard let chain = MembershipChain(created: signed, actorKey: actorKey) else { throw MessagesError.notAllowed }
         chains[conversation] = chain
         let account = own.account
+        // A DM this account made waits from its first row here, until what the server says of
+        // it is judged below (protocol §10A): nothing is told to its other member meanwhile, and
+        // a quit in between leaves it waiting, for the connect's recheck.
+        let judged = !replacing && signed.commit.actorAccount == account
         try await store.write { db in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])
+            if judged {
+                try db.execute(
+                    sql: "UPDATE conversation AS c SET outgoing_request = 1 WHERE c.server_id = ? AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)",
+                    arguments: [conversation.uuidString]
+                )
+            }
         }
         // A DM made here is a request this account sent until the other side accepts (api §8):
         // the server's member state says so (a group co-member's too). A server from before
@@ -837,7 +847,7 @@ extension MessagesEngine {
         // device already holds their message. A DM made again after the server lost it keeps
         // what this device knew.
         var proved = false, bare = false
-        if !asked, !replacing, signed.commit.actorAccount == own.account {
+        if !asked, judged {
             switch await judgeAccept(them?.proof, conversation: conversation, peer: peer) {
             case .proven: proved = true
             case .refused: asked = true
@@ -848,20 +858,22 @@ extension MessagesEngine {
         }
         // Their accept may have landed while this waited: it wins (it was judged where it came).
         let waits = asked && !acceptsWhileCreating.contains(conversation)
-        let landed = acceptsWhileCreating.contains(conversation), kept = proved, word = bare
+        let kept = proved, word = bare, notAsked = !asked
         _ = try? await store.write { db in
             // The statement that held is kept: the cut-over asks nobody again who proved it.
             if kept { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE server_id = ?", arguments: [conversation.uuidString]) }
-            // The server's word, taken above, counts for nothing once the cut-over is stored.
             if waits {
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
-            } else if try word && !landed && !Self.bareAcceptCounts(in: db) {
+            } else if try judged && notAsked && (kept || (word && Self.bareAcceptCounts(in: db))) {
+                // Proved, or the server's word while that still counts (never once the cut-over
+                // is stored): the wait set above ends, unless something of this account's was
+                // held meanwhile (the server refused it: a request after all).
                 try db.execute(
                     sql: """
-                        UPDATE conversation AS c SET outgoing_request = 1
-                        WHERE c.server_id = ? AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
+                        UPDATE conversation SET outgoing_request = 0 WHERE server_id = ? AND NOT EXISTS (
+                            SELECT 1 FROM outbox o WHERE o.conversation_id = conversation.id AND o.last_error IN ('request_pending', ?))
                         """,
-                    arguments: [conversation.uuidString]
+                    arguments: [conversation.uuidString, Self.uploadHeld]
                 )
             }
         }

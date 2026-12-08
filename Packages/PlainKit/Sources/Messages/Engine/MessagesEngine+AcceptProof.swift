@@ -40,8 +40,9 @@ extension MessagesEngine {
 
     /// Whether a bare accept no longer counts. One way: a phone that passed the date once stays
     /// past it, whatever its clock says later. The first time, every DM this account created
-    /// whose accept was never proved waits again (`requireProofs`); until that is stored, each
-    /// call tries it again, and the answer is already yes.
+    /// whose accept was never proved waits again (`requireProofs`): every caller waits for that
+    /// one sweep, and until it is stored each call tries it again while the answer is already
+    /// yes (`acceptSweepDone` says whether it is).
     func acceptProofRequired() async -> Bool {
         if acceptLatchStored { return true }
         guard let store else { return acceptLatched || nowMs >= acceptProofFrom }
@@ -55,33 +56,50 @@ extension MessagesEngine {
             if stored {
                 acceptLatched = true
                 acceptLatchStored = true
+                keepPhoneLatch()
                 return true
             }
             if let phoneLatch, FileManager.default.fileExists(atPath: phoneLatch.path) { acceptLatched = true }
         }
+        if acceptLatchStored { return true }
         if !acceptLatched {
             guard nowMs >= acceptProofFrom else { return false }
             acceptLatched = true
         }
-        if !acceptSweepRunning {
-            acceptSweepRunning = true
-            let done = await requireProofs()
-            acceptSweepRunning = false
-            if done, epoch == sessionEpoch { acceptLatchStored = true }
-        }
+        let sweep = acceptSweep ?? Task { await self.requireProofs() }
+        acceptSweep = sweep
+        let done = await sweep.value
+        if acceptSweep == sweep { acceptSweep = nil }
+        if done, epoch == sessionEpoch { acceptLatchStored = true }
         return true
+    }
+
+    /// Whether nothing waits on the cut-over's sweep: before the date, or once it is stored.
+    /// Between the two (the sweep failed, and is tried again) nothing is told to anyone on an
+    /// accept that may be unproved.
+    func acceptSweepDone() async -> Bool {
+        guard await acceptProofRequired() else { return true }
+        return acceptLatchStored
+    }
+
+    /// The phone's mark, written again whenever the store holds the cut-over and the file is not
+    /// there (the write failed, or Plain quit between the two).
+    private func keepPhoneLatch() {
+        guard let phoneLatch, !FileManager.default.fileExists(atPath: phoneLatch.path) else { return }
+        try? Data().write(to: phoneLatch)
     }
 
     /// The cut-over, once: a DM this account created that no longer waits, with no proof that
     /// the other member accepted, waits again. An accept taken on the server's word before the
     /// date does not outlive it. The connect's recheck then asks the server for each statement.
     /// One transaction decides and stores the mark; false when it did not commit (tried again).
-    /// A DM whose creator cannot be read waits too: the recheck ends that when it can.
+    /// A DM whose creator cannot be read waits too: the recheck ends that when it can. Whatever
+    /// its state here (a request, deleted): a state is the server's word, and may change.
     private func requireProofs() async -> Bool {
         guard let store, let own else { return false }
         let unproved = """
             SELECT c.server_id FROM conversation c
-            WHERE c.kind = 0 AND c.state = 0 AND c.outgoing_request = 0 AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
+            WHERE c.kind = 0 AND c.outgoing_request = 0 AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
             """
         guard let candidates = try? await store.read({ db in try String.fetchAll(db, sql: unproved) }) else { return false }
         // DMs the other member made: their create commit is their word, nobody waits there.
@@ -101,7 +119,7 @@ extension MessagesEngine {
             try db.setEngineValue(Self.acceptLatchKey, Data([1]))
             return asked
         }) else { return false }
-        if let phoneLatch { try? Data().write(to: phoneLatch) }
+        keepPhoneLatch()
         guard !waits.isEmpty else { return true }
         await publishAll()
         for id in waits { emit(.messagesChanged(conversationID: id)) }
@@ -177,15 +195,24 @@ extension MessagesEngine {
     /// one can be made. The conversation is marked owed first, in the store, and the mark goes
     /// when the server says it holds the statement, or refuses: a server from before proofs (204),
     /// a lost answer or a quit in between leaves it owed, and each connect sends it again
-    /// (`sendOwedAccepts`) once the request is accepted on this device.
-    func postAccept(_ conversation: ID16, token: String) async throws(APIError) {
+    /// (`sendOwedAccepts`). The mark names the request it was made for (`owedMark`).
+    /// `again`: a retry of an owed one. It signs only while the mark still stands.
+    func postAccept(_ conversation: ID16, token: String, again: Bool = false) async throws(APIError) {
         guard let signed = await signedAccept(conversation) else {
+            if again {
+                await clearOwedAccept(conversation)
+                throw APIError.transport
+            }
             try await api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
             return
         }
-        _ = try? await store?.write { db in
-            try db.execute(sql: "UPDATE conversation SET accept_owed = 1 WHERE server_id = ? AND kind = 0", arguments: [conversation.uuidString])
-        }
+        let marked = (try? await store?.write { db -> Bool in
+            if again { return try db.int("SELECT 1 FROM conversation c WHERE c.server_id = ? AND \(Self.owedSQL)", [conversation.uuidString]) != nil }
+            try db.execute(sql: "UPDATE conversation SET accept_owed = \(Self.owedMark) WHERE server_id = ? AND kind = 0", arguments: [conversation.uuidString])
+            return true
+        }) ?? false
+        // Taken back meanwhile (deleted, blocked, a newer request): nothing is signed.
+        if again, !marked { throw APIError.transport }
         do {
             let answer: Wire.AcceptResponse? = try await api.callOptional(
                 "POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token, body: Wire.AcceptRequest(signed)
@@ -200,6 +227,25 @@ extension MessagesEngine {
         await clearOwedAccept(conversation)
     }
 
+    /// The mark of an Accept made on this device: the request's generation plus one, so a newer
+    /// request in the same DM is not the one the person accepted.
+    static let owedMark = "coalesce(request_generation, 0) + 1"
+
+    /// An owed accept that still stands, for conversation `c`: this request, not deleted, and its
+    /// sender not blocked.
+    static let owedSQL = """
+        c.kind = 0 AND c.state IN (0, 1) AND c.accept_owed = coalesce(c.request_generation, 0) + 1
+        AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
+        """
+
+    /// A block of `account`: an Accept made here for a request of theirs is taken back.
+    nonisolated static func dropOwedAccepts(of account: String, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE conversation SET accept_owed = 0 WHERE accept_owed != 0 AND kind = 0 AND peer_contact_id IN (SELECT id FROM contact WHERE account_id = ?)",
+            arguments: [account]
+        )
+    }
+
     private func clearOwedAccept(_ conversation: ID16) async {
         _ = try? await store?.write { db in
             try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ?", arguments: [conversation.uuidString])
@@ -209,27 +255,22 @@ extension MessagesEngine {
     /// At each connect: the statements the server does not hold yet go again, each signed anew.
     /// Only for accepts the person made on this device (`accept_owed`): a row that says another
     /// device accepted is the server's word, and this device signs nothing on it. An Accept whose
-    /// answer never came (the request still shows here) is finished the same way; one the person
-    /// has since deleted, or whose sender they blocked, is not (`accept_owed` cleared, or skipped).
+    /// answer never came (the request still shows here) is finished the same way. Each is looked
+    /// at again just before it is signed: one the person has since deleted, one a newer request
+    /// replaced, or one whose sender they blocked is not sent.
     func sendOwedAccepts() async {
         guard let store, !owedAcceptsRunning else { return }
         owedAcceptsRunning = true
         defer { owedAcceptsRunning = false }
+        let epoch = sessionEpoch
         let owed = (try? await store.read { db in
-            try Row.fetchAll(
-                db, sql: """
-                    SELECT c.server_id, c.state FROM conversation c WHERE c.accept_owed = 1 AND c.kind = 0 AND c.state IN (0, 1)
-                      AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
-                    LIMIT ?
-                    """,
-                arguments: [FixedChoices.messagesRequestRecheckLimit]
-            ).map { (id: $0["server_id"] as String, pending: ($0["state"] as Int64) == StoredConversationState.request.rawValue) }
+            try String.fetchAll(db, sql: "SELECT c.server_id FROM conversation c WHERE \(Self.owedSQL) LIMIT ?", arguments: [FixedChoices.messagesRequestRecheckLimit])
         }) ?? []
-        for row in owed {
-            guard let id = ID16(uuidString: row.id),
-                  (try? await authed { token throws(APIError) in try await self.postAccept(id, token: token) }) != nil
-            else { continue }
-            if row.pending { await finishAccept(id) }
+        for id in owed.compactMap(ID16.init(uuidString:)) {
+            guard epoch == sessionEpoch else { return }
+            guard (try? await authed { token throws(APIError) in try await self.postAccept(id, token: token, again: true) }) != nil, epoch == sessionEpoch else { continue }
+            // The request the person accepted, still shown as one here: it is a conversation now.
+            await finishAccept(id, owedOnly: true)
         }
     }
 }

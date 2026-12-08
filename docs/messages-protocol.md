@@ -1115,8 +1115,9 @@ owed in the device's database before the request goes, and the mark is cleared o
 server's answer: that it holds the statement, or an error (the person then sees the accept fail).
 A quit, a lost answer or an older server leaves it owed, and each connect sends it again; where
 the request still shows on this device (the answer never came), that finishes the accept here
-too. Deleting the request, a newer request in its place, or a block of its sender ends the debt:
-nothing is signed for an Accept the person took back. A reply needs none: the
+too. The mark names the request (its generation), and is read again just before each retry
+signs. Deleting the request, a newer request in its place, or a block of its sender ends the
+debt: nothing is signed for an Accept the person took back. A reply needs none: the
 message is the proof, and it cannot arrive without itself.
 
 **Checking one [requester, server].** All must hold, else the statement counts for nothing:
@@ -1151,12 +1152,15 @@ message is the proof, and it cannot arrive without itself.
   date it stores that, and a later clock never undoes it. In one transaction with that mark,
   every DM this account created that does not wait and has no proof (no statement kept, no
   message of theirs) waits again: an accept taken on the server's word does not outlive the date.
-  A DM whose creator cannot be read then waits too. Until the transaction commits the answer is
-  already "proof required" and every later call tries it again; every write that would apply a
-  bare accept reads the mark in its own transaction, so none slips past it. The check runs at
+  Whatever state the DM has here (a request, deleted): a state is the server's word. A DM whose
+  creator cannot be read then waits too. Every caller waits for that one transaction. Until it
+  commits the answer is already "proof required", every later call tries it again, and no name
+  or photo is queued for anyone; every write that would apply a bare accept reads the mark in
+  its own transaction, so none slips past it. The check runs at
   each connect, before any name or photo is queued, and when a send settles. The mark is also
-  kept in a file beside the store that Sign Out leaves. From then a DM this account creates waits
-  from its creation whatever the server reports of either member, a send the server takes ends
+  kept in a file beside the store that Sign Out leaves. A DM this account creates waits from its
+  first row on the phone, at any date, until what the server says of it is judged; from the
+  cut-over it then keeps waiting whatever the server reports of either member, a send the server takes ends
   no wait, and held photos and files are not offered to the server again while the DM waits.
 - **Legacy.** A friend who accepted on a build from before proofs and has written since is proved
   by that message, on this phone and on any phone that reads the history log. One who accepted by

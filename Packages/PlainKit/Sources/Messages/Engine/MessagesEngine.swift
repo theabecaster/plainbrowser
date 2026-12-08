@@ -202,6 +202,8 @@ actor MessagesEngine: MessagesBackend {
     // Profile photos to and from friends (`MessagesEngine+Photos`).
     /// Conversations whose profile waits for its photo's upload, in order; one worker at a time.
     var photoUploadQueue: [ID16] = []
+    /// Of those, the ones a message of this account's goes with (`sendProfileIfNeeded`).
+    var photoUploadsWithMessage: Set<ID16> = []
     var photoUploading = false
     /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
@@ -292,7 +294,7 @@ actor MessagesEngine: MessagesBackend {
     var acceptLatchRead = false
     /// The cut-over's sweep committed (`requireProofs`): nothing more to do, ever.
     var acceptLatchStored = false
-    var acceptSweepRunning = false
+    var acceptSweep: Task<Bool, Never>?
     /// `FixedChoices.messagesAcceptProofRequiredFromMs`; tests move it.
     var acceptProofFrom = FixedChoices.messagesAcceptProofRequiredFromMs
     /// One pass of `sendOwedAccepts` at a time.

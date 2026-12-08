@@ -249,10 +249,13 @@ extension MessagesEngine {
                         arguments: [messageID, Int64(fields.seq), fields.senderDevice.uuidString, evidence, Int64(now + 30 * MessagesRules.dayMs)]
                     )
                     result.deliveredTo = history == nil ? fields.senderAccount : nil
-                    if let ref = card?.image {
-                        try Self.recordCardImage(ref, messageID: messageID, nowMs: now, in: db)
-                        result.image = messageID
-                    }
+                }
+                // A card's picture is fetched on every device that did not send it, this
+                // account's other phones included: they show their own card whole too. The
+                // sending device keeps the picture it sent.
+                if !fromThisDevice, let ref = card?.image {
+                    try Self.recordCardImage(ref, messageID: messageID, nowMs: now, in: db)
+                    result.image = messageID
                 }
                 // A new message brings a deleted conversation back, without what was cleared.
                 try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
@@ -386,11 +389,11 @@ extension MessagesEngine {
                     sql: "UPDATE message SET card_title = ?, card_caption = ?, card_author = ?, card_data = ? WHERE id = ?",
                     arguments: [card.title, card.caption, card.author, try? JSONEncoder().encode(extras), id]
                 )
+                if !fromThisDevice, let ref = card.image {
+                    try Self.recordCardImage(ref, messageID: id, nowMs: now, in: db)
+                    result.image = id
+                }
                 if !fromMe {
-                    if let ref = card.image {
-                        try Self.recordCardImage(ref, messageID: id, nowMs: now, in: db)
-                        result.image = id
-                    }
                     try db.execute(
                         sql: "INSERT INTO message_evidence (message_id, seq, author_device, evidence, keep_until) VALUES (?, ?, ?, ?, ?)",
                         arguments: [id, Int64(fields.seq), fields.senderDevice.uuidString, evidence, Int64(now + 30 * MessagesRules.dayMs)]

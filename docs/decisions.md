@@ -11742,3 +11742,73 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## The post viewer (2026-12-07, post-viewer lane)
+
+Owner (2026-12-07): "the media should open in a sort of web view that gives me the option to make
+it into a tab in the browser. this will prevent users from having a bunch of open tabs etc. make
+it performant maybe even caching things properly if you think is worth it and it can be done
+elegantly". Research and the per-platform table: `docs/research/post-viewing.md`.
+
+- **A card's tap opens a viewer over the chat, not a tab.** This supersedes "post tabs" (a new
+  tab per card with a typed way back, `MessagesOpener`, the post frame as a tab's first page:
+  "The post frame (2026-12-05)" above, first bullet and "Back from the full site"). Kept from
+  that design: the post frame itself (the platform's official embed under Plain's header, its
+  fallback, "Tap to reload", "Open in <platform>", nothing loading before the post is on
+  screen, the cap of two live embeds), YouTube on its own mobile page, and the card-to-page zoom
+  with the card's picture standing in until the page paints. Post tabs made before this build
+  keep their way back (`MessagesEntry.openers` is still read); no new one is made.
+- **The viewer's page is a tab that is in no list** (`EngineTabs.makeDetachedTab`). The pool
+  owns its web view as any tab's, and the post frame is tab state already, so the viewer needed
+  no second kind of web view and no second frame. The store never hears of the page: no card in
+  the switcher, no row, no saved state, no iCloud tab, no relaunch restore, no `PostFrames`
+  entry. Considered: a hidden entry in `TabStore` (every list, count and sync path would need to
+  skip it), and a separate web view outside the pool (the pool owns every web view; and a
+  promotion would then have to reload).
+- **"Open as Tab" moves the same web view.** `EngineTabs.adoptDetached` puts the page's id in
+  the store and `show(tab)` re-parents the web view (`WebViewPool.attach`, which already moves
+  an attached tab between panes without a reload). Nothing loads, and what plays goes on
+  playing; the UI test checks the tab's navigation count is unchanged. The tab opens at the end
+  of the list, as a tab the user asked for; it has no way back to the conversation (it is a
+  tab now, and Messages is one tap away).
+- **History starts at "Open as Tab".** A post looked at in the viewer is not a visit: nothing
+  is written to History, the address bar's suggestions or the Privacy Report while it is only
+  in the viewer. On promotion the page on screen is recorded once, as a link visit, and every
+  later page as usual. Why: the viewer is a look at something a friend sent, and the owner's
+  point is that it leaves nothing behind unless asked.
+- **Private mode.** The viewer's page is always a regular page of the window's profile, as post
+  tabs were ("cards never open in a private tab"): Messages is the signed-in account's and is
+  never private. In a window showing a private tab, "Open as Tab" opens a regular tab, and the
+  window shows it alone (the tab model's one-window-one-mode rule), exactly as a card's tap did
+  before.
+- **Close keeps the page warm for one minute** (`FixedChoices.postViewerWarmSeconds`). The page
+  pauses (`pauseAllMediaPlayback`, its embed's too) and waits in a hidden view; the same card
+  again within the minute shows it as it was, with no load. One page shows and at most one
+  waits: another card, the minute's end, a memory warning or the window's end releases it. No
+  cache of our own: WebKit's HTTP cache already serves a second load of the same post, and a
+  media cache would store the platforms' video (YouTube III.E.1, App Review 5.2.3).
+- **No load before the tap** (`FixedChoices.postViewerLoadsBeforeTap = false`). Loading on
+  touch-down would save about 100 ms and would fire on every scroll that starts on a card;
+  loading the first visible card's embed would tell the platform which posts the user's friends
+  sent, before the user chose to look. The load starts at the tap and runs under the 0.3 s zoom,
+  from the pool's pre-warmed web view.
+- **Placement.** Over Messages' full-screen surface the viewer is the screen and zooms from the
+  card. With Messages in the side pane (the Duo's inner screen, iPad) the viewer takes the page
+  area beside the chat, in a fade, and the chat stays: there the page area is the natural
+  place for a post, and a second full-screen layer would hide the chat it came from. Another
+  card's tap replaces the post shown. Showing another tab or the switcher from the bar closes it.
+- **The header:** Close, Back (only when the page went on from the post), the page's title and
+  host (the host only over a post frame, whose own header names the author), "Open as Tab"
+  (`Glyph.open`, the glyph "Open in a tab" already has), and a menu with Share and Copy Link.
+  A swipe down on the header drives the closing zoom under the finger, by the opener swipe's
+  commit share and flick speed.
+- **A window the page opens** (`window.open`, `target=_blank`) promotes the viewer first, so the
+  new tab has an opener in the list. `window.close()` closes the viewer.
+- **Signposts:** `postViewer.open` and its first frame, `postViewer.ready` (the tap until the
+  post can be watched: the page's load ended, or the embed shows), `postViewer.close`,
+  `postViewer.promote`, `postViewer.warmDrop`, `postViewer.menu`.
+- **Left for the app-links lane:** when an app takes the link the viewer's page was loading
+  (`pool(_:appTookLinkIn:)`), `closeTabTakenByApp` ignores a tab that is in no list, so the
+  viewer stays open on an empty page until Close. One line there (`dismissPostViewer()` when
+  `isPostViewerTab(tab)`) closes it; that file is `app-links-stay`'s.
+

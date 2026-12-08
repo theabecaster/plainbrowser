@@ -130,6 +130,20 @@ nonisolated enum MessagesWording {
     static let unpin = String(localized: "Unpin")
     static let mute = String(localized: "Mute")
     static let unmute = String(localized: "Unmute")
+
+    // Hidden messages (docs/ui-reference.md, "Hidden messages"). Never "Lock": a device with no
+    // passcode still covers, and the words promise only what it does.
+    static let hide = String(localized: "Hide")
+    static let unhide = String(localized: "Unhide")
+    // Show All: `showAll` below (the same words as a pile's).
+    static let hideAgain = String(localized: "Hide Again")
+    static let hideMedia = String(localized: "Hide Media")
+    /// What stands for a hidden message: the cover, spoken, and a quote of it.
+    static let hiddenMessage = String(localized: "Hidden message")
+    /// The cover's VoiceOver hint.
+    static let showHint = String(localized: "Double-tap to show.")
+    /// What Touch ID's and the passcode's sheet say under the app's name.
+    static let showReason = String(localized: "Show hidden messages.")
     static let markUnread = String(localized: "Mark Unread")
     static let markRead = String(localized: "Mark Read")
     static let muted = String(localized: "Muted")

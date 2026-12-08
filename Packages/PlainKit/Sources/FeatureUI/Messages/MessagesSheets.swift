@@ -50,6 +50,8 @@ struct ChatInfoView: View {
     @State private var removing: ChatMember?
     @State private var renamedTo: String?
     @FocusState private var nameFocused: Bool
+    /// Hide Media as the user just set it, until the model says so (or the ask said no).
+    @State private var hidesMediaSet: Bool?
 
     private var summary: ChatSummary? { model.summary(conversation) }
 
@@ -102,6 +104,7 @@ struct ChatInfoView: View {
                 }
                 Section {
                     muteRow(summary)
+                    hideMediaRow(summary)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
                             if !summary.isGroup { onFold?(y) }
                         }
@@ -249,6 +252,32 @@ struct ChatInfoView: View {
         // Done, Return and the sheet's close may each ask: the name goes once.
         renamedTo = trimmed
         model.rename(conversation, to: trimmed)
+    }
+
+    /// Hide Media (docs/state-rules.md, "Messages: hidden messages"): on at once; off only once
+    /// the device's owner is confirmed, as it shows what was covered.
+    private func hideMediaRow(_ summary: ChatSummary) -> some View {
+        Toggle(isOn: Binding(get: { hidesMediaSet ?? summary.hidesMedia }, set: { setHidesMedia($0) })) {
+            Label(MessagesWording.hideMedia, systemImage: "eye.slash").foregroundStyle(Style.ink)
+        }
+        .tint(Style.accent)
+        .onChange(of: summary.hidesMedia) { _, _ in hidesMediaSet = nil }
+        .accessibilityIdentifier("chat.info.hideMedia")
+    }
+
+    private func setHidesMedia(_ on: Bool) {
+        if on {
+            Signposts.signposter.emitEvent(Signposts.messagesHiddenMedia, "on")
+            hidesMediaSet = true
+            model.setHidesMedia(true, for: conversation)
+            return
+        }
+        Task { @MainActor in
+            guard await HiddenMessages.confirmOwner() else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesHiddenMedia, "off")
+            hidesMediaSet = false
+            model.setHidesMedia(false, for: conversation)
+        }
     }
 
     @ViewBuilder private func muteRow(_ summary: ChatSummary) -> some View {

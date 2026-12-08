@@ -53,6 +53,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// list. Opening Ana's or Run club's conversation plays the bubble through its states
         /// (`playTyping`), for the frame strips.
         case typing
+        /// Hidden messages (hidden-media lane): the media world with Hide Media on in Ivy's
+        /// conversation and two of its texts marked hidden; Sam's photos as they are.
+        case hidden
     }
 
     public private(set) var me: ChatPerson
@@ -87,8 +90,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
         setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing ? .keyMissing : nil
         guard scenario != .empty, scenario != .setupWaiting else { return }
-        if scenario == .media {
+        if scenario == .media || scenario == .hidden {
             buildMedia()
+            if scenario == .hidden { buildHidden() }
             return
         }
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
@@ -180,7 +184,18 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func hasEarlier(in conversation: UUID) -> Bool { false }
     public func loadEarlier(in conversation: UUID) async {}
 
-    public func messages(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
+    public func messages(in conversation: UUID) -> [ChatMessage] {
+        let messages = history[conversation] ?? []
+        let hidesMedia = summary(conversation)?.hidesMedia ?? false
+        // A quote of a hidden message says so until it is shown, as the engine's quotes do.
+        let hidden = Set(messages.filter { HiddenMessages.isHidden($0, hidesMedia: hidesMedia) }.map(\.id))
+        guard !hidden.isEmpty, messages.contains(where: { $0.quote.map { hidden.contains($0.messageID) } ?? false }) else { return messages }
+        return messages.map { message in
+            var message = message
+            if let quote = message.quote, hidden.contains(quote.messageID) { message.quote?.isHidden = true }
+            return message
+        }
+    }
     public func members(of conversation: UUID) -> [ChatMember] { membership[conversation] ?? [] }
     public func draft(in conversation: UUID) -> String { drafts[conversation] ?? "" }
 
@@ -382,6 +397,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
         update(conversation) { $0.isPinned = pinned }
     }
 
+    public func setHidesMedia(_ on: Bool, for conversation: UUID) {
+        update(conversation) { $0.hidesMedia = on }
+        refreshSummary(conversation)
+    }
+
+    public func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID) {
+        guard let index = history[conversation]?.lastIndex(where: { $0.id == message }) else { return }
+        history[conversation]?[index].isHidden = hidden
+        refreshSummary(conversation)
+    }
+
     public func delete(_ conversation: UUID) {
         conversations.removeAll { $0.id == conversation }
         history[conversation] = nil
@@ -509,7 +535,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             return update(conversation) { $0.preview = "" }
         }
         update(conversation) { summary in
-            summary.preview = Self.preview(last, inGroup: summary.isGroup)
+            summary.preview = Self.preview(last, inGroup: summary.isGroup, hidesMedia: summary.hidesMedia)
             summary.date = last.date
             summary.isWaitingToSend = last.isOwn && last.delivery == .sending
             summary.hasFailed = last.isOwn && last.delivery == .failed
@@ -530,9 +556,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    nonisolated static func preview(_ message: ChatMessage, inGroup: Bool) -> String {
+    nonisolated static func preview(_ message: ChatMessage, inGroup: Bool, hidesMedia: Bool = false) -> String {
         let body: String
-        if message.kind == .waiting {
+        if message.kind == .message, message.isHidden {
+            // The list says only what the engine's does (docs/state-rules.md, "Messages: hidden messages").
+            body = MessagesWording.hiddenMessage
+        } else if hidesMedia, HiddenMessages.carriesMedia(message) {
+            body = message.card != nil ? HiddenLines.link : message.file != nil ? HiddenLines.file
+                : message.media.allSatisfy { $0.kind == .video } ? HiddenLines.video : HiddenLines.photo
+        } else if message.kind == .waiting {
             body = MessagesWording.waitingForMessage
         } else if !message.text.isEmpty {
             body = message.text
@@ -1152,6 +1184,21 @@ extension MessagesFixtureModel {
         add(MediaConversation.photos, title: sam.name, people: [sam], messages: dump)
         conversations.sort { $0.date > $1.date }
         loadMediaFiles()
+    }
+
+    /// Ivy's conversation hides its media, and two of its texts (one hers, one the user's) are
+    /// marked hidden: what the hidden-media captures and UI tests open.
+    private func buildHidden() {
+        update(MediaConversation.ivy) { $0.hidesMedia = true }
+        guard var messages = history[MediaConversation.ivy] else { return }
+        if let index = messages.firstIndex(where: { $0.text == "Send me the group shot?" }) {
+            messages[index].isHidden = true
+        }
+        if let index = messages.firstIndex(where: { $0.text == "The view from the top" }) {
+            messages[index].isHidden = true
+        }
+        history[MediaConversation.ivy] = messages
+        refreshSummary(MediaConversation.ivy)
     }
 
     /// The made-up photos, the video and a document, written off the main thread, then put on

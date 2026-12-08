@@ -29,6 +29,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onDone: (() -> Void)?
     /// A card was tapped.
     public var onOpenPost: ((MessagesPost) -> Void)?
+    /// A conversation's hidden messages covered again (`ConversationHost`): a post opened from
+    /// one of them (by conversation, then message) closes.
+    public var onCoveredAgain: ((UUID, Set<UUID>) -> Void)?
     /// A link in a message, or "Open on <platform>".
     public var onOpenLink: ((URL) -> Void)?
     /// Add Friends (the Passport's flow), from the header, the empty list, New Message and Add
@@ -274,6 +277,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {
         guard let card = message.card else { return }
         onOpenPost?(MessagesPost(conversation: conversation.conversationID, message: message.id, card: card))
+    }
+
+    func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>) {
+        onCoveredAgain?(conversation.conversationID, messages)
     }
 
     func conversation(_ conversation: ConversationViewController, openLink url: URL) {

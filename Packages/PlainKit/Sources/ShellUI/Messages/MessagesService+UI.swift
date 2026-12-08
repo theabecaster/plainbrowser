@@ -70,6 +70,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
+            row.hidesMedia = summary.hidesMedia
             row.isWaitingForAccept = summary.kind != .group && summary.isWaitingForAccept
             if summary.isReadOnly, summary.draft != nil {
                 // A chat that became read-only keeps no draft (review N11): the row never says
@@ -413,6 +414,14 @@ final class MessagesServiceModel: MessagesUIModel {
         service.setPinned(isPinned, conversationID: Self.string(conversation))
     }
 
+    func setHidesMedia(_ on: Bool, for conversation: UUID) {
+        service.setHidesMedia(on, conversationID: Self.string(conversation))
+    }
+
+    func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID) {
+        service.setHidden(hidden, messageID: Self.string(message), conversationID: Self.string(conversation))
+    }
+
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
@@ -521,7 +530,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 UUID(uuidString: reply.messageID).map {
                     ChatQuote(
                         messageID: $0, author: reply.sender.map { $0.isMe ? String(localized: "You") : person($0).name } ?? "",
-                        text: reply.text
+                        text: reply.text, isHidden: reply.isHidden
                     )
                 }
             },
@@ -530,6 +539,7 @@ final class MessagesServiceModel: MessagesUIModel {
         )
         message.notDeliveredTo = item.notDeliveredTo
         message.editHistory = item.editHistory
+        message.isHidden = item.isHidden
         switch item.content {
         case .text(let text):
             message.text = text

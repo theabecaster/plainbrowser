@@ -12,6 +12,9 @@ struct MediaViewerItem: Hashable {
     var message: UUID
     var sender: String
     var date: Date
+    /// From a hidden message shown in this visit: its video never goes to picture in picture,
+    /// which would outlive the visit (docs/state-rules.md, "Messages: hidden messages").
+    var isHidden = false
 }
 
 /// Where the viewer zooms from and back to: the conversation's bubbles.
@@ -676,6 +679,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     private func play() {
         guard let file = item?.media.file, let host, player == nil else { return }
         let controller = AVPlayerViewController()
+        controller.allowsPictureInPicturePlayback = item?.isHidden != true
         controller.player = AVPlayer(url: file)
         controller.view.backgroundColor = .clear
         host.addChild(controller)

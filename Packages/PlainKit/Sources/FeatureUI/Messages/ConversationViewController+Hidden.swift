@@ -1,0 +1,256 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import QuickLook
+import UIKit
+
+/// Hidden messages in a conversation (docs/state-rules.md, "Messages: hidden messages"): the
+/// covers, a tap that shows one, Show All, Hide, Unhide, Hide Again, and the visit's end.
+extension ConversationViewController {
+    // MARK: What shows
+
+    /// The history as this screen shows it: covered messages as their covers.
+    func shownMessages() -> [ChatMessage] {
+        hiddenVisit.apply(model.messages(in: conversationID), hidesMedia: hidesMedia)
+    }
+
+    var hidesMedia: Bool { summary?.hidesMedia ?? false }
+
+    /// The model moved: the visit catches up (a Hide or Unhide arrived, the last hidden message
+    /// went), Hide Again follows, and the history to show comes back.
+    func hiddenModelChanged() -> [ChatMessage] {
+        let raw = model.messages(in: conversationID)
+        hiddenVisit.settle(raw)
+        // The user's own sends here show here: they just chose them (a Hide Media chat).
+        hiddenVisit.sent(sendsInFlight)
+        hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia)
+        updateHideAgain(raw)
+        return hiddenVisit.apply(raw, hidesMedia: hidesMedia)
+    }
+
+    func updateHideAgain(_ raw: [ChatMessage]? = nil) {
+        guard isViewLoaded else { return }
+        let messages = raw ?? model.messages(in: conversationID)
+        header.setTrailingShown(hiddenVisit.offersHideAgain(messages, hidesMedia: hidesMedia), animated: view.window != nil)
+    }
+
+    // MARK: Show
+
+    /// A cover's tap: that one. The visit's first show asks; later ones don't.
+    func showHidden(_ id: UUID) {
+        Signposts.signposter.emitEvent(Signposts.messagesHiddenShow)
+        withOwner(always: false) { [weak self] in self?.reveal([id]) }
+    }
+
+    /// Show All: every hidden message here now. What arrives later comes covered.
+    func showAllHidden() {
+        Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll)
+        withOwner(always: false) { [weak self] in
+            guard let self else { return }
+            let raw = self.model.messages(in: self.conversationID)
+            self.reveal(raw.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
+        }
+    }
+
+    /// Hide: covered at once, here and on the account's other devices. No ask: covering never
+    /// shows anything.
+    func hide(_ message: ChatMessage) {
+        Signposts.signposter.emitEvent(Signposts.messagesHiddenHide)
+        let id = message.id
+        hiddenVisit.hide(id)
+        if replyingTo?.id == id || editingMessage?.id == id { cancelContext() }
+        coverMoves[id] = true
+        animateNextLayout = true
+        measure(shownMessages(), width: columnWidth)
+        updateHideAgain()
+        Haptic.tap.play(in: view)
+        model.setHidden(true, message: id, in: conversationID)
+    }
+
+    /// Unhide: a lasting change, so it always asks, even with the visit's shows granted.
+    func unhide(_ message: ChatMessage) {
+        let id = message.id
+        withOwner(always: true) { [weak self] in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesHiddenUnhide)
+            let covered = self.hiddenVisit.isCovered(message, hidesMedia: self.hidesMedia)
+            self.hiddenVisit.unhide(id)
+            if covered {
+                self.coverMoves[id] = false
+                self.animateNextLayout = true
+            }
+            self.measure(self.shownMessages(), width: self.columnWidth)
+            self.updateHideAgain()
+            self.model.setHidden(false, message: id, in: self.conversationID)
+        }
+    }
+
+    private func reveal(_ ids: [UUID]) {
+        let raw = model.messages(in: conversationID)
+        let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
+        guard !covered.isEmpty else { return }
+        hiddenVisit.show(covered)
+        for id in covered { coverMoves[id] = false }
+        animateNextLayout = true
+        measure(shownMessages(), width: columnWidth)
+        updateHideAgain(raw)
+    }
+
+    /// Runs `granted` once the device's owner is confirmed: at once while the visit may show
+    /// (unless `always`), or with no passcode to ask for. An answer that comes after the visit
+    /// ended, or after the screen left, is dropped. Cancel says nothing; a failure buzzes.
+    private func withOwner(always: Bool, granted: @escaping @MainActor () -> Void) {
+        guard !hiddenAsking else { return }
+        if hiddenVisit.mayShow, !always { return granted() }
+        let owner = DeviceOwner.shared
+        guard owner.availability().canAsk else {
+            hiddenVisit.confirm()
+            return granted()
+        }
+        hiddenAsking = true
+        let generation = hiddenVisit.generation
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesHiddenAsk)
+        Task { [weak self] in
+            let outcome = await owner.ask(reason: MessagesWording.showReason)
+            Signposts.signposter.endInterval(Signposts.messagesHiddenAsk, interval, "\(String(describing: outcome))")
+            guard let self else { return }
+            self.hiddenAsking = false
+            guard generation == self.hiddenVisit.generation, self.isShowing else { return }
+            switch outcome {
+            case .confirmed:
+                self.hiddenVisit.confirm()
+                granted()
+            case .cancelled:
+                break
+            case .failed:
+                Haptic.failed.play(in: self.view)
+            }
+        }
+    }
+
+    // MARK: The visit's end
+
+    /// Everything covers again and the next show asks: Hide Again, the screen leaving, the
+    /// window going to the background. What was opened from a hidden message closes.
+    func endHiddenVisit(_ why: StaticString) {
+        let shown = hiddenVisit.shown
+        guard hiddenVisit.mayShow || !shown.isEmpty || hiddenAsking else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesHiddenCover, "\(why)")
+        hiddenVisit.end()
+        let raw = model.messages(in: conversationID)
+        let hidden = { (id: UUID) in raw.first { $0.id == id }.map { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) } ?? false }
+        if let id = replyingTo?.id ?? editingMessage?.id, hidden(id) { cancelContext() }
+        if !openedHidden.isEmpty {
+            if presentedViewController is MediaViewerController || presentedViewController is QLPreviewController {
+                dismiss(animated: false)
+            }
+            host?.conversation(self, coveredAgain: openedHidden)
+            openedHidden = []
+        }
+        // On screen (Hide Again): the covers close over their messages. Off it: at once.
+        let animated = isShowing && view.window != nil
+        if animated {
+            for id in shown { coverMoves[id] = true }
+            animateNextLayout = true
+        }
+        measure(shownMessages(), width: columnWidth)
+        updateHideAgain(raw)
+    }
+
+    /// Something of a hidden message opened over the conversation (the viewer, Quick Look, a post).
+    func noteOpened(_ message: ChatMessage) {
+        guard message.isHidden || HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia) else { return }
+        openedHidden.insert(message.id)
+    }
+
+    // MARK: The app switcher
+
+    func startHiddenObservers() {
+        let center = NotificationCenter.default
+        func observe(_ name: Notification.Name, _ act: @escaping @MainActor (ConversationViewController) -> Void) -> any NSObjectProtocol {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                // Only this window's scene: the Duo's other window keeps its own visit.
+                let scene = (note.object as? UIScene).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let scene, let mine = self.view.window?.windowScene, ObjectIdentifier(mine) == scene else { return }
+                    act(self)
+                }
+            }
+        }
+        sceneObservers = [
+            observe(UIScene.willDeactivateNotification) { $0.raiseSwitcherCover() },
+            observe(UIScene.didActivateNotification) { $0.lowerSwitcherCover() },
+            observe(UIScene.didEnterBackgroundNotification) { $0.endHiddenVisit("background") },
+        ]
+    }
+
+    /// The app is leaving the screen's front (the app switcher, Control Center): while something
+    /// hidden shows, or may show without asking, a cover hides the conversation from the
+    /// switcher's picture.
+    func raiseSwitcherCover() {
+        guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing,
+              hiddenVisit.mayShow || hiddenVisit.showsAny else { return }
+        let cover = UIView(frame: view.bounds)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        Paper.apply(to: cover)
+        cover.isAccessibilityElement = false
+        cover.accessibilityElementsHidden = true
+        view.addSubview(cover)
+        switcherCover = cover
+    }
+
+    func lowerSwitcherCover() {
+        guard let cover = switcherCover else { return }
+        switcherCover = nil
+        Motion.animate(Motion.quick) {
+            cover.alpha = 0
+        } completion: {
+            cover.removeFromSuperview()
+        }
+    }
+
+    // MARK: Menus
+
+    /// A cover's menu: Show All, Unhide when it is marked, then what its send allows. Nothing
+    /// that reads, copies, opens or answers what it holds.
+    func coverMenu(for message: ChatMessage) -> UIMenu {
+        var actions: [UIMenuElement] = []
+        let showAll = UIAction(title: MessagesWording.showAll, image: UIImage(systemName: "eye")) { [weak self] _ in
+            self?.showAllHidden()
+        }
+        showAll.accessibilityIdentifier = "chat.menu.showAll"
+        actions.append(showAll)
+        if let unhide = unhideAction(for: message) { actions.append(unhide) }
+        if message.delivery == .failed {
+            actions.append(UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in
+                self?.retry(message)
+            })
+        }
+        var sections: [UIMenuElement] = [UIMenu(options: .displayInline, children: actions)]
+        if let send = sendActions(for: message) { sections.append(send) }
+        return UIMenu(children: sections)
+    }
+
+    /// Hide on a shown message, or Unhide on one shown in this visit.
+    func hideAction(for message: ChatMessage) -> UIAction? {
+        guard HiddenMessages.canHide(message), !HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia) else { return nil }
+        if message.isHidden { return unhideAction(for: message) }
+        let hide = UIAction(title: MessagesWording.hide, image: UIImage(systemName: "eye.slash")) { [weak self] _ in
+            self?.hide(message)
+        }
+        hide.accessibilityIdentifier = "chat.menu.hide"
+        return hide
+    }
+
+    private func unhideAction(for message: ChatMessage) -> UIAction? {
+        guard message.isHidden, !HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia) else { return nil }
+        let unhide = UIAction(title: MessagesWording.unhide, image: UIImage(systemName: "eye")) { [weak self] _ in
+            self?.unhide(message)
+        }
+        unhide.accessibilityIdentifier = "chat.menu.unhide"
+        return unhide
+    }
+}
+
+#endif

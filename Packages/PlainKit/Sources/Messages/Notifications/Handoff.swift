@@ -705,6 +705,9 @@ public struct ShareSession: Sendable {
     /// The records of picks that were not sent, each still under its lock: Try Again sends the
     /// same record, Send Later lets it go to the app, Cancel deletes it.
     let kept = KeptRecords()
+    /// The session's end this sheet heard from the server (`ShareSender`), so it offers and
+    /// asks nothing more under it even if the shared mark could not be written.
+    let heard = SessionEndLatch()
     private let building = CardBuilds()
     /// Builds a shared link's card (docs/research/post-previews.md). Nil (tests, the made-up
     /// world): no site is asked, and the link goes as its address and the sharing app's title.
@@ -762,6 +765,7 @@ public struct ShareSession: Sendable {
     func ended(_ session: MessagesSessionFile) -> MessagesSessionFile.Ended? {
         if let ended = session.ended { return ended }
         guard let token = (try? secrets.read(.session)).flatMap({ $0 }) else { return .signInAgain }
+        if let ended = heard.ended(for: session, token: token) { return ended }
         guard let mark = MessagesSessionEndMark.read(environment.files.sessionEndMark), mark.applies(to: session, token: token) else { return nil }
         return mark.ended
     }
@@ -775,7 +779,7 @@ public struct ShareSession: Sendable {
         let sender = ShareSender(
             files: environment.files, secrets: secrets,
             api: MessagesAPI(baseURL: environment.api, clientHeader: clientHeader, transport: transport, timeout: ShareSendChoices.requestTimeout),
-            now: now
+            now: now, heard: heard
         )
         // A pick whose record an earlier try kept sends that record: nothing is built for it.
         let content = kept.holdsAll(targets.map(\.id)) ? content : await prepare(content)

@@ -20,6 +20,8 @@ struct ShareSender: Sendable {
     let secrets: any SecretStore
     let api: MessagesAPI
     var now: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+    /// The refusal this sheet heard, kept in memory whatever became of the shared mark.
+    var heard = SessionEndLatch()
 
     /// Why nothing was sealed.
     private enum Refusal: Error {
@@ -41,7 +43,9 @@ struct ShareSender: Sendable {
     /// (`MessagesSessionEndMark`), and the pick fails as the sheet's ended state.
     private func refused(_ ended: MessagesSessionFile.Ended, session: MessagesSessionFile, token: Data, open: OpenHandoff) -> ShareFailure {
         open.removeBundle()
-        MessagesSessionEndMark(generation: session.generation, token: token, ended: ended).publish(in: files)
+        let mark = MessagesSessionEndMark(generation: session.generation, token: token, ended: ended)
+        heard.set(mark)
+        mark.publish(in: files)
         return ended == .banned ? .banned : .signedOut
     }
 
@@ -49,6 +53,7 @@ struct ShareSender: Sendable {
     /// this session another sheet heard meanwhile.
     private func stillCurrent(_ session: MessagesSessionFile, token: Data) throws {
         guard MessagesSessionFile.read(files.session) == session else { throw Refusal.failed(.signedOut) }
+        if let ended = heard.ended(for: session, token: token) { throw Refusal.ended(ended) }
         if let mark = MessagesSessionEndMark.read(files.sessionEndMark), mark.applies(to: session, token: token) { throw Refusal.ended(mark.ended) }
     }
 
@@ -87,10 +92,10 @@ struct ShareSender: Sendable {
                 stored = data
             }
             guard let body = stored, MessagesSessionFile.read(files.session) == session else { continue }
-            if let mark = MessagesSessionEndMark.read(files.sessionEndMark), mark.applies(to: session, token: token) {
+            do { try stillCurrent(session, token: token) } catch Refusal.ended(let ended) {
                 open.removeBundle()
-                return .failure(mark.ended == .banned ? .banned : .signedOut)
-            }
+                return .failure(ended == .banned ? .banned : .signedOut)
+            } catch { continue }
             do {
                 let (data, _) = try await api.send(api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body))
                 guard let answer = try? Wire.decode(Wire.BundleResponse.self, from: data) else { return .failure(.offline) }
@@ -181,6 +186,7 @@ struct ShareSender: Sendable {
             var outcome = pin.offer([list], source: .outOfBand(nowMs: nowMs))
             if case .refused(.missingVersions(let after)) = outcome {
                 // The lists between the pinned one and the server's: one page, each one checked.
+                try stillCurrent(session, token: token)
                 let page: Wire.ListHistoryResponse = try await get("/v1/accounts/\(member.uuidString)/devices/history?after=\(after)&limit=100", bearer)
                 outcome = pin.offer(page.lists.compactMap { try? $0.parsed() }, source: .outOfBand(nowMs: nowMs))
             }
@@ -265,11 +271,13 @@ struct ShareSender: Sendable {
                 idempotencyKey: Identifiers.makeClientID(nowMs: now()).uuidString
             )
             guard let url = URL(string: reserved.upload.url) else { return nil }
+            try stillCurrent(session, token: token)
             var put = URLRequest(url: url, timeoutInterval: ShareSendChoices.requestTimeout)
             put.httpMethod = reserved.upload.method
             for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
             put.httpBody = sealed
             guard let (_, response) = try? await api.transport.data(for: put), (200..<300).contains(response.statusCode) else { return nil }
+            try stillCurrent(session, token: token)
             let final: Wire.AttachmentFinalizeResponse = try await api.call(
                 "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: bearer
             )
@@ -279,10 +287,12 @@ struct ShareSender: Sendable {
             )
             // Not in the record: the bundle must not carry a picture the app cannot know of.
             return open.publishPictureRef(picture) ? picture : nil
-        } catch {
+        } catch let refusal as Refusal {
+            throw refusal
+        } catch let error as APIError {
             if let ended = Self.ended(by: error.code) { throw Refusal.ended(ended) }
             return nil
-        }
+        } catch { return nil }
     }
 }
 
@@ -294,4 +304,17 @@ enum ShareSendChoices {
     /// A request with no answer for this long has failed: the sheet is open and someone waits
     /// on it (the app's own 20 s suits a queue nobody watches).
     static let requestTimeout: TimeInterval = 10
+}
+
+/// The refusal one sheet heard from the server, in memory: the sheet stops asking under that
+/// session even when the shared mark could not be written.
+final class SessionEndLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var mark: MessagesSessionEndMark?
+
+    func set(_ mark: MessagesSessionEndMark) { lock.withLock { self.mark = mark } }
+
+    func ended(for session: MessagesSessionFile, token: Data?) -> MessagesSessionFile.Ended? {
+        lock.withLock { mark.flatMap { $0.applies(to: session, token: token) ? $0.ended : nil } }
+    }
 }

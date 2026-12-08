@@ -214,10 +214,12 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
 
     /// Publishes the mark under the mark's lock (`withLock`), so the app never removes a mark it
     /// did not read.
-    /// Without the lock in time (another process holds it) the mark is written anyway: a lost
-    /// race costs the app one more question to the server, never a missed end.
-    public func publish(in files: MessagesSharedFiles) {
-        if Self.withLock(files, { try? write(to: files.sessionEndMark) }) == nil { try? write(to: files.sessionEndMark) }
+    /// Only under the lock: a mark written beside the app's compare-and-remove could be removed
+    /// unread. Without the lock in time nothing is written; the sheet that heard the end still
+    /// stops (`SessionEndLatch`), and Plain meets the same answer on its own next call.
+    @discardableResult
+    public func publish(in files: MessagesSharedFiles) -> Bool {
+        Self.withLock(files) { (try? write(to: files.sessionEndMark)) != nil } ?? false
     }
 
     /// Removes the mark only if it is still `expected` (any mark when nil), under the lock.

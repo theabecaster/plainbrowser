@@ -872,17 +872,35 @@ import Testing
         try holder.run()
         defer { if holder.isRunning { holder.terminate() } }
         try await eventually("held by the other process", seconds: 5) { MessagesSessionEndMark.withLock(files, wait: .zero, {}) == nil }
-        // Alive: the wait ends, and nothing is removed or blocked.
+        // Alive: the wait ends, and nothing is written, removed or blocked.
         let start = ContinuousClock.now
-        newer.publish(in: files)
+        #expect(!older.publish(in: files))
         #expect(!MessagesSessionEndMark.remove(in: files, ifStill: newer))
         #expect(ContinuousClock.now - start < .seconds(2))
-        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == newer, "written without the lock, kept without it")
+        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == nil, "nothing written without the lock")
         // Killed: the lock is free at once.
         kill(holder.processIdentifier, SIGKILL)
         holder.waitUntilExit()
+        #expect(newer.publish(in: files))
         #expect(MessagesSessionEndMark.remove(in: files, ifStill: newer))
         #endif
+    }
+
+    /// The mark could not be written (another process held its lock): the sheet that heard the
+    /// end still stops, for this and every later pick.
+    @Test func aSheetThatHeardTheEndStopsWithoutTheMark() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.ban("ana", rule: 3)
+        // The mark's place is taken by a folder: no mark can be written there.
+        try FileManager.default.createDirectory(at: w.files.sessionEndMark.appending(path: "x"), withIntermediateDirectories: true)
+        let first = await w.share.send(Self.link, to: [w.ben])
+        #expect(first.failed.map(\.reason) == [.banned])
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark) == nil)
+        #expect(w.share.state() == .ended(.banned))
+        let asked = await w.pair.server.count("", by: Self.sheet)
+        #expect(await w.share.send(Self.link, to: [w.ben]).isSignedOut)
+        #expect(await w.pair.server.count("", by: Self.sheet) == asked)
+        await w.stop()
     }
 
     /// A mark for another token (an earlier sign-in) says nothing: the sheet lists, and Plain

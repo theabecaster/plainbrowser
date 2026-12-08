@@ -112,12 +112,11 @@ import Testing
         let w = try await Self.world(activate: false)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.sent == [w.ben])
-        let posts = await w.pair.server.count("POST /v1/bundles")
         #expect(await w.importRecords() == 1)
         // Settled by the import itself: no wait, no request.
         #expect(await w.mine() == ["look:sent"])
         #expect(await w.outbox() == 0)
-        #expect(await w.pair.server.count("POST /v1/bundles") == posts)
+        #expect(await w.pair.server.duplicateBundles == 0, "the record's bundle is never posted again")
         // A second import of nothing, then the queue's copy: still one.
         #expect(await w.importRecords() == 0)
         await w.pair.ana.engine.setActive(true)
@@ -377,8 +376,8 @@ import Testing
     /// A snapshot that marks the friend's key as changed (Plain waits for the person's Accept):
     /// nothing is asked of the server at all.
     @Test func aKeyThePersonMustAcceptSendsNothing() async throws {
-        let w = try await Self.world()
-        await w.pair.ana.engine.setActive(false)
+        // Plain is closed throughout: nothing writes the snapshot again under the test.
+        let w = try await Self.world(activate: false)
         let session = try #require(MessagesSessionFile.read(w.files.session))
         var snapshot = try #require(w.files.snapshot(secrets: w.pair.ana.secrets, session: session))
         let ben = try #require(snapshot.contacts.firstIndex { $0.handle == "ben" })
@@ -481,8 +480,8 @@ import Testing
     /// A snapshot that cannot be read says nothing about the chat: the pick is not "gone", and
     /// its record is kept for Plain.
     @Test func anUnreadableSnapshotKeepsTheRecord() async throws {
-        let w = try await Self.world()
-        await w.pair.ana.engine.setActive(false)
+        // Plain is closed throughout: nothing writes the snapshot again under the test.
+        let w = try await Self.world(activate: false)
         try Data("not a snapshot".utf8).write(to: w.files.trustSnapshot)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.failed.map(\.reason) == [.needsPlain])

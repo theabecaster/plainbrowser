@@ -257,6 +257,11 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         persist { await store.remove(kept) }
     }
 
+    /// Returns once every write queued so far has run (tests wait on it, not on a fixed time).
+    func writesSettled() async {
+        await persisting?.value
+    }
+
     /// Runs `write` after every write queued before it.
     private func persist(_ write: @escaping @Sendable () async -> Void) {
         let previous = persisting

@@ -129,6 +129,12 @@ app claims answers false with nothing on screen, and loads the app starts do not
 WebKit's own tapped-link handoff needs a real tap; the simulator has no tap tool on the test
 Macs, so it is a device check (section 9), backed by the source above.
 
+The UI tests (`AppLinkTests`) use the Shortcuts link, not the Maps one (2026-12-07). Both are
+taken on the iOS 27.2 (24B8117) simulator, on a template clone and on a simulator made from
+scratch, and so are `news.apple.com/<id>` (News) and `health.apple.com` (Health). But Maps' first
+launches ask for location and then contacts, and Health's for notifications: system alerts that
+stay over Plain when a test comes back to it. Shortcuts and News open with a screen of their own.
+
 ## 4. Decided behaviour
 
 ### 4.1 Source × link → action

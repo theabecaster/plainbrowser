@@ -12733,10 +12733,10 @@ policy is used.
   alone instead of the mobile page's "Open App" banners and feed. Supersedes "YouTube on its own
   mobile page" (owner, 2026-12-05) for Post View; a video with embedding off falls back to that
   page by itself. RMF: the header is above the player, never over it.
-- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** Their official embeds load signed
-  out (research, 2026-12-08), but `SocialLink.Platform` is part of the Messages card that
-  friends' apps decode: a new case would fail to decode on older builds. They need their own
-  recognizer outside the card's type, and a device check each. Spotify and Apple Music embeds
+- **Reddit, Threads, Facebook, Spotify, Apple Music: not yet.** (Superseded the same day by
+  "Post View, more sites" below: the card on the wire never carried the platform.) Their
+  official embeds load signed out (research, 2026-12-08), but `SocialLink.Platform` was thought
+  to be part of the Messages card that friends' apps decode. Spotify and Apple Music embeds
   play 30 s previews only, which their pages already do. They load as pages, as today.
 - **Privacy.** Nothing loads before the user opens the post (a card's tap, or the tab's own
   navigation; the card stays as built). The embed runs in the pool's embed web view: a
@@ -13027,4 +13027,65 @@ Report").
   `ai_reports_cap` health code; the same report id twice is stored once. Kept 90 days.
 - **Deploy order.** The server first: a build with the row against a server without the route
   answers 404, which the sheet shows as "Couldn't send the report." Older builds never call it.
+## Post View, more sites (2026-12-08, post-view-2 lane)
+
+Reddit, Facebook, Threads and Spotify join Post View (`FixedChoices.postFramePlatforms`), with
+the same rules as the first four. Research: `docs/research/post-viewing.md`, "Post View, more
+sites".
+
+- **No card format change.** A sealed card body is its address and its words (`BodyEncoder.Card`:
+  `url`, `title`, `caption`, `author`, `handle`, `video`, `duration_ms`, `image`, `text`); no
+  platform travels. Every build reads the platform from the address (`SocialLink(url)`), so a
+  build already in TestFlight shows a Reddit, Facebook, Threads or Spotify card as that site's
+  card and opens its page, as it always did. `SocialLink.Platform` gains four cases freely.
+- **The one stored record with a platform** is the tab frames store (`PostFrames`, local
+  defaults). Builds before this one decode it as one list, and an unknown platform would fail it
+  all, so the first key (`messages.postFrames`) keeps only the first four platforms' frames for
+  them, and the full list lives under `messages.postFrames.2`, read element by element
+  (`LossyList`): a platform a later build adds costs only its own frame. `SocialLink.scope` is
+  optional, so a frame saved before it existed still decodes.
+- **What each site gets.** Reddit: `embed.reddit.com/r/<community>/comments/<id>/` (the post
+  with its media; height by its `resize.embed` message). Only addresses that name the community
+  are recognized; `/comments/<id>`, `redd.it` and `/s/` share links redirect to one that does.
+  Threads: `threads.com/@<user>/post/<code>/embed/` (height as a bare number from its origin).
+  Facebook: videos and reels only, through `plugins/video.php` (plays signed out). A post's
+  embed refuses most people's posts and says nothing Plain could read, so a Facebook post stays
+  its page. Spotify: `open.spotify.com/embed/<kind>/<id>` for a track, album, playlist or
+  episode: the same preview the page plays, without its sign-in card. Artist and show pages
+  stay pages. Apple Music stays its page: the Music app takes its links.
+- **Facebook's and Threads' refusals fall back by their document.** Facebook's video embed
+  answers a video it will not show with "Video Unavailable", and Threads' embed a post it will
+  not show with "Thread not available", each with the same messages and height as a post it
+  shows. Their documents differ in structure (Facebook's names the video, `videoID` and an
+  `.mp4`, or shows its `_496d` refusal block; Threads' has a `BodyTextContainer` or its
+  `ErrorText` block), in every language. So Post View reads the embed's document once, with its
+  own request (ephemeral: no cookies, nothing of the user's, the embed's Referer), off the main
+  thread and only for these two sites (`EmbedDocumentCheck`, `EmbedDocumentFetch`), and the post
+  shows only when both the embed and its document say so. A refusal falls back to the page with
+  the usual crossfade. A document of another shape, or a failed read, shows the post: the
+  platform changing its markup costs the fallback, never a playable post. Reddit's refusal
+  sends no height, so it falls back without a read.
+- **Facebook's landscape video keeps 16:9 on Plain's ground.** Stretched to the frame, its
+  player letterboxed in black below the video. A reel still fills the frame on black, as
+  TikTok does (`EmbedHostPage.fillsFrame`).
+- **An embed's web view starts at its shown size.** It was made 0 by 0 and placed a moment
+  later; Threads' embed, which lays out once as it loads, sometimes took the width of the web
+  view not yet placed and stayed wider than the frame (clipped on the right, an empty media
+  block; one live run of two). The frame's stage size is now the web view's from the start.
+- **Loads Plain starts get Post View too.** A typed address, a link from another app or a
+  chat: `webView.url` is already the new address when such a load is decided, so the post
+  looked like a tap inside its own site and loaded the website (on dev before this lane too).
+  The page on screen is now the committed history item. The state rules always listed these
+  (`docs/state-rules.md`, "Post View in a tab"). A wrong video address is rare: a
+  shared reel or video is public in the case Post View is for.
+- **One History visit per open.** Post View's visit is recorded when the post shows
+  (`PostFrame.recordsVisit`, `WebViewPool.recordPostViewVisit`), not when it is decided: a post
+  that falls back to its page leaves that page's visit only. Show Website's load of the post
+  Post View already recorded is the same open: it adds no visit and does not rename it
+  (`Tab.postViewVisited`, kept on the tab so a discarded web view loses nothing, and
+  `quietItem`). A post left before it shows records none. Before, both cases recorded two
+  visits.
+- **Links tapped in an embed go to their app first.** The author, another post: iOS offers the
+  link to the app that claims it (`LinkSource.frameExit`), and only then does it load in the
+  tab. A tap on the post itself keeps Post View, as before.
 

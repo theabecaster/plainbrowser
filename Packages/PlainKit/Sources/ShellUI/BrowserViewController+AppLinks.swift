@@ -229,5 +229,11 @@ extension BrowserViewController {
         guard let command = PlainLink.command(from: url) else { return }
         perform(command)
     }
+
+    /// A link tapped in a post frame's embed: iOS offers it to the app that claims it before
+    /// it loads in the frame's tab (never suppressed, owner 2026-12-08).
+    public func tab(_ tab: Tab, leavesPostFrameTo url: URL) {
+        Task { await openLink(url, from: .frameExit(tab: tab.id)) }
+    }
 }
 #endif

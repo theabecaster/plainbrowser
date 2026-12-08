@@ -9,7 +9,13 @@ import WebEngine
 /// tabs keep nothing.
 @MainActor
 enum PostFrames {
-    private static let key = "messages.postFrames"
+    /// Every frame, in order. Read element by element (`LossyList`), so a frame of a platform a
+    /// later build adds never costs the others.
+    private static let key = "messages.postFrames.2"
+    /// The frames builds before 2026-12-08 can decode (`SavedPostFrame.firstPlatforms`): they
+    /// read the whole list or nothing. Read here too: it holds what an earlier build changed
+    /// since this one last ran (a TestFlight build installed over this one, then this again).
+    private static let firstKey = "messages.postFrames"
     /// The most frames kept: past it the oldest noted go first. Closed tabs' entries are never
     /// removed one by one (the store spans every window), so recency bounds the store, and a
     /// frame noted recently is never lost to old ones.
@@ -28,7 +34,7 @@ enum PostFrames {
     private static var writing: Task<Void, Never>?
 
     /// One stored frame, in the order kept.
-    private struct Entry: Codable, Sendable {
+    nonisolated private struct Entry: Codable, Sendable {
         var id: UUID
         var frame: SavedPostFrame
     }
@@ -39,12 +45,12 @@ enum PostFrames {
     static func restore(into pool: WebViewPool) {
         if isLoaded { return pool.restorePostFrames(saved) }
         let reading = load ?? Task {
-            let key = key, limit = limit
+            let key = key, firstKey = firstKey, limit = limit
             let stored = await Task.detached(priority: .userInitiated) { () -> [Entry] in
-                guard let data = TestIsolation.defaults.data(forKey: key),
-                      let entries = try? JSONDecoder().decode([Entry].self, from: data)
-                else { return [] }
-                return Array(entries.suffix(limit))
+                func read(_ name: String) -> [Entry]? {
+                    TestIsolation.defaults.data(forKey: name).flatMap { try? JSONDecoder().decode(LossyList<Entry>.self, from: $0).elements }
+                }
+                return Array(PostFrames.merge(full: read(key), first: read(firstKey)).suffix(limit))
             }.value
             // What this launch already recorded wins, and stays the most recent.
             var merged = stored.filter { saved[$0.id] == nil }
@@ -59,6 +65,22 @@ enum PostFrames {
             await reading.value
             pool?.restorePostFrames(saved)
         }
+    }
+
+    /// The full list, with the first builds' frames as `first` has them: an earlier build run
+    /// since wrote only that key, so its changes to those frames win, and the frames it added
+    /// come last (the most recent). Without the full list, `first` is all there is.
+    nonisolated private static func merge(full: [Entry]?, first: [Entry]?) -> [Entry] {
+        guard let full else { return first ?? [] }
+        guard let first else { return full }
+        let earlier = Dictionary(first.map { ($0.id, $0.frame) }, uniquingKeysWith: { _, last in last })
+        var merged: [Entry] = full.compactMap { entry in
+            guard entry.frame.isReadableByFirstBuilds else { return entry }
+            return earlier[entry.id].map { Entry(id: entry.id, frame: $0) }
+        }
+        let kept = Set(merged.map(\.id))
+        merged.append(contentsOf: first.filter { !kept.contains($0.id) })
+        return merged
     }
 
     /// `tab`'s frame became its page, or stopped being it.
@@ -79,12 +101,15 @@ enum PostFrames {
         guard isLoaded else { return needsSave = true }
         needsSave = false
         let entries = order.compactMap { id in saved[id].map { Entry(id: id, frame: $0) } }
-        let key = key
+        let key = key, firstKey = firstKey
         let previous = writing
         writing = Task.detached(priority: .utility) {
             await previous?.value
-            guard let data = try? JSONEncoder().encode(entries) else { return }
+            guard let data = try? JSONEncoder().encode(entries),
+                  let first = try? JSONEncoder().encode(entries.filter(\.frame.isReadableByFirstBuilds))
+            else { return }
             TestIsolation.defaults.set(data, forKey: key)
+            TestIsolation.defaults.set(first, forKey: firstKey)
         }
     }
 }

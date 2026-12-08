@@ -129,8 +129,10 @@ import Testing
         #expect(fetches.withLock { $0 } == before)
     }
 
-    /// One fetch held on purpose, every wait bounded: the fetch waits at most 5 s for `release`
-    /// (and records it if it had to stop waiting), the test at most 5 s for the fetch to arrive.
+    /// One fetch held on purpose, every wait bounded: the fetch waits at most 30 s for `release`
+    /// (and records it if it had to stop waiting), the test at most 30 s for the fetch to arrive.
+    /// Hang guards only: a pass goes on as soon as the event comes (5 s gave up on a slow CI
+    /// runner, 2026-12-08).
     /// `release` is idempotent, so the test calls it on every exit path.
     final class FetchHold: Sendable {
         private let reached = Mutex(false)
@@ -141,7 +143,7 @@ import Testing
         /// Fetch side, on the connection's queue.
         func hold() {
             reached.withLock { $0 = true }
-            if gate.wait(timeout: .now() + 5) == .timedOut { stoppedWaiting.withLock { $0 = true } }
+            if gate.wait(timeout: .now() + 30) == .timedOut { stoppedWaiting.withLock { $0 = true } }
         }
 
         func release() {
@@ -153,7 +155,7 @@ import Testing
         }
 
         /// True once the fetch is held, false after `timeout`.
-        func waitUntilHeld(timeout: Duration = .seconds(5)) async -> Bool {
+        func waitUntilHeld(timeout: Duration = .seconds(30)) async -> Bool {
             let deadline = ContinuousClock.now + timeout
             while !reached.withLock({ $0 }) {
                 if ContinuousClock.now >= deadline || Task.isCancelled { return false }
@@ -193,7 +195,7 @@ import Testing
             try await writer.write { db in try db.execute(sql: sql) }
             done.withLock { $0 = true }
         }
-        let deadline = ContinuousClock.now + .seconds(kind == .pool ? 5 : 0.05)
+        let deadline = ContinuousClock.now + .seconds(kind == .pool ? 30 : 0.05)
         while !done.withLock({ $0 }), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         if kind == .pool { #expect(done.withLock { $0 }, "the commit lands during the fetch") }
         hold.release()

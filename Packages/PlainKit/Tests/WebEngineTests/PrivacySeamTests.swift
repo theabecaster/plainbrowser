@@ -68,7 +68,9 @@ struct PrivacySeamTests {
             #expect(applies.count == 1)
             #expect(applies.first?.url == link && applies.first?.isPrivate == isPrivate)
             preview = nil
-            #expect(rules.released.contains(controller))
+            // The preview's deinit releases the rules; UIKit may hold the controller until its
+            // autorelease pool drains, so wait for the release rather than expect it at once.
+            try await waitUntil("rules released") { rules.released.contains(controller) }
         }
     }
 

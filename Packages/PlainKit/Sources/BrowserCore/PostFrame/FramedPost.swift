@@ -55,6 +55,37 @@ public struct SavedPostFrame: Hashable, Sendable, Codable {
         self.post = post
         self.isShown = isShown
     }
+
+    /// The platforms of the first builds with saved frames (before 2026-12-08). Those builds
+    /// decode the whole list or nothing, and a platform they do not know fails it, so they get
+    /// only these frames, under the store's first key (`PostFrames`).
+    public static let firstPlatforms: Set<SocialLink.Platform> = [.instagram, .tiktok, .youtube, .x]
+
+    /// Whether a build from before 2026-12-08 can decode this frame.
+    public var isReadableByFirstBuilds: Bool { Self.firstPlatforms.contains(post.link.platform) }
+}
+
+/// A list decoded element by element: one that fails (a platform a later build added) is left
+/// out, never the whole list.
+public struct LossyList<Element: Decodable>: Decodable {
+    public var elements: [Element]
+
+    public init(from decoder: any Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var elements: [Element] = []
+        while !container.isAtEnd {
+            if let element = try? container.decode(Element.self) {
+                elements.append(element)
+            } else {
+                // Step past the element that failed (a failed decode does not move on); one
+                // that is not even an object ends the list.
+                guard (try? container.decode(Skipped.self)) != nil else { break }
+            }
+        }
+        self.elements = elements
+    }
+
+    private struct Skipped: Decodable {}
 }
 
 /// What the frame shows in place of the embed.
@@ -83,9 +114,16 @@ public struct PostFrameWatch: Sendable, Equatable {
     public private(set) var frameLoaded = false
     private var frameNavigations = 0
     private let measuresItself: Bool
+    /// The embed's document is read before the post shows (`EmbedDocumentCheck`).
+    private let checksDocument: Bool
+    /// The document's answer: nil until it comes.
+    private var documentShowsPost: Bool?
+    /// The embed's own signs said "shown" while the document's answer was still out.
+    private var shownByEmbed = false
 
     public init(_ page: EmbedHostPage) {
         measuresItself = page.measuresItself
+        checksDocument = EmbedDocumentCheck.applies(to: page.link)
     }
 
     /// The embed starts loading (again).
@@ -93,6 +131,30 @@ public struct PostFrameWatch: Sendable, Equatable {
         phase = .loading
         frameLoaded = false
         frameNavigations = 0
+        documentShowsPost = nil
+        shownByEmbed = false
+    }
+
+    /// The embed's document was read (`EmbedDocumentCheck.showsPost`): a post it will not show
+    /// falls back; one it shows waits for the embed's own signs, if they have not come yet.
+    public mutating func noteDocument(showsPost: Bool) {
+        guard checksDocument, phase == .loading else { return }
+        documentShowsPost = showsPost
+        if !showsPost {
+            phase = .unavailable
+        } else if shownByEmbed {
+            phase = .shown
+        }
+    }
+
+    /// The embed's own signs say the post is in: shown, unless its document is still being read.
+    private mutating func show() {
+        guard phase == .loading else { return }
+        if checksDocument, documentShowsPost == nil {
+            shownByEmbed = true
+        } else {
+            phase = .shown
+        }
     }
 
     /// The tab left the screen: the embed is released and nothing is asked until it is back.
@@ -100,6 +162,8 @@ public struct PostFrameWatch: Sendable, Equatable {
         phase = .idle
         frameLoaded = false
         frameNavigations = 0
+        documentShowsPost = nil
+        shownByEmbed = false
     }
 
     public mutating func note(_ message: EmbedMessage) {
@@ -108,9 +172,9 @@ public struct PostFrameWatch: Sendable, Equatable {
             frameLoaded = true
             // A player shows once its frame is in; a post that sizes itself, once it says its
             // height (Instagram's page for a post it will not show never does).
-            if phase == .loading, !measuresItself { phase = .shown }
+            if !measuresItself { show() }
         case .measure:
-            if phase == .loading, measuresItself { phase = .shown }
+            if measuresItself { show() }
         case .player(.youtube, .error, _, _):
             // YouTube's player says why it shows nothing: a bad id (2, 100), an HTML5 error (5),
             // embedding turned off by the owner (101, 150), no Referer (152, 153). The page is
@@ -144,7 +208,7 @@ public struct PostFrameWatch: Sendable, Equatable {
     /// `FixedChoices.postFrameMeasureWait` after the frame loaded, a post that sizes itself has
     /// not said its height: the platform's own "may have been removed" page.
     public mutating func noteMeasureWaitEnded() {
-        if phase == .loading, frameLoaded, measuresItself { phase = .unavailable }
+        if phase == .loading, frameLoaded, measuresItself, !shownByEmbed { phase = .unavailable }
     }
 
     /// The embed's web view is gone: its process ended, or the pool took it for a newer embed.
@@ -163,6 +227,10 @@ extension SocialLink.Platform {
         case .youtube: "play.rectangle"
         // Not `text.bubble`, which is Site Comments (docs/ui-motion.md §2.1).
         case .x: "quote.bubble"
+        case .reddit: "bubble.left.and.bubble.right"
+        case .facebook: "person.2"
+        case .threads: "at"
+        case .spotify: "waveform"
         }
     }
 }

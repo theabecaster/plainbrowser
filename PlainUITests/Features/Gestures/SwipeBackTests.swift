@@ -95,8 +95,9 @@ final class SwipeBackTests: XCTestCase {
             format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", "second half"
         )))
         XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
-        let x = theirs.frame.maxX + 24
-        XCTAssertLessThan(x, window.frame.width * 0.8, "their bubble leaves room beside it")
+        // The element is the whole row; their one-line bubble sits on its leading two thirds
+        // ("The second half is the good part"), so the trailing eighth of the row is empty.
+        let x = theirs.frame.minX + theirs.frame.width * 0.88
         let y = theirs.frame.midY / window.frame.height
         window.coordinate(withNormalizedOffset: CGVector(dx: x / window.frame.width, dy: y)).press(
             forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: y)),
@@ -110,10 +111,14 @@ final class SwipeBackTests: XCTestCase {
     func testSwipeRightOnMyBubbleRepliesAndStays() throws {
         let app = launchConversation()
         let window = app.windows.firstMatch
-        let own = onScreen(app.descendants(matching: .any).matching(identifier: "chat.bubble.own"))
+        // My reply under its quote: a wide bubble on the trailing side of its row (the element is
+        // the whole row). The reply's text, well inside the bubble, with room to pull past the arm.
+        let own = onScreen(app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Not yet"
+        )))
         XCTAssertTrue(own.waitFor(timeout: 5), "a message of mine is on screen")
-        let y = own.frame.midY / window.frame.height
-        let x = (own.frame.minX + min(24, own.frame.width * 0.3)) / window.frame.width
+        let y = (own.frame.minY + own.frame.height * 0.7) / window.frame.height
+        let x = (own.frame.maxX - 120) / window.frame.width
         window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(
             forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: y)),
             withVelocity: .default, thenHoldForDuration: 0.1

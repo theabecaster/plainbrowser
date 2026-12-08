@@ -271,6 +271,17 @@ func TestHistoryForgetCap(t *testing.T) {
 	// A retry of an id already forgotten adds nothing and is taken at the cap.
 	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(gone)}}), 204, "")
 
+	// One free slot, asked for an id already remembered and a new one: the slot goes to the new one.
+	e.exec(`UPDATE history_logs SET forgotten = 199999 WHERE account_id = $1`, ana.account)
+	fresh := recordID()
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(gone), b(fresh), b(fresh)}}), 204, "")
+	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1 AND record_id = $2`, ana.account, fresh); n != 1 {
+		t.Fatalf("the new id was not remembered")
+	}
+	if n := e.count(`SELECT forgotten FROM history_logs WHERE account_id = $1`, ana.account); n != 200000 {
+		t.Fatalf("count after the last slot: %d", n)
+	}
+
 	// Full, with nothing old enough: the record still goes, the id is not remembered.
 	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(kept)}}), 204, "")
 	if n := e.count(`SELECT count(*) FROM history_records WHERE account_id = $1 AND record_id = $2`, ana.account, kept); n != 0 {
@@ -279,7 +290,7 @@ func TestHistoryForgetCap(t *testing.T) {
 	if n := e.count(`SELECT forgotten FROM history_logs WHERE account_id = $1`, ana.account); n != 200000 {
 		t.Fatalf("count past the cap: %d", n)
 	}
-	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1`, ana.account); n != 1 {
+	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1`, ana.account); n != 2 {
 		t.Fatalf("forgotten rows: %d", n)
 	}
 }

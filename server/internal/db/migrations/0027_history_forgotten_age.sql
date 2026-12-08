@@ -6,8 +6,9 @@
 -- records anyway without remembering the new ids. Rows already here count from this migration.
 --
 -- Additive: an older build never reads the column, and its inserts take the default. Adding a
--- column with a stable default rewrites nothing; the index build holds writes to this table only,
--- capped at 3 seconds of waiting like 0018 (db.Migrate tries again).
+-- column with a stable default changes only the catalog (no rewrite, no scan), so its exclusive
+-- lock is held for an instant; the wait for it is capped at 3 seconds like 0018 (db.Migrate tries
+-- again). No index: the prune runs only when an account is at the bound, over that account's
+-- rows, which the primary key (account_id, record_id) finds.
 SET LOCAL lock_timeout = '3s';
 ALTER TABLE history_forgotten ADD COLUMN forgotten_at timestamptz NOT NULL DEFAULT now();
-CREATE INDEX history_forgotten_on_age ON history_forgotten (account_id, forgotten_at);

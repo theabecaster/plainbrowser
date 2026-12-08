@@ -451,10 +451,35 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 			}
 			forgotten = max(forgotten-tag.RowsAffected(), 0)
 		}
-		// Only ids not forgotten before count, and only as many as there is room for.
-		room := min(max(historyForgetCap-forgotten, 0), int64(len(list)))
+		// Only ids not forgotten before count, and only as many as there is room for: the room
+		// goes to new ids, never to repeats or ids already remembered.
+		known := map[string]bool{}
+		rows, err := tx.Query(ctx, `SELECT record_id FROM history_forgotten WHERE account_id = $1 AND record_id = ANY($2)`, sess.Account, list)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id []byte
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			known[string(id)] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		fresh := make([][]byte, 0, len(list))
+		for _, id := range list {
+			if !known[string(id)] {
+				known[string(id)] = true
+				fresh = append(fresh, id)
+			}
+		}
+		room := min(max(historyForgetCap-forgotten, 0), int64(len(fresh)))
 		tag, err := tx.Exec(ctx, `INSERT INTO history_forgotten (account_id, record_id, forgotten_at) SELECT $1, unnest($2::bytea[]), $3
-			ON CONFLICT DO NOTHING`, sess.Account, list[:room], now)
+			ON CONFLICT DO NOTHING`, sess.Account, fresh[:room], now)
 		if err != nil {
 			return err
 		}

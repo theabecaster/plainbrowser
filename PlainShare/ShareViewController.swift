@@ -397,8 +397,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         search.isUserInteractionEnabled = !fixed
         search.alpha = fixed ? Self.fixedAlpha : 1
         note.isEnabled = !fixed
-        // After a send that did not go the note stays, read-only: it is part of what waits.
-        noteRow.isHidden = search.searchTextField.isFirstResponder
+        // After a send that did not go the note stays, read-only: it is part of what waits. With no
+        // note there is no field (an "Add a message" that takes none would be a dead control).
+        noteRow.isHidden = search.searchTextField.isFirstResponder || (notSent != nil && (note.text ?? "").isEmpty)
         if notSent != nil { noteLine.isHidden = true }
         for case let cell as TargetCell in grid.visibleCells { cell.setLocked(fixed) }
         // The full names, which the button's short title may cut.
@@ -767,7 +768,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { setNoteShown(true) }
 
     private func setNoteShown(_ shown: Bool) {
-        noteRow.isHidden = !shown
+        noteRow.isHidden = !shown || (notSent != nil && (note.text ?? "").isEmpty)
         noteLine.isHidden = !shown || !noteWasCut
         view.setNeedsLayout()
     }

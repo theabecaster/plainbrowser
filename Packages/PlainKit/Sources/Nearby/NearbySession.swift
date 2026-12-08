@@ -89,9 +89,13 @@ public final class NearbySession {
         }
     }
 
-    public private(set) var phase = Phase.idle
+    public private(set) var phase = Phase.idle {
+        didSet { if (phase == .idle) != (oldValue == .idle) { mirror() } }
+    }
     /// In the order they were first heard, so rows never jump.
-    public private(set) var people: [Person] = []
+    public private(set) var people: [Person] = [] {
+        didSet { if people.map(\.accountID) != oldValue.map(\.accountID) { mirror() } }
+    }
     /// Looking for `nearbyQuietAfter` with nobody found: say so, with what to try. Never a
     /// "Looking…" that runs forever.
     public private(set) var isQuiet = false
@@ -106,6 +110,9 @@ public final class NearbySession {
     @ObservationIgnored let me: @MainActor () -> Me?
     @ObservationIgnored let now: @MainActor () -> TimeInterval
     @ObservationIgnored private let runsTimer: Bool
+    /// The conversations' mirror of who is near (`NearbyPresence`): told each time the list or
+    /// whether it runs changes.
+    @ObservationIgnored private let presence: NearbyPresence?
 
     // Session state, reset by `close()`.
     @ObservationIgnored private var generation = 0
@@ -138,10 +145,12 @@ public final class NearbySession {
     ///   - me: this account's card contents, read at each publish.
     ///   - now: monotonic seconds (tests drive their own).
     ///   - runsTimer: false in tests, which call `tick()` themselves.
+    ///   - presence: the conversations' mirror (`NearbyPresence.shared` in the app).
     public init(
         transport: any NearbyTransport, directory: any NearbyDirectory, me: @escaping @MainActor () -> Me?,
-        now: (@MainActor () -> TimeInterval)? = nil, runsTimer: Bool = true
+        now: (@MainActor () -> TimeInterval)? = nil, runsTimer: Bool = true, presence: NearbyPresence? = nil
     ) {
+        self.presence = presence
         self.transport = transport
         self.directory = directory
         self.me = me
@@ -151,6 +160,12 @@ public final class NearbySession {
 
     isolated deinit {
         timer?.cancel()
+        // Gone without a close: nothing it found stays shown.
+        presence?.update([], isOpen: false)
+    }
+
+    private func mirror() {
+        presence?.update(Set(people.map(\.accountID)), isOpen: phase != .idle)
     }
 
     public var isOpen: Bool { phase != .idle }

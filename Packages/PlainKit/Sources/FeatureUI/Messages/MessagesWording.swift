@@ -301,6 +301,11 @@ nonisolated enum MessagesWording {
     static func memberCount(_ count: Int) -> String {
         count == 1 ? String(localized: "1 member") : String(localized: "\(count) members")
     }
+    /// People Nearby's mark, read by VoiceOver: one word for a person, how many for a group.
+    static let nearby = String(localized: "Nearby")
+    static func nearbyCount(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 nearby") : String(localized: "\(count) nearby")
+    }
     static func sendToName(_ name: String) -> String { String(localized: "Send to \(name)") }
     static func sentTo(_ name: String) -> String { String(localized: "Sent to \(name)") }
 

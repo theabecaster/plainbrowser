@@ -36,6 +36,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (private Instagram posts, TikTok captions, Facebook videos) and the per-platform table:
   `docs/research/post-previews.md`. docs/decisions.md, "Post previews: every shared link gets
   its card".
+- **People Nearby in chats (2026-12-08):** built on branch `nearby-in-chat`, not merged. Owner:
+  "expand the nearby feature to show an indicator in the chat thread when the other person is
+  nearby, or in a group chat think of a clever elegant way to show when others are nearby. Don't
+  have any permission or enable prompt". The mark shows on the thread's avatar (a group's with how
+  many) and on near members in Info, for accepted friends only. People Nearby still runs only while
+  Add Friends is on top, so today it shows only on a wide screen with the thread beside Add Friends.
+  Making it useful needs the owner's call on a friends-only People Nearby while a chat is open
+  (docs/research/nearby.md, "In a conversation").
 - **Site Comment hearts were per phone (2026-12-08, audit FE-136):** fixed on branch
   messages-audit, not on dev yet. After a reinstall or on a new phone, comments the account liked
   showed empty hearts. The hearts now come from the account (`GET /v1/comments/liked`), fetched

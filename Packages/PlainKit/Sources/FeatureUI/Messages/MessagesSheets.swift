@@ -43,6 +43,7 @@ struct ChatInfoView: View {
     /// row in half (`InfoFold`).
     var onFold: ((CGFloat) -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var name = ""
     @State private var isAdding = false
     @State private var confirmsLeave = false
@@ -116,8 +117,9 @@ struct ChatInfoView: View {
                 .paperRows()
                 if summary.isGroup, !members.isEmpty {
                     Section {
+                        let nearby = model.nearby(in: conversation)
                         ForEach(members) { member in
-                            memberRow(member, canRemove: canManage && !member.isMe)
+                            memberRow(member, canRemove: canManage && !member.isMe, isNear: nearby.contains(member.id))
                         }
                         if canManage, members.count < MessagesGroupLimit.members {
                             Button {
@@ -271,9 +273,20 @@ struct ChatInfoView: View {
         }
     }
 
-    private func memberRow(_ member: ChatMember, canRemove: Bool) -> some View {
+    private func memberRow(_ member: ChatMember, canRemove: Bool, isNear: Bool) -> some View {
         HStack(spacing: Spacing.m) {
             ChatAvatar(person: member.person).frame(width: 36, height: 36).accessibilityHidden(true)
+                // People Nearby's mark, as on the conversation's header: over the corner, so
+                // the row never moves.
+                .overlay(alignment: .bottomTrailing) {
+                    if isNear {
+                        ChatNearbyPlate()
+                            .offset(x: 5, y: 4)
+                            // Reduce Motion: it fades in place, nothing grows.
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+                    }
+                }
+                .animation(Motion.orCrossfade(Motion.content), value: isNear)
             VStack(alignment: .leading, spacing: 1) {
                 Text(member.isMe ? MessagesWording.youName : member.person.name)
                 if let line = member.person.handleLine {
@@ -286,6 +299,7 @@ struct ChatInfoView: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityValue(isNear ? MessagesWording.nearby : "")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if canRemove {
                 Button(MessagesWording.remove, role: .destructive) { removing = member }

@@ -1075,6 +1075,8 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Add a Friend (empty list) | The Passport's flow is connected | none (the Passport's) |
 | Back (conversation) | Full screen and pane | `messages.leaveConversation` |
 | Title (avatar, name) | Always; opens Info | `messages.info` |
+| Nearby mark (accent plate with People Nearby's waves, the avatar's lower trailing corner; a group's carries the number from two) | People Nearby is running on this phone and shows, settled 2 s, an accepted friend in this conversation near (DM: the other person; group: members who are friends). Never a request either way, someone blocked, a DM waiting for its accept, or a read-only chat. Goes 6 s after they leave the list, at once when People Nearby stops. Never takes room. VoiceOver: "Nearby" / "2 nearby" on the title. Today People Nearby runs only while Add Friends is on top, so this shows only in that window (docs/research/nearby.md, "In a conversation") | none (a state; no interaction) |
+| Info's member row Nearby mark | The same rule, per member | none (a state) |
 | Send | The field has text, a link's card is ready, or the tray holds something (not while editing) | `messages.send`, `messages.sendMedia` |
 | + (attach, leading the field) | The composer can send (not read-only) and no edit is under way. Its menu: Photos (the system picker, up to what is left of 10), Camera (only where there is one, never on a simulator), Files (any type, several) | `messages.attach`, `messages.pick` |
 | Tray (above the field) | Something was picked and not sent: photos and videos as squares (a video with its length), files as chips (icon, name, size), each with ×. A link's card gives way to it | `messages.pick` |

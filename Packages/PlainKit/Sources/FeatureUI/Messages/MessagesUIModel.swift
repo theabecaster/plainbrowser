@@ -439,6 +439,10 @@ public protocol MessagesUIModel: AnyObject {
     /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]
     func members(of conversation: UUID) -> [ChatMember]
+    /// The people here People Nearby shows near this phone now (docs/research/nearby.md, "In a
+    /// conversation"): accepted friends only, never a request or someone blocked, settled so a
+    /// mark never flickers. Empty whenever People Nearby is not running. Live state only.
+    func nearby(in conversation: UUID) -> Set<UUID>
 
     func draft(in conversation: UUID) -> String
     func setDraft(_ text: String, in conversation: UUID)
@@ -515,6 +519,7 @@ extension ChatQuote {
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
     public var requested: [ChatPerson] { [] }
+    public func nearby(in conversation: UUID) -> Set<UUID> { [] }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }

@@ -383,4 +383,28 @@ import Testing
         // No card for an address Plain does not show as one.
         #expect(await model.card(for: URL(string: "https://example.com/")!) { _ in } == nil)
     }
+
+    /// People Nearby's mark (docs/research/nearby.md, "In a conversation"): a DM's friend, a group's
+    /// near friends counted, never someone asked who has not accepted, and nothing while nobody is near.
+    @Test func nearbyMarksOnlyAcceptedFriends() {
+        let model = MessagesFixtureModel(.nearby)
+        typealias C = MessagesFixtureModel.Conversation
+        #expect(model.nearby(in: C.ana) == [MessagesFixtureModel.id(1)])
+        #expect(model.nearby(in: C.runClub) == [MessagesFixtureModel.id(5), MessagesFixtureModel.id(7)])
+        // Five of Climbing are near, and Ben too, but Ben was asked and has not accepted.
+        let climbing = model.nearby(in: C.climbing)
+        #expect(climbing.count == 5)
+        #expect(model.nearby(in: MessagesFixtureModel.id(230)) == [MessagesFixtureModel.id(23)])
+        #expect(!climbing.contains(MessagesFixtureModel.id(9)))
+        #expect(model.nearby(in: C.mia).isEmpty)
+        model.setNearby([])
+        #expect(model.nearby(in: C.ana).isEmpty)
+        // A world without People Nearby running shows no mark anywhere.
+        let standard = MessagesFixtureModel(.standard)
+        #expect(standard.conversations.allSatisfy { standard.nearby(in: $0.id).isEmpty })
+        // A DM still waiting for its accept is a request: never marked.
+        let pending = MessagesFixtureModel(.pending)
+        pending.setNearby([MessagesFixtureModel.id(11)])
+        #expect(pending.nearby(in: C.gabriela).isEmpty)
+    }
 }

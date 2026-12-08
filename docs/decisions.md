@@ -12812,6 +12812,36 @@ one, or a checkout's Pay button, while the system's Previous, Next and Done bar 
 - A control further down than the screen holds with the focused field is left where it is: the
   focused field wins, and the user can scroll the rest clear into the added room.
 
+## AutoFill's capsule at its first show (2026-12-08, autofill-polish)
+
+The follow-up above still let the capsule land on the page's next field or its Pay button the
+moment it first showed (reproduced on the SE: the card number's capsule sat on "Name on card"
+and the top of Pay, and the page never moved).
+
+- **Root cause: the page was measured before the keyboard rested.** The offer comes from the
+  field's focus, 20 to 50 ms after the tap, while the keyboard is still rising. The reveal then
+  read the visual viewport without the keyboard in it, found nothing covered and moved nothing;
+  WebKit's own scroll to the field came after, knowing nothing of the capsule. Nothing measured
+  again once the keyboard rested, nor after a rotation or a keyboard of another size (a number
+  pad after a text field).
+- **Chosen: measure once the keyboard rests, then the page and the capsule move as one.** The
+  shell follows the keyboard's frame (one notification per change, never per frame). The capsule
+  waits for the keyboard to rest (at most `FixedChoices.autoFillKeyboardWait`, 0.6 s, for a
+  hardware keyboard that shows none), the page is measured, and in one `Motion.reflow`
+  animation the page scrolls up and the capsule rises by the same distance, out from behind the
+  keyboard: the two keep their distance at every frame, so the capsule never passes over what
+  the page moves clear of it. With nothing to move it rises its usual 12 pt. On screen, each
+  change of the keyboard's frame (rotation, another keyboard) measures again and moves the page
+  alone. It leaves as the toast does: a fade with an 8 pt drop.
+- **The form's submit button counts too.** Besides the first control after the field that the
+  capsule covers, the reveal clears the form's submit button when the move would leave it under
+  the capsule, when it fits on screen with the focused field (`__plainAutoFill.reveal`).
+- **The engine measures, the shell moves** (`Tab.autoFillRevealOffset`): one owner for the
+  motion, and a measure taken for a field that has lost the focus since returns nil, so a stale
+  measure never shows or moves anything.
+- **Not chosen:** showing the capsule at once and scrolling after (it sat on Pay for the length
+  of the scroll), or a fixed delay (too long on a fast phone, too short on a slow one).
+
 ## The pill's site on the SE: what could still give way (2026-12-08, followups)
 
 On the SE "stackoverflow.com" fades at its head ("overflow.com"). The pill's ladder (docs/

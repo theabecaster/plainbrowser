@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The app icon kept a badge of 1 after Sign Out (2026-12-08, iPhone 14 Pro, branch
+  `badge-signout`):** fixed, not merged. The test account had one unanswered friend request.
+  Sign Out already cleared the badge and rows once, as the state changed to signed out. Two
+  gaps let the badge come back or stay: a push the server sent before it heard of the
+  sign-out (it is told in the background, after the local erase; offline, later) reached the
+  extension, which kept the server's badge and showed the row; and a session ended elsewhere
+  ("Sign in again") or a ban cleared nothing. Now the extension gives a signed-out device's
+  push badge 0 and only the generic words, every state with no account clears the badge and
+  rows, and each return to Plain clears again while no account is here. No server change: the
+  server stops pushing once the sign-out reaches it.
+
 - **URL pill on the iPhone SE: a long site name still fades at its head ("overflow.com" for
   stackoverflow.com) (2026-12-08, followups):** not changed; options for the owner. The pill
   already gives the site every room docs/state-rules.md lets go (the subdomain, Messages, Site

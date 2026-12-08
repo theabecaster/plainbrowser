@@ -39,36 +39,85 @@ public struct PostCard: Hashable, Sendable, Codable {
         authorName == nil && caption == nil && title == nil && imageData == nil
     }
 
-    /// Open Graph into the self. Instagram's `og:title` reads "Name on Instagram: "caption"";
-    /// its description has the caption too. The platform comes from the recognizer only.
+    /// Open Graph into the self, by the site of the address (docs/research/post-previews.md has
+    /// each site's shapes, measured 2026-12-07). The platform comes from the recognizer only.
     public mutating func apply(openGraph tags: [String: String], link: SocialLink?) {
         // Entities first, so the quotes around Instagram's caption can be taken off.
-        let title = (tags["og:title"] ?? tags["twitter:title"] ?? tags["title"]).map(HTMLEntities.decode)
-        let description = (tags["og:description"] ?? tags["twitter:description"] ?? tags["description"]).map(HTMLEntities.decode)
-        if link?.platform == .instagram, let title {
-            // "Author on Instagram: "caption"" (or "… | Instagram").
-            if let range = title.range(of: " on Instagram") {
+        // A known site's bare `<title>` and `description` are its own name and slogan when it
+        // shows no post ("TikTok - Make Your Day", "Reddit"): only a page of no known site is
+        // read from them.
+        let known = link != nil || CardSite(url) != nil
+        let title = (tags["og:title"] ?? tags["twitter:title"] ?? (known ? nil : tags["title"])).map(HTMLEntities.decode)
+        let description = (tags["og:description"] ?? tags["twitter:description"] ?? (known ? nil : tags["description"]))
+            .map(HTMLEntities.decode)
+        switch link.map({ CardSite($0.platform).key }) ?? CardSite(url)?.key {
+        case .instagram:
+            if let title, let range = title.range(of: " on Instagram") {
+                // "Author on Instagram: "caption"" (or "… | Instagram").
                 self.authorName = CardText.clean(String(title[..<range.lowerBound]), limit: 80)
                 let rest = title[range.upperBound...].drop(while: { $0 == ":" || $0 == " " })
                 self.caption = CardText.clean(String(rest).trimmingCharacters(in: CharacterSet(charactersIn: "\"“”")), limit: 400)
+                if self.caption == nil { self.caption = CardText.clean(description, limit: 400) }
+            } else if let title, let named = CardRead.nameAndHandle(title) {
+                // A profile: "Name (@handle) • Instagram photos and videos".
+                self.authorName = CardText.clean(named.name, limit: 80)
+                self.handle = named.handle
+                self.caption = CardText.clean(description, limit: 400)
+            } else {
+                self.title = CardText.clean(title, limit: 200)
+                self.caption = CardText.clean(description, limit: 400)
+            }
+            // The handle: "Name (@handle) • Instagram reel".
+            if handle == nil, let named = tags["twitter:title"].map(HTMLEntities.decode).flatMap(CardRead.nameAndHandle) {
+                self.handle = named.handle
+            }
+        case .x, .threads:
+            // "Name (@handle) on X", "Name (@handle) on Threads"; the post's text is the description.
+            if let title, let named = CardRead.nameAndHandle(title) {
+                self.authorName = CardText.clean(named.name, limit: 80)
+                if handle == nil { self.handle = named.handle }
             } else {
                 self.title = CardText.clean(title, limit: 200)
             }
-            if self.caption == nil { self.caption = CardText.clean(description, limit: 400) }
-        } else {
+            self.caption = CardText.clean(description, limit: 400)
+        case .spotify:
+            // "Artist · Album · Song · 1987".
+            self.title = CardText.clean(title, limit: 200)
+            let parts = description?.components(separatedBy: " · ") ?? []
+            if tags["og:type"]?.lowercased().hasPrefix("music") == true, parts.count >= 2 {
+                self.authorName = CardText.clean(parts[0], limit: 80)
+            } else {
+                self.caption = CardText.clean(description, limit: 400)
+            }
+        case .appleMusic:
+            // "Song by Artist on Apple Music".
+            var name = title
+            if let all = name, let end = all.range(of: " on Apple Music", options: .backwards) { name = String(all[..<end.lowerBound]) }
+            if let all = name, let by = all.range(of: " by ", options: .backwards) {
+                self.authorName = CardText.clean(String(all[by.upperBound...]), limit: 80)
+                name = String(all[..<by.lowerBound])
+            }
+            self.title = CardText.clean(name, limit: 200)
+        default:
             self.title = CardText.clean(title, limit: 200)
             self.caption = CardText.clean(description, limit: 400)
+            // A page of no known site is headed by what it calls itself.
+            if link == nil, site == nil { self.authorName = CardText.clean(tags["og:site_name"], limit: 80) }
         }
         if let type = tags["og:type"]?.lowercased(), type.contains("video") { self.isVideo = true }
         if tags["og:video"] != nil || tags["og:video:url"] != nil { self.isVideo = true }
-        if let seconds = tags["og:video:duration"].flatMap(Int.init) ?? tags["video:duration"].flatMap(Int.init) {
-            self.durationSeconds = seconds
-        }
+        let duration = tags["og:video:duration"] ?? tags["video:duration"] ?? tags["music:duration"] ?? tags["music:song:duration"]
+        if let seconds = CardRead.seconds(duration) { self.durationSeconds = seconds }
     }
 
-    /// The card's fallback line.
+    /// The card's fallback line: "Instagram reel", "YouTube Short", "Reddit", or the host.
     public var fallbackTitle: String {
-        "\(platform?.displayName ?? "Web") post"
+        guard let link = SocialLink(url), let platform else { return site?.name ?? hostName ?? "Link" }
+        switch link.shape {
+        case .reel: return "\(platform.displayName) reel"
+        case .short: return "\(platform.displayName) Short"
+        case .post: return "\(platform.displayName) \(platform == .youtube || platform == .tiktok ? "video" : "post")"
+        }
     }
 }
 

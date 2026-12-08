@@ -487,7 +487,7 @@ public protocol MessagesUIModel: AnyObject {
 extension ChatQuote {
     /// What a quote says for a message with no text: "Instagram post", "Photo", "2 Photos", a file's name.
     nonisolated static func stand(for message: ChatMessage) -> String? {
-        if let card = message.card { return card.platform == nil ? MessagesWording.webPost : card.fallbackTitle }
+        if let card = message.card { return ChatCardLayout.cardKind(card) }
         if let file = message.file { return file.name }
         guard !message.media.isEmpty else { return nil }
         let videos = message.media.filter { $0.kind == .video }.count

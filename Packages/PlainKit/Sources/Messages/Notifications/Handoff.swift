@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -16,11 +17,16 @@ public struct HandoffRecord: Equatable, Sendable {
         /// The page's title as the sharing app gave it, when it gave one.
         public var title: String?
         public var text: String?
+        /// The link's preview picture as the sharing app gave it, already made a card picture
+        /// (`CardBuilder.thumbnail`: a JPEG of at most 1,080 px). Kept beside the record as
+        /// `picture.jpg`, never in its JSON.
+        public var picture: Data?
 
-        public init(url: URL?, title: String? = nil, text: String?) {
+        public init(url: URL?, title: String? = nil, text: String?, picture: Data? = nil) {
             self.url = url
             self.title = title
             self.text = text
+            self.picture = picture
         }
 
         public var isEmpty: Bool { url == nil && (text ?? "").isEmpty }
@@ -86,6 +92,9 @@ public struct HandoffStore: Sendable {
     public enum Failure: Error { case io(Int32), sessionChanged }
 
     static let recordName = "record.json"
+    static let pictureName = "picture.jpg"
+    /// A card picture is a few hundred KB; anything past this beside a record is not one.
+    static let pictureMaxBytes = 2 * 1024 * 1024
     static let lockName = "lock"
     static let savedPrefix = "saved-"
     static let tmpPrefix = ".tmp-"
@@ -106,7 +115,7 @@ public struct HandoffStore: Sendable {
     /// Publishes one record by durable rename (S3.7) from `.tmp-<uuid>/` with `record.json` and
     /// its `lock` inside. After this returns the message will be sent, by the app, exactly once.
     public func publish(_ record: HandoffRecord) throws {
-        try publish(json: record.json, as: record.clientID.uuidString)
+        try publish(json: record.json, as: record.clientID.uuidString, picture: record.content.picture)
     }
 
     /// Save for Later, signed out (S6.22): no client id, generation or conversation. Never sent by
@@ -115,7 +124,7 @@ public struct HandoffStore: Sendable {
         try publish(json: HandoffRecord.savedJSON(content, createdAt: nowMs), as: Self.savedPrefix + UUID().uuidString.lowercased())
     }
 
-    private func publish(json: Data, as name: String) throws {
+    private func publish(json: Data, as name: String, picture: Data? = nil) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -126,6 +135,8 @@ public struct HandoffStore: Sendable {
         try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
         do {
             try DurableFile.write(json, to: tmp.appending(path: Self.recordName))
+            // The picture is a nicety: a record goes without one that could not be written.
+            if let picture, picture.count <= Self.pictureMaxBytes { try? DurableFile.write(picture, to: tmp.appending(path: Self.pictureName)) }
             try DurableFile.write(Data(), to: tmp.appending(path: Self.lockName))
             try DurableFile.sync(directory: tmp)
             guard rename(tmp.path, directory.appending(path: name).path) == 0 else { throw Failure.io(errno) }
@@ -164,12 +175,16 @@ public struct HandoffStore: Sendable {
             // another importer, keeps it and this pass leaves the record alone.
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
             defer { lock.release() }
-            guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)), let record = HandoffRecord.parse(data),
+            guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)), var record = HandoffRecord.parse(data),
                   record.clientID.uuidString == name, record.generation == generation,
                   nowMs < record.createdAt + Self.recordLifeMs
             else {
                 try? fm.removeItem(at: folder)
                 continue
+            }
+            let picture = folder.appending(path: Self.pictureName)
+            if let size = (try? fm.attributesOfItem(atPath: picture.path))?[.size] as? Int, size <= Self.pictureMaxBytes {
+                record.content.picture = try? Data(contentsOf: picture)
             }
             if await commit(record) {
                 try? fm.removeItem(at: folder)
@@ -528,18 +543,41 @@ extension MessagesService {
     /// Imports the Share extension's records into the outbox (S6.21). Call at launch once
     /// Messages is ready, at each foreground, and on `handoffNotification`.
     @discardableResult
-    public func importHandoff(environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil) async -> Int {
+    public func importHandoff(
+        environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil
+    ) async -> Int {
         guard case .ready = account, let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return 0 }
         // The engine imports under the record's own id, durably; the fixtures have no outbox.
         let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
+        let builder = cards ?? CardBuilder()
         return await HandoffStore(files: environment.files).importAll(
             generation: session.generation, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         ) { record in
-            let card = record.content.url.map { MessageCard(url: $0, title: record.content.title) }
+            // The card is built here, on the sender's phone, as a pasted link's is: the page's
+            // own words and picture, and what the sharing app handed over where the page gave
+            // less (docs/research/post-previews.md).
+            let shared = await Self.shareCard(record.content, builder: builder)
             return await outbox.enqueueHandoff(
-                clientID: record.clientID.uuidString, message: OutgoingMessage(text: record.content.text ?? "", card: card),
+                clientID: record.clientID.uuidString,
+                message: OutgoingMessage(text: record.content.text ?? "", card: shared?.card, cardImage: shared?.image),
                 conversationID: record.conversationID.uuidString, createdAt: Date(timeIntervalSince1970: Double(record.createdAt) / 1000)
             )
         }
+    }
+
+    /// A shared link's card and its picture. An https address Plain may fetch is read within
+    /// `FixedChoices.messagesShareCardWait`; any other keeps the sharing app's title only (the
+    /// engine sends a link that is not https as text).
+    nonisolated static func shareCard(
+        _ content: HandoffRecord.Content, builder: CardBuilder, within seconds: Double = FixedChoices.messagesShareCardWait
+    ) async -> (card: MessageCard, image: Data?)? {
+        guard let url = content.url else { return nil }
+        let picture = content.picture.flatMap { data in CardBuilder.thumbnail(data).map { (jpeg: $0.0, aspect: $0.1) } }
+        var post = PostCard(url: url, platform: SocialLink(url)?.platform)
+        if url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) {
+            post = await builder.build(url, within: seconds).card
+        }
+        post = post.filled(title: content.title, picture: picture)
+        return (MessageCard(post), post.imageData)
     }
 }

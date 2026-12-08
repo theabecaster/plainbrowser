@@ -383,8 +383,10 @@ import Testing
     @Test func handoffRecordsArePublishedWholeAndImportedOnce() async throws {
         let w = try World()
         let store = HandoffStore(files: w.files)
-        let content = HandoffRecord.Content(url: URL(string: "https://example.com/a?b=1"), title: "A page", text: "look")
+        // The sharing app's preview picture travels beside the record, never in its JSON.
+        let content = HandoffRecord.Content(url: URL(string: "https://example.com/a?b=1"), title: "A page", text: "look", picture: Data([0xFF, 0xD8, 0xFF]))
         let record = HandoffRecord(clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now)
+        #expect(!String(decoding: record.json, as: UTF8.self).contains("picture"))
         try store.publish(record)
         try store.publish(HandoffRecord(clientID: .random(), generation: 2, conversationID: w.dm, content: content, createdAt: Self.now))
         try store.publishSaved(content, nowMs: Self.now)
@@ -407,7 +409,9 @@ import Testing
         #expect(await seen.records == [record] && store.waitingCount == 0)
 
         // Save for Later stays for the composer, and expires after 7 days.
-        #expect(store.saved(nowMs: Self.now + 1).map(\.content) == [content])
+        var kept = content
+        kept.picture = nil
+        #expect(store.saved(nowMs: Self.now + 1).map(\.content) == [kept])
         #expect(store.saved(nowMs: Self.now + 8 * MessagesRules.dayMs).isEmpty)
 
         // A record over 30 days old is dropped, not sent.

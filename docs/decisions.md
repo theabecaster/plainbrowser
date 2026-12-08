@@ -11742,3 +11742,60 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## Post previews: every shared link gets its card (2026-12-07, post-previews lane)
+
+Owner: "the experience needs to be improved for instagram links I don't even see the preview in
+the thread like I was on instagram does. probably needs to be reviewed for other platforms too".
+The audit, each platform's sources and the limits are in `docs/research/post-previews.md`.
+
+- **A link shared from another app is built into a card by Plain, when Plain sends it.** The
+  Share extension still writes only a record (it never sends: "Messages: extensions"); the app's
+  import builds the card with the same `CardBuilder` a pasted link uses, within
+  `FixedChoices.messagesShareCardWait` (4 s). Not in the extension: the app sends the message
+  anyway, and one builder in one process keeps the fetch rules in one place. The cost: the
+  message shows in the thread up to 4 s after Plain opens.
+- **What the sharing app hands over fills the card, and never overrides the page.** The item's
+  title, and its preview picture when it offers one, are kept with the record (`picture.jpg`
+  beside it, a card-sized JPEG) and used only where the page gave no words or no picture. A
+  page's own author and caption are better than "Reel from …"; a walled or slow page still gets
+  a card with a picture.
+- **A share or short link is the post it leads to.** The card carries the post's canonical
+  address when the fetch's redirects end on one (`vm.tiktok.com`), or when the page names it
+  in `og:url` and is on the same site (Instagram's `/share/` links). So the mark, the play
+  glyph and the tap (the post, not a plain page) are right. The page's claim is trusted only
+  for its own site: a page can never get another site's mark.
+- **A sign-in page is never read into a card.** A fetch that ends on a login, consent or
+  challenge page, or on the site's front page in a post's place, gives nothing. Before, such a
+  card said "Log into Facebook".
+- **Send waits for a card in progress, 1.5 s at most** (`FixedChoices.messagesCardSendWait`),
+  then sends what is ready. Before, a link pasted and sent at once went as text. Not longer: a
+  slow site must not hold a message. A card is never upgraded after it is sent: the protocol has
+  no card edit, and a later upgrade would be a fetch the receiver's copy depends on after the
+  fact.
+- **Marks for ten sites, by host, as SF Symbols** (`CardSite`): Instagram `camera`, TikTok
+  `music.note`, YouTube and Vimeo `play.rectangle`, X `quote.bubble`, Reddit
+  `bubble.left.and.bubble.right`, Facebook `person.2`, Threads `at`, Spotify `waveform`, Apple
+  Music `music.quarternote.3`. No logos: Plain ships no one else's marks, and none is licensed.
+  The site's name is on the card in text, which is what names it. `SocialLink.Platform` stays
+  the four sites with a post frame; `CardSite` is only the card's mark and name.
+- **X is read from its own page first, its oEmbed second.** The page gives the post's picture;
+  the oEmbed never did. Same company, no cookies either way.
+- **Reddit is read from its keyless oEmbed only.** Its pages answer a logged-out phone with a
+  check page, and answering a bot check is out.
+- **TikTok has no keyless source left.** Its oEmbed now returns only the player's iframe (no
+  title, author or thumbnail; measured 2026-12-07), and its page's head is its slogan. The card
+  is the handle from the address plus what TikTok's share sheet hands over.
+- **YouTube's picture is shown at the video's shape.** The oEmbed thumbnail is 4:3 with black
+  bars; the card's place is 16:9 (9:16 for a Short) and the picture fills it, so the bars are
+  cropped away. The stored picture is unchanged.
+- **The caption is two lines,** not three (`ChatCardLayout.captionLines`; owner's brief). A
+  page's card shows its headline rather than its description, under the site's own name.
+- **Never "Link" with an address.** A card with nothing read says what the address is:
+  "Instagram reel", "YouTube Short", "Reddit", or the host.
+- **The composer shows a link's card being read:** the row appears at once with the site's
+  mark, the address and a spinner in the picture's place (a wait with no known end; the
+  system's spinner, as elsewhere in Messages).
+- **No wire or storage change.** `MessageCard` is unchanged; the handoff record's JSON is
+  unchanged (the picture is a file beside it, and an older app ignores it).
+

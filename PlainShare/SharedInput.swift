@@ -1,5 +1,7 @@
+import BrowserCore
 import Foundation
 import Messages
+import os
 import UniformTypeIdentifiers
 
 /// What the host app shared: one link (with the page's title when the host gave one) or text.
@@ -10,6 +12,15 @@ enum SharedInput {
         for case let item as NSExtensionItem in items {
             let title = item.attributedTitle?.string ?? item.attributedContentText?.string
             for provider in item.attachments ?? [] {
+                // What the sharing app offers, by type only (never its content): how a new app's
+                // share is learned (docs/research/post-previews.md).
+                Self.log.debug("share item types: \(provider.registeredTypeIdentifiers.joined(separator: " "), privacy: .public)")
+                // The app's own preview picture of the link (some apps hand one over with it).
+                if content.picture == nil, provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
+                   !provider.hasItemConformingToTypeIdentifier(UTType.url.identifier), let picture = await picture(provider) {
+                    content.picture = picture
+                    continue
+                }
                 if content.url == nil, provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
                    let url = await url(provider), url.scheme == "https" || url.scheme == "http" {
                     content.url = url
@@ -26,12 +37,34 @@ enum SharedInput {
             content.url = url
             content.text = nil
         }
-        // A link's text from the host is its title or a copy of the address, not a note from the user.
-        if content.url != nil { content.text = nil }
+        // A link's text from the host is its title or a copy of the address, not a note from the
+        // user: with no title from the item, a short text is the link's title.
+        if content.url != nil {
+            if content.title == nil, let text = content.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+               text != content.url?.absoluteString, !text.contains("://") {
+                content.title = String(text.prefix(300))
+            }
+            content.text = nil
+        } else {
+            // A picture alone is not a link's preview: Plain's share takes links and text.
+            content.picture = nil
+        }
         if let text = content.text {
             content.text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(ShareChoices.maxTextScalars)))
         }
         return content
+    }
+
+    private static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser.share", category: "input")
+
+    /// The picture as a card's (`CardBuilder.thumbnail`: at most 1,080 px, JPEG), made off the
+    /// main thread; nil when it is too large to read here or no image.
+    private static func picture(_ provider: NSItemProvider) async -> Data? {
+        let data: Data? = await withCheckedContinuation { done in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in done.resume(returning: data) }
+        }
+        guard let data, data.count <= LinkFetchRules.imageBytes else { return nil }
+        return await Task.detached(priority: .userInitiated) { CardBuilder.thumbnail(data)?.0 }.value
     }
 
     private static func url(_ provider: NSItemProvider) async -> URL? {

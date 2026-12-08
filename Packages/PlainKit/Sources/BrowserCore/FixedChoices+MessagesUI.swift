@@ -42,6 +42,15 @@ extension FixedChoices {
     /// A link must sit unchanged in the composer this long before its card is built: no fetch
     /// for half-typed addresses.
     public static let messagesLinkSettle: Duration = .milliseconds(350)
+    /// Send, tapped while a link's card is still being read, waits this long for it and then
+    /// sends what is ready. 1.5 s is the card build's own budget for its text (plan §14) and the
+    /// longest a tap on Send can go unanswered without reading as stuck; a slow site never
+    /// holds a message longer (owner, 2026-12-07).
+    public static let messagesCardSendWait: Duration = .milliseconds(1500)
+    /// A link shared from another app is sent by Plain when it next runs; its card is read then,
+    /// within this long. Longer than Send's wait: nobody is watching a Send button, and the
+    /// share's title and picture from the other app fill a card the page did not give in time.
+    public static let messagesShareCardWait: Double = 4
     /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").
     public static let messagesQuickReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
     /// How many conversations may be pinned (`messages.md` §5).

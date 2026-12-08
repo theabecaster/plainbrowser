@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Shared links had no preview (2026-12-07):** fixed on branch `post-previews`. Owner: "the
+  experience needs to be improved for instagram links I don't even see the preview in the thread
+  like I was on instagram does. probably needs to be reviewed for other platforms too". A link
+  shared from another app was sent as its address and title only, and Instagram's share links
+  were not known as posts. Now every shared, sent or pasted link gets its card built on the
+  sender's phone: the picture at its own shape, the author, two lines of caption, the site's
+  mark and name, a play glyph for video. Instagram, TikTok, YouTube, X, Reddit, Facebook,
+  Threads, Spotify, Apple Music and Vimeo have their own mark; any other page shows its site's
+  name and headline. The receiver's phone still fetches nothing from the platform. Limits
+  (private Instagram posts, TikTok captions, Facebook videos) and the per-platform table:
+  `docs/research/post-previews.md`. docs/decisions.md, "Post previews: every shared link gets
+  its card".
 - **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
   `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
   going through to Gabriela". The hotfix made held messages go; this is what the person sees

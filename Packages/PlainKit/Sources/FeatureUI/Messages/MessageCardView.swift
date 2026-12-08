@@ -134,7 +134,7 @@ final class MessageCardView: UIView {
         platformLabel.textColor = Palette.inkSecondary
         platformLabel.textAlignment = .right
         captionLabel.textColor = Palette.ink
-        captionLabel.numberOfLines = 3
+        captionLabel.numberOfLines = ChatCardLayout.captionLines
         addressLabel.textColor = Palette.inkSecondary
         addressLabel.lineBreakMode = .byTruncatingMiddle
         pictureView.contentMode = .scaleAspectFill
@@ -178,12 +178,12 @@ final class MessageCardView: UIView {
 
     func configure(_ card: PostCard, layout: ChatCardLayout, fonts: ChatFonts) {
         self.layout = layout
-        mark.image = UIImage(systemName: Self.symbol(for: card.platform))
+        mark.image = UIImage(systemName: card.markSymbol)
         mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: fonts.cardMeta, scale: .medium)
         authorLabel.font = fonts.cardAuthor
         authorLabel.text = ChatCardLayout.authorText(card)
         platformLabel.font = fonts.cardMeta
-        platformLabel.text = card.platform?.displayName
+        platformLabel.text = ChatCardLayout.siteText(card)
         platformLabel.isHidden = layout.platform.width == 0
         captionLabel.font = fonts.cardCaption
         captionLabel.text = ChatCardLayout.captionText(card)
@@ -196,7 +196,7 @@ final class MessageCardView: UIView {
         playBadge.isHidden = !card.isVideo
         durationLabel.text = card.durationSeconds.map(Self.duration)
         durationLabel.isHidden = durationLabel.text == nil
-        accessibilityLabel = [card.platform?.displayName, authorLabel.text, captionLabel.text, card.durationSeconds.map(Self.duration)]
+        accessibilityLabel = [card.site?.name, authorLabel.text, captionLabel.text, card.durationSeconds.map(Self.duration)]
             .compactMap { $0 }.joined(separator: ", ")
         setNeedsLayout()
     }

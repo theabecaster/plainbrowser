@@ -61,16 +61,33 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     /// The picture's shapes a card allows: from a tall video (9:16) to a wide link picture.
     static let aspects: ClosedRange<Double> = 0.5625...1.91
 
+    /// A caption is a snippet: two lines, then the post itself is a tap away (owner, 2026-12-07).
+    static let captionLines = 2
+
     static func authorText(_ card: PostCard) -> String {
         card.authorName ?? card.handle.map { "@\($0)" } ?? cardKind(card)
     }
 
-    /// "Instagram post", or "Link" for an address of no known platform.
+    /// "Instagram reel", "Reddit", or the address's host: never a bare "Link" while the address
+    /// has a host (owner, 2026-12-07; docs/research/post-previews.md).
     static func cardKind(_ card: PostCard) -> String {
-        card.platform == nil ? MessagesWording.webPost : card.fallbackTitle
+        card.platform == nil && card.site == nil && card.hostName == nil ? MessagesWording.webPost : card.fallbackTitle
     }
 
-    static func captionText(_ card: PostCard) -> String? { card.caption ?? card.title }
+    /// A post's words are its caption; a page's or a song's are its title (the headline), with
+    /// the description only when there is no title.
+    static func captionText(_ card: PostCard) -> String? {
+        switch card.site?.key {
+        case .instagram, .tiktok, .x, .threads, .facebook: card.caption ?? card.title
+        default: card.title ?? card.caption
+        }
+    }
+
+    /// The site's name at the header's end, when the first line does not already say it.
+    static func siteText(_ card: PostCard) -> String {
+        guard let name = card.site?.name, name != authorText(card) else { return "" }
+        return name
+    }
 
     static func addressText(_ url: URL) -> String {
         var host = url.host() ?? ""
@@ -94,7 +111,7 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         let headerHeight = ceil(max(fonts.cardAuthor.lineHeight, fonts.cardMeta.lineHeight))
         let markSide = ceil(fonts.cardMeta.lineHeight)
         mark = CGRect(x: Self.padding, y: y + (headerHeight - markSide) / 2, width: markSide, height: markSide)
-        let platformName = card.platform?.displayName ?? ""
+        let platformName = Self.siteText(card)
         // The platform's name yields to the author's at large sizes: the mark still says it.
         // And on the fallback card, where the first line already names it ("Instagram post").
         let platformWidth = platformName.isEmpty || card.isFallback || fonts.category.isAccessibilityCategory
@@ -112,7 +129,7 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         }
         if let text = Self.captionText(card) {
             y += Self.gap
-            let limit = ceil(fonts.cardCaption.lineHeight * 3)
+            let limit = ceil(fonts.cardCaption.lineHeight * CGFloat(Self.captionLines))
             let height = min(limit, ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
             caption = CGRect(x: Self.padding, y: y, width: inner, height: height)
             y += height

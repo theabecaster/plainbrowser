@@ -188,7 +188,9 @@ let package = Package(
         // `SlowTests`, the PLAIN_SLOW_TESTS switch for long sweeps, stress, benchmarks and budgets.
         .target(name: "PlainTestSupport", path: "Tests/PlainTestSupport"),
 
-        .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"]),
+        // Fixtures/PostPreviews: saved page heads and oEmbed answers per platform, read from the
+        // source tree (docs/research/post-previews.md); MessagesTests reads them too.
+        .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"], exclude: ["Fixtures"]),
         .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"]),
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.

@@ -594,7 +594,8 @@
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",
-        "MessagesMediaPerfTests"
+        "MessagesMediaPerfTests",
+        "PostPreviewCaptureTests"
       ]
     },
     "store-listing": {

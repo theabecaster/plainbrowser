@@ -112,11 +112,12 @@ import Testing
         let w = try await Self.world(activate: false)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.sent == [w.ben])
-        let posts = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
+        let posts = await w.pair.server.count("POST /v1/bundles")
         #expect(await w.importRecords() == 1)
-        try await eventually("sent from the record") { await w.mine() == ["look:sent"] }
+        // Settled by the import itself: no wait, no request.
+        #expect(await w.mine() == ["look:sent"])
         #expect(await w.outbox() == 0)
-        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posts)
+        #expect(await w.pair.server.count("POST /v1/bundles") == posts)
         // A second import of nothing, then the queue's copy: still one.
         #expect(await w.importRecords() == 0)
         await w.pair.ana.engine.setActive(true)
@@ -408,7 +409,7 @@ import Testing
             return contact.list.list.version == 2 && contact.keyState != .changed
         }
         await w.pair.ana.engine.setActive(false)
-        await w.pair.server.restoreList(of: "ben")
+        await w.pair.server.restoreList(of: "ben", shown: true)
         let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         let target = try #require(try await Self.targets(w.share, count: 1).first { $0.id == w.ben.id })
         let result = await w.share.send(Self.link, to: [target])

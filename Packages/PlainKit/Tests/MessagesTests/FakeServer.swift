@@ -281,10 +281,14 @@ actor FakeServer: MessagesTransport {
     func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
 
     /// The server goes back to the list `rememberList` kept for that account.
-    func restoreList(of name: String) {
+    /// - Parameter shown: `GET .../devices` shows the older list too (the Share extension reads
+    ///   lists only there).
+    func restoreList(of name: String, shown: Bool = false) {
         guard let id = accounts[name]?.id else { return }
         behind[id] = remembered[name]
+        if shown { shownBehind.insert(id) }
     }
+    private var shownBehind: Set<ID16> = []
 
     /// A never-stored event to the open streams of these devices (api §6 "Event stream").
     private func publish(_ name: String, _ data: [String: Any], to devices: some Sequence<ID16>) {
@@ -664,7 +668,8 @@ actor FakeServer: MessagesTransport {
             guard let id = ID16(uuidString: parts[2]), let name = byID[id], let a = accounts[name] else { return error(404, "not_found") }
             let now = nowMs()
             return (200, [
-                "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false, "list": a.list as Any? ?? NSNull(),
+                "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false,
+                "list": (shownBehind.contains(a.id) ? behind[a.id] : nil) ?? a.list as Any? ?? NSNull(),
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
                     // The current window's prekey and the next (api §4); the fake sends the first two.
                     _ = now

@@ -45,7 +45,7 @@ type Env struct {
 const Usage = `plain-server [serve]
 plain-server check-config
 plain-server status [--database <url>]
-plain-server reports list|show <id> [--database <url>]
+plain-server reports list|show <id> [--database <url>]   (Messages, comment and AI summary reports)
 plain-server reports close <id> --outcome no_action|banned [--note <text>]
 plain-server reports hold <id> on|off --reason <text>
 plain-server ban <account_id|@handle> --rule <1-9> (--report <id> | --comment-report <id> | --reason <text>)
@@ -252,7 +252,10 @@ func (e *Env) reportsList(ctx context.Context) error {
 			e.handleOf(ctx, r.Reporter), r.Items, hold, strings.Join(names, " "))
 	}
 	e.printf("%d reports\n", len(list))
-	return e.commentReportsList(ctx)
+	if err := e.commentReportsList(ctx); err != nil {
+		return err
+	}
+	return e.aiReportsList(ctx)
 }
 
 // reportsShow prints one report (moderation 6.3): only what the reporter's
@@ -260,6 +263,11 @@ func (e *Env) reportsList(ctx context.Context) error {
 // each time, from the stored request and the list history. It writes no
 // file.
 func (e *Env) reportsShow(ctx context.Context, id string) error {
+	if ar, err := e.aiReportByID(ctx, id); err != nil {
+		return err
+	} else if ar != nil {
+		return e.aiReportShow(ctx, ar)
+	}
 	if cr, err := e.commentReport(ctx, id); err != nil {
 		return err
 	} else if cr != nil {
@@ -368,6 +376,11 @@ func (e *Env) logRow(ctx context.Context, command string, account, report *ids.I
 func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error {
 	if outcome != "no_action" && outcome != "banned" {
 		return errors.New("--outcome is no_action or banned")
+	}
+	if ar, err := e.aiReportByID(ctx, id); err != nil {
+		return err
+	} else if ar != nil {
+		return e.aiReportClose(ctx, ar, outcome, note)
 	}
 	if cr, err := e.commentReport(ctx, id); err != nil {
 		return err

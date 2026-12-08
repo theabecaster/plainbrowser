@@ -170,8 +170,10 @@ extension TabStripViewController {
         // so the entry may have moved and widened), held by the strip itself.
         if drop.previewSize.width > 0, let split = items.values.first(where: { $0.contains(draggedTab.id) }),
            let splitPath = diffable.indexPath(for: split.id), let frame = collectionView.layoutAttributesForItem(at: splitPath)?.frame {
-            let icon = SplitStripCell.rightIconFrame(in: CGRect(origin: .zero, size: frame.size), title: split.tabs.first { $0.id == split.primaryTabID }?.compactTitle ?? "",
-                                                     onScreen: true, rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+            let icon = SplitStripCell.rightIconFrame(
+                in: CGRect(origin: .zero, size: frame.size), focused: split.tabs.first { $0.id == split.primaryTabID },
+                shortTitles: shortTitles, onScreen: true, rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            )
                 .offsetBy(dx: frame.minX, dy: frame.minY)
             // Armed, the held tab is its icon alone (`setHeldAsIcon`), so this lands the icon on
             // the split's right icon at that icon's size.

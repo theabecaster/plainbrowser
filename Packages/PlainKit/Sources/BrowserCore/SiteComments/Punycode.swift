@@ -1,5 +1,5 @@
-/// Punycode decoding (RFC 3492, section 6.2), for checking an `xn--` label against the host
-/// mapping (`CommentHost.ascii(forHost:)`). Foundation has no public decoder.
+/// Punycode (RFC 3492), for checking an `xn--` label against the host mapping
+/// (`CommentHost.ascii(forHost:)`). Foundation has no public decoder or encoder.
 enum Punycode {
     private static let base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700, initialBias = 72, initialN = 0x80
 
@@ -46,6 +46,49 @@ enum Punycode {
         var text = ""
         text.unicodeScalars.append(contentsOf: output)
         return text
+    }
+
+    /// The Punycode of `label` (without `xn--`); nil past the encoder's range (no real label gets
+    /// there). RFC 3492, section 6.3. Only for the round trip an `xn--` label must survive: a
+    /// label that decodes but is not its own encoding is a second spelling of a name.
+    static func encode(_ label: String) -> String? {
+        let scalars = label.unicodeScalars.map { Int($0.value) }
+        var output = scalars.filter { $0 < initialN }.map { UInt8($0) }
+        let basic = output.count
+        var handled = basic
+        if basic > 0 { output.append(UInt8(ascii: "-")) }
+        var n = initialN, delta = 0, bias = initialBias
+        while handled < scalars.count {
+            guard let m = scalars.lazy.filter({ $0 >= n }).min() else { return nil }
+            let (step, overflow1) = (m - n).multipliedReportingOverflow(by: handled + 1)
+            guard !overflow1, delta + step <= 1 << 26 else { return nil }
+            delta += step
+            n = m
+            for scalar in scalars {
+                if scalar < n { delta += 1 }
+                guard scalar == n else { continue }
+                var q = delta
+                var k = base
+                while true {
+                    let t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias)
+                    if q < t { break }
+                    output.append(character(t + (q - t) % (base - t)))
+                    q = (q - t) / (base - t)
+                    k += base
+                }
+                output.append(character(q))
+                bias = adapt(delta, count: handled + 1, first: handled == basic)
+                delta = 0
+                handled += 1
+            }
+            delta += 1
+            n += 1
+        }
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    private static func character(_ digit: Int) -> UInt8 {
+        digit < 26 ? UInt8(ascii: "a") + UInt8(digit) : UInt8(ascii: "0") + UInt8(digit - 26)
     }
 
     private static func digit(_ byte: UInt8) -> Int? {

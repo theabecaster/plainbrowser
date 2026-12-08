@@ -83,6 +83,7 @@ actor FakeServer: MessagesTransport {
     private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
     private var historyHeads: [String: UInt64] = [:]
     private var forgotten: [String: Set<Data>] = [:]
+    private var historyFloors: [String: UInt64] = [:]
     private var settingsHistory: [String: [Data]] = [:]
     /// Every list each account published, in order (api §4 `devices/history`), by account name.
     private var lists: [String: [[String: Any]]] = [:]
@@ -391,6 +392,7 @@ actor FakeServer: MessagesTransport {
         let kept = Array((history[name] ?? []).prefix(keep))
         history[name] = kept
         historyHeads[name] = kept.last?.pos ?? 0
+        historyFloors[name] = 0
         for (token, s) in sessions where s.name == name {
             sessions[token] = nil
             if let d = s.device {
@@ -401,10 +403,46 @@ actor FakeServer: MessagesTransport {
         }
     }
 
+    /// Every forget answers 507 `history_full`, as a server before migration 0027 did past
+    /// 200,000 forgotten ids.
+    private(set) var forgetFull = false
+    func setForgetFull(_ full: Bool) { forgetFull = full }
+
+    /// The server no longer remembers the account's forgotten ids (past their 90 days, or not
+    /// kept at the bound): a late copy is stored again.
+    func expireForgotten(_ name: String) { forgotten[name] = [] }
+
+    /// The log's trim (the per-account cap) drops every record up to `pos`; `floor` says so.
+    func trimHistory(_ name: String, through pos: UInt64) {
+        history[name]?.removeAll { $0.pos <= pos }
+        historyFloors[name] = max(historyFloors[name] ?? 0, pos)
+    }
+
     /// Empties an account's log (as if its messages came before the log existed).
     func dropHistory(_ name: String) {
         history[name] = []
         forgotten[name] = []
+    }
+
+    /// A server restored to an earlier copy of the log: the later records are gone, the head goes
+    /// back with them, and so do ids forgotten since.
+    func rollBackHistory(_ name: String, to kept: [(pos: UInt64, id: Data, blob: Data)]) {
+        history[name] = kept
+        historyHeads[name] = kept.last?.pos ?? 0
+        historyFloors[name] = 0
+        forgotten[name] = []
+    }
+
+    /// A server restored to before a forget: the records come back under new positions, their
+    /// ids no longer forgotten.
+    func restoreHistory(_ name: String, _ records: [(id: Data, blob: Data)]) {
+        var head = historyHeads[name] ?? 0
+        for r in records where history[name]?.contains(where: { $0.id == r.id }) != true {
+            forgotten[name]?.remove(r.id)
+            head += 1
+            history[name, default: []].append((head, r.id, r.blob))
+        }
+        historyHeads[name] = head
     }
 
     // MARK: Transport
@@ -698,11 +736,13 @@ actor FakeServer: MessagesTransport {
             let page = (history[session.name] ?? []).filter { $0.pos > after }.prefix(limit).map {
                 ["pos": $0.pos, "id": Base64URL.encode($0.id), "blob": Base64URL.encode($0.blob)] as [String: Any]
             }
-            return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": 0])
+            return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": historyFloors[session.name] ?? 0])
         case ("POST", "history") where path == "/v1/history/forget":
             guard session.device != nil, let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
                 return error(400, "malformed")
             }
+            // The server's forgotten-id budget is spent: nothing is forgotten (api §4C, 507).
+            if forgetFull { return error(507, "history_full") }
             forgotten[session.name, default: []].formUnion(ids)
             history[session.name]?.removeAll { ids.contains($0.id) }
             return (204, nil)

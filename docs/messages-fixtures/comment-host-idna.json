@@ -388,5 +388,89 @@
   "ascii": null,
   "key": null,
   "why": "RTL label starting with a digit: refused (CheckBidi)"
+ },
+ {
+  "host": "xn--kz9a.com",
+  "ascii": null,
+  "key": "xn--kz9a.com",
+  "why": "old-style label: Cherokee small a, which UTS 46 maps to the capital, so no browser loads it; still a key (the server's NFKC rule before 2026-12-08)"
+ },
+ {
+  "host": "XN--KZ9A.COM",
+  "ascii": null,
+  "key": "xn--kz9a.com",
+  "why": "old-style label in upper case"
+ },
+ {
+  "host": "www.xn--kz9a.com",
+  "ascii": null,
+  "key": "xn--kz9a.com",
+  "why": "old-style label, www folds"
+ },
+ {
+  "host": "ꭰ.com",
+  "ascii": "xn--58d.com",
+  "key": "xn--58d.com",
+  "why": "the same letter typed in Unicode maps as a browser does"
+ },
+ {
+  "host": "xn--a-wbb.com",
+  "ascii": null,
+  "key": "xn--a-wbb.com",
+  "why": "old-style label that starts with a combining mark"
+ },
+ {
+  "host": "xn--a-0hc.com",
+  "ascii": null,
+  "key": "xn--a-0hc.com",
+  "why": "old-style label mixing left-to-right and right-to-left letters"
+ },
+ {
+  "host": "xn--yn7c.com",
+  "ascii": null,
+  "key": "xn--yn7c.com",
+  "why": "old-style label of a symbol UTS 46 disallows"
+ },
+ {
+  "host": "xn--bcher-kva.xn--kz9a.com",
+  "ascii": null,
+  "key": "xn--bcher-kva.xn--kz9a.com",
+  "why": "a valid label and an old-style one"
+ },
+ {
+  "host": "xn--kz9a.xn--a.com",
+  "ascii": null,
+  "key": null,
+  "why": "an old-style label and one that is not Punycode"
+ },
+ {
+  "host": "xn--abc-.com",
+  "ascii": null,
+  "key": null,
+  "why": "a delimiter with nothing encoded after it"
+ },
+ {
+  "host": "xn--abc.com",
+  "ascii": null,
+  "key": null,
+  "why": "Punycode of no letter outside ASCII"
+ },
+ {
+  "host": "xn--zzzzzzzzzzzzzz.com",
+  "ascii": null,
+  "key": null,
+  "why": "Punycode past the last code point"
+ },
+ {
+  "host": "xn--BCHER-kva.de",
+  "ascii": "xn--bcher-kva.de",
+  "key": "xn--bcher-kva.de",
+  "why": "ASCII form in mixed case"
+ },
+ {
+  "host": "xn--e-xbb.com",
+  "ascii": null,
+  "key": null,
+  "why": "e and a combining acute: NFKC makes it é, so no key under either rule (compared scalar by scalar)"
  }
 ]

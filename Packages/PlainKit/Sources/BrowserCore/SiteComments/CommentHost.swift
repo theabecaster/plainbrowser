@@ -45,6 +45,14 @@ public enum CommentHost {
     /// and only for a name outside ASCII or with an `xn--` label: a page's address from WebKit is
     /// already ASCII.
     public static func ascii(forHost name: String) -> String? {
+        ascii(forHost: name, keepsLegacyLabels: false)
+    }
+
+    /// `ascii(forHost:)`, and with `keepsLegacyLabels` an `xn--` label the server's own mapping
+    /// accepted before 2026-12-08 as well (`isLegacyLabel`): the key steps take both, as the
+    /// server's do, so the set of keys is the same on both sides (messages-api.md §16a: "the set
+    /// of accepted keys never shrinks"). The domain-to-ASCII result itself stays the browser's.
+    static func ascii(forHost name: String, keepsLegacyLabels: Bool) -> String? {
         // A `%` is refused, never decoded (`key(for:)` says why).
         guard !name.contains("%") else { return nil }
         let mapped: String
@@ -64,18 +72,66 @@ public enum CommentHost {
         // Every `xn--` label must be what the mapping makes of its own Unicode form (UTS 46
         // validity), or it would be a second name for a host, or none.
         for label in mapped.split(separator: ".", omittingEmptySubsequences: false) where label.hasPrefix("xn--") {
-            guard let unicode = Punycode.decode(label.dropFirst(4)), unicode.unicodeScalars.contains(where: { $0.value >= 0x80 }),
-                  !unicode.unicodeScalars.contains(where: { "./?#@:[]\\%".unicodeScalars.contains($0) || $0.value < 0x21 }),
-                  // In a name of two labels: Foundation leaves a single label as it is.
-                  URL(string: "https://" + unicode + ".com/")?.host(percentEncoded: false)?.lowercased() == label + ".com" else { return nil }
+            guard let unicode = Punycode.decode(label.dropFirst(4)),
+                  isBrowserLabel(label, unicode: unicode) || keepsLegacyLabels && isLegacyLabel(label, unicode: unicode)
+            else { return nil }
         }
         return mapped
     }
 
+    /// The browser's rule: `label` is what the URL Standard's mapping makes of its own Unicode
+    /// form, so a browser loads it as it is.
+    private static func isBrowserLabel(_ label: Substring, unicode: String) -> Bool {
+        guard unicode.unicodeScalars.contains(where: { $0.value >= 0x80 }),
+              !unicode.unicodeScalars.contains(where: { "./?#@:[]\\%".unicodeScalars.contains($0) || $0.value < 0x21 })
+        else { return false }
+        // In a name of two labels: Foundation leaves a single label as it is.
+        return URL(string: "https://" + unicode + ".com/")?.host(percentEncoded: false)?.lowercased() == label + ".com"
+    }
+
+    /// The rule of the server's own mapping before 2026-12-08 (NFKC, lowercase, Punycode; the
+    /// server's `legacyPunyLabel`), close to IDNA 2003: the Unicode form has a character outside
+    /// ASCII, every such character is a letter, mark, number, symbol or punctuation the server's
+    /// Unicode tables know (`legacyUnicodeVersion`), lowercase and NFKC change nothing, and
+    /// encoding it gives `label` back. A browser refuses some of these labels (a leading
+    /// combining mark, a bidi mix, Cherokee small letters); they still name a thread, shown only
+    /// in the ASCII form, so no look-alike letter ever shows.
+    private static func isLegacyLabel(_ label: Substring, unicode: String) -> Bool {
+        var outside = false
+        for scalar in unicode.unicodeScalars where !scalar.isASCII {
+            outside = true
+            guard scalar != "\u{FFFD}", let age = scalar.properties.age,
+                  age.major < legacyUnicodeVersion.major
+                    || age.major == legacyUnicodeVersion.major && age.minor <= legacyUnicodeVersion.minor,
+                  legacyCategories.contains(scalar.properties.generalCategory) else { return false }
+        }
+        // Scalar by scalar, as the server compares bytes: Swift's `==` takes canonically equal
+        // strings as equal ("e" and a combining acute is "é" to it), which would let a label
+        // NFKC changes through.
+        guard outside, unicode.lowercased().precomposedStringWithCompatibilityMapping.unicodeScalars.elementsEqual(unicode.unicodeScalars),
+              let back = Punycode.encode(unicode) else { return false }
+        return "xn--" + back == label
+    }
+
+    /// The Unicode version of the server's tables (Go 1.27's `unicode` and `x/text/unicode/norm`):
+    /// a character assigned later is unassigned there, so the legacy rule refuses it here too.
+    /// Raise it with the server's Go.
+    static let legacyUnicodeVersion = (major: 17, minor: 0)
+
+    /// Go's `unicode.L`, `M`, `N`, `S` and `P`.
+    private static let legacyCategories: Set<Unicode.GeneralCategory> = [
+        .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+        .nonspacingMark, .spacingMark, .enclosingMark,
+        .decimalNumber, .letterNumber, .otherNumber,
+        .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol,
+        .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation,
+        .initialPunctuation, .finalPunctuation, .otherPunctuation,
+    ]
+
     /// The key for a host name alone (a link in a comment, a card's fragment), typed in ASCII or
     /// Unicode.
     public static func key(forHost name: String) -> String? {
-        guard var host = ascii(forHost: name) else { return nil }
+        guard var host = ascii(forHost: name, keepsLegacyLabels: true) else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
         guard !host.isEmpty, host.utf8.count <= maxLength,
               // ASCII letters, digits, hyphens and dots only: an IPv6 literal, a percent escape or

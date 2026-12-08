@@ -4,6 +4,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
+  `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled
+  back unevenly: fully on the left and bottom, tapering to nothing over thirty-four degrees on
+  either side of the coral fold, so the counter turned lopsided (a flat shelf at the top, a
+  point at the right). Now the edge rolls back the same all along the part that shows and stops short of the
+  fold's edge, so the counter stays a circle with the fold's bite. The roll's size, the corner
+  fold and the dive's timing are unchanged (docs/decisions.md, "The dive").
+
 - **Nearby mark in chats dropped (2026-12-08, branch `drop-nearby-mark`):** owner: it rarely
   shows on an iPhone, drop it. Removed from chats, Info and the code that fed it, not merged yet.
   People Nearby in Add Friends is unchanged (docs/decisions.md, "The Nearby mark in chats is
@@ -21,7 +29,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   server stops pushing once the sign-out reaches it.
 
 - **URL pill on the iPhone SE: a long site name still fades at its head ("overflow.com" for
-  stackoverflow.com) (2026-12-08, followups):** not changed; options for the owner. The pill
+  stackoverflow.com) (2026-12-08, followups):** done (titles-hosts, 2026-12-08). Owner's pick:
+  Reload yields on a narrow pill, refined the same day: Reload and Stop give their room exactly
+  when the site's name would not fit whole beside them, so stackoverflow.com shows whole on the SE
+  and on the 402 pt phones, and a short name ("x.com") keeps Reload on every phone's pill. Reload and Stop
+  stay in the page sheet, and pull to refresh still reloads. docs/decisions.md, "Reload yields
+  when the name does not fit". What was there: The pill
   already gives the site every room docs/state-rules.md lets go (the subdomain, Messages, Site
   Comments, Page Appearance, the word "Private", then 90% size). What is left beside the host is
   Reload, which the rules say never yields. Options: (a) Reload yields on a narrow pill only when

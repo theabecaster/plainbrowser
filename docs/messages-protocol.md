@@ -830,13 +830,16 @@ conversation_id || u64 seq || sender_account || sender_device || client_id)[0:16
 device that accepted the same row makes the same id. A snapshot:
 `HMAC-SHA256(history_id_key, label("plain.historysnap.v1") || conversation_id || author ||
 client_id)[0:16]`. An unsent place: the same with `label("plain.historyunsent.v1")`, so it
-never takes the snapshot id an unsend forgot.
+never takes the snapshot id an unsend forgot. A deletion (kind 4): the same with
+`label("plain.historydeleted.v1")`, one id per message whichever device deletes it.
 
 **Plaintext [app].** `u8 1` (format), `u8 kind`, `id conversation_id`, `u64 seq`, `u64 at`, then
 for kind 1 (envelope) `u32 n || H`, `u32 m || body`, `sig`; for kind 2 (snapshot) `id author`,
 `id client_id`, `u32 n || JSON` (the stored message: kind, times, text, card fields, reply target,
 edit count and last edit `seq`, delivered, read, reactions); for kind 3 (unsent place, added
-2026-12-06) `id author`, `id client_id` and nothing else: no words. Zero padding to the smallest of
+2026-12-06) `id author`, `id client_id` and nothing else: no words; for kind 4 (a message deleted
+for me, added 2026-12-08, MS-212) the same fields as kind 3, with `seq` the message's (0 if it had
+none) and `at` when it was deleted (ms): no words. Zero padding to the smallest of
 256, 512, …, 16,384, 32,768 that fits. A reader that does not know a kind skips the record.
 
 **Blob [app, server].** `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
@@ -848,8 +851,8 @@ edit count and last edit `seq`, delivered, read, reactions); for kind 3 (unsent 
 from held, the device stores the record for upload. Messages stored before this rule go up once as
 snapshots, and so do the last 35 days of messages of a device that signs in again under a new
 device id (every phone does after a server restore: operations 7.4), with the place of each
-unsent one as kind 3. An unsend or a deleted conversation (by tap, `sync`, `conversation_state` or the
-settings record) sends the erased messages' record ids (envelope, snapshot and their edits) to
+unsent one as kind 3. An unsend, a deleted conversation (by tap, `sync`, `conversation_state` or the
+settings record) or a message deleted for me (by tap or a kind 4 record) sends the erased messages' record ids (envelope, snapshot and their edits) to
 `forget`, before any upload; an edit of a message already unsent is never uploaded.
 
 **Reading [app].** After every queue catch-up and on the stream's `history` event, from the
@@ -876,7 +879,19 @@ creates a message that is missing, with its reactions, counted like any message 
 one that is here it adds only what is newer (Delivered and Read, an edit past the last applied
 `seq`, a person's newer reaction); an edit at
 or below its last edit `seq` is not applied again. An unsent place erases the message if it is
-here, else stands as "Message unsent" at its `seq`. A placeholder this device could not open is
+here, else stands as "Message unsent" at its `seq`. **Delete for me (kind 4, MS-212).** "Delete" on
+one message writes, in the deleting transaction, a kind 4 record for upload and keeps the message's
+name (conversation, author, client id) on the device. A kind 4 record is applied at once, whether
+or not its conversation is here (no sender check: only the account's devices seal under its
+history key): the message goes if it is here, its records are forgotten, and its name is kept, so
+the queue, the log (envelope, snapshot, unsent place, an edit's record) and a placeholder never
+bring it back; a log record of it that comes back is skipped and forgotten again. A deletion a
+deleted conversation's `cleared` covers changes nothing, and a deleted conversation drops the names
+its range covers (`0 < seq <= through_seq`). A device sends every name it keeps up again as kind 4
+records when the log may have lost them: it finds the log behind its cursor, it signs in again
+under a new device id (a restored server), or the page's `floor` rose past the one it last saw
+(the trim). Older readers skip kind 4 (the unknown-kind rule above) and mark it seen; after the
+upgrade a device reads the log once more from the start for kind 4 only. A placeholder this device could not open is
 filled from another device's record. A log whose `head` is below the device's cursor was restored:
 the device reads it again from 0 (seen ids are skipped); a device that signs in again under a new
 device id does the same.

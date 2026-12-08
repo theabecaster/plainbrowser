@@ -14,6 +14,9 @@ enum PostFrames {
     /// removed one by one (the store spans every window), so recency bounds the store, and a
     /// frame noted recently is never lost to old ones.
     private static let limit = 200
+    /// The post viewer's pages (`EngineTabs.makeDetachedTab`): tabs in no list, so nothing of
+    /// theirs is kept for a relaunch until "Open as Tab" makes one a tab.
+    static var detached: Set<UUID> = []
     private static var saved: [UUID: SavedPostFrame] = [:]
     /// The tabs in `saved`, oldest noted first.
     private static var order: [UUID] = []
@@ -60,7 +63,7 @@ enum PostFrames {
 
     /// `tab`'s frame became its page, or stopped being it.
     static func note(_ tab: Tab) {
-        guard !tab.isPrivate else { return }
+        guard !tab.isPrivate, !detached.contains(tab.id) else { return }
         let entry = tab.postFrame.map { SavedPostFrame(post: $0.post, isShown: tab.showsPostFrame) }
         guard saved[tab.id] != entry else { return }
         saved[tab.id] = entry

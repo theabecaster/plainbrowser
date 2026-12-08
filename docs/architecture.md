@@ -443,8 +443,28 @@ A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, 
   site's first page.
 - **ShellUI**: `PostFrameView` is the view the pool places over the tab's web view
   (`WebViewPool.makePostFrameSurface`): the header, the embed's web view, the fallback and "Tap
-  to reload". `PostFrames` keeps each tab's frame in the app's defaults for a relaunch. The card's
-  tap is `BrowserViewController.openPost(_:in:)`.
+  to reload". `PostFrames` keeps each tab's frame in the app's defaults for a relaunch (never a
+  post viewer's page). The card's tap is `BrowserViewController.openPostViewer(_:from:)`.
+
+## The post viewer
+
+A card's tap in a conversation opens its post in a viewer over the chat
+(`docs/research/post-viewing.md`), and "Open as Tab" makes that page a tab without a reload.
+
+- **BrowserCore** (`PostViewer/PostViewerRules.swift`, pure): `PostViewerContent` (the post
+  frame for Instagram, TikTok and X; the page for everything else), `PostViewerPlacement` (over
+  Messages, or the page area beside the side pane), `PostViewerState` (phases, the post shown,
+  the one kept warm and until when), `PostViewerSwipe` (the swipe down).
+- **The page is a detached tab**: `EngineTabs.makeDetachedTab()` asks the pool for a `Tab` that
+  the `TabStore` never lists (`Tab.isDetached`: the pool saves no state file or thumbnail for
+  it). The pool owns its web view and its post frame as any tab's.
+  `adoptDetached` (Open as Tab) adds its id to the store; `show(tab)` then re-parents the same
+  web view (`WebViewPool.attach`). `closeDetached` releases it.
+- **ShellUI**: `PostViewerView` (the header and the page's place) and
+  `BrowserViewController+PostViewer` (open with the card-to-page zoom, close with the zoom back
+  or a swipe down, promote, the warm page in a hidden holder for
+  `FixedChoices.postViewerWarmSeconds`, released on a memory warning). `Tab.onVisit` is not set
+  on a viewer's page, so History starts at promotion.
 
 ## Duo layouts (M3)
 

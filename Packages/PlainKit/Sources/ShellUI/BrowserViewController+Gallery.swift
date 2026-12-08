@@ -96,6 +96,12 @@ extension BrowserViewController: GalleryHost {
     @discardableResult
     func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
+        // The post viewer over Messages is the screen: no switcher from under it. Beside the
+        // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
+        if isShowingPostViewer {
+            guard messagesUI.viewer.placement == .pageArea else { return nil }
+            dismissPostViewer()
+        }
         // Reachable only with a card to show (state rules §3): another tab (an empty one too), or
         // the page on screen. The swipe up and Show All Tabs share this one condition, and the
         // gallery never opens empty.

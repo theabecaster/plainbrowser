@@ -134,6 +134,13 @@ Every text field lays out on every screen Plain supports with the keyboard up
   back into the bubble. Files are bubbles with their icon, name and size, opened in Quick Look.
   Plain never asks to read the photo library: the system picker hands copies over, and Save adds
   with add-only access.
+- **A shared post opens over the chat, not in a tab (2026-12-07, owner: "a sort of web view that
+  gives me the option to make it into a tab").** A card's tap zooms its post out of the card into
+  the post viewer: Plain's header (Close, the page's title and host, Open as Tab, a menu with
+  Share and Copy Link) over the post. Close or a swipe down on the header puts it back in its
+  card. "Open as Tab" is the only way a post becomes a tab, and it moves the page as it is:
+  nothing reloads and a playing video keeps playing. Beside the side pane the viewer takes the
+  page area and the chat stays (docs/state-rules.md, "The post viewer").
 - **A message's actions are where Messages has them**: the long press (reactions on top, then
   Reply, Copy, Save, Edit, Undo Send), a swipe toward the trailing edge to reply, a double tap on
   its text for the reactions alone. Undo Send for 2 minutes and Edit for 15 (5 times), as in

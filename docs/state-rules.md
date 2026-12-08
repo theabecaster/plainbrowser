@@ -1099,9 +1099,30 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Info's height when it opens | Half height in a window at least 800 pt tall; full height in a shorter one (the iPhone SE, the Duo's two screens), where half held only the avatar, and at the accessibility text sizes (`FixedChoices.messagesInfoTallBelowHeight`) | `messages.info` |
 | Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |
 
+### The post viewer (post-viewer lane, 2026-12-07)
+
+A card's tap opens its post in a viewer over the chat, not in a new tab (owner, 2026-12-07;
+`docs/research/post-viewing.md`, `docs/decisions.md` "The post viewer"). Instagram, TikTok and X
+show in the post frame inside it (below); YouTube and every other address as the page itself.
+Code: `BrowserCore/PostViewer/`, `ShellUI/Messages/PostViewerView.swift`,
+`BrowserViewController+PostViewer.swift`. Signposts: `Signposts+PostViewer.swift`.
+
+| Control or state | Shows when | Not when |
+|---|---|---|
+| The viewer, over all of Messages | A card was tapped on Messages' full-screen surface. It zooms from the card's picture; the bar stays away (Messages has none) | Messages is in the side pane |
+| The viewer, in the page area beside the chat | A card was tapped with Messages in the side pane (inner screen, iPad). A fade; the chat stays. Another card replaces the post shown | Another tab or the switcher is shown from the bar: the viewer closes |
+| Close (header), a swipe down on the header | Always. The viewer shrinks into its card (fades when the card is gone, or beside the pane). Its page pauses and is kept one minute | |
+| Back (header) | The viewer's page went on from the post: a link followed, or "Open in <platform>" loaded the full site (Back then shows the post frame again) | The post's own first page |
+| The page's title over its host | A page. Over a post frame only the host: the frame's header names who posted | |
+| The load's progress, along the header's edge | The page is loading | |
+| "Open as Tab" (header) | The viewer rests. The same page becomes a tab at the end of the list, with no load; Messages leaves and the bar returns. From then it is in History | While the viewer opens or closes |
+| The menu: Share…, Copy Link | Always, with the post's real address | |
+| Reader, Find on Page, Translate, Zoom, Page Appearance and the page sheet's other items | Never in the viewer: they are a tab's, one tap away ("Open as Tab") | |
+| The card's picture over the page's place | Until the page's load ends or the embed shows, at most 15 s | A page kept warm from the last close: it shows at once |
+
 ### The post frame (msg-post-frame lane, 2026-12-05)
 
-A card of Instagram, TikTok or X opens in Plain's post frame in its tab (`FixedChoices.postFramePlatforms`;
+A card of Instagram, TikTok or X opens in Plain's post frame, in the post viewer and in the tab "Open as Tab" makes of it (`FixedChoices.postFramePlatforms`;
 `docs/research/messages.md` §4 and §6). YouTube and every other address open as pages. Code:
 `WebEngine/PostFrame.swift`, `ShellUI/Messages/PostFrameView.swift`. Signposts: `Signposts+PostFrame.swift`.
 
@@ -1113,6 +1134,6 @@ A card of Instagram, TikTok or X opens in Plain's post frame in its tab (`FixedC
 | The fallback: "<Platform> can't show this post here.", Open in <platform>, Try Again | The platform will not show the post (removed, private, age-gated, embedding off, a wall, no answer in 15 s) | |
 | "Tap to reload" | The embed's web view went: its process ended, or a third embed took its place (`postFrame.reload`) | |
 | Reload | Reloads the embed | |
-| Back | The frame's first page: the conversation, as every post tab. The full site's first page: the frame again (`postFrame.return`), then the conversation | |
+| Back | In the viewer: on the full site's first page, the frame again (`postFrame.return`); the frame itself has Close. In a tab (after "Open as Tab", or a post tab made before the viewer): the full site's first page returns to the frame | |
 | Share, Copy Link, Send in Plain, Favorite, Read Later | As on a page, with the post's real address | |
 | Reader, Find on Page, Translate, Zoom, Hide Distracting Items, Page Appearance, Desktop Site, Cookie Banners, Print, Summarize Page | Never in the frame (`ChromeState.isPostFrame`): they act on a web page, and the frame is Plain's own. They return on the full site | |

@@ -1633,6 +1633,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func setScrollLocked(_ locked: Bool) {
         collectionView.isScrollEnabled = !locked
+        // A card zoom's end shows everything it faded, Jump to Latest too (`postTransitionContent`):
+        // the button goes back to what the scroll position says.
+        if !locked {
+            let shows = hasShownFirstRows && distanceFromEnd > CGFloat(FixedChoices.messagesJumpThreshold)
+            jumpButton.isUserInteractionEnabled = shows
+            jumpButton.alpha = shows ? 1 : 0
+        }
     }
 
     /// What zooms with the card (the history) and what fades (the header, the composer).

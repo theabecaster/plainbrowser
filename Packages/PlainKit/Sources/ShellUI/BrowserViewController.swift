@@ -355,6 +355,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.tabsUI.previews = [:]
             self?.tabsUI.fullPreviews = []
             self?.dropSpareGallery()
+            // The post viewer's warm page is a convenience: it goes first when memory is short.
+            self?.dropWarmPostViewerPage("memory")
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil
@@ -704,6 +706,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         placeVerticalBarGround()
+        layoutPostViewer()
         updateWindowControlsInset()
         let next = ChromeGeometry(
             viewHeight: view.bounds.height, safeBottom: view.safeAreaInsets.bottom,

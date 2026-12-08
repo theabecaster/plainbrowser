@@ -245,8 +245,14 @@ S3.1, S4.5). Two ways to give it one, neither built (the lead decides):
    rewrite it. Costs: a second copy of the owner's own words outside the database and its
    `secure_delete`, and it lags messages sent or unsent on another device until this app runs.
 
-Recommended: 1, because it covers messages sent from any device and needs no new file of
-plaintext on disk; its forged-preview risk is bounded to the reactor's own conversation with
+Neither meets every rule above by itself. Option 1 cannot honour "never an unsent or deleted
+message": a reaction delayed past an unsend carries the erased words, and the extension has no
+target state to reject it. Option 2 meets it only for unsends this device's app has already
+applied. So the rule needs the lead's (or owner's) call before either is built: accept that a
+quote can briefly show your own unsent words on your own lock screen until Plain opens, or keep
+"your message" whenever the target's state is not known on this device. If that risk is
+accepted, 1 is the simpler choice: it covers messages sent from any device and adds no new file
+of plaintext on disk, and a forged preview stays inside the reactor's own conversation with
 you. Either way the composer already takes the target (`reactionText(_:me:target:)`).
 
 ## 9. Accepted limits

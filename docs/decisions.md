@@ -11796,7 +11796,8 @@ Owner: "make reactions quote the message like iMessage does".
 - **Never "your" for someone else's message.** The server's `quiet` is the sender's claim; the
   row now checks the signed `target_author` and says "Reacted ❤️ to a message" otherwise.
 - **A removal pushes nothing.** The sender now sends a reaction removal with `notify: none`
-  (both values are allowed for a reaction, so no protocol change). Before, a removal went
+  (the matrix allows both values for a reaction, so the wire is unchanged; protocol §8's sender
+  rule now says `quiet` only for an add). Before, a removal went
   `quiet`, and the extension, which cannot show nothing without the filtering entitlement, showed
   "New message".
 - **Rejected:** quoting from a copy of the database in the App Group (S3.1 forbids it: a second

@@ -474,7 +474,7 @@ class's allowed set with 400 **[server]**.
 
 `notify` (`u8`): `none` 0, `normal` 1, `quiet` 2, `ping` 3, `retract` 4. The sender sets it per
 recipient: `ping` when the text mentions that account or the reply target is that account's
-message; `quiet` to the author of a reacted-to message and `none` to everyone else; `retract` to
+message; `quiet` to the author of a reacted-to message for a reaction that adds (`remove` false), and `none` to everyone else and for a removal (2026-12-07: a removal never shows); `retract` to
 every recipient of the original that got `normal` or `ping`.
 
 **When `ping` stands [recipient].** A recipient keeps `ping` only if (a) the header's reply target

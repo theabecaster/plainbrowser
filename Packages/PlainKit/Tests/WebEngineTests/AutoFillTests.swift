@@ -144,11 +144,24 @@ struct AutoFillEngineTests {
 
     /// Focuses a field and waits for the engine to have read its form.
     private func focus(_ id: String, in harness: Harness, tab: Tab, frame: WKFrameInfo? = nil) async throws -> AutoFillOffer? {
-        let before = harness.pool.slot(for: tab)?.autoFill.serial ?? 0
-        try await page("document.getElementById('\(id)').focus()", in: harness, tab: tab, frame: frame)
+        // Every focus is a new snapshot with its own key: the engine has read this one when the
+        // active form is no longer the one from before.
+        func current() -> String? {
+            harness.pool.slot(for: tab)?.autoFill.active.map { $0.known.document + "/" + $0.known.key }
+        }
+        let before = current()
+        let moved = try await page(
+            "const el = document.getElementById('\(id)'); if (document.activeElement === el) return false; el.focus(); return true",
+            in: harness, tab: tab, frame: frame
+        ) as? Bool ?? true
+        // Already there (a fill moved the keyboard to it): the engine reads that focus on its own.
+        guard moved else {
+            try await Task.sleep(for: .milliseconds(200))
+            return tab.autoFillOffer
+        }
         try await waitUntil("focus on \(id)") {
-            guard let state = harness.pool.slot(for: tab)?.autoFill else { return false }
-            return state.serial > before && state.active != nil
+            guard let now = current() else { return false }
+            return now != before
         }
         return tab.autoFillOffer
     }

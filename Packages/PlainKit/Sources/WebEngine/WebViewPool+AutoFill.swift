@@ -430,7 +430,8 @@ extension WebViewPool {
         if let held = slot.autoFill.held, held.offer == offer, held.until > ContinuousClock.now {
             target = (held.known, held.focused)
             siblings = held.siblings
-        } else if let active = slot.autoFill.active, active.offer == offer {
+        } else if let active = slot.autoFill.active, active.offer == offer, offer.id == slot.autoFill.serial {
+            // The newest focus's offer: one a newer focus is about to replace fills nothing.
             target = (active.known, active.focused)
             siblings = autoFillSiblings(of: active.known, group: offer.group, in: slot)
         } else {

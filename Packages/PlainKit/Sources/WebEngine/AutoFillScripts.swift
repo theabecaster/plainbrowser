@@ -145,7 +145,10 @@ enum AutoFillScripts {
               hit = inner;
             }
             if (!hit) return false;
-            if (hit === el || el.contains(hit) || hit.contains(el)) return false;
+            // The field itself, something inside it (its own inner parts are a shadow tree this
+            // world can see into), or something it is inside.
+            for (let node = hit; node; node = node.parentNode || node.host) if (node === el) return false;
+            if (hit.contains(el)) return false;
             // See-through text over the field is not a cover: the field's own label (a floating
             // label), or text beside it (a placeholder a site draws itself). It must paint
             // nothing but its words, itself and in its ::before and ::after.

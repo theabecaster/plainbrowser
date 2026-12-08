@@ -178,6 +178,7 @@ extension MessagesEngine {
     }
 
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
+    /// The only place an outbox item is posted from, and `mayPost` is asked before every post.
     private func deliver(_ item: OutboxItem) async -> SendOutcome {
         guard let token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
@@ -199,6 +200,9 @@ extension MessagesEngine {
                 guard let bundle, let data = try? Wire.encode(bundle), await storeBundle(item, data) else { return .gone }
             }
             guard let request = bundle else { return .failed("seal") }
+            // This account's name and photo go to a DM only once its accept counts (protocol
+            // §10A): decided here, as the last thing before the post, for a stored bundle too.
+            guard await mayPost(item) else { return .waitForAccept }
             do {
                 let answer: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: request)
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
@@ -295,6 +299,7 @@ extension MessagesEngine {
         guard let store else { return }
         let now = nowMs
         var changed = true
+        let needsProof = acceptNeedsProof()
         switch outcome {
         case .sent(let seq, let at, let excluded):
             _ = try? await store.write { db in
@@ -372,13 +377,17 @@ extension MessagesEngine {
                 // A send that was held for an accept went: the accept came, even if its row never
                 // reached this phone, and the conversation no longer waits. (A request the other
                 // side deleted takes this send as its new one; the next send held marks it again.)
-                try db.execute(
-                    sql: """
-                        UPDATE conversation SET outgoing_request = 0 WHERE id = ?
-                          AND EXISTS (SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND last_error = 'request_pending')
-                        """,
-                    arguments: item.rowArguments(after: item.conversationRow)
-                )
+                // The server's word: past the cut-over a send it takes ends no wait, and the
+                // connect's recheck asks for the accept's proof instead (protocol §10A).
+                if !needsProof {
+                    try db.execute(
+                        sql: """
+                            UPDATE conversation SET outgoing_request = 0 WHERE id = ?
+                              AND EXISTS (SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND last_error = 'request_pending')
+                            """,
+                        arguments: item.rowArguments(after: item.conversationRow)
+                    )
+                }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
             }
             // The first message of a new DM is the request the other side sees.
@@ -628,7 +637,11 @@ extension MessagesEngine {
         kickTransfers()
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.
-        Task { await self.recheckRequests() }
+        // Then the statements this device owes for accepts made on it (protocol §10A).
+        Task {
+            await self.recheckRequests()
+            await self.sendOwedAccepts()
+        }
         guard moved > 0 else { return }
         await publishAll()
         for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
@@ -801,11 +814,21 @@ extension MessagesEngine {
         guard let chain = MembershipChain(created: signed, actorKey: actorKey) else { throw MessagesError.notAllowed }
         chains[conversation] = chain
         let account = own.account
+        // A DM this account made waits from its first row here, until what the server says of
+        // it is judged below (protocol §10A): nothing is told to its other member meanwhile, and
+        // a quit in between leaves it waiting, for the connect's recheck.
+        let judged = !replacing && signed.commit.actorAccount == account
         try await store.write { db in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])
+            if judged {
+                try db.execute(
+                    sql: "UPDATE conversation AS c SET outgoing_request = 1 WHERE c.server_id = ? AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)",
+                    arguments: [conversation.uuidString]
+                )
+            }
         }
         // A DM made here is a request this account sent until the other side accepts (api §8):
         // the server's member state says so (a group co-member's too). A server from before
@@ -817,12 +840,39 @@ extension MessagesEngine {
         let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
         }
-        let theirs = info?.members.first { $0.accountID == peer }?.state
-        let asked = theirs == .request || (fresh && asksFirst && theirs == .accepted && info?.generation == nil)
-        // Their accept may have landed while this waited: it wins.
-        if asked, !acceptsWhileCreating.contains(conversation) {
-            _ = try? await store.write { db in
+        let them = info?.members.first { $0.accountID == peer }
+        let theirs = them?.state
+        var asked = theirs == .request || (fresh && asksFirst && theirs == .accepted && info?.generation == nil)
+        // A DM this account made is a request it sent until the other member's device proves the
+        // accept (protocol §10A): "accepted" here is the server's word. A statement that does not
+        // hold is never an accept; none at all ends the wait set above only before the cut-over.
+        var proved = false
+        if !asked, judged {
+            switch await judgeAccept(them?.proof, conversation: conversation, peer: peer) {
+            case .proven: proved = true
+            case .refused: asked = true
+            case .bare: asked = acceptNeedsProof()
+            }
+        }
+        // Their accept may have landed while this waited: it wins (it was judged where it came).
+        let waits = asked && !acceptsWhileCreating.contains(conversation)
+        let kept = proved, ends = judged && !asked
+        _ = try? await store.write { db in
+            // The statement that held is kept.
+            if kept { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE server_id = ?", arguments: [conversation.uuidString]) }
+            if waits {
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
+            } else if ends {
+                // Proved, or the server's word while that still counts: the wait set above ends,
+                // unless something of this account's was held meanwhile (the server refused it:
+                // a request after all).
+                try db.execute(
+                    sql: """
+                        UPDATE conversation SET outgoing_request = 0 WHERE server_id = ? AND NOT EXISTS (
+                            SELECT 1 FROM outbox o WHERE o.conversation_id = conversation.id AND o.last_error IN ('request_pending', ?))
+                        """,
+                    arguments: [conversation.uuidString, Self.uploadHeld]
+                )
             }
         }
         acceptsWhileCreating.remove(conversation)

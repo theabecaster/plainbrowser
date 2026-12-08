@@ -266,7 +266,16 @@ extension MessagesEngine {
         guard let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
             try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
         }), let member = info.members.first(where: { $0.accountID == account }) else { return nil }
-        return member.state == .accepted
+        guard member.state == .accepted, info.id == conversation else { return false }
+        // "Accepted" is the server's word: their device's statement, their own create commit or
+        // a message of theirs proves it; the bare state counts only before the cut-over.
+        switch await judgeAccept(member.proof, conversation: conversation, peer: account) {
+        case .proven: return true
+        case .refused: return false
+        case .bare:
+            if await acceptProved(conversation) { return true }
+            return !acceptNeedsProof()
+        }
     }
 
     func allowNearbyMeetCode(_ code: String) async {
@@ -590,7 +599,8 @@ extension MessagesEngine {
                 try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND kind = 0 AND state = 0 AND outgoing_request = 0", [conversation.uuidString]) != nil
             }) ?? false
             guard asked else { throw error }
-            try await api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
+            let answer = try await postAccept(conversation, token: token)
+            await finishAccept(conversation, owed: answer.mark.map { ($0, answer.held) })
             return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
         }
     }

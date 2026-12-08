@@ -279,10 +279,15 @@ final class ReaderPool: @unchecked Sendable {
             for _ in detached { retiring.enter() }
             return detached
         }
+        let retiring = retiring
         for reader in detached {
             beforeRetiredClose?()
-            await reader.onQueue { try? $0.close() }
-            retiring.leave()
+            // Leave on the reader's queue, not once this task resumes: a `close()` that blocks
+            // the cooperative pool's last free thread waits for this leave.
+            await reader.onQueue { connection in
+                try? connection.close()
+                retiring.leave()
+            }
         }
     }
 

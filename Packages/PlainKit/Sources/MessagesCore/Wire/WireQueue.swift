@@ -88,13 +88,72 @@ extension Wire {
     }
 
     /// A `request_accepted` row (wire §6, §8): the sender's outbox may release held items.
+    /// `proof`: the accepting device's signed statement (wire §8 "Accept proofs"); absent from a
+    /// build or a server from before proofs.
     public struct RequestAcceptedRow: Wire.Model {
         public let q: UInt64
         public let at: UInt64
         public let conversationID: ID16
         public let accountID: ID16
+        public let proof: AcceptProof?
 
-        enum CodingKeys: String, CodingKey { case q, at, conversationID = "conversation_id", accountID = "account_id" }
+        enum CodingKeys: String, CodingKey { case q, at, conversationID = "conversation_id", accountID = "account_id", proof }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            q = try c.decode(UInt64.self, forKey: .q)
+            at = try c.decode(UInt64.self, forKey: .at)
+            conversationID = try c.decode(ID16.self, forKey: .conversationID)
+            accountID = try c.decode(ID16.self, forKey: .accountID)
+            proof = AcceptProof(lenient: c, forKey: .proof)
+        }
+    }
+
+    /// `{"ap", "sig"}` (wire §8): an accept statement as it travels. A member that is there but
+    /// does not read as one is `unreadable`: never an accept, and never the same as no proof.
+    public enum AcceptProof: Wire.Model {
+        case signed(SignedAccept)
+        case unreadable
+
+        private struct Raw: Codable {
+            let ap: B64
+            let sig: B64
+        }
+
+        public init(_ signed: SignedAccept) { self = .signed(signed) }
+
+        /// Nil only when the member is absent or null.
+        init?<K: CodingKey>(lenient c: KeyedDecodingContainer<K>, forKey key: K) {
+            guard c.contains(key), (try? c.decodeNil(forKey: key)) != true else { return nil }
+            self = (try? c.decode(AcceptProof.self, forKey: key)) ?? .unreadable
+        }
+
+        public init(from decoder: Decoder) throws {
+            guard let raw = try? Raw(from: decoder), let signed = try? SignedAccept(ap: raw.ap.data, sig: raw.sig.data) else {
+                self = .unreadable
+                return
+            }
+            self = .signed(signed)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            switch self {
+            case .signed(let s): try Raw(ap: B64(s.ap), sig: B64(s.sig)).encode(to: encoder)
+            case .unreadable: try [String: String]().encode(to: encoder)
+            }
+        }
+    }
+
+    /// `POST /v1/conversations/{id}/accept` with the device's statement (wire §8).
+    public struct AcceptRequest: Wire.Model {
+        public let proof: AcceptProof
+        public init(_ signed: SignedAccept) { proof = .signed(signed) }
+    }
+
+    /// Its answer when the server checked and stored the statement; a server from before proofs
+    /// answers 204 with no body.
+    public struct AcceptResponse: Wire.Model {
+        public let proof: Bool
     }
 
     /// A `block` row (wire §6, §8): this account blocked or unblocked someone on another device.

@@ -34,8 +34,18 @@ extension Wire {
             public let accountID: ID16
             public let role: Role
             public let state: ConversationState
+            /// The member's accept statement, when the server holds one (wire §8).
+            public let proof: AcceptProof?
 
-            enum CodingKeys: String, CodingKey { case accountID = "account_id", role, state }
+            enum CodingKeys: String, CodingKey { case accountID = "account_id", role, state, proof }
+
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                accountID = try c.decode(ID16.self, forKey: .accountID)
+                role = try c.decode(Role.self, forKey: .role)
+                state = try c.decode(ConversationState.self, forKey: .state)
+                proof = AcceptProof(lenient: c, forKey: .proof)
+            }
         }
 
         public let id: ID16

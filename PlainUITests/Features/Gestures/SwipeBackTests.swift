@@ -65,8 +65,9 @@ final class SwipeBackTests: XCTestCase {
         let window = app.windows.firstMatch
         let all = app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
         _ = all.firstMatch.waitFor(timeout: 5)
-        let theirs = all.allElementsBoundByIndex.first {
-            $0.isHittable && $0.frame.height < 80 && $0.frame.minY > window.frame.height * 0.15 && $0.frame.maxY < window.frame.height * 0.8
+        let composer = app.textViews["chat.composer.field"].firstMatch.frame.minY
+        let theirs = all.allElementsBoundByIndex.last {
+            $0.isHittable && $0.frame.height < 80 && $0.frame.minY > window.frame.height * 0.15 && $0.frame.maxY < composer - 8
         } ?? onScreen(all)
         XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
         let y = theirs.frame.midY / window.frame.height
@@ -278,7 +279,9 @@ final class SwipeBackTests: XCTestCase {
         let back = app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch
         XCTAssertTrue(back.waitFor(timeout: 25), "\(pushedTitle) shows, with Back")
         pause(1)
-        let sheet = sheetFrame(app, back: back)
+        // The Passport sheet's own frame (centered beside the page on a wide screen).
+        let passport = app.descendants(matching: .any)["passport"].firstMatch.frame
+        let sheet = passport.width < app.windows.firstMatch.frame.width - 1 && !passport.isEmpty ? passport : nil
         shortEdgeSwipe(app, in: sheet)
         XCTAssertTrue(waitUntil(timeout: 3) { back.exists && !back.frame.isEmpty }, "a short edge swipe stays on \(pushedTitle)")
         edgeSwipe(app, in: sheet)
@@ -343,10 +346,11 @@ final class SwipeBackTests: XCTestCase {
     /// Beside the page (a wide window) launch opens the address field's search: Cancel first.
     private func endLaunchSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable {
-            cancel.tap()
-            pause(1)
-        }
+        guard cancel.waitFor(timeout: 3) else { return }
+        // On the Duo's inner screen the button can read as not hittable while it is on screen:
+        // by its place, then.
+        if cancel.isHittable { cancel.tap() } else { cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        pause(1)
     }
 }
 #endif

@@ -1404,9 +1404,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         guard velocity.x * (rtl ? -1 : 1) > 0 else { return true }
         // Where the finger came down, not where it is now: the pan begins some way into the move.
-        let translation = pan.translation(in: collectionView)
-        let now = pan.location(in: collectionView)
-        let point = CGPoint(x: now.x - translation.x, y: now.y - translation.y)
+        let point = panTouchDown ?? pan.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message
         else { return false }
@@ -1417,6 +1415,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         false
+    }
+
+    /// Where the pan's finger came down (`gestureRecognizerShouldBegin` reads it): the pan's own
+    /// translation can still be zero when it asks.
+    private var panTouchDown: CGPoint?
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === pan { panTouchDown = touch.location(in: collectionView) }
+        return true
     }
 
     /// On a message the reply goes first: the navigation's full-width swipe back waits for it to

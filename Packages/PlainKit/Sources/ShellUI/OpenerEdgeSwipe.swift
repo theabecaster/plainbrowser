@@ -74,7 +74,8 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// Reader's pan takes only touches that start in the edge's zone, and the reader page's own
-    /// pans (its scrolling) wait for it there: it fails at once unless the finger goes sideways.
+    /// gestures wait for it there (its scrolling, and the text loupe a slow drag starts, which
+    /// took a slow swipe from the edge before): it fails at once unless the finger goes sideways.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === readerPan else { return true }
         guard let browser, browser.isShowingReader, let view = readerPan.view else { return false }
@@ -86,7 +87,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {
-        guard gestureRecognizer === readerPan, other is UIPanGestureRecognizer,
+        guard gestureRecognizer === readerPan, !(other is UITapGestureRecognizer),
               let reader = browser?.engineUI.reader.webView, let view = other.view else { return false }
         return view.isDescendant(of: reader)
     }

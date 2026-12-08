@@ -45,7 +45,12 @@ final class SwipeBackCaptureTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch.waitFor(timeout: 25), "Add Friends shows")
         pause(2)
-        slowDrag(app, "addfriends", from: CGVector(dx: 0, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5), edge: true)
+        // From the sheet's own edge (centered beside the page on a wide screen).
+        let window = app.windows.firstMatch.frame
+        let sheet = app.descendants(matching: .any)["passport"].firstMatch.frame
+        let left = sheet.isEmpty ? 0 : (sheet.minX - window.minX) / window.width
+        let right = sheet.isEmpty ? 0.9 : (sheet.minX + sheet.width * 0.9 - window.minX) / window.width
+        slowDrag(app, "addfriends", from: CGVector(dx: left, dy: 0.5), to: CGVector(dx: right, dy: 0.5), edge: true)
         pause(1.5)
         app.terminate()
 
@@ -90,10 +95,11 @@ final class SwipeBackCaptureTests: XCTestCase {
 
     private func endLaunchSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable {
-            cancel.tap()
-            pause(1)
-        }
+        guard cancel.waitFor(timeout: 3) else { return }
+        // On the Duo's inner screen the button can read as not hittable while it is on screen:
+        // by its place, then.
+        if cancel.isHittable { cancel.tap() } else { cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        pause(1)
     }
 }
 #endif

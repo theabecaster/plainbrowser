@@ -162,8 +162,9 @@ actor FakeServer: MessagesTransport {
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
-    /// The same, for the requests one account's session made (its app and its Share extension).
-    func count(_ path: String, by name: String) -> Int { (requestsBy[name] ?? []).filter { $0.contains(path) }.count }
+    /// The same, for the requests one client made (its `Plain-Client` header): the Share
+    /// extension's alone, apart from what the app's engine sends meanwhile.
+    func count(_ path: String, by client: String) -> Int { (requestsBy[client] ?? []).filter { $0.contains(path) }.count }
     /// Requests that are exactly "METHOD /path".
     func exact(_ request: String) -> Int { requests.filter { $0 == request }.count }
 
@@ -360,7 +361,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
-        if let name = session(request)?.name { requestsBy[name, default: []].append("\(method) \(path)") }
+        if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
         }

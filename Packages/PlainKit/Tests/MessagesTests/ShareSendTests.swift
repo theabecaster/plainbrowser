@@ -56,6 +56,9 @@ import Testing
         )
     }
 
+    /// The sheet's `Plain-Client` in these tests, so its requests can be counted alone.
+    static let sheet = "share/1/1"
+
     static func world(activate: Bool = true, requests: Bool = false) async throws -> World {
         let files = ShareSnapshotTests.folder()
         let pair = try await Pair.make(activate: activate, shared: files, requests: requests)
@@ -63,7 +66,8 @@ import Testing
         // The phone's one clock: the engines run on the test's (waits pass on it), so the sheet does too.
         let clock = pair.clock
         let share = ShareSession(
-            environment: environment(files), secrets: pair.ana.secrets.view(as: .appExtension), transport: pair.server, now: { clock.now }
+            environment: environment(files), secrets: pair.ana.secrets.view(as: .appExtension), transport: pair.server, clientHeader: sheet,
+            now: { clock.now }
         )
         let ben = try #require(try await targets(share, count: 1).first { $0.title == "ben" })
         return World(pair: pair, files: files, share: share, ben: ben)
@@ -108,11 +112,11 @@ import Testing
         let w = try await Self.world(activate: false)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.sent == [w.ben])
-        let posts = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let posts = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         #expect(await w.importRecords() == 1)
         try await eventually("sent from the record") { await w.mine() == ["look:sent"] }
         #expect(await w.outbox() == 0)
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posts)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posts)
         // A second import of nothing, then the queue's copy: still one.
         #expect(await w.importRecords() == 0)
         await w.pair.ana.engine.setActive(true)
@@ -303,11 +307,11 @@ import Testing
         let w = try await Self.world()
         // Plain is in the background: only the sheet talks to the server.
         await w.pair.ana.engine.setActive(false)
-        let posted = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         await w.pair.server.fail("/devices", times: 1)
         let first = await w.share.send(.init(url: nil, text: "later"), to: [w.ben])
         #expect(first.failed.map(\.reason) == [.offline])
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posted)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posted)
         w.share.sendLater()
         #expect(await w.importRecords() == 1)
         await w.pair.ana.engine.setActive(true)
@@ -356,12 +360,12 @@ import Testing
         let w = try await Self.world()
         // Plain is closed, so the snapshot keeps the old pin.
         await w.pair.ana.engine.setActive(false)
-        let before = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let before = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         _ = try await w.pair.replaceKey(of: "ben")
-        let posted = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.failed.map(\.reason) == [.keyChanged])
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posted)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posted)
         #expect(posted >= before)
         #expect(w.waiting == 1)
         w.share.discardKept()
@@ -380,12 +384,12 @@ import Testing
         snapshot.contacts[ben].keyState = .changed
         let key = try #require(try w.pair.ana.secrets.read(.snapshotKey))
         try DurableFile.publish(try #require(snapshot.file(key: key)), at: w.files.trustSnapshot)
-        let lists = await w.pair.server.count("/devices", by: "ana"), posts = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let lists = await w.pair.server.count("/devices", by: Self.sheet), posts = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         // The pick was made before the change showed.
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.failed.map(\.reason) == [.keyChanged])
-        #expect(await w.pair.server.count("/devices", by: "ana") == lists)
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posts)
+        #expect(await w.pair.server.count("/devices", by: Self.sheet) == lists)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posts)
         w.share.discardKept()
         await w.stop()
     }
@@ -405,12 +409,12 @@ import Testing
         }
         await w.pair.ana.engine.setActive(false)
         await w.pair.server.restoreList(of: "ben")
-        let posted = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         let target = try #require(try await Self.targets(w.share, count: 1).first { $0.id == w.ben.id })
         let result = await w.share.send(Self.link, to: [target])
         #expect(result.failed.map(\.reason) == [.needsPlain])
         #expect(ShareTargets.outcome(result) == "Couldn't send to ben from here.")
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posted)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posted)
         w.share.discardKept()
         await w.stop()
     }
@@ -424,10 +428,10 @@ import Testing
         _ = try await w.pair.replaceKey(of: "ben")
         _ = try await w.pair.replaceKey(of: "ben")
         await w.pair.server.withholdListHistory("ben")
-        let posted = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.failed.map(\.reason) == [.needsPlain])
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posted)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posted)
         #expect(w.waiting == 1)
         w.share.discardKept()
         #expect(try FileManager.default.contentsOfDirectory(atPath: w.files.handoff.path).isEmpty)
@@ -465,10 +469,10 @@ import Testing
         try await eventually("the snapshot has the block") {
             w.files.snapshot(secrets: w.pair.ana.secrets, session: session)?.contact(ben)?.blocked == true
         }
-        let posted = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         let result = await w.share.send(.init(url: nil, text: "to the group"), to: [group])
         #expect(result.failed.map(\.reason) == [.needsPlain])
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posted)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posted)
         w.share.discardKept()
         await w.stop()
     }
@@ -501,10 +505,10 @@ import Testing
     @Test func aSignOutSendsNothing() async throws {
         let w = try await Self.world()
         await w.pair.ana.engine.signOut()
-        let posted = await w.pair.server.count("POST /v1/bundles", by: "ana")
+        let posted = await w.pair.server.count("POST /v1/bundles", by: Self.sheet)
         let result = await w.share.send(Self.link, to: [w.ben])
         #expect(result.isSignedOut)
-        #expect(await w.pair.server.count("POST /v1/bundles", by: "ana") == posted)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == posted)
         #expect(w.waiting == 0)
         await w.stop()
     }

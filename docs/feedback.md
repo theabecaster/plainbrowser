@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The address is cut oddly on regular phones (2026-12-07):** built on branch `url-fit`, for
+  the next TestFlight. Owner: "in regular devices like the 14 pro the url gets truncated weird,
+  see if you have a more elegant way to make it fit, see what's out there". The pill now shows
+  the whole host while it fits (the subdomain dimmed) and the site alone where it does not:
+  "developer.apple.com" reads "apple.com", not "…loper.apple.com". A site's name is never cut
+  while a glyph can give it room, and a trusted name in a subdomain can never stand beside a
+  cut. What other browsers do: `docs/research/url-display.md`. Open to your veto: the ellipsis
+  stays for the rare cut left (no fade), and regular phones keep both history buttons.
+  docs/decisions.md, "The pill shows the site".
 - **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
   `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
   going through to Gabriela". The hotfix made held messages go; this is what the person sees

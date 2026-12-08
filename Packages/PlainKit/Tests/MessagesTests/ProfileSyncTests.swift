@@ -141,7 +141,9 @@ import Testing
         #expect(await server.profiles["ana"]?.revision == 1)
         await ana.engine.setActive(true)
         try await eventually("written at the next start") { await server.profiles["ana"]?.revision == 2 }
-        await ana.engine.setActive(false)
+        // Closed, with the start's own sync ended: a sync still under way could take the refusal
+        // below, or write the profile beside the save.
+        try await ana.engine.closeForTest()
 
         await server.refuse("PUT /v1/account/profile", times: 1, status: 409, code: "revision_conflict")
         try await ana.engine.setProfile(MessagesProfile(name: "Ana Again", photoJPEG: nil))

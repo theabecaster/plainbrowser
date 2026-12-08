@@ -252,6 +252,10 @@ public protocol ExternalAppPresenter: AnyObject {
     func tabCouldNotOpenLink(_ tab: Tab)
     /// A tapped `plainbrowser:` link in a page: the shell does what it says.
     func tab(_ tab: Tab, openPlainLink url: URL)
+    /// The user tapped a web link in a post frame's embed (the author, another post): the app
+    /// that claims it gets it first, as a tapped link in a page does; otherwise it loads in
+    /// `tab` (`LinkSource.frameExit`, docs/research/app-links.md).
+    func tab(_ tab: Tab, leavesPostFrameTo url: URL)
 }
 
 /// Camera, microphone, location and motion prompts. Answers are remembered per site through

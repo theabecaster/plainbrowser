@@ -174,6 +174,116 @@ final class TabGalleryViewTests: XCTestCase {
         )
     }
 
+    /// The card's edge has one owner while a page moves over it: the page. The card under it draws
+    /// none (drawn by both, the card's edge showed through the page's edge as a sliver that
+    /// flickered with every move of the finger); the page's edge depends on the progress alone,
+    /// up and back down; the card takes its edge back as the run ends.
+    func testTheMovingPageOwnsTheCardsEdgeForTheRun() {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        let id = data.tabs[2].id
+        let card = gallery.cards[id]!
+        let edge = card.restingEdge
+        XCTAssertEqual(edge.width, 1, "the switcher is dark: its cards have the hairline")
+        XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, 1)
+        let page = UIView(frame: gallery.view.bounds)
+        var ended: TabGalleryTransition.End?
+        let transition = TabGalleryTransition(
+            tabID: id, gallery: gallery, container: gallery.view, snapshot: page,
+            pageFrame: gallery.view.bounds, from: .page, crossfades: false
+        ) { ended = $0 }
+        XCTAssertEqual(gallery.thumbnailBorder(for: id).width, edge.width, "the page lands with the card's edge")
+        XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, 0, "the card under the page draws no edge")
+        let moving = page.superview!
+        let drag = Array(stride(from: 0, through: 760, by: 40)) + Array(stride(from: 760, through: 0, by: -40))
+        for travel in drag {
+            let progress = transition.track(translation: CGPoint(x: CGFloat(travel % 7), y: -CGFloat(travel)))
+            let t = min(max(progress, 0), 1)
+            // On screen: the wrapper's own width at its scale.
+            XCTAssertEqual(
+                moving.layer.borderWidth * moving.transform.a, edge.width * max(0, (t - 0.7) / 0.3), accuracy: 0.0001,
+                "the page's edge at \(travel) pt is a function of the progress"
+            )
+            XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, 0, "the card never draws its edge mid-run")
+        }
+        XCTAssertGreaterThan(SwitcherSwipe.progress(translationY: -760, pageHeight: gallery.view.bounds.height), 1)
+        transition.cancel()
+        XCTAssertEqual(ended, .gallery)
+        XCTAssertFalse(card.isEdgeHidden)
+        XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, 1, "the card has its edge back")
+    }
+
+    /// The moving page's picture covers the page's frame to its sides on every frame a finger moves
+    /// it. It used to scale apart from that frame, on springs that moved them on frames of their
+    /// own: mid-drag it fell up to 0.7 pt short of a side, and the page's paper showed there as a
+    /// line that came and went. Now one transform scales both: the picture is the wrapper's width
+    /// in the wrapper's own points, by construction, and on screen they share their sides.
+    func testTheMovingPageFillsItsFrameOnEveryFrameOfADrag() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        let page = UIView(frame: gallery.view.bounds)
+        let transition = TabGalleryTransition(
+            tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: page,
+            pageFrame: gallery.view.bounds, contentTop: 60, from: .page, crossfades: false
+        ) { _ in }
+        defer { transition.cancel() }
+        let moving = page.superview!
+        var worst: CGFloat = 0
+        var samples = 0
+        var widths = Set<Int>()
+        for step in 0..<60 {
+            transition.track(translation: CGPoint(x: CGFloat(step % 3), y: -CGFloat(step) * 6))
+            XCTAssertEqual(page.transform, .identity, "the picture has no scale of its own")
+            XCTAssertEqual(page.bounds.width, moving.bounds.width, "the picture is the wrapper's width")
+            XCTAssertEqual(page.center.x, moving.bounds.midX, "and centered in it")
+            try await Task.sleep(for: .milliseconds(16))
+            guard let shown = moving.layer.presentation(), let picture = page.layer.presentation(),
+                  let root = gallery.view.layer.presentation() else { continue }
+            let frame = shown.convert(shown.bounds, to: root)
+            let covered = picture.convert(picture.bounds, to: root)
+            worst = max(worst, covered.minX - frame.minX, frame.maxX - covered.maxX)
+            samples += 1
+            widths.insert(Int(frame.width.rounded()))
+        }
+        XCTAssertGreaterThan(samples, 50, "the drag's frames were sampled")
+        XCTAssertGreaterThan(widths.count, 20, "the page moved between samples")
+        XCTAssertLessThan(worst, 0.01, "the paper showed past the picture by \(worst) pt mid-drag")
+    }
+
+    /// The grid's selection ring: the page draws it for the run, and the card has it back after,
+    /// both ways.
+    func testTheGridRingIsThePagesForTheRunBothWays() {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 1)
+        let gallery = show(data, size: CGSize(width: 951, height: 669))
+        gallery.traitOverrides.horizontalSizeClass = .regular
+        gallery.view.setNeedsLayout()
+        gallery.view.layoutIfNeeded()
+        XCTAssertEqual(gallery.metrics.style, .grid)
+        let id = data.tabs[1].id
+        let card = gallery.cards[id]!
+        XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, TabCardView.selectionWidth)
+        for start in [TabGalleryTransition.End.page, .gallery] {
+            let transition = makeTransition(gallery, id, from: start)
+            XCTAssertEqual(gallery.thumbnailBorder(for: id).width, TabCardView.selectionWidth)
+            XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, 0, "the page draws the ring (from \(start))")
+            let other = gallery.cards[data.tabs[0].id]!
+            XCTAssertFalse(other.isEdgeHidden, "only the page's own card gives its edge up")
+            transition.cancel()
+            XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, TabCardView.selectionWidth, "back after a run from \(start)")
+        }
+    }
+
+    /// Reduce Motion's crossfade moves nothing: the card under the fading page keeps its edge.
+    func testACrossfadeLeavesTheCardItsEdge() {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        let card = gallery.cards[data.tabs[2].id]!
+        let transition = makeTransition(gallery, data.tabs[2].id, crossfades: true)
+        XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, 1)
+        transition.cancel()
+        XCTAssertEqual(card.thumbnailContainer.layer.borderWidth, 1)
+    }
+
     /// The later cards held above a running page sit in stacking order (the clip's ordinary hit
     /// testing then finds the card on top), and one whose tab leaves mid-run goes back to the
     /// gallery at once: the transition no longer moves it, and the pool never hands it to

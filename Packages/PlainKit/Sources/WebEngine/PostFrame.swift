@@ -16,6 +16,8 @@ public protocol PostFrameSurface: UIView {
     /// A tap in the embed went to the post already on screen: the way to the website draws the
     /// eye (Post View stays; the platform's wall does not take over).
     func drawAttentionToWebsite()
+    /// The size the embed's web view shows at (the stage under the header).
+    var embedSize: CGSize { get }
 }
 
 /// A shared post's frame in its tab (docs/research/messages.md §4, "Opening a shared post", and
@@ -39,6 +41,9 @@ public final class PostFrame: EmbedObserver {
     /// Post View shows over the page the post's link was tapped on (`WebViewPool.showPostView`):
     /// Back shows that page; Show Website leaves nothing to return to.
     public internal(set) var coversPage = false
+    /// Post View took a page's place for this post: its first showing is a visit
+    /// (`WebViewPool.recordPostViewVisit`). A card's frame and a restored one record none.
+    var recordsVisit = false
     var surface: (any PostFrameSurface)?
 
     private weak var pool: WebViewPool?
@@ -46,6 +51,8 @@ public final class PostFrame: EmbedObserver {
     private var watch: PostFrameWatch
     private var loadWait: Task<Void, Never>?
     private var measureWait: Task<Void, Never>?
+    /// The read of the embed's document (`EmbedDocumentCheck`), while it runs.
+    private var documentCheck: Task<Void, Never>?
     private var loadInterval: OSSignpostIntervalState?
     /// Post View decided until the post can be played (`Signposts.postViewPlayable`).
     private var playableInterval: OSSignpostIntervalState?
@@ -87,10 +94,26 @@ public final class PostFrame: EmbedObserver {
         loadInterval = signposter.beginInterval(Signposts.postFrameLoad, id: signposter.makeSignpostID(), "\(platform)")
         // X's embed takes Plain's light or dark look; the others have one look.
         let dark = surface?.traitCollection.userInterfaceStyle == .dark
-        webView = pool.embedWebView(for: page, dark: dark, in: slot, observer: self, framed: true)
+        webView = pool.embedWebView(
+            for: page, dark: dark, in: slot, observer: self, framed: true, size: surface?.embedSize ?? .zero
+        )
         tab.set(\.loadError, nil)
         tab.set(\.isLoading, true)
         tab.setProgress(EngineChoices.postFrameStartProgress)
+        if EmbedDocumentCheck.applies(to: post.link) {
+            let url = URL(string: page.source(dark: dark)) ?? page.embedURL
+            let platform = post.link.platform
+            documentCheck = Task { [weak self] in
+                let signposter = Signposts.signposter
+                let interval = signposter.beginInterval(
+                    Signposts.postViewDocument, id: signposter.makeSignpostID(), "\(platform.rawValue, privacy: .public)"
+                )
+                let shows = await EmbedDocumentFetch.showsPost(url, platform: platform)
+                signposter.endInterval(Signposts.postViewDocument, interval, "\(shows ? "shows" : "refused", privacy: .public)")
+                guard !Task.isCancelled, let self else { return }
+                self.change { $0.noteDocument(showsPost: shows) }
+            }
+        }
         loadWait = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.postFrameLoadWait)
             guard !Task.isCancelled, let self else { return }
@@ -162,13 +185,18 @@ public final class PostFrame: EmbedObserver {
         leaveToPage(url)
     }
 
-    /// A link out of the embed (the author, another post): that page, in this tab, through
+    /// A link out of the embed (the author, another post): the app that claims it gets it
+    /// first, as a tapped link in a page does; otherwise that page, in this tab, through
     /// Plain's normal navigation. Only web addresses.
     private func leaveToPage(_ url: URL?) {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", let tab,
               tab.showsPostFrame else { return }
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "link")
-        tab.load(url)
+        if let host = pool?.host {
+            host.tab(tab, leavesPostFrameTo: url)
+        } else {
+            tab.load(url)
+        }
     }
 
     private func change(_ note: (inout PostFrameWatch) -> Void) {
@@ -182,6 +210,10 @@ public final class PostFrame: EmbedObserver {
             endTabLoad()
         }
         if phase == .shown || phase == .unavailable { endPlayable(phase.rawValue) }
+        if phase == .shown, recordsVisit {
+            recordsVisit = false
+            pool?.recordPostViewVisit(self)
+        }
         if phase == .unavailable || phase == .stopped {
             // Nothing of a wall or a dead page stays behind the fallback.
             pool?.releaseEmbedWebView(in: slot)
@@ -207,6 +239,8 @@ public final class PostFrame: EmbedObserver {
         loadWait = nil
         measureWait?.cancel()
         measureWait = nil
+        documentCheck?.cancel()
+        documentCheck = nil
     }
 
     private func endLoadInterval(_ how: String) {

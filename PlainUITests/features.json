@@ -615,6 +615,7 @@
       ],
       "classes": [
         "KeyboardLayoutTests",
+        "SignedOutPassportTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",

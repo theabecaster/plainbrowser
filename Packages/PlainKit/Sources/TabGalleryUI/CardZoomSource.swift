@@ -20,6 +20,8 @@ public protocol CardZoomSource: AnyObject {
     func setThumbnailHidden(for id: UUID?)
     /// The edge the card's picture draws, so the page lands with the same edge.
     func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?)
+    /// Leaves `id`'s edge to the moving page for the run (nil: every card draws its own again).
+    func setTransitionEdgeHidden(for id: UUID?)
     /// The views the transition zooms and fades: first the surface the cards are on (it zooms
     /// with the card, as one surface), then floating controls (they fade).
     var transitionContent: [UIView] { get }

@@ -19,9 +19,9 @@ import UIKit
 /// the page moves over its own card and the cards before it, and in the cascade the cards after
 /// it (which lie on top of it at rest) are held above the page for the run. They stand aside past
 /// the page while it is large and slide back over it as it lands, instead of being drawn under it
-/// and jumping over it on the last frame. The card itself (its preview, shadow and edge) stays
-/// under the page throughout. Transforms, alpha and a few layer values only, set once per run
-/// step inside the spring; nothing lays out mid-flight.
+/// and jumping over it on the last frame. The card itself (its preview and shadow) stays under
+/// the page throughout; its edge is the page's for the run, drawn once. Transforms, alpha and a
+/// few layer values only, set once per run step inside the spring; nothing lays out mid-flight.
 ///
 /// Every run is interruptible: `reverse()` (or a tap on the moving page) retargets from where the
 /// snapshot is on screen and keeps its velocity. `update(progress:)` and `finish(at:)` let a
@@ -182,12 +182,18 @@ public final class TabGalleryTransition {
         gallery.prepareForTransition(to: tabID, revealFully: start == .page)
         cardFrame = gallery.thumbnailFrame(for: tabID, in: container)
             ?? CGRect(x: pageFrame.midX - 1, y: pageFrame.midY - 1, width: 2, height: 2)
-        // The card stays as it is under the moving page (its preview, shadow and edge), so
-        // nothing about it appears or vanishes in one frame when the page lands or leaves.
+        // The card stays under the moving page (its preview and shadow), so nothing about it
+        // appears or vanishes in one frame when the page lands or leaves.
         gallery.setThumbnailHidden(for: nil)
         let border = gallery.thumbnailBorder(for: tabID)
         edgeWidth = border.width
         self.crossfades = crossfades
+        // The card's edge lies exactly under the moving page's edge: drawn by both, it showed
+        // through the page's antialiased edge by a sliver that changed with every move of the
+        // finger (a border flickering in and out). The page owns the edge for the run (`apply`),
+        // and the card takes it back as the page leaves (`complete`). A crossfade moves nothing:
+        // the card keeps its own.
+        if !crossfades { gallery.setTransitionEdgeHidden(for: tabID) }
 
         wrapper.clipsToBounds = true
         wrapper.layer.cornerCurve = .continuous
@@ -199,6 +205,8 @@ public final class TabGalleryTransition {
         wrapper.accessibilityElementsHidden = true
         snapshot.layer.anchorPoint = CGPoint(x: 0.5, y: 0)
         snapshot.bounds = CGRect(origin: .zero, size: pageFrame.size)
+        // Full size for the whole run: the page's one scale is the wrapper's (`setFrame`).
+        snapshot.transform = .identity
         wrapper.addSubview(snapshot)
         container.addSubview(wrapper)
         wrapper.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
@@ -524,16 +532,17 @@ public final class TabGalleryTransition {
             width: max(1, lerp(pageFrame.width, cardFrame.width, progress)),
             height: max(1, lerp(pageFrame.height, cardFrame.height, progress))
         )
-        setFrame(frame, progress: progress)
+        let scale = setFrame(frame, progress: progress)
         let t = min(max(progress, 0), 1)
-        wrapper.layer.cornerRadius = lerp(0, Radius.large, t)
+        // The wrapper's own lengths are drawn at its scale: divided by it, they show as given.
+        wrapper.layer.cornerRadius = lerp(0, Radius.large, t) / scale
         // The card's edge (the grid's selection ring, the dark hairline) grows in with the zoom,
         // so nothing pops when the real card takes over.
         // Only over the last stretch, so a page on its way to full screen never reads as a tile.
         // A spring would interpolate the width over the whole run, so `animateRing` times it then.
         if setsRing {
             wrapper.layer.removeAnimation(forKey: Self.ringKey)
-            wrapper.layer.borderWidth = edgeWidth * max(0, (t - 0.7) / 0.3)
+            wrapper.layer.borderWidth = edgeWidth * max(0, (t - 0.7) / 0.3) / scale
         }
         wrapper.alpha = fadesIntoCard ? Self.cardFade(progress) : 1
         if let cards = content.first {
@@ -609,7 +618,8 @@ public final class TabGalleryTransition {
     private func animateRing(toward end: End) {
         let layer = wrapper.layer
         let from = layer.presentation()?.borderWidth ?? layer.borderWidth
-        let to: CGFloat = end == .gallery ? edgeWidth : 0
+        // In the wrapper's own points, at the card's scale.
+        let to: CGFloat = end == .gallery ? edgeWidth / scale(of: cardFrame) : 0
         let animation = CABasicAnimation(keyPath: "borderWidth")
         animation.fromValue = from
         animation.toValue = to
@@ -623,15 +633,31 @@ public final class TabGalleryTransition {
         layer.add(animation, forKey: Self.ringKey)
     }
 
-    /// The snapshot keeps the page's shape, scaled to the wrapper's width and pinned to its top:
-    /// a card shows the top of its page. The strip a floating bar covers slides out of the top
-    /// with the progress, so the page lands on its card showing what the thumbnail shows.
-    private func setFrame(_ frame: CGRect, progress: CGFloat) {
-        wrapper.frame = frame
-        let scale = pageFrame.width > 0 ? frame.width / pageFrame.width : 1
-        snapshot.transform = CGAffineTransform(scaleX: scale, y: scale)
+    /// Puts the moving page at `frame` on screen. The snapshot keeps the page's shape, pinned to
+    /// the top: a card shows the top of its page. The strip a floating bar covers slides out of
+    /// the top with the progress, so the page lands on its card showing what the thumbnail shows.
+    ///
+    /// One transform scales the wrapper and the snapshot in it together: the wrapper is always the
+    /// page's width in its own points, as the snapshot is, and only its height changes there. The
+    /// snapshot used to scale apart from the wrapper's frame, and the springs that follow a finger
+    /// move a transform and a frame on frames of their own: mid-drag the snapshot fell short of
+    /// the wrapper's sides by up to 0.7 pt, so the wrapper's paper showed down one edge as a line
+    /// that came and went while the finger moved and stayed put when it stopped.
+    /// - Returns: the scale.
+    @discardableResult
+    private func setFrame(_ frame: CGRect, progress: CGFloat) -> CGFloat {
+        let scale = self.scale(of: frame)
+        wrapper.transform = CGAffineTransform(scaleX: scale, y: scale)
+        wrapper.bounds = CGRect(x: 0, y: 0, width: pageFrame.width, height: frame.height / scale)
+        wrapper.center = CGPoint(x: frame.midX, y: frame.midY)
         let t = min(max(progress, 0), 1)
-        snapshot.center = CGPoint(x: frame.width / 2, y: -contentTop * scale * t)
+        snapshot.center = CGPoint(x: pageFrame.width / 2, y: -contentTop * t)
+        return scale
+    }
+
+    /// The page's scale at `frame`'s width.
+    private func scale(of frame: CGRect) -> CGFloat {
+        pageFrame.width > 0 ? max(frame.width, 1) / pageFrame.width : 1
     }
 
     /// Ends the run where it is heading. Whatever is still in flight (the zoom's last fraction
@@ -674,6 +700,8 @@ public final class TabGalleryTransition {
         heldClip = nil
         gallery.setTransitionLock(false)
         gallery.setThumbnailHidden(for: nil)
+        // In the same frame the page leaves: at the gallery it had grown the same edge.
+        gallery.setTransitionEdgeHidden(for: nil)
         endSignpost()
         completion(end)
     }

@@ -24,4 +24,7 @@ extension Signposts {
     public static let postViewSamePost: StaticString = "postView.samePost"
     /// Event: Open in <platform> handed the post to the platform's app.
     public static let postFrameOpenInApp: StaticString = "postFrame.openInApp"
+    /// Interval: Post View reads a Facebook video's or a Threads post's embed document, to learn
+    /// whether it shows the post (message: the platform; at the end "shows" or "refused").
+    public static let postViewDocument: StaticString = "postView.document"
 }

@@ -322,6 +322,7 @@ extension ProofConversationViewController: CardZoomSource {
 
     /// The card's picture has no edge of its own.
     func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) { (0, nil) }
+    func setTransitionEdgeHidden(for id: UUID?) {}
 
     /// The list zooms as one surface with the card, as the switcher's cards do; the header's
     /// controls fade. Its paper ground stays, so the zoomed list never runs under the status bar.

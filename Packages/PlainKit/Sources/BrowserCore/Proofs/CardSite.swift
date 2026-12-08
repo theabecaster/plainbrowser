@@ -33,10 +33,10 @@ public struct CardSite: Hashable, Sendable {
         case .tiktok: SocialLink.Platform.tiktok.symbolName
         case .youtube: SocialLink.Platform.youtube.symbolName
         case .x: SocialLink.Platform.x.symbolName
-        case .reddit: "bubble.left.and.bubble.right"
-        case .facebook: "person.2"
-        case .threads: "at"
-        case .spotify: "waveform"
+        case .reddit: SocialLink.Platform.reddit.symbolName
+        case .facebook: SocialLink.Platform.facebook.symbolName
+        case .threads: SocialLink.Platform.threads.symbolName
+        case .spotify: SocialLink.Platform.spotify.symbolName
         case .appleMusic: "music.quarternote.3"
         case .vimeo: "play.rectangle"
         }
@@ -75,6 +75,10 @@ public struct CardSite: Hashable, Sendable {
         case .tiktok: key = .tiktok
         case .youtube: key = .youtube
         case .x: key = .x
+        case .reddit: key = .reddit
+        case .facebook: key = .facebook
+        case .threads: key = .threads
+        case .spotify: key = .spotify
         }
     }
 }

@@ -19,6 +19,8 @@ extension WebViewPool {
         /// The main-frame navigation in flight that went to a post: the first post address it
         /// reached and what Plain knew of the navigation then. Nil for any other navigation.
         var pending: (url: URL, navigation: PostViewRules.Navigation, id: WKNavigation?)?
+        /// The page Show Website's load of a post already in History showed (`Tab.postViewVisited`): its title does not rename the post's visit.
+        weak var quietItem: WKBackForwardListItem?
         /// Post View's picture over the website while it loads (`revealWebsite`).
         var revealCover: UIView?
         var revealWatch: Task<Void, Never>?
@@ -45,7 +47,10 @@ extension WebViewPool {
             || action.navigationType == .formResubmitted
         slot.postView.pending = (url, PostViewRules.Navigation(
             isBackForward: action.navigationType == .backForward, isReload: action.navigationType == .reload,
-            isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.url,
+            // The page on screen: its committed history item. `webView.url` is already the new
+            // address for a load Plain starts (a typed address, a link from another app or a
+            // chat), which made such a post look like a tap inside its own site.
+            isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.backForwardList.currentItem?.url,
             websiteWanted: slot.tab?.postViewWebsiteWanted ?? []
         ), action.mainFrameNavigation)
     }
@@ -82,9 +87,19 @@ extension WebViewPool {
         // The tab shows the post now: its title, its address (`showPostFrame`) and, once the
         // frame is on screen, its embed. The page under it is no longer loading.
         tab.set(\.isLoading, tab.postFrame?.phase == .loading)
-        // A visit to the post, as its page would have been: History finds it later (the shell
-        // keeps none for a private tab, and a viewer's page in no list reports nothing).
-        if let post = tab.postFrame?.post { tab.onVisit?(post.url, post.title) }
+        // A visit to the post once the post shows, as its page's would be once it loaded
+        // (`PostFrame.change`). A post the platform will not show falls back to its page, whose
+        // own load is then the one visit.
+        tab.postFrame?.recordsVisit = true
+    }
+
+    /// The post Post View took a page's place for is on screen: one visit to it, as its page
+    /// would have been. History finds it later (the shell keeps none for a private tab, and a
+    /// viewer's page in no list reports nothing).
+    func recordPostViewVisit(_ frame: PostFrame) {
+        guard let tab = frame.tab, tab.postFrame === frame, tab.showsPostFrame else { return }
+        tab.onVisit?(frame.post.url, frame.post.title)
+        tab.postViewVisited = PostViewRules.websiteKey(frame.post.link)
     }
 
     /// Show Website (or the platform would not show the post): the post's own page loads in
@@ -98,6 +113,8 @@ extension WebViewPool {
         tab.postViewWebsiteWanted.insert(PostViewRules.websiteKey(link))
         let cover = frame.surface?.window == nil ? nil : frame.surface?.snapshotView(afterScreenUpdates: false)
         let covered = frame.coversPage
+        // A post not shown yet left no visit: the website's own load is the one.
+        frame.recordsVisit = false
         load(frame.post.url, in: tab)
         // Over a page the link was tapped on, Post View was a stand-in for this one load: the
         // website now has its place in the tab's history, and Back goes to the page before.
@@ -109,6 +126,8 @@ extension WebViewPool {
     func leavePostView(in tab: Tab) {
         guard tab.showsPostFrame, tab.postFrame?.coversPage == true, let slot = slot(for: tab) else { return }
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "\(PostViewExit.back.rawValue, privacy: .public)")
+        // Left before it showed: no visit to a post the user never saw.
+        tab.postFrame?.recordsVisit = false
         // The live surface fades over the page first: a snapshot of it goes blank once the frame
         // rests (its embed web view leaves), so Back would cut instead of crossfading.
         if let surface = tab.postFrame?.surface, surface.window != nil, surface.alpha > 0 {

@@ -56,6 +56,7 @@ struct ReportView: View {
         .tint(Style.accent)
         .interactiveDismissDisabled(model.phase == .sending)
         .task { await model.load() }
+        .onChange(of: model.hiddenNow) { _, _ in model.dropHidden() }
         .task(id: model.phase) {
             guard isDone else { return }
             AccessibilityNotification.Announcement(doneMessage).post()

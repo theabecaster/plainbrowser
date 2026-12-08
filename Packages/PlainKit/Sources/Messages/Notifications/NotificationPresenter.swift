@@ -65,8 +65,10 @@ public enum NotificationPresenter {
             return original
         case .show(let plan):
             guard let photo = plan.picture, let picture, await previewsShow() else {
+                // Judged again before anything of it is donated, and just before it shows
+                // (hidden messages, review rounds 1 and 2).
+                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
                 let shown = await content(for: plan, original: original, files: files)
-                // Judged again just before it shows (hidden messages, review round 1).
                 guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
                 return shown
             }
@@ -79,6 +81,10 @@ public enum NotificationPresenter {
                 return await content(for: .generic, original: original, files: files)
             }
             let shown = await content(for: plan, original: original, files: files)
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await content(for: .generic, original: original, files: files)
+            }
             guard let file else { return shown }
             guard let attachment = try? UNNotificationAttachment(
                 identifier: "picture", url: file, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier]
@@ -96,9 +102,9 @@ public enum NotificationPresenter {
         case .unsend(let thread, let seq, let rebuild):
             let center = UNUserNotificationCenter.current()
             let ids = NotificationRows.showing(await rows(center), thread: thread, seq: seq)
-            if let rebuild, let id = ids.first {
+            if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
                 // The same identifier replaces the row in place, passive and silent, unless the
-                // message it would show may be hidden by now (judged just before).
+                // message it would show may be hidden by now (judged before and just before).
                 let rebuilt = await content(for: rebuild, original: original, files: files)
                 if recheck?(rebuild) ?? true {
                     center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })

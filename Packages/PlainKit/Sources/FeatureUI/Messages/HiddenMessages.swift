@@ -61,6 +61,9 @@ nonisolated struct HiddenVisit: Equatable {
     private(set) var marks: [UUID: Bool] = [:]
     /// Bumped whenever the visit ends: an ask that started before is answered into nothing.
     private(set) var generation = 0
+    /// Whether each shown message was hidden when last looked at: one that becomes hidden while
+    /// shown (another device's Hide after an Unhide, a Hide of an own send) covers again.
+    private var shownWasHidden: [UUID: Bool] = [:]
 
     /// Whether `message` (as the model has it) is hidden, with this visit's own Hide and Unhide on top.
     func isHidden(_ message: ChatMessage, hidesMedia: Bool) -> Bool {
@@ -77,9 +80,7 @@ nonisolated struct HiddenVisit: Equatable {
     /// covered messages as "Hidden message".
     func apply(_ messages: [ChatMessage], hidesMedia: Bool) -> [ChatMessage] {
         // A chat with nothing hidden (most of them) is shown as it is, with no copy.
-        guard hidesMedia || !marks.isEmpty || messages.contains(where: { $0.isHidden || $0.quote?.isHidden == true }) else {
-            return messages
-        }
+        guard touches(messages, hidesMedia: hidesMedia) else { return messages }
         return messages.map { message in
             if isCovered(message, hidesMedia: hidesMedia) { return HiddenMessages.covered(message) }
             var message = message
@@ -91,6 +92,12 @@ nonisolated struct HiddenVisit: Equatable {
         }
     }
 
+    /// Whether anything of hiding applies to `messages` at all: one pass, no copy. False for
+    /// most chats, which then skip every other step.
+    func touches(_ messages: [ChatMessage], hidesMedia: Bool) -> Bool {
+        hidesMedia || !marks.isEmpty || messages.contains { $0.isHidden || $0.quote?.isHidden == true }
+    }
+
     /// Something hidden is on show now.
     var showsAny: Bool { !shown.isEmpty }
 
@@ -98,7 +105,10 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func confirm() { mayShow = true }
 
     mutating func show(_ ids: some Sequence<UUID>) {
-        shown.formUnion(ids)
+        for id in ids {
+            shown.insert(id)
+            shownWasHidden[id] = true
+        }
     }
 
     /// The user's own messages sent in this visit stay shown here: they just chose them.
@@ -110,6 +120,7 @@ nonisolated struct HiddenVisit: Equatable {
     mutating func hide(_ id: UUID) {
         marks[id] = true
         shown.remove(id)
+        shownWasHidden[id] = nil
     }
 
     mutating func unhide(_ id: UUID) {
@@ -125,8 +136,25 @@ nonisolated struct HiddenVisit: Equatable {
     /// Hide Again, or the visit ending: everything covers and the next show asks.
     mutating func end() {
         shown = []
+        shownWasHidden = [:]
         mayShow = false
         generation += 1
+    }
+
+    /// The model moved: a shown message that became hidden since it was last looked at covers
+    /// again (what was shown was the message before; this Hide is new). Returns those.
+    @discardableResult
+    mutating func coverRehidden(_ messages: [ChatMessage], hidesMedia: Bool) -> Set<UUID> {
+        guard !shown.isEmpty else { return [] }
+        var again = Set<UUID>()
+        for message in messages where shown.contains(message.id) {
+            let hidden = isHidden(message, hidesMedia: hidesMedia)
+            if hidden, shownWasHidden[message.id] == false { again.insert(message.id) }
+            shownWasHidden[message.id] = hidden
+        }
+        shown.subtract(again)
+        for id in again { shownWasHidden[id] = nil }
+        return again
     }
 
     /// The chat holds no hidden message any more: nothing is left that a show could be for.

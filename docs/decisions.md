@@ -13218,7 +13218,9 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   in a chat with any marked message, removes its row without rebuilding it from the sender's
   previous message. Report leaves hidden messages out, as choices and as nearby context: the
   sheet would show what the cover hides, and a report is a deliberate act that can wait for an
-  Unhide (round 1). New messages carry no mark, and reaction rows never quote ("your message").
+  Unhide (round 1). Hide Media and Hide take effect on every screen in the tap's frame, ahead of
+  the store's write, and a row covers in place before a long chat's new layout is measured
+  (round 2). New messages carry no mark, and reaction rows never quote ("your message").
   Rows of a message already delivered go when the chat is read, which is where Hide is reached.
   A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.
   What the user copied or saved outside Plain while it was shown stays there.

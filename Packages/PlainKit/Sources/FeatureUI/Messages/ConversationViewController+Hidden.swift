@@ -21,7 +21,13 @@ extension ConversationViewController {
     /// went), Hide Again follows, and the history to show comes back.
     func hiddenModelChanged() -> [ChatMessage] {
         let raw = model.messages(in: conversationID)
+        // Nothing hidden here, nothing shown or covered before (most chats): as it is.
+        if lastCovered.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny, !hiddenVisit.touches(raw, hidesMedia: hidesMedia) {
+            updateHideAgain(raw)
+            return raw
+        }
         hiddenVisit.settle(raw)
+        hiddenVisit.coverRehidden(raw, hidesMedia: hidesMedia)
         hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia)
         updateHideAgain(raw)
         let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
@@ -43,18 +49,30 @@ extension ConversationViewController {
         if let menuMessage, ids.contains(menuMessage) { collectionView.contextMenuInteraction?.dismissMenu() }
         let closing = openedHidden.intersection(ids)
         if !closing.isEmpty {
-            if presentedViewController is MediaViewerController || presentedViewController is QLPreviewController {
+            if let viewer = presentedViewController as? MediaViewerController {
+                viewer.closeNow()
+            } else if presentedViewController is QLPreviewController {
                 dismiss(animated: false)
             }
             host?.conversation(self, coveredAgain: closing)
             openedHidden.subtract(closing)
         }
         guard isViewLoaded else { return }
-        for case let cell as ChatMessageCell in collectionView.visibleCells {
-            guard let id = cell.message?.id, ids.contains(id), cell.layout?.cover == nil else { continue }
-            cell.beginCover()
-            if animated { coverMoves[id] = true }
+        // The rows themselves cover now, on screen or not, so a cell filled in before the new
+        // layout comes (a scroll) shows the cover too; a reply quoting one reads "Hidden message".
+        var changed = false
+        for index in rows.indices {
+            guard case .bubble(_, let bubble) = rows[index].row else { continue }
+            if ids.contains(bubble.message.id), rows[index].cover == nil {
+                rows[index] = rows[index].coveredInPlace()
+                if animated { coverMoves[bubble.message.id] = true }
+                changed = true
+            } else if let quote = bubble.message.quote, ids.contains(quote.messageID), !quote.isHidden {
+                rows[index] = rows[index].quoteCoveredInPlace()
+                changed = true
+            }
         }
+        if changed { reconfigureVisible() }
         if animated { animateNextLayout = true }
     }
 
@@ -267,7 +285,9 @@ extension ConversationViewController {
     }
 
     private func unhideAction(for message: ChatMessage) -> UIAction? {
-        guard message.isHidden, !HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia) else { return nil }
+        // A cover holds nothing of its media: whether the chat hides it is read from the model.
+        let source = message.isCovered ? model.messages(in: conversationID).first { $0.id == message.id } ?? message : message
+        guard message.isHidden, !HiddenMessages.isHiddenByChat(source, hidesMedia: hidesMedia) else { return nil }
         let unhide = UIAction(title: MessagesWording.unhide, image: UIImage(systemName: "eye")) { [weak self] _ in
             self?.unhide(message)
         }

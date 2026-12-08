@@ -115,6 +115,9 @@ public struct NotificationPlan: Equatable, Sendable {
     /// (`NotificationProcessor.stillShows`).
     public var carriesMedia = false
     public var madeHidingMedia = false
+    /// The chat's hidden marks when the push was opened: more by the time it shows, and the row
+    /// says only "New message" (the message may be the one just hidden).
+    public var madeWithHiddenMarks: UInt64 = 0
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -160,6 +163,7 @@ public enum NotificationComposer {
         plan.picture = conversation.hidesMedia ? nil : NotificationPicture(opened.body)
         plan.carriesMedia = hiddenText(opened.body) != nil
         plan.madeHidingMedia = conversation.hidesMedia
+        plan.madeWithHiddenMarks = conversation.hiddenMarks
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,

@@ -86,6 +86,9 @@ import Testing
         #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 1)
         await pair.ben.engine.applySettings(["hidden": [String: Any]()])
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == first }?.isHidden == true)
+        // Another phone marks it too, with room: the mark is the account's now.
+        await pair.ben.engine.applySettings(["hidden": [c: [first]]])
+        #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 0)
         await pair.stop()
     }
 

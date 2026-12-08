@@ -205,12 +205,12 @@ extension MessagesEngine {
                 try db.int("SELECT local_only FROM hidden_mark WHERE conversation = ? AND message = ?", [conversationID, messageID])
             }) ?? nil
             if localOnly == 1 {
+                // This phone's own mark goes; the account's, if another phone marked it since, goes
+                // with the operation below (removing a mark the record lacks changes nothing).
                 _ = try? await store.write { db in
                     try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversationID, messageID])
                 }
                 emit(.messagesChanged(conversationID: conversationID))
-                await publishAll()
-                return
             }
         }
         await noteSettings([.hideMessage(conversationID, messageID, hidden)])
@@ -500,9 +500,11 @@ extension MessagesEngine {
         for (c, ids) in marks { for m in ids { now.insert(c + "/" + m) } }
         for key in had.symmetricDifference(now) { changed.insert(String(key.prefix { $0 != "/" })) }
         try db.execute(sql: "DELETE FROM hidden_mark WHERE local_only = 0")
+        // A mark this phone kept alone that the account's record now holds is the account's: an
+        // Unhide then removes it everywhere.
         for (c, ids) in marks {
             for m in ids {
-                try db.execute(sql: "INSERT OR IGNORE INTO hidden_mark (conversation, message) VALUES (?, ?)", arguments: [c, m])
+                try db.execute(sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 0)", arguments: [c, m])
             }
         }
         return changed

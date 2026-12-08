@@ -332,6 +332,40 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }
 
+    /// Covered before its covered layout is measured (a long chat measures off the main thread):
+    /// the same place and size, the cover over all of it, nothing of the message left to draw,
+    /// decode, speak or act on. The measured covered layout then closes it to its own size.
+    func coveredInPlace() -> ChatRowLayout {
+        guard case .bubble(let id, var bubble) = row, cover == nil, let content = contentFrame else { return self }
+        var covered = self
+        bubble.message = HiddenMessages.covered(bubble.message)
+        covered.row = .bubble(id, bubble)
+        covered.card = nil
+        covered.cardLayout = nil
+        covered.media = nil
+        covered.mediaLayout = nil
+        covered.edits = []
+        covered.bubble = nil
+        covered.quote = nil
+        covered.text = nil
+        covered.attributedText = nil
+        covered.links = []
+        covered.isEmojiOnly = false
+        covered.reactions = nil
+        covered.reactionText = nil
+        covered.cover = content
+        return covered
+    }
+
+    /// A reply whose quoted message was just covered: the quote reads "Hidden message" at once.
+    func quoteCoveredInPlace() -> ChatRowLayout {
+        guard case .bubble(let id, var bubble) = row, let quote = bubble.message.quote, !quote.isHidden else { return self }
+        var covered = self
+        bubble.message.quote = HiddenMessages.coveredQuote(quote)
+        covered.row = .bubble(id, bubble)
+        return covered
+    }
+
     /// The cover's size: a one-line bubble's height at the text size in use, a fixed multiple wide.
     static func coverSize(_ fonts: ChatFonts) -> CGSize {
         let insets = ChatMetrics.bubbleInsets

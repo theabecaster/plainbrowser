@@ -68,6 +68,16 @@ import Testing
         #expect(kindOnly.body == "File" && processor.stillShows(kindOnly, session: opened))
     }
 
+    @Test func aMessageHiddenWhileItsPushWasOpenedShowsNothing() async throws {
+        let w = try World(dmHasHidden: true)
+        let p = try await plan(w, Data(NotificationsTests.text("just between us").utf8))
+        let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
+        let opened = MessagesSessionFile.read(w.files.session)
+        #expect(processor.stillShows(p, session: opened))
+        try w.change(w.dm) { $0.hiddenMarks += 1 }
+        #expect(!processor.stillShows(p, session: opened))
+    }
+
     @Test func aRebuiltRowIsDroppedOnceTheChatHasHiddenMessages() async throws {
         let w = try World()
         var rebuilt = try await plan(w, Data(NotificationsTests.text("an older message").utf8))

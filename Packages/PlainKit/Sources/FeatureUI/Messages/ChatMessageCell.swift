@@ -511,11 +511,12 @@ final class ChatMessageCell: UICollectionViewCell {
     /// Hide: the cover is over the whole message at once, opaque from this frame on; nothing of
     /// the content fades. `settleCover` then closes it to its own size with the row.
     func beginCover() {
-        guard let layout, layout.cover == nil, let content = layout.contentFrame, case .bubble(_, let bubble) = layout.row else { return }
+        guard let layout, let content = layout.contentFrame, case .bubble(_, let bubble) = layout.row else { return }
         let own = bubble.message.isOwn
         hasCoverView = true
         coverHeld = true
-        coverPending = true
+        // Covered in place already (`coveredInPlace`): nothing is pending.
+        coverPending = layout.cover == nil
         // VoiceOver hears the cover from now on, never the message under it.
         accessibilityLabel = MessagesWording.hiddenMessage
         accessibilityValue = nil

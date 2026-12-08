@@ -7,11 +7,13 @@ import Photos
 /// (`NSPhotoLibraryAddUsageDescription`). Plain never asks to read the library: the browser
 /// may not carry `NSPhotoLibraryUsageDescription` (WebKit's `hasProhibitedUsageStrings`).
 nonisolated enum MediaSaving {
-    static func save(_ file: URL, video: Bool) async -> Bool {
+    /// - Parameter allowed: asked again after Photos' answer, just before the save: a message
+    ///   covered meanwhile (Hide, the visit's end) is not saved.
+    static func save(_ file: URL, video: Bool, allowed: @MainActor @Sendable () -> Bool = { true }) async -> Bool {
         // An isolated test run never adds to the owner's photo library.
-        if TestIsolation.isActive { return true }
+        if TestIsolation.isActive { return await allowed() }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else { return false }
+        guard status == .authorized || status == .limited, await allowed() else { return false }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetCreationRequest.forAsset().addResource(with: video ? .video : .photo, fileURL: file, options: nil)

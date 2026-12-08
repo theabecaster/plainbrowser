@@ -821,7 +821,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// - Parameter settlingCovers: a cover held by Hide or Show takes its place at once (false:
     ///   the caller animates it).
-    private func reconfigureVisible(settlingCovers: Bool = true) {
+    func reconfigureVisible(settlingCovers: Bool = true) {
         for cell in collectionView.visibleCells {
             guard let indexPath = collectionView.indexPath(for: cell), rows.indices.contains(indexPath.item) else { continue }
             if let cell = cell as? ChatKeyChangeCell {
@@ -1396,8 +1396,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard message.media.count == 1, let item = message.media.first, item.state == .ready, let file = item.file else { return nil }
         let action = UIAction(title: MessagesWording.save, image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
+            let id = message.id
             Task { [weak self] in
-                let saved = await MediaSaving.save(file, video: item.kind == .video)
+                // Covered meanwhile (Hide, the visit's end): nothing is saved.
+                let saved = await MediaSaving.save(file, video: item.kind == .video) { [weak self] in
+                    self?.shownMessages().first { $0.id == id }.map { !$0.isCovered } ?? false
+                }
                 guard let self else { return }
                 (saved ? Haptic.success : Haptic.failed).play(in: self.view)
                 self.host?.conversation(self, say: saved ? MessagesWording.saved : MessagesWording.couldNotSave)

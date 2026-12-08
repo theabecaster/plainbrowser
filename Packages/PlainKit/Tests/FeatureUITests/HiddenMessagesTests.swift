@@ -116,6 +116,27 @@ import UIKit
         #expect(!visit.apply([mine], hidesMedia: true)[0].isCovered)
     }
 
+    @Test func aHideFromElsewhereCoversWhatWasShown() {
+        // An own send in a Hide Media chat stays shown; a Hide of it from another device covers it.
+        var visit = HiddenVisit()
+        var mine = Self.text("mine")
+        mine.isOwn = true
+        visit.sent([mine.id])
+        #expect(visit.coverRehidden([mine], hidesMedia: true).isEmpty)
+        mine.isHidden = true
+        #expect(visit.coverRehidden([mine], hidesMedia: true) == [mine.id])
+        #expect(visit.apply([mine], hidesMedia: true)[0].isCovered)
+        // Shown, unhidden elsewhere, then hidden again elsewhere: covered again.
+        var other = Self.text("secret", hidden: true)
+        visit.show([other.id])
+        #expect(visit.coverRehidden([other], hidesMedia: false).isEmpty)
+        other.isHidden = false
+        #expect(visit.coverRehidden([other], hidesMedia: false).isEmpty)
+        other.isHidden = true
+        #expect(visit.coverRehidden([other], hidesMedia: false) == [other.id])
+        #expect(visit.apply([other], hidesMedia: false)[0].isCovered)
+    }
+
     @Test func theVisitEndsWhenNothingHiddenIsLeft() {
         let a = Self.text("one", hidden: true)
         var visit = HiddenVisit()

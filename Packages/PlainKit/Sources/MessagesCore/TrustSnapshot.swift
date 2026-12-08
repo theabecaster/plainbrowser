@@ -55,14 +55,19 @@ public struct TrustSnapshot: Equatable, Sendable {
         public var mutedUntil: UInt64?
         /// Hide Media is on: notifications say the kind only and attach no picture.
         public var hidesMedia = false
-        /// A message here is marked hidden: an unsend's row is removed, never rebuilt from the
-        /// sender's previous message (which may be the hidden one).
-        public var hasHidden = false
+        /// How many messages here are marked hidden. Any: an unsend's row is removed, never
+        /// rebuilt from the sender's previous message (which may be the hidden one). More than
+        /// when a push was opened: its row says only "New message" (it may be the one just hidden).
+        public var hiddenMarks: UInt64 = 0
+        public var hasHidden: Bool {
+            get { hiddenMarks > 0 }
+            set { hiddenMarks = newValue ? max(1, hiddenMarks) : 0 }
+        }
 
         public init(
             id: ID16, kind: ConversationKind, name: String?, avatar: String?, membershipVersion: UInt64,
             membershipHash: Bytes32, members: [Member], state: ConversationState, mutedUntil: UInt64?,
-            hidesMedia: Bool = false, hasHidden: Bool = false
+            hidesMedia: Bool = false, hasHidden: Bool = false, hiddenMarks: UInt64 = 0
         ) {
             self.id = id
             self.kind = kind
@@ -74,7 +79,7 @@ public struct TrustSnapshot: Equatable, Sendable {
             self.state = state
             self.mutedUntil = mutedUntil
             self.hidesMedia = hidesMedia
-            self.hasHidden = hasHidden
+            self.hiddenMarks = max(hiddenMarks, hasHidden ? 1 : 0)
         }
     }
 
@@ -144,7 +149,7 @@ public struct TrustSnapshot: Equatable, Sendable {
                         .init("state", .string(c.state.rawValue)),
                     ] + (c.mutedUntil.map { [.init("muted_until", .int($0))] } ?? [])
                     + (c.hidesMedia ? [.init("hides_media", .bool(true))] : [])
-                    + (c.hasHidden ? [.init("has_hidden", .bool(true))] : [])
+                    + (c.hiddenMarks > 0 ? [.init("hidden_marks", .int(c.hiddenMarks))] : [])
             )
         }
         return .object([
@@ -235,7 +240,7 @@ public struct TrustSnapshot: Equatable, Sendable {
                 membershipHash: try c.bytes32("membership_hash"), members: members, state: state,
                 mutedUntil: try c.optional("muted_until", nullIsAbsent: true, c.int),
                 hidesMedia: try c.optional("hides_media", nullIsAbsent: true, c.bool) ?? false,
-                hasHidden: try c.optional("has_hidden", nullIsAbsent: true, c.bool) ?? false
+                hiddenMarks: try c.optional("hidden_marks", nullIsAbsent: true, c.int) ?? 0
             )
         }
         let selfList = try list(o, "self_list")

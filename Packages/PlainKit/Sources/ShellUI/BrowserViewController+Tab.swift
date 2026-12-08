@@ -357,9 +357,10 @@ extension BrowserViewController {
         return nil
     }
 
-    /// A lone empty tab after launch stands where "no tab" stood, as the fallback Plain makes.
+    /// An empty tab alone in its list after launch stands where "no tab" stood, as the fallback
+    /// Plain makes, whatever the other list holds (the private tabs kept locked).
     func markLoneEmptyTabAsFallback() {
-        guard let tab = currentTab, session.tabs.isEmpty(tab.id), session.tabs.otherTabCount(besides: tab.id) == 0 else { return }
+        guard let tab = currentTab, session.tabs.isEmpty(tab.id), session.tabs.entries(private: tab.isPrivate).count == 1 else { return }
         session.tabs.store.markFallback(tab.id)
     }
 
@@ -385,6 +386,10 @@ extension BrowserViewController {
             return Haptic.nothingThere.play(in: view)
         }
         tabsUI.swipe.cancel()
+        // Into private or out of it: the page area's picture as it is now, crossfading into the
+        // other mode once the tab is on screen (`endModeCrossfade`).
+        let modeCover = tab.isPrivate != showsPrivateMode ? beginModeCrossfade() : nil
+        defer { if let modeCover { endModeCrossfade(modeCover) } }
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
         // One window, one mode: a tab of the other kind shows alone and the split stays an entry
         // of its own mode, both halves open, an empty half too (F17; `TabStore.select`).
@@ -597,12 +602,12 @@ extension BrowserViewController {
             show(next)
         } else {
             // A window always shows a tab (principle 1): the list's fallback takes the screen,
-            // with the search field, as the start screen after the last tab always had. The
-            // switcher opens it as it leaves (`galleryLastTabClosed`). The last private tab's is
-            // private, in a fresh private session (the old one ended with it): the window stays
-            // private until the user leaves (owner D3 = A).
+            // and it rests there: the start screen with no tabs, keyboard down, in both modes
+            // (owner, 2026-12-07: "go to the no tabs state"; until then the search field opened,
+            // which read as a new tab). The last private tab's is private, in a fresh private
+            // session (the old one ended with it): the window stays private until the user
+            // leaves (owner D3 = A).
             showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
-            if offer != .gallery { beginAddressEditing() }
         }
     }
 
@@ -675,13 +680,31 @@ extension BrowserViewController {
     /// dropped link, a new window's page): the list's fallback when it is on screen, filled in
     /// place, else a new tab of `isPrivate`'s mode, shown (docs/state-rules.md, principle 1). An
     /// empty tab the user opened is never filled.
+    /// The fallback it fills is the user's tab from then on: content is on its way, so its list
+    /// has a tab even before the load commits (a lone fallback counts as no tabs).
     func tabForArrivingContent(private isPrivate: Bool) -> Tab {
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
+            session.tabs.store.endFallback(current.id)
             return current
+        }
+        if let fallback = offscreenLoneFallback(private: isPrivate, profile: nil) {
+            session.tabs.store.endFallback(fallback.id)
+            show(fallback)
+            return fallback
         }
         let tab = session.tabs.newTab(isPrivate: isPrivate)
         show(tab)
         return tab
+    }
+
+    /// A list's fallback that is all the list holds, while another list is on screen (the
+    /// switcher picked a card there, or the sidebar's switch): that list has no tab, so a New Tab
+    /// of it, or content arriving for it, takes this one instead of adding a tab beside it (which
+    /// would leave an empty tab nobody opened). Nil when there is none, or it is on screen.
+    func offscreenLoneFallback(private isPrivate: Bool, profile: ProfileID?) -> Tab? {
+        guard let id = session.tabs.loneFallback(private: isPrivate, profile: isPrivate ? nil : profile),
+              id != currentTab?.id, !isShownInOtherPane(id) else { return nil }
+        return session.tabs.tab(id)
     }
 
     /// Runs `reopen`, which shows the tabs it brings back; a fallback that was on screen goes
@@ -705,6 +728,83 @@ extension BrowserViewController {
         case gallery
     }
 
+    // MARK: Changing mode
+
+    /// The page area's picture before a change of mode (Night to paper or back), laid over the
+    /// page area to crossfade into what shows next (docs/ui-motion.md, "Crossfade or slide": a
+    /// mode change keeps its place). Above the panes only: the chrome over it changes its own
+    /// material on the same curve (`setPrivateChrome`), so the pill and the field that rise
+    /// from it never show twice. A render-server picture (`afterScreenUpdates: false`): no
+    /// drawing on the main thread. Nil where nothing is seen to change: before the launch is
+    /// done, off screen, or under the switcher, whose own motion takes the screen. Never while
+    /// the private shield is up (locked, or the cover): the panes under it are private, and the
+    /// shield's own fade is the change the user sees.
+    func beginModeCrossfade() -> UIView? {
+        guard tabsUI.isLaunchDone, view.window != nil, !isShowingGallery, !panes.view.isHidden,
+              privateLockUI.shield == nil,
+              let cover = panes.view.snapshotView(afterScreenUpdates: false) else { return nil }
+        cover.bounds = panes.view.bounds
+        cover.center = panes.view.center
+        cover.transform = panes.view.transform
+        cover.isUserInteractionEnabled = false
+        cover.tag = Self.modeCoverTag
+        cover.accessibilityElementsHidden = true
+        view.insertSubview(cover, aboveSubview: panes.view)
+        return cover
+    }
+
+    /// The new mode is on screen under `cover`: it fades away over `Motion.modeChangeDuration`.
+    /// Input never waits (the picture takes no touches), and a second change starts its own
+    /// cover over this one, so nothing snaps.
+    func endModeCrossfade(_ cover: UIView) {
+        let signposter = Signposts.signposter
+        let toPrivate = showsPrivateMode
+        #if DEBUG
+        let started = CACurrentMediaTime()
+        #endif
+        // The clock turns once, halfway, when the new mode is most of what shows.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Motion.modeChangeDuration / 2))
+            UIView.animate(withDuration: Motion.modeChangeDuration / 2) { self?.updateStatusBarForStart() }
+        }
+        let state = signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out")")
+        UIView.animate(
+            withDuration: Motion.modeChangeDuration, delay: 0,
+            options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState],
+            animations: { cover.alpha = 0 },
+            completion: { [weak self] _ in
+                cover.removeFromSuperview()
+                self?.updateStatusBarForStart()
+                signposter.endInterval(Signposts.privateModeSwitch, state)
+                #if DEBUG
+                Logger(subsystem: Signposts.subsystem, category: "measure").log(
+                    "[plain-walk] mode crossfade \(toPrivate ? "in" : "out", privacy: .public) took \(Int((CACurrentMediaTime() - started) * 1000)) ms"
+                )
+                #endif
+            }
+        )
+    }
+
+    /// A mode crossfade is running (its picture is over the panes).
+    var isChangingMode: Bool {
+        // Its model alpha is already 0 once the fade is set: what shows is the presentation's.
+        view.subviews.contains { $0.tag == Self.modeCoverTag && ($0.layer.presentation()?.opacity ?? 1) > 0.5 }
+    }
+
+    /// A mode crossfade still running ends at once: the switcher takes the screen (its picture
+    /// must never lie over the cards), the window changes size (it would no longer fit), or the
+    /// app leaves the front (a private page's picture must never reach the app switcher's
+    /// snapshot after Leave Private).
+    func dropModeCrossfades() {
+        for cover in view.subviews where cover.tag == Self.modeCoverTag {
+            cover.layer.removeAllAnimations()
+            cover.removeFromSuperview()
+        }
+        updateStatusBarForStart()
+    }
+
+    static let modeCoverTag = 0x6D6F6465
+
     /// The chrome's private tint, and private suggestions (no remote ones) in the search field.
     func setPrivateChrome(_ isPrivate: Bool) {
         data.isPrivate = isPrivate
@@ -714,12 +814,17 @@ extension BrowserViewController {
         defer { updatePrivateShield(animated: true) }
         guard pill.isPrivateTint != isPrivate else { return }
         pill.isPrivateTint = isPrivate
-        Motion.animate(Motion.quick) {
-            self.pill.setPrivate(isPrivate)
+        // The search sheet takes the mode at once and the pill in `quick`: the field that opens
+        // with a change rises from the pill in the new mode. On the long ease their glass and blur
+        // kept the old mode's dark through the change and then switched in one frame; the pill's
+        // glass set at once vanished while it rose (frame strips, 2026-12-07).
+        UIView.performWithoutAnimation { sheet.setPrivate(isPrivate) }
+        Motion.animate(Motion.quick) { self.pill.setPrivate(isPrivate) }
+        // The whole screen changes mode together: the material on the page area's crossfade.
+        Motion.animate(Motion.modeChange) {
             self.duo.top.band.setPrivate(isPrivate)
             self.duo.strip?.setPrivate(isPrivate)
             self.duo.sidebar?.setPrivate(isPrivate)
-            self.sheet.setPrivate(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
             self.buttonBar.setPrivate(isPrivate)
             self.tabsUI.toast.setPrivate(isPrivate)

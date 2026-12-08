@@ -741,7 +741,8 @@ public final class TabGalleryViewController: UIViewController {
         state.listCount = items.count
         state.closableCount = items.values.count { !$0.isPinned }
         state.isPrivateList = dataSource.isShowingPrivateTabs
-        state.selectionInList = selectedID.map { items[$0] != nil } ?? false
+        // A list with no tabs but the fallback on screen: Done goes back to its "no tabs" screen.
+        state.selectionInList = selectedID.map { items[$0] != nil } ?? false || dataSource.selectedIsListFallback
         state.hasClosed = dataSource.canReopenClosedTab
         state.hasArchived = dataSource.canShowArchive
         state.profileCount = dataSource.profileCount

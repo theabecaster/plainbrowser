@@ -11578,7 +11578,6 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   Secure is still in the page sheet's address row (VoiceOver hears the address itself, http://),
   and the private glass and mark stay. A pill that is not private never drops it: there the symbol stays
   and the host is cut, as before.
-||||||| 8888776c
 
 ## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
 
@@ -11697,6 +11696,51 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   stays in the log. "Sending…" shows on the retried message wherever it is in the conversation,
   not only the last one.
 
+## No tabs in either list; the mode changes in one crossfade (2026-12-07, private-polish)
+
+Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both kept small.
+
+- **A list holding only its fallback has no tabs, whatever the other list holds.** Closing the
+  last tab of a list, regular or private, still ends on that list's fallback (a window always
+  shows a tab, "Always a tab", 2026-12-01; D3 = A: private stays private), and the model keeps
+  that tab, so nothing assumes a list can be empty with a window on screen. What changed is how
+  it counts: `TabStore.loneFallback` and `userTabCount` name the case, and the bar
+  (`ControlRules.standsForNoTab` now asks "alone in its list", not "alone in the window"), the
+  switcher (no card, 0 on its side, its empty state with New Tab / New Private Tab), the
+  sidebar (no row), the strip (gone) and `others` all read it. Before, a tab in the other list
+  made the fallback a tab like any other: closing the last private tab with regular tabs open
+  showed Close Tab, a "+", a New Tab card and "Private 1 tab", which read as a New Private Tab
+  ("it just opens a new one"). The Tabs slot stays while the other list has tabs, and the
+  switcher still opens on the mode on screen (owner, 2026-11-29), here on its empty list, with the
+  other side one tap away. Rejected: hiding Tabs there too (the other list's tabs, locked private
+  ones included, would be reachable only through More); opening on the other list (it would
+  change what the switcher shows by mode, against the 2026-11-29 rule).
+- **A New Tab of a list with no tabs takes its fallback**, also while another list is on screen
+  (`offscreenLoneFallback`: New Tab, New Private Tab, the switcher's empty-list button, a link
+  arriving), so an empty tab nobody opened never appears beside the new one. Content arriving
+  ends the fallback it fills at once, not when the load commits: until then its list counted no
+  tabs (TabCloseTests caught it as a flake).
+- **The last close rests, keyboard down** (lead, for the owner's "go to the no tabs state",
+  2026-12-07): closing a list's last tab, Close All, and the switcher's last card end on the
+  fallback's start screen with no field, in both modes. Until then the search field opened there
+  (2026-12-01, "the search field still opens after the last close"), which read as a New Tab.
+- **The mode changes as one crossfade, 0.35 s ease in and out** (`Motion.modeChangeDuration`,
+  `Motion.modeChange`; docs/ui-motion.md §3). `show(_:)` lays a render-server picture of the
+  page area (`snapshotView(afterScreenUpdates: false)`) over the panes and fades it out once the
+  new tab is on screen; the chrome's material and the ground ease on the same curve
+  (`setPrivateChrome`, until now `quick`), and the strip's and sidebar's rows swap in the same
+  crossfade (until now 0.18 s). Only the page area is a picture: the pill and the field rising from
+  it stay live, so nothing shows twice. The search sheet takes the new mode at once (it is closed
+  at the change) and the pill turns in `quick`, as before: on the long ease their glass and blur
+  held the old mode's dark through the change and switched in one frame, and the pill's glass set
+  at once vanished while it rose (frame strips). The clock's color turns once, halfway, with a
+  fade (Codex design round: it flipped three times). Never under the private shield (its panes are private; Codex round 1),
+  and dropped before the app switcher's snapshot and on a size change. Entering private is the same motion, so the pair is
+  symmetric. Skipped under the switcher (its zoom owns the screen; a crossfade still running ends
+  when it opens) and before the launch is done. Reduce Motion keeps it: nothing moves. Rejected:
+  a slide of the tab sets (on a phone there is no tab set on screen to slide, and a mode change
+  keeps its place, docs/ui-motion.md §4.2); a window-wide `transitionCrossDissolve` (the pill
+  rising into the field would show twice). Signpost `tab.privateModeSwitch`.
 ## Wallet passes from pages (2026-12-07, wallet-passes)
 
 Owner (TestFlight): "I pressed the add to wallet button on a page and it just downloaded the file

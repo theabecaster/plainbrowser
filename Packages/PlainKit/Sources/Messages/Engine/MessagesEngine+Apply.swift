@@ -106,7 +106,18 @@ extension MessagesEngine {
                 return true
             }
 
-            func park(_ targetClient: ID16, author targetAuthor: ID16) throws {
+            /// `words`: an edit, whose record carries words of its message.
+            func park(_ targetClient: ID16, author targetAuthor: ID16, words: Bool = false) throws {
+                // Its message was deleted for me (MS-212): it never comes, so nothing waits for
+                // it, and an edit's words leave the log.
+                if try Self.isDeletedForMe(fields.conversationID, targetAuthor, targetClient, in: db) {
+                    if words, let id = record?.id ?? history?.recordID {
+                        try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
+                        try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
+                        result.wake = true
+                    }
+                    return
+                }
                 let contact = try db.contactID(targetAuthor, nowMs: now)
                 try db.execute(
                     sql: """
@@ -204,6 +215,15 @@ extension MessagesEngine {
                         }
                     }
                     result.changed = true
+                    return result
+                }
+                // Deleted for me on a phone of this account (MS-212): it never comes back, and a
+                // copy the log still holds (a late upload, a restored server) is forgotten again.
+                if try Self.isDeletedForMe(fields.conversationID, fields.senderAccount, fields.clientID, in: db) {
+                    result.forget.append(ForgetTarget(
+                        conversation: fields.conversationID, seq: fields.seq, author: fields.senderAccount, device: fields.senderDevice,
+                        client: fields.clientID
+                    ))
                     return result
                 }
                 // The self copy of a copy this account sent to someone a message left out: the
@@ -318,7 +338,7 @@ extension MessagesEngine {
                 try noteRef(targetClient, author: fields.senderAccount)
                 // Only the target's author edits it (the target is looked up under the sender).
                 guard let message = try target(targetClient, author: fields.senderAccount) else {
-                    try park(targetClient, author: fields.senderAccount)
+                    try park(targetClient, author: fields.senderAccount, words: true)
                     return result
                 }
                 let id: Int64 = message["id"]
@@ -370,7 +390,7 @@ extension MessagesEngine {
             case .editCard(let targetClient, let card):
                 try noteRef(targetClient, author: fields.senderAccount)
                 guard let message = try target(targetClient, author: fields.senderAccount) else {
-                    try park(targetClient, author: fields.senderAccount)
+                    try park(targetClient, author: fields.senderAccount, words: true)
                     return result
                 }
                 let id: Int64 = message["id"]

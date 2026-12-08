@@ -38,6 +38,7 @@ every record.
 | Receipts for own messages | Sealed to every device of the author's account | Same, plus the log |
 | Read position | Server, monotonic `account_read`, `read` event (api §7) | Unchanged (package 5 fetches the summary) |
 | Deleting a conversation | `sync delete_conversation` to the own devices | Same, plus `cleared` in the settings, so a new phone does not bring it back |
+| Deleting one message for me (MS-212, 2026-12-08) | This phone only; the log brought it back on a new phone | `deleted` in the settings: gone on every phone of the account, a new one too; its words leave the log |
 | Read Receipts switch | `sync prefs`, needs a conversation to travel in; default On on a new phone | Settings record; Off until restored |
 | Pins, "marked unread" | UserDefaults on one phone; memory only | Settings record, in the engine |
 | Verified marks, accepted key changes | One phone only | Settings record: the other phones follow |
@@ -65,9 +66,10 @@ blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of
 | `unread_marks` | conversation ids | per op: add or remove |
 | `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
 | `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool, "auto": bool}` | last writer per account, except that a key taken by itself (`auto`, "hold only verified friends", protocol §6) never replaces an entry someone verified |
+| `deleted` | conversation id → `{base64url(author account id ‖ client id): [seq, day]}`: messages deleted for me ("Delete for me" below) | union; a clear drops what it covers; the newest 500 by `day` stay |
 
 **Writes are operations, not snapshots.** A device keeps its pending operations (pin, unpin, mark,
-unmark, clear, read receipts, trust) until the server takes a write. To write, it reads the record,
+unmark, clear, read receipts, trust, delete) until the server takes a write. To write, it reads the record,
 applies its pending operations on top, and writes with `base` = the revision it read; a
 `revision_conflict` reads again and re-applies. So two phones that pin different chats at the same
 moment both keep their pin, and no write ever undoes another device's change it did not see.
@@ -85,6 +87,33 @@ record's `cleared` and the deleting phone's `sync` message. Both run the same st
 leaves the list when nothing past them is left (`last_seq <= cleared_seq`) and no message of this
 device is still on its way there. Whichever comes first, the other then changes nothing; a new
 phone gets the same from the record.
+
+**Delete for me (MS-212, owner 2026-12-08).** "Delete" on one message is the account's, not
+the phone's: user data follows the account. The deleting phone, in one transaction, deletes the
+row, keeps the message's name (`message_deleted`: conversation ‖ author ‖ client id) and queues a
+`delete` operation; then it forgets the message's records in the log (envelope, snapshot, edits:
+§4.3a) and writes the record. Another phone applies the record's `deleted` like `cleared`: the
+message goes if it is there, its records are forgotten again (cheap, idempotent), and its name is
+kept. Every insert path checks the name first: the queue, the log (envelope, snapshot, unsent
+place) and a placeholder for an envelope that did not open. So the order does not matter: a
+deletion read before the message arrives keeps it from showing, a message restored before the
+record is read goes when it is read, and a log record of it that comes back (a late upload, a
+server restored to before the forget) is skipped and forgotten again.
+
+- **What the server sees.** One sealed record that grows by about 60 bytes per deletion, in
+  1,024-byte steps, and a `forget` of a few opaque record ids: what an unsend already shows. Never
+  which message, which conversation or any words. No new route.
+- **Growth.** At most 500 entries (`FixedChoices.messagesDeletedForMeKept`, about 30 KiB); the
+  oldest fall out first, a deleted conversation takes its entries with it, and a record too large to
+  seal drops its oldest entries until it fits. A phone's own list mirrors the record, so it is
+  bounded too. An entry that fell out matters little: the words left the log when the message was
+  deleted, and the server never stores a forgotten id again, so only a phone away the whole time,
+  still holding its copy, can show it.
+- **Offline, or two phones at once.** The operation waits in the phone's pending list and goes at
+  the next connect; two phones' writes merge (a conflict reads again and re-applies), so both
+  deletions hold.
+- **Older Plain.** A build without this rule keeps `deleted` (unknown members are kept and written
+  back) and shows the message until it updates. Nothing it does undoes a deletion.
 
 **Sign Out with changes not taken yet.** Sign Out first sends what the account does not have yet:
 pending settings operations, history records and forgets, a saved name. What could not go
@@ -261,8 +290,9 @@ never sees content, names, titles or which conversation a record belongs to.
 - A message the account's devices never opened (no device had the prekey) is not in the log.
 - Edit history (the earlier texts behind "Edited") can differ between phones when edits arrive out
   of order; the current text and the count are the same.
-- "Delete" on one message stays a delete on this phone only, as today; a new phone gets the
-  message back from the log.
+- A server restored to before a deletion's record write loses that entry with the rest of the
+  record (as for `cleared`); the deleting phone keeps the message gone, and the log copy it
+  restored is forgotten again by any phone that still holds the name.
 - Messages of an account deleted more than 90 days ago (its keys removed from the server) cannot be
   checked on a phone that never held them: the log skips them. Snapshots of them sent up after a
   restore still fill them in.

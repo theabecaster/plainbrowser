@@ -545,6 +545,8 @@ extension MessagesEngine {
                   u.seq > UInt64(conversation["cleared_seq"] as Int64)
             else { return (false, []) }
             let conversationID: Int64 = conversation["id"]
+            // Deleted for me: not even its place comes back (MS-212).
+            if try Self.isDeletedForMe(u.conversation, u.author, u.client, in: db) { return (false, []) }
             let author = try db.contactID(u.author, nowMs: now)
             if let message = try Row.fetchOne(
                 db, sql: "SELECT id, state, seq, author_device FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
@@ -655,11 +657,16 @@ extension MessagesEngine {
             return false
         }
         let now = nowMs
-        let parked = try await store.write { db -> [ParkedEffect]? in
+        let (parked, deletedForMe) = try await store.write { db -> ([ParkedEffect]?, Bool) in
             try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
             guard let conversation = try Row.fetchOne(db, sql: "SELECT id, cleared_seq FROM conversation WHERE server_id = ?", arguments: [s.conversation.uuidString]),
                   s.seq > UInt64(conversation["cleared_seq"] as Int64)
-            else { return nil }
+            else { return (nil, false) }
+            // Deleted for me on a phone of this account (MS-212): it never comes back, and the
+            // log's copy (a late upload, a restored server) is forgotten again.
+            if try Self.isDeletedForMe(s.conversation, s.author, s.client, in: db) {
+                return (nil, true)
+            }
             let conversationID: Int64 = conversation["id"]
             let author = try db.contactID(s.author, nowMs: now)
             if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, author, s.client.bytes]) {
@@ -706,7 +713,7 @@ extension MessagesEngine {
                 if try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
                     changed = try Self.mergeReactions(value.reactions, into: existing, nowMs: now, in: db) || changed
                 }
-                return changed ? [] : nil
+                return (changed ? [] : nil, false)
             }
             let fromMe = s.author == own.account
             var replyID: Int64?
@@ -739,11 +746,12 @@ extension MessagesEngine {
                 sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
                 arguments: [messageID, conversationID, author, s.client.bytes]
             )
-            return try Row.fetchAll(
+            return (try Row.fetchAll(
                 db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
                 arguments: [conversationID, author, s.client.bytes]
-            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
+            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }, false)
         }
+        if deletedForMe { await forget([ForgetTarget(conversation: s.conversation, seq: nil, author: s.author, device: nil, client: s.client)]) }
         guard let parked else { return false }
         await applyParked(parked, conversation: s.conversation)
         return true

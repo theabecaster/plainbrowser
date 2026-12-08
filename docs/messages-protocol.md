@@ -795,13 +795,22 @@ or that fails to open is no record (written anew); a newer version is left alone
 
 **JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids, at most
 `FixedChoices.messagesMaxPinned`), `unread_marks` (conversation ids), `cleared` (conversation id →
-`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"), `gen` (the record's
-own count of writes, sealed with it). Unknown members are kept and written back.
+`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"),
+`deleted` (added 2026-12-08, MS-212: messages deleted for me; conversation id →
+`{base64url(author account id || client id): [seq, day]}`, `seq` the message's `seq` or 0 while
+it had none, `day` whole days since 1970 UTC when it was deleted; at most
+`FixedChoices.messagesDeletedForMeKept` (500) entries), `gen` (the record's own count of writes,
+sealed with it). Unknown members are kept and written back. A `deleted` entry that does not parse
+is skipped and kept.
 
 **Writing [app].** A device keeps its changes as operations (Read Receipts, pin, unpin, mark,
-unmark, clear, trust) until a write takes them: read, apply the pending operations on top, write
+unmark, clear, trust, delete) until a write takes them: read, apply the pending operations on top, write
 with `base` = the revision read; `revision_conflict` reads again. `cleared` takes the larger
-`through_seq`. Each write raises `gen` above every `gen` the device has applied. A device that held
+`through_seq`. `deleted` is a union (an entry already there keeps the larger `seq` and the earlier
+`day`); a clear drops the entries of its conversation with `0 < seq <= through_seq`, a delete that
+a clear covers is not added, and past the cap the oldest go first (by `day`, then conversation id,
+then key, so every device drops the same). A record too large to seal drops its oldest `deleted`
+entries until it fits. Each write raises `gen` above every `gen` the device has applied. A device that held
 Read Receipts Off before this rule writes Off when the record has no value.
 
 **Reading [app].** Once per start, after every write, and on the stream's `settings` event. A
@@ -812,7 +821,11 @@ replaced key, is no record). The
 record (with pending operations on top) is applied whole: pins and marks become exactly its own;
 each `cleared` entry deletes up to its `seq` and marks the conversation deleted unless a newer
 message exists; a `trust` entry marks a `tofu` contact whose pinned key matches as `verified`, and
-accepts a pending key change (§6) whose candidate key matches. A fork on the same key (§5) is
+accepts a pending key change (§6) whose candidate key matches; each `deleted` entry deletes that
+message here if it is here, forgets its records (§9C), and keeps its name, so the queue, the log
+and a placeholder never bring it back (a log record of it, from a late upload or a restored server,
+is skipped and forgotten again). The device's own list of names is the record's, so it is as
+bounded. A fork on the same key (§5) is
 never accepted this way. An entry for another key than the pinned one is compared with the
 contact's chain (§5 "First contact", review N13). An automatic entry (`auto`) never replaces one
 whose `verified` is true.
@@ -848,8 +861,8 @@ edit count and last edit `seq`, delivered, read, reactions); for kind 3 (unsent 
 from held, the device stores the record for upload. Messages stored before this rule go up once as
 snapshots, and so do the last 35 days of messages of a device that signs in again under a new
 device id (every phone does after a server restore: operations 7.4), with the place of each
-unsent one as kind 3. An unsend or a deleted conversation (by tap, `sync`, `conversation_state` or the
-settings record) sends the erased messages' record ids (envelope, snapshot and their edits) to
+unsent one as kind 3. An unsend, a deleted conversation (by tap, `sync`, `conversation_state` or the
+settings record) or a message deleted for me (by tap or the settings record's `deleted`) sends the erased messages' record ids (envelope, snapshot and their edits) to
 `forget`, before any upload; an edit of a message already unsent is never uploaded.
 
 **Reading [app].** After every queue catch-up and on the stream's `history` event, from the

@@ -12818,3 +12818,21 @@ did not want.
   `nearby-cycle`, their tests and captures, and the docs that described it.
 - **Kept:** People Nearby itself (Add Friends), unchanged from before the mark. Nothing ran on the
   server for the mark, and nothing runs at launch or in the chat list now.
+
+
+## Delete for me follows the account (2026-12-08, delete-for-me-account, MS-212)
+
+Owner, 2026-12-08: a message deleted for me stays deleted on every phone of the account, a phone
+that signs in later too (user data follows the account). Before, the delete removed the row on one
+phone only: nothing was recorded, the log kept the words, and a new phone restored the message.
+
+- **Chosen: a `deleted` member in the sealed settings record** (protocol §9B,
+  docs/messages-account-data.md §3 "Delete for me"), plus a forget of the message's log records and
+  a local name list (`message_deleted`) every insert path checks. No server change, no new route:
+  the server stores one sealed blob and opaque forgets, as for an unsend.
+- **Not chosen: a `sync delete_message` to the own devices.** An older build's strict body parser
+  would not know the op, and a phone that signs in later would still need the record.
+- **Not chosen: a new server route** for a deletion list: it would show the server how many
+  deletions and when, one by one, and add a wire format for no gain.
+- **Bound:** 500 entries, oldest first; a deleted chat takes its entries; a record too large to seal
+  drops the oldest. A dropped entry matters only to a phone that was away the whole time.

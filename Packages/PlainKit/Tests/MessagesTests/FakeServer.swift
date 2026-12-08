@@ -407,6 +407,18 @@ actor FakeServer: MessagesTransport {
         forgotten[name] = []
     }
 
+    /// A server restored to before a forget: the records come back under new positions, their
+    /// ids no longer forgotten.
+    func restoreHistory(_ name: String, _ records: [(id: Data, blob: Data)]) {
+        var head = historyHeads[name] ?? 0
+        for r in records where history[name]?.contains(where: { $0.id == r.id }) != true {
+            forgotten[name]?.remove(r.id)
+            head += 1
+            history[name, default: []].append((head, r.id, r.blob))
+        }
+        historyHeads[name] = head
+    }
+
     // MARK: Transport
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {

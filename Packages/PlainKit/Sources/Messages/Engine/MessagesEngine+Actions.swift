@@ -546,13 +546,24 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
+    /// Delete for me (MS-212): gone from this phone now, from the account's other phones through
+    /// the settings record (`deleted`), never back on a phone that signs in later, and its words
+    /// leave the server's history log. The deletion and its pending record write commit together.
     func deleteLocally(messageID: String, conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
-        _ = try? await store.write { db in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return }
-            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
-            try Self.recountUnread(ref.conversationRow, in: db)
+        let day = nowMs / UInt64(MessagesRules.dayMs)
+        let deleted = try? await store.write { db -> ForgetTarget? in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return nil }
+            let entry = DeletedEntry(conversation: conversation, author: ref.author, client: ref.clientID, seq: ref.seq ?? 0, day: day)
+            let target = try Self.deleteForMe(entry, in: db)
+            var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+            pending.append(.deleteMessage(conversationID, key: Self.deletedKey(author: ref.author, client: ref.clientID), seq: entry.seq, day: day))
+            try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
+            return target
         }
+        guard let deleted = deleted ?? nil else { return }
+        await forget([deleted])
+        Task { await self.syncSettings() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()

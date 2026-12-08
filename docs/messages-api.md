@@ -907,6 +907,22 @@ milliseconds; ids are lowercase UUID strings.
   opted out or globally off; `read` alone names the mode.
 - **The host** is the thread key (`research/site-comments.md` §4), always in the body. A value
   the key steps would change or refuse is `400 bad_host`. Vectors: `comment-hosts.json`.
+- **Host mapping (pinned 2026-12-08).** A key is always ASCII; the mapping below runs only when a
+  host has a character outside ASCII (a link typed in a comment, a host handed over as Unicode).
+  It is the URL Standard's *domain to ASCII* with `beStrict` false: UTS #46 ToASCII,
+  nontransitional (`ß`, `ς`, ZWJ and ZWNJ are kept, never mapped to `ss`, `σ` or nothing),
+  CheckBidi and CheckJoiners on, CheckHyphens and UseSTD3ASCIIRules off, no DNS length check; then
+  lowercase. Its result then meets the ASCII key steps: one trailing dot removed, every label 1 to
+  63 bytes of `a-z 0-9 -`, no hyphen at either end of a label, `--` in places 3 and 4 only in an
+  `xn--` label that is valid Punycode of a valid label, the private-name and top-level-domain
+  checks, and the `www` fold. An ASCII host is never remapped, so no stored key changes. The
+  server runs ICU-compatible `golang.org/x/net/idna`; the app runs Foundation's `URL` host (ICU,
+  as WebKit) on NFC input. Both must pass `comment-host-idna.json` (`host`, `ascii`: the mapping's
+  result or `null`, `key`: the thread key or `null`): it pins ß, ẞ, final sigma, dotted İ,
+  ZWJ/ZWNJ (refused outside their context, kept after a virama), full-width letters and dots,
+  ignored characters (soft hyphen, zero width space, byte order mark), combining marks, mixed case,
+  trailing dots and bidi labels. The server accepts every `xn--` label it accepted before as well
+  (the set of accepted keys never shrinks).
 - **The cursor** is opaque: the app sends back the `next` it was given.
 - **The author tag** is the first 4 bytes of SHA-256(`"plain-comment-author-v1"` ‖ the host ‖
   the account id's 16 bytes). Vectors: `comment-index.json`.

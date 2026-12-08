@@ -40,12 +40,12 @@ import UIKit
         }
     }
 
-    /// Off a message Back never waits for the conversation's pan: it follows the finger at once.
-    @Test func backWaitsOnlyOnAMessage() {
-        #expect(ChatSwipeStart.backWaits(for: Self.onMessage))
-        #expect(ChatSwipeStart.backWaits(for: Self.pile))
-        #expect(!ChatSwipeStart.backWaits(for: Self.offMessage))
-        #expect(!ChatSwipeStart.backWaits(for: Self.between))
+    /// Only a touch on a message (or a pile) is kept from Back; off one Back gets it at once.
+    @Test func onlyAMessageKeepsTheTouchFromBack() {
+        #expect(ChatSwipeStart.keepsFromBack(Self.onMessage))
+        #expect(ChatSwipeStart.keepsFromBack(Self.pile))
+        #expect(!ChatSwipeStart.keepsFromBack(Self.offMessage))
+        #expect(!ChatSwipeStart.keepsFromBack(Self.between))
     }
 
     #if canImport(UIKit)

@@ -31,7 +31,7 @@ protocol ConversationHost: AnyObject {
 /// UIKit throughout (AGENTS.md, hot paths): rows are measured off the main thread and laid out
 /// by `ChatCollectionLayout`, so scrolling assigns frames and nothing else.
 final class ConversationViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate,
-    UIGestureRecognizerDelegate {
+    UIGestureRecognizerDelegate, SwipeBackContent {
     let conversationID: UUID
     private let model: any MessagesUIModel
     private weak var host: (any ConversationHost)?
@@ -1472,12 +1472,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return .init(onMessage: onMessage, onPile: onPile, at: indexPath)
     }
 
-    /// On a message the reply goes first: the navigation's full-width swipe back waits for it to
-    /// fail. Off one it does not wait at all, so Back follows the finger from the first point
-    /// (asked per touch, after `shouldReceive`).
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        gestureRecognizer === pan && other === navigationController?.interactiveContentPopGestureRecognizer
-            && ChatSwipeStart.backWaits(for: panStart)
+    /// On a message (or a pile of photos) the swipe is the conversation's: the navigation's
+    /// full-width swipe back never gets that touch. Anywhere else it does, and follows the finger
+    /// from the first point, with no wait for the reply's own decision (`SwipeBack`).
+    func keepsContentSwipe(for touch: UITouch) -> Bool {
+        ChatSwipeStart.keepsFromBack(swipeTouch(at: touch.location(in: collectionView)))
     }
 
     /// The leading edge belongs to Back.

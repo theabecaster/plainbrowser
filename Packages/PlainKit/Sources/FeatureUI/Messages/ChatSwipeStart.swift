@@ -6,7 +6,7 @@ import Foundation
 /// - Toward the trailing edge on the message itself (bubble, card, photos, quote): a reply.
 /// - Toward the trailing edge anywhere else (the empty row beside a bubble, between messages, a
 ///   name, an avatar, a time, a day line): nothing here. The navigation's full-width swipe goes
-///   back, and it never waited for this one (`backWaits`).
+///   back; only touches on a message are kept from it (`keepsFromBack`).
 /// - Toward the leading edge, anywhere: the times.
 /// - On a pile of photos, either way: through the pile.
 /// - Mostly up or down: nothing here; the conversation scrolls.
@@ -37,10 +37,10 @@ enum ChatSwipeStart: Equatable {
         return .times
     }
 
-    /// Whether the navigation's full-width swipe back waits for this pan to fail: only where the
-    /// pan could take a swipe toward the trailing edge (a message, a pile). Anywhere else Back
-    /// begins as soon as the finger moves, with no wait for the pan's own decision.
-    static func backWaits(for touch: Touch) -> Bool {
+    /// Whether the touch is kept from the navigation's full-width swipe back: only where the
+    /// conversation takes a swipe toward the trailing edge (a message, a pile). Anywhere else Back
+    /// gets the touch and begins as soon as the finger moves, with nothing to wait for.
+    static func keepsFromBack(_ touch: Touch) -> Bool {
         touch.onMessage || touch.onPile
     }
 }

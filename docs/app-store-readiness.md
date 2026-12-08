@@ -105,7 +105,7 @@ analytics, product personalization, other purposes: **none**. Every collected ty
 | User Content: Photos or Videos | **Yes** | Only a link card's picture inside a reported message (a report sends the message as received). Otherwise card images are end-to-end encrypted |
 | User Content: Audio Data | No | |
 | Browsing History | No | Plain never tells its server which pages you visit. Reading a site's comments sends only its host, with no account. A comment's host is part of the comment the user chose to post (Other User Content) |
-| Search History | No | Searches go from the phone straight to the user's chosen engine |
+| Search History | No | Searches go from the phone straight to the user's chosen engine (suggestions for engines without a working endpoint go to DuckDuckGo); no Plain server sees them |
 | Location, Health, Financial, Sensitive Info, Purchases | No | |
 | Usage Data: Product Interaction | **Yes** | Likes on comments, each chat's last read message (for notification counts) and the posting limits' counters, all for App Functionality |
 | Usage Data: Advertising Data, Other Usage Data; Diagnostics | No | No analytics, no crash reporting of Plain's own; the server logs route names, never addresses |

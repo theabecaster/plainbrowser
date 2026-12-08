@@ -466,7 +466,7 @@ enum ScrollSnap {
 ///
 /// The card follows the finger 1:1 upward and resists downward. On release, the throw is
 /// projected with `UIScrollView.DecelerationRate.fast`. It closes when the projection passes 40%
-/// of the card's height, or when the flick is faster than 800 pt/s upward. Otherwise it springs
+/// of the card's height, or when the flick is faster than 500 pt/s upward. Otherwise it springs
 /// back.
 enum CardSwipe {
     static let closeFraction: CGFloat = 0.4

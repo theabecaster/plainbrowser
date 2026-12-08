@@ -186,10 +186,16 @@ final class PostViewerCaptureTests: XCTestCase {
     }
 
     private func shot(_ name: String) {
-        for screen in XCUIScreen.screens {
+        // A real phone can capture only the screen in use (BlockedPageCaptureTests).
+        #if targetEnvironment(simulator)
+        let screens = XCUIScreen.screens
+        #else
+        let screens = [XCUIScreen.main]
+        #endif
+        for screen in screens {
             let image = screen.screenshot()
             let size = image.image.size
-            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let suffix = screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
             let attachment = XCTAttachment(screenshot: image)
             attachment.name = "\(name)\(suffix)"
             attachment.lifetime = .keepAlways

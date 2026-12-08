@@ -149,4 +149,49 @@ does); the post frame's embeds never are (their store keeps nothing).
 
 ## 5. Proof
 
-PROOF
+- **Unit tests:** `PostViewerTests` (BrowserCoreTests): what opens, the warm page's minute, one
+  page shown and one warm, the swipe's commit, placement.
+- **UI test and captures:** `PostViewerCaptureTests` (PlainUITests/Features/Messages; needs the
+  network, runs on request with `PLAIN_CAPTURE=1`), iPhone 17 simulator, 2026-12-07, after the
+  merge of `dev` at c61c2a06, 5 of 5 passed:
+  - the reel strip: card, zoom, open, playing, "Open as Tab", still playing as a tab. The test
+    reads `postViewer.promoted` = "same": the page's navigation count did not change, so the same
+    web view moved and nothing loaded again;
+  - the close strip: open, Close, the card again, the same card reopened warm, a swipe down;
+  - YouTube's page: open, playing, "Open as Tab";
+  - the menu (Share, Copy Link);
+  - one capture per platform of section 3, and one after a tap for Instagram, TikTok and a Short.
+- **Tap to ready** (`postViewer.ready`: the tap until the embed shows the post or the page's
+  load ended; the same run, one sample each, a simulator on a test Mac that ran other lanes'
+  jobs at the time, so read them as an upper bound):
+
+| Post | Ready by | ms |
+|---|---|---|
+| Instagram post | embed | 3167 |
+| The same card again within the minute | warm page | 2 |
+| Instagram reel | embed | 4147 |
+| TikTok | embed | 3325 |
+| X | embed | 3253 |
+| YouTube video | page | 5773 |
+| YouTube Short | page | 237 |
+| Reddit | page | 2242 |
+| Facebook | page | 3463 |
+| Threads | page | 3045 |
+| Spotify | page | 876 |
+| Apple Music | page | 2028 |
+| An article | page | 213 |
+
+  The viewer itself is on screen at once: the card's picture zooms for 0.3 s while the page
+  loads under it. The two short times (the Short, the article) are loads that ended before the
+  zoom did.
+
+## 6. Left to do
+
+- **The test iPhone:** tap-to-ready and playback for Instagram and TikTok on a real phone. The
+  simulator's tap does not start TikTok's player (the frame after the tap is unchanged); on the
+  Duo the same player started on a tap in the post-frame lane's device check.
+- **Reddit, Facebook and Threads in the post frame** (their official embeds), to spare a public
+  post their sign-in sheets and app prompts: `SocialLink` must know their post addresses and
+  each needs an `EmbedHostPage` template checked on a device.
+- **"Open this link in another app?" over the viewer** (Facebook, Threads) and a page an app
+  took (`closeTabTakenByApp` ignores a tab in no list): the `app-links-stay` lane's file.

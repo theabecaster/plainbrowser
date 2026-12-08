@@ -58,7 +58,9 @@ let readerBusyTimeoutMilliseconds: Int32 = 10_000
 /// so on. 5 s is hundreds of times any preemption, so a real write is never lost to it, and short
 /// enough that a lock that never frees (a bug, or some other process writing) still surfaces as
 /// an error rather than a stalled writer queue. Writes run on the writer's own queue, never the
-/// main thread, so a wait cannot freeze the UI. Checkpoints do not wait (`checkpoint`).
+/// main thread, so a wait cannot freeze the UI. Checkpoints do not wait (`checkpoint`). SQLite
+/// waits only when a write starts its transaction (`BEGIN IMMEDIATE`, an autocommit write), never
+/// for a deferred transaction that turns into a write; Plain's writes never do that.
 let writerBusyTimeoutMilliseconds: Int32 = 5_000
 
 /// One connection. Not thread-safe: `SerialConnection` owns it and touches it only on its queue.

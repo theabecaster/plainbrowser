@@ -65,8 +65,10 @@ import Testing
     @Test func anAutocommitWriteWaitsForALockHeldBriefly() async throws {
         let files = try Files()
         let holder = try LockHolder(path: files.path)
+        let start = ContinuousClock.now
         holder.release(after: 0.3)
         try await files.pool.writeWithoutTransaction { db in try db.execute(sql: "INSERT INTO t VALUES (2)") }
+        #expect(ContinuousClock.now - start >= .milliseconds(250), "the write did not wait for the lock")
         #expect(try await files.rows() == [2])
     }
 
@@ -108,8 +110,10 @@ import Testing
         try reader.execute("COMMIT TRANSACTION")
         // The writer's own busy timeout is back after the checkpoint.
         let holder = try LockHolder(path: files.path)
+        let waitStart = ContinuousClock.now
         holder.release(after: 0.3)
         try await files.pool.write { db in try db.execute(sql: "INSERT INTO t VALUES (7)") }
+        #expect(ContinuousClock.now - waitStart >= .milliseconds(250), "the write did not wait for the lock")
         #expect(try await files.rows() == [5, 6, 7])
     }
 }

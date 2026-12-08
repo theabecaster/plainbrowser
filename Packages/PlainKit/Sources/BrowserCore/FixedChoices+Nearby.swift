@@ -71,12 +71,4 @@ extension FixedChoices {
     /// This phone's meet codes (the `n` an Add from People Nearby carries) are recognized this
     /// long: a little over two rotations, so an Add tapped just before a rotation still lands live.
     public static let nearbyCodeLife: TimeInterval = 600
-    /// A conversation's Nearby mark shows once the person has been on People Nearby's list this
-    /// long: one server ask on the same network (`nearbyAroundInterval`), so a single match that
-    /// is gone at the next ask never flashes a mark.
-    public static let nearbyMarkAppearDelay: TimeInterval = 2
-    /// The mark goes once the person has been off the list this long: longer than the slow ask
-    /// (`nearbyAroundSlowInterval`), so one missed answer never makes it blink. Closing People
-    /// Nearby takes every mark away at once.
-    public static let nearbyMarkLeaveDelay: TimeInterval = 6
 }

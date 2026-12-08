@@ -13241,6 +13241,14 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   finishes and clears only that one); a name queued on a bare accept and not yet sent crossed
   the cut-over (the sweep takes it out of the queue). The sweep task is dropped at sign-out.
   Left: the phone's mark file is written again only at the next start if its write failed.
+- **Code review round 7 (Codex, whole diff, the last): 3 blocking, NOT fixed. The review did not
+  converge (10, 6, 2, 3, 3, 4, 3), so this branch is not ready to merge.** Open: (1) the group
+  rule misses the account's own leave after a restart when the server withheld its echo (the
+  chain is rebuilt from echoed commits only); (2) the one-time pass over older DMs signs a second
+  DM from a set of groups read before the person left one; (3) a profile queued on a bare accept
+  that failed its retries (outbox state 3) survives the sweep and is queued again at a connect.
+  Rounds 3 to 7 kept finding the same two seams: this account's name leaving the queue, and the
+  signing done with no tap. What to cut is in the lane's report.
 - **Code review round 6 (Codex, whole diff): 4 blocking, 1 polish.** Fixed: a leave the server
   had not echoed was not seen by the group rule (commits not yet echoed count); a DM that waited
   already kept its queued name through the cut-over (the sweep clears those too); an item read

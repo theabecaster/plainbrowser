@@ -23,6 +23,47 @@ actor FakeServer: MessagesTransport {
         /// Each member's role, from the head commit.
         var admins: Set<ID16> = []
         var isGroup = false
+        /// Each member's accept statement as its device sent it (`{"ap", "sig"}`, api §8).
+        var proofs: [ID16: [String: Any]] = [:]
+    }
+
+    /// Accept proofs (api §8). `keepsProofs` off: a server from before proofs, which ignores the
+    /// body and answers 204. `stripsProofs`: a server that takes the statement and hands on the
+    /// bare state and row (the downgrade).
+    var keepsProofs = true
+    var stripsProofs = false
+    func setKeepsProofs(_ on: Bool) { keepsProofs = on }
+    func setStripsProofs(_ on: Bool) { stripsProofs = on }
+    /// A statement as the wire carries it.
+    struct Proof: Sendable, Equatable {
+        var ap: String
+        var sig: String
+        var json: [String: Any] { ["ap": ap, "sig": sig] }
+    }
+
+    /// The statement the server holds for `member` in a conversation.
+    func proof(of member: ID16, in conversation: ID16) -> Proof? {
+        guard let p = conversations[conversation]?.proofs[member], let ap = p["ap"] as? String, let sig = p["sig"] as? String else { return nil }
+        return Proof(ap: ap, sig: sig)
+    }
+
+    /// A dishonest server: `member`'s request in the conversation is over though nobody accepted
+    /// (the state it reports, and its sends pass), with `proof` as that member's statement.
+    func pretendAccepted(_ conversation: ID16, member: ID16, proof: Proof? = nil) {
+        conversations[conversation]?.requests[member] = nil
+        conversations[conversation]?.proofs[member] = proof?.json
+    }
+
+    /// A `request_accepted` row nobody's accept made, to every device of `account`.
+    func forgeAccepted(_ conversation: String, by member: String, proof: Proof? = nil, to account: String) {
+        var row: [String: Any] = ["kind": "request_accepted", "at": nowMs(), "conversation_id": conversation, "account_id": member]
+        if let proof { row["proof"] = proof.json }
+        inject(row, to: account)
+    }
+    /// The request is back, as it was: the lie is over.
+    func pretendRequest(_ conversation: ID16, member: ID16, from asker: ID16) {
+        conversations[conversation]?.requests[member] = asker
+        conversations[conversation]?.proofs[member] = nil
     }
 
     /// The server's 2026-12-07 rule (api §8): a new DM is a request for the other member from its
@@ -548,23 +589,25 @@ actor FakeServer: MessagesTransport {
     /// Ends `me`'s request in `id`, if it has one (api §8): it accepts the account that asked,
     /// which hears of it in a DM; `me`'s other devices hear of it either way. `POST …/accept`
     /// and a reply's `message` bundle both do it.
-    private func acceptRequest(_ id: ID16, me: Account, except: ID16?) {
+    private func acceptRequest(_ id: ID16, me: Account, except: ID16?, proof: [String: Any]? = nil) {
         guard let conversation = conversations[id], let by = conversation.requests[me.id] else { return }
         accept(me.id, by)
         conversations[id]?.requests[me.id] = nil
-        if !conversation.isGroup, !losesRequestAccepted, let name = byID[by], let a = accounts[name] {
-            for device in a.devices.keys.sorted() {
-                enqueue([
-                    "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
-                ], to: device)
-            }
-        }
+        if !conversation.isGroup { acceptedRow(id, me: me, to: by, proof: proof) }
         for device in me.devices.keys.sorted() where device != except {
             enqueue([
                 "kind": "conversation_state", "at": nowMs(), "conversation_id": id.uuidString, "state": "accepted",
                 "generation": conversation.isGroup ? NSNull() : 1 as Any, "muted_until": NSNull(),
             ], to: device)
         }
+    }
+
+    /// `request_accepted` to the devices of the one who asked, with the statement when there is one.
+    private func acceptedRow(_ id: ID16, me: Account, to asker: ID16, proof: [String: Any]?) {
+        guard !losesRequestAccepted, let name = byID[asker], let a = accounts[name] else { return }
+        var row: [String: Any] = ["kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString]
+        if let proof, !stripsProofs { row["proof"] = proof }
+        for device in a.devices.keys.sorted() { enqueue(row, to: device) }
     }
 
     private func enqueue(_ row: [String: Any], to device: ID16) {
@@ -1052,10 +1095,12 @@ actor FakeServer: MessagesTransport {
                     "muted_until": NSNull(),
                     "generation": conversation.isGroup || conversation.requests.isEmpty ? NSNull() : 1 as Any,
                     "members": conversation.members.map {
-                        [
+                        var member: [String: Any] = [
                             "account_id": $0.uuidString, "role": conversation.admins.contains($0) || !conversation.isGroup ? "admin" : "member",
                             "state": conversation.requests[$0] == nil ? "accepted" : "request",
                         ]
+                        if let proof = conversation.proofs[$0], !stripsProofs { member["proof"] = proof }
+                        return member
                     },
                 ])
             }
@@ -1063,6 +1108,19 @@ actor FakeServer: MessagesTransport {
                 // Ends this account's request: it accepts the account that asked, which hears of it
                 // in a DM; its own other devices hear of it either way (api §8).
                 guard conversation.members.contains(me.id) else { return error(404, "not_found") }
+                // With the device's statement (api §8): kept as sent (the one who asked checks
+                // it), handed on with the row, also when the request ended before it came.
+                if keepsProofs, !conversation.isGroup, let proof = body["proof"] as? [String: Any] {
+                    let waiting = conversation.requests[me.id] != nil
+                    let first = conversation.proofs[me.id] == nil
+                    conversations[id]?.proofs[me.id] = proof
+                    if waiting {
+                        acceptRequest(id, me: me, except: session.device, proof: proof)
+                    } else if first, let asker = conversation.members.first(where: { $0 != me.id }) {
+                        acceptedRow(id, me: me, to: asker, proof: proof)
+                    }
+                    return (200, ["proof": true])
+                }
                 acceptRequest(id, me: me, except: session.device)
                 return (204, nil)
             }

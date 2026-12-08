@@ -214,6 +214,18 @@ final class MessagesStore: Sendable {
                 SELECT 'history.rescan-deletions', x'01' WHERE EXISTS (SELECT 1 FROM engine_value WHERE key = 'history.cursor')
                 """)
         }
+        m.registerMigration("m11.accept-proof") { db in
+            // An accept is proved by the friend's phone (protocol §10A). `accept_proven`: this
+            // device holds proof that the DM's other member accepted (their signed statement, or
+            // a message they wrote here). `accept_owed`: the person accepted on this device and
+            // the server does not hold its statement yet.
+            // A message of theirs already here is that proof (`MessagesEngine.peerWroteSQL`),
+            // read when it is needed: nothing is rewritten here.
+            try db.execute(sql: """
+                ALTER TABLE conversation ADD COLUMN accept_proven INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN accept_owed INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return m
     }
 

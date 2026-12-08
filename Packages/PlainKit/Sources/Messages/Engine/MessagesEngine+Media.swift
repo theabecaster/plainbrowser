@@ -671,8 +671,9 @@ extension MessagesEngine {
     /// `accepted` ends a wait: a request still pending, deleted or under a block reads here as it
     /// did, so the person learns nothing new.
     ///
-    /// `accepted` is the server's word, as the `request_accepted` row is: neither is signed by
-    /// the other side's device (api §8).
+    /// The answer carries the accepting device's statement when the server holds one, and the
+    /// wait ends on that proof (protocol §10A). A bare `accepted` is the server's word, as a bare
+    /// `request_accepted` row is: it counts only before the cut-over (`acceptProofRequired`).
     func recheckRequests() async {
         // A connect while a pass runs asks for one more after it, never a second at once: the
         // running pass may have read the server before what this connect would see.
@@ -713,16 +714,32 @@ extension MessagesEngine {
                 try await self.api.call("GET", "/v1/conversations/\(c.id)", token: token)
             }
             guard let info else { continue }
+            var waits = c.waiting
             let others = info.members.filter { $0.accountID != own.account }
-            if c.uploads, !others.contains(where: { $0.state == .request }) {
-                _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: c.row, in: db) }
-                released = true
-            }
             // The answer must be about this DM: its id, and the one other member whose DM it is
             // (a DM's id is its two members', protocol §4).
-            if c.waiting, info.kind == .dm, others.count == 1, others[0].state == .accepted, let conversation = ID16(uuidString: c.id),
+            if c.waiting, info.kind == .dm, others.count == 1, let conversation = ID16(uuidString: c.id),
                info.id == conversation, Identifiers.dmConversationID(own.account, others[0].accountID) == conversation {
-                await healAccept(conversation, by: others[0].accountID)
+                switch await judgeAccept(others[0].proof, conversation: conversation, peer: others[0].accountID) {
+                case .proven: waits = !(await healAccept(conversation, by: others[0].accountID, proven: true))
+                case .bare:
+                    // Proved already by what this device holds (a message of theirs), or the
+                    // server's word while that still counts.
+                    if await acceptEvident(conversation) {
+                        waits = !(await healAccept(conversation, by: others[0].accountID, proven: true))
+                    } else if others[0].state == .accepted, !(await acceptProofRequired()) {
+                        waits = !(await healAccept(conversation, by: others[0].accountID, proven: false))
+                    }
+                case .refused: Self.log.error("a conversation's accept statement does not hold; ignored")
+                }
+            }
+            // Held photos and files ask again once nobody there is a request. Past the cut-over,
+            // in a DM that still waits for a proved accept, "nobody is a request" is the server's
+            // word, and they stay held.
+            if c.uploads, !others.contains(where: { $0.state == .request }) {
+                if waits, await acceptProofRequired() { continue }
+                _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: c.row, in: db) }
+                released = true
             }
         }
         if released { kickTransfers() }
@@ -737,8 +754,27 @@ extension MessagesEngine {
     /// message (api §8), and an accept read there would send this account's name to someone who
     /// never accepted. And the other account must not be deleted: the server lists a deleted
     /// account's memberships as accepted.
-    private func healAccept(_ conversation: ID16, by account: ID16) async {
-        guard let store, let own else { return }
+    ///
+    /// `proven`: the other member's device signed the accept (protocol §10A), so neither doubt
+    /// applies to what the server said; a deleted account still accepts nothing.
+    @discardableResult
+    private func healAccept(_ conversation: ID16, by account: ID16, proven: Bool) async -> Bool {
+        guard let store, let own else { return false }
+        if proven {
+            noteAccept(conversation)
+            let now = nowMs
+            let ended = (try? await store.write { db -> Bool in
+                guard let id = try db.conversationRowID(conversation) else { return false }
+                return try Self.noteProvenAccept(conversationRow: id, nowMs: now, in: db)
+            }) ?? false
+            guard ended else { return false }
+            didAccept(conversation, by: account)
+            await publishAll()
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+            wakeOutbox()
+            kickTransfers()
+            return true
+        }
         let begun = (try? await store.read { db in
             try db.int(
                 """
@@ -751,7 +787,7 @@ extension MessagesEngine {
                 [conversation.uuidString, account.uuidString, own.account.uuidString]
             ) != nil
         }) ?? false
-        guard begun, let answer = try? await refreshDevices(account), !answer.deleted else { return }
+        guard begun, let answer = try? await refreshDevices(account), !answer.deleted else { return false }
         noteAccept(conversation)
         let now = nowMs
         let healed = (try? await store.write { db -> Bool in
@@ -762,12 +798,13 @@ extension MessagesEngine {
             try Self.applyAccept(conversation: conversation, by: account, nowMs: now, in: db)
             return true
         }) ?? false
-        guard healed else { return }
+        guard healed else { return false }
         didAccept(conversation, by: account)
         await publishAll()
         emit(.messagesChanged(conversationID: conversation.uuidString))
         wakeOutbox()
         kickTransfers()
+        return true
     }
 
     /// "Not Delivered", with Retry: the message and its outbox item fail; the files stay for Retry.

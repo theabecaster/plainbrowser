@@ -1,0 +1,374 @@
+import BrowserCore
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+
+extension MessagesEngine {
+    /// Moves the day from which an accept needs proof (0: passed; `.max`: never).
+    func setAcceptProofFrom(_ ms: UInt64) { acceptProofFrom = ms }
+}
+
+/// An accept is proved by the friend's phone (protocol §10A, api §8 "Accept proofs"; owner
+/// 2026-12-08). Ana asks Ben. Her phone ends the wait, counts him a friend and sends him her name
+/// only on his device's signed word: his accept statement, or a message he wrote her. The
+/// server's bare word counts until the cut-over and never after.
+@Suite(.serialized) struct AcceptProofTests {
+    let server = FakeServer()
+    static let base = URL(string: "https://fake.invalid")!
+    private let media = MediaTests()
+
+    private func signUp(_ handle: String, name: String, cloud: InMemorySecretStore? = nil) async throws -> TestDevice {
+        let d = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: cloud)
+        try await d.signUp(name: handle, handle: handle)
+        if !name.isEmpty { try await d.engine.setProfile(MessagesProfile(name: name)) }
+        try await connect(d)
+        return d
+    }
+
+    private func connect(_ d: TestDevice) async throws {
+        await d.engine.setActive(true)
+        try await eventually("connected", seconds: 30) { await d.probe.connection == .connected }
+    }
+
+    private func stop(_ devices: TestDevice...) async {
+        for d in devices {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
+    private func name(_ d: TestDevice, of account: String) async -> String? {
+        let store = await d.engine.store
+        return (try? await store?.read { db in
+            try String.fetchOne(db, sql: "SELECT display_name FROM contact WHERE account_id = ?", arguments: [account])
+        }) ?? nil
+    }
+
+    private func flags(_ d: TestDevice, _ conversation: String) async -> String {
+        let store = await d.engine.store
+        let text = (try? await store?.read { db -> String? in
+            try Row.fetchOne(db, sql: "SELECT outgoing_request, accept_proven, accept_owed FROM conversation WHERE server_id = ?", arguments: [conversation])
+                .map { "waits=\($0["outgoing_request"] as Int64) proven=\($0["accept_proven"] as Int64) owed=\($0["accept_owed"] as Int64)" }
+        }) ?? nil
+        return text ?? "none"
+    }
+
+    private func waits(_ d: TestDevice, _ conversation: String) async -> Bool? {
+        await d.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept
+    }
+
+    /// Ana ("Ana Lopez") has added Ben ("Ben Ortiz"): a request he has not answered.
+    private func asked(proofsFrom: UInt64 = 0) async throws -> (ana: TestDevice, ben: TestDevice, conversation: String, anaID: String, benID: String) {
+        await server.setDMRequestsAtCreate(true)
+        let ana = try await signUp("ana", name: "Ana Lopez")
+        let ben = try await signUp("ben", name: "Ben Ortiz")
+        await ana.engine.setAcceptProofFrom(proofsFrom)
+        await ben.engine.setAcceptProofFrom(proofsFrom)
+        let check = try await ana.engine.check(handle: "ben", k: nil, scanned: false)
+        let conversation = try await ana.engine.add(check, n: nil)
+        try await eventually("Ben's request") { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
+        try await eventually("Ana waits") { await waits(ana, conversation) == true }
+        return (ana, ben, conversation, await ana.accountID, await ben.accountID)
+    }
+
+    /// Nothing of an accept happened on Ana's phone: she waits, Ben has no name of hers.
+    /// `name`: false where Ana wrote Ben something meanwhile, which carries her name by design.
+    private func expectStillAsked(_ t: (ana: TestDevice, ben: TestDevice, conversation: String, anaID: String, benID: String), name checksName: Bool = true) async throws {
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await flags(t.ana, t.conversation) == "waits=1 proven=0 owed=0")
+        #expect(await waits(t.ana, t.conversation) == true)
+        if checksName { #expect(await name(t.ben, of: t.anaID) == nil) }
+    }
+
+    // MARK: A real accept
+
+    /// Ben taps Accept: his phone signs, the server keeps and hands on the statement, and Ana's
+    /// phone ends the wait on it and sends her name. Past the cut-over.
+    @Test func anAcceptWithItsStatementEndsTheWait() async throws {
+        let t = try await asked()
+        try await t.ben.acceptRequest(t.conversation)
+        try await eventually("Ana no longer waits") { await waits(t.ana, t.conversation) == false }
+        #expect(await flags(t.ana, t.conversation) == "waits=0 proven=1 owed=0")
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=0"))
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        #expect(await server.proof(of: benID, in: id) != nil)
+        try await eventually("Ben knows Ana's name", seconds: 30) { await name(t.ben, of: t.anaID) == "Ana Lopez" }
+        try await eventually("Ana knows Ben's name", seconds: 30) { await name(t.ana, of: t.benID) == "Ben Ortiz" }
+        await stop(t.ana, t.ben)
+    }
+
+    /// The row never came: the connect reads the statement with the conversation and ends the
+    /// wait on it.
+    @Test func aLostNoticeIsHealedByTheStatementAtTheConnect() async throws {
+        let t = try await asked()
+        await server.loseRequestAccepted(true)
+        try await t.ben.acceptRequest(t.conversation)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await waits(t.ana, t.conversation) == true)
+        await server.dropStreams()
+        try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
+        #expect(await flags(t.ana, t.conversation) == "waits=0 proven=1 owed=0")
+        try await eventually("Ben knows Ana's name", seconds: 30) { await name(t.ben, of: t.anaID) == "Ana Lopez" }
+        await stop(t.ana, t.ben)
+    }
+
+    // MARK: Forgery
+
+    /// A server that says Ben accepted, by a row and by the state it reports, with no statement:
+    /// past the cut-over nothing happens. A held photo stays held, though the server would take it.
+    @Test func aForgedAcceptIsRefused() async throws {
+        let t = try await asked()
+        // The row alone, first: nothing of Ana's goes to Ben.
+        await server.forgeAccepted(t.conversation, by: t.benID, to: "ana")
+        try await expectStillAsked(t)
+        let picks = MediaTests.Picks()
+        _ = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: t.ana, in: t.conversation)
+        let store = try #require(await t.ana.engine.store)
+        let held: @Sendable () async -> Bool = {
+            ((try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE state = 6 AND last_error = ?", [MessagesEngine.uploadHeld]) }) ?? nil) == 1
+        }
+        try await eventually("the photo is held") { await held() }
+        let reserves = await server.count("POST /v1/attachments")
+
+        await server.forgeAccepted(t.conversation, by: t.benID, to: "ana")
+        try await expectStillAsked(t, name: false)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID)), anaID = try #require(ID16(uuidString: t.anaID))
+        await server.pretendAccepted(id, member: benID)
+        await server.forgeAccepted(t.conversation, by: t.benID, to: "ana")
+        await server.dropStreams()
+        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await expectStillAsked(t, name: false)
+        #expect(await t.ana.engine.peerAccepted(accountID: t.benID) == false)
+        #expect(await held())
+        #expect(await server.count("POST /v1/attachments") == reserves)
+        // Ben still holds a request, and accepting it for real works.
+        await server.pretendRequest(id, member: benID, from: anaID)
+        try await t.ben.acceptRequest(t.conversation)
+        try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
+        try await eventually("the photo goes", seconds: 30) { await t.ben.texts(in: t.conversation).contains("media:1:") }
+        await stop(t.ana, t.ben)
+    }
+
+    /// A statement that is there and wrong is never an accept, before the cut-over too: garbage,
+    /// one signed by Ana's own device, and Ben's real statement for another conversation.
+    @Test(arguments: ["garbage", "own", "elsewhere"]) func aStatementThatDoesNotHoldIsRefused(_ kind: String) async throws {
+        let t = try await asked(proofsFrom: .max)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID)), anaID = try #require(ID16(uuidString: t.anaID))
+        var proof = FakeServer.Proof(ap: "eA", sig: "eA")
+        var cat: TestDevice?
+        switch kind {
+        case "own":
+            // Ana's device key, the right DM and request, Ben named as the one who accepts.
+            let create = try #require(await t.ana.engine.chain(of: id)?.receive.first?.commit)
+            let own = try #require(await t.ana.engine.own), key = try #require(await t.ana.engine.deviceKey)
+            let signed = try SignedAccept(
+                signing: AcceptStatement(
+                    conversationID: id, requestHash: create.commitHash, requesterAccount: anaID, acceptorAccount: benID,
+                    acceptorDevice: own.device, issuedAt: await t.ana.engine.nowMs
+                ),
+                with: key
+            )
+            proof = FakeServer.Proof(ap: Base64URL.encode(signed.ap), sig: Base64URL.encode(signed.sig))
+        case "elsewhere":
+            // Cat asks Ben too, and Ben accepts her: a real statement of Ben's, for her DM.
+            let c = try await signUp("cat", name: "Cat")
+            cat = c
+            let other = try await c.engine.add(try await c.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+            try await t.ben.acceptRequest(other)
+            let otherID = try #require(ID16(uuidString: other))
+            try await eventually("the server holds it") { await server.proof(of: benID, in: otherID) != nil }
+            proof = try #require(await server.proof(of: benID, in: otherID))
+        default: break
+        }
+        await server.forgeAccepted(t.conversation, by: t.benID, proof: proof, to: "ana")
+        try await expectStillAsked(t)
+        await server.pretendAccepted(id, member: benID, proof: proof)
+        await server.dropStreams()
+        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await expectStillAsked(t)
+        #expect(await t.ana.engine.peerAccepted(accountID: t.benID) == false)
+        if let cat { await stop(cat) }
+        await stop(t.ana, t.ben)
+    }
+
+    // MARK: Builds and servers from before proofs
+
+    /// Before the cut-over a bare accept counts, as a friend's older build sends it.
+    @Test func aBareAcceptCountsBeforeTheCutOver() async throws {
+        let t = try await asked(proofsFrom: .max)
+        await server.setStripsProofs(true)
+        try await t.ben.acceptRequest(t.conversation)
+        try await eventually("Ana no longer waits") { await waits(t.ana, t.conversation) == false }
+        #expect(await flags(t.ana, t.conversation) == "waits=0 proven=0 owed=0")
+        try await eventually("Ben knows Ana's name", seconds: 30) { await name(t.ben, of: t.anaID) == "Ana Lopez" }
+        await stop(t.ana, t.ben)
+    }
+
+    /// Past it a bare accept counts for nothing (a stripped statement, an older build's accept),
+    /// by the row or at a connect. When Ben writes, his message is his device's signed word.
+    @Test func pastTheCutOverABareAcceptWaitsForTheFriendsOwnWord() async throws {
+        let t = try await asked()
+        await server.setStripsProofs(true)
+        try await t.ben.acceptRequest(t.conversation)
+        try await expectStillAsked(t)
+        await server.dropStreams()
+        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await expectStillAsked(t)
+        _ = await t.ben.send("hello", in: t.conversation)
+        try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
+        #expect(await flags(t.ana, t.conversation) == "waits=0 proven=1 owed=0")
+        try await eventually("Ben knows Ana's name", seconds: 30) { await name(t.ben, of: t.anaID) == "Ana Lopez" }
+        await stop(t.ana, t.ben)
+    }
+
+    /// The cut-over itself: an accept taken on the server's word before it waits again after it,
+    /// and stays so when the phone's clock goes back. The statement, once the server hands it
+    /// over, ends the wait.
+    @Test func theCutOverAsksAgainForAcceptsNeverProved() async throws {
+        let t = try await asked(proofsFrom: .max)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID)), anaID = try #require(ID16(uuidString: t.anaID))
+        // Forged while a bare accept still counted.
+        await server.pretendAccepted(id, member: benID)
+        await server.forgeAccepted(t.conversation, by: t.benID, to: "ana")
+        try await eventually("taken on the server's word") { await waits(t.ana, t.conversation) == false }
+        await t.ana.engine.setAcceptProofFrom(0)
+        await server.dropStreams()
+        try await eventually("waits again") { await waits(t.ana, t.conversation) == true }
+        await t.ana.engine.setAcceptProofFrom(.max)
+        #expect(await t.ana.engine.acceptProofRequired())
+        await server.dropStreams()
+        try await eventually("connected again") { await t.ana.probe.connection == .connected }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await waits(t.ana, t.conversation) == true)
+        // Ben accepts for real.
+        await server.pretendRequest(id, member: benID, from: anaID)
+        try await t.ben.acceptRequest(t.conversation)
+        try await eventually("Ana no longer waits", seconds: 30) { await waits(t.ana, t.conversation) == false }
+        #expect(await flags(t.ana, t.conversation) == "waits=0 proven=1 owed=0")
+        await stop(t.ana, t.ben)
+    }
+
+    /// A server from before proofs answers 204: the statement stays owed and goes at a later
+    /// connect, and Ana's phone, which took the bare accept, then holds the proof.
+    @Test func aStatementAnOlderServerDroppedGoesAgain() async throws {
+        let t = try await asked(proofsFrom: .max)
+        await server.setKeepsProofs(false)
+        try await t.ben.acceptRequest(t.conversation)
+        try await eventually("Ana no longer waits") { await waits(t.ana, t.conversation) == false }
+        #expect(await flags(t.ana, t.conversation) == "waits=0 proven=0 owed=0")
+        #expect(await flags(t.ben, t.conversation).hasSuffix("owed=1"))
+        await server.setKeepsProofs(true)
+        await server.dropStreams()
+        try await eventually("no longer owed", seconds: 30) { await flags(t.ben, t.conversation).hasSuffix("owed=0") }
+        try await eventually("proved on Ana's phone", seconds: 30) { await flags(t.ana, t.conversation) == "waits=0 proven=1 owed=0" }
+        await stop(t.ana, t.ben)
+    }
+
+    // MARK: Several phones
+
+    /// Ana has two phones: both hear the accept and check it. A third, set up after, reads the
+    /// statement with the conversation and does not wait.
+    @Test func everyPhoneOfTheOneWhoAskedChecksTheStatement() async throws {
+        await server.setDMRequestsAtCreate(true)
+        let cloud = InMemorySecretStore()
+        let ana = try await signUp("ana", name: "Ana Lopez", cloud: cloud)
+        let ben = try await signUp("ben", name: "Ben Ortiz")
+        let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: cloud)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("the second phone is ready", seconds: 30) { await second.probe.account.isReady }
+        for d in [ana, ben, second] { await d.engine.setAcceptProofFrom(0) }
+        try await connect(second)
+        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        try await eventually("both of Ana's phones wait", seconds: 30) {
+            let a = await waits(ana, conversation), b = await waits(second, conversation)
+            return a == true && b == true
+        }
+        try await ben.acceptRequest(conversation)
+        for d in [ana, second] {
+            try await eventually("no longer waits", seconds: 30) { await waits(d, conversation) == false }
+            #expect(await flags(d, conversation) == "waits=0 proven=1 owed=0")
+        }
+        let third = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: cloud)
+        await third.engine.setAcceptProofFrom(0)
+        try await third.engine.signInForDevelopment(name: "ana")
+        try await eventually("the third phone is ready", seconds: 30) { await third.probe.account.isReady }
+        try await connect(third)
+        try await eventually("the conversation is there", seconds: 30) { await waits(third, conversation) != nil }
+        #expect(await flags(third, conversation) == "waits=0 proven=1 owed=0")
+        await stop(ana, ben, second, third)
+    }
+
+    /// A new phone of Ana's with no statement to read (stripped) waits, past the cut-over, until
+    /// the history log brings a message Ben wrote her: his device's signed word.
+    @Test func aNewPhoneTakesTheFriendsMessageFromHistoryAsProof() async throws {
+        await server.setDMRequestsAtCreate(true)
+        let cloud = InMemorySecretStore()
+        let ana = try await signUp("ana", name: "Ana Lopez", cloud: cloud)
+        let ben = try await signUp("ben", name: "Ben Ortiz")
+        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        await server.setStripsProofs(true)
+        try await ben.acceptRequest(conversation)
+        try await eventually("Ana no longer waits") { await waits(ana, conversation) == false }
+        _ = await ben.send("hello", in: conversation)
+        try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
+        // Give the history log its upload.
+        try await Task.sleep(for: .milliseconds(400))
+        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: cloud)
+        await new.engine.setAcceptProofFrom(0)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the new phone is ready", seconds: 30) { await new.probe.account.isReady }
+        try await connect(new)
+        try await eventually("Ben's message is back", seconds: 30) { await new.texts(in: conversation) == ["hello"] }
+        try await eventually("the new phone does not wait", seconds: 30) { await waits(new, conversation) == false }
+        #expect(await flags(new, conversation).hasPrefix("waits=0 proven=1"))
+        await stop(ana, ben, new)
+    }
+
+    // MARK: Only where the person acted, and never after a block
+
+    /// Ben's second phone hears that the account accepted (a row, the server's word): it signs
+    /// nothing.
+    @Test func aPhoneThatOnlyHeardOfTheAcceptSignsNothing() async throws {
+        await server.setDMRequestsAtCreate(true)
+        let cloud = InMemorySecretStore()
+        let ana = try await signUp("ana", name: "Ana Lopez")
+        let ben = try await signUp("ben", name: "Ben Ortiz", cloud: cloud)
+        let second = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: cloud)
+        try await second.engine.signInForDevelopment(name: "ben")
+        try await eventually("the second phone is ready", seconds: 30) { await second.probe.account.isReady }
+        try await connect(second)
+        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        try await eventually("the request is on Ben's second phone", seconds: 30) { await second.probe.requests.contains { $0.id == conversation } }
+        // The server says so though nobody accepted.
+        await server.inject([
+            "kind": "conversation_state", "at": UInt64(Date().timeIntervalSince1970 * 1000), "conversation_id": conversation, "state": "accepted",
+            "generation": 1, "muted_until": NSNull(),
+        ], to: "ben")
+        try await eventually("the second phone took the state", seconds: 30) { await !second.probe.requests.contains { $0.id == conversation } }
+        await server.dropStreams()
+        try await eventually("connected again") { await second.probe.connection == .connected }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await server.count("/accept") == 0)
+        let id = try #require(ID16(uuidString: conversation)), benID = try #require(ID16(uuidString: await ben.accountID))
+        #expect(await server.proof(of: benID, in: id) == nil)
+        await stop(ana, ben, second)
+    }
+
+    /// Ana blocked Ben after she asked. His accept, however well proved, gets none of her name.
+    @Test func anAcceptAfterABlockSendsNothing() async throws {
+        let t = try await asked()
+        try await t.ana.engine.setBlocked(true, accountID: t.benID)
+        try await t.ben.acceptRequest(t.conversation)
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        try await eventually("the server holds the statement") { await server.proof(of: benID, in: id) != nil }
+        try await eventually("Ana's phone took it") { await flags(t.ana, t.conversation).contains("proven=1") }
+        try await Task.sleep(for: .milliseconds(400))
+        let store = try #require(await t.ana.engine.store)
+        let sent = try await store.read { db in try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [t.conversation]) }
+        #expect(sent == 0)
+        #expect(await name(t.ben, of: t.anaID) == nil)
+        await stop(t.ana, t.ben)
+    }
+}

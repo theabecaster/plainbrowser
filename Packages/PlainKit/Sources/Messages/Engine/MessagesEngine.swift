@@ -286,6 +286,14 @@ actor MessagesEngine: MessagesBackend {
     /// Where the next recheck's window of waiting DMs starts (newest first): each connect looks
     /// at the next ones, so a request older than the window is reached in turn.
     var requestRecheckOffset = 0
+    /// This phone passed the day from which an accept needs proof (`acceptProofRequired`); read
+    /// from the store once, and never false again after.
+    var acceptLatched = false
+    var acceptLatchRead = false
+    /// `FixedChoices.messagesAcceptProofRequiredFromMs`; tests move it.
+    var acceptProofFrom = FixedChoices.messagesAcceptProofRequiredFromMs
+    /// One pass of `sendOwedAccepts` at a time.
+    var owedAcceptsRunning = false
     /// Accounts whose earlier device lists this run fetched to check an old commit (`chain(of:)`),
     /// and the fetches on their way, which a second caller waits for.
     var listHistoryDone: Set<ID16> = []

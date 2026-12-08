@@ -375,12 +375,7 @@ extension MessagesEngine {
             await self.forget(forget)
             return r.conversationID
         case .requestAccepted(let r):
-            noteAccept(r.conversationID)
-            try await store.write { db in
-                try Self.applyAccept(conversation: r.conversationID, by: r.accountID, nowMs: now, in: db)
-                try self.commitQueue(r.q, in: db)
-            }
-            didAccept(r.conversationID, by: r.accountID)
+            try await takeAcceptRow(r, nowMs: now)
             return r.conversationID
         case .block(let r):
             blockChanges += 1
@@ -624,10 +619,25 @@ extension MessagesEngine {
         let listed = state
         // A DM whose other member has not accepted yet is a request this account sent (on a new
         // phone too), not a friend.
-        let outgoing = commit.commit.kind == .dm && mine == .accepted
+        var outgoing = commit.commit.kind == .dm && mine == .accepted
             && info.members.contains { $0.accountID != own.account && $0.state == .request }
         chains[conversation] = chain
         let account = own.account
+        // "Accepted" is the server's word (protocol §10A). In a DM this account made, the other
+        // member's statement decides: one that holds is the accept, one that does not never is,
+        // and none counts only before the cut-over. A message of theirs that the history log
+        // brings later ends the wait then (`applyBody`).
+        var proven = false
+        if commit.commit.kind == .dm, mine == .accepted, !outgoing, commit.commit.actorAccount == account,
+           let them = info.members.first(where: { $0.accountID != account }),
+           Identifiers.dmConversationID(account, them.accountID) == conversation {
+            switch await judgeAccept(them.proof, conversation: conversation, peer: them.accountID) {
+            case .proven: proven = true
+            case .refused: outgoing = true
+            case .bare: outgoing = await acceptProofRequired()
+            }
+        }
+        let acceptProven = proven, asked = outgoing
         // Every member's handle and keys, so a group shows who is in it and can be answered.
         await loadPins(chain.receiveState.members.map(\.account))
         // The person who put this account in: the creator, or the actor of the commit that added it.
@@ -646,7 +656,8 @@ extension MessagesEngine {
                         sql: "UPDATE conversation SET added_by_contact_id = ? WHERE id = ?", arguments: [try db.contactID(adder, nowMs: now), id]
                     )
                 }
-                if outgoing { try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id]) }
+                if asked { try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id]) }
+                if acceptProven { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE id = ?", arguments: [id]) }
             }
             try self.commitQueue(row.q, in: db)
         }
@@ -1177,15 +1188,56 @@ extension MessagesEngine {
     /// The other side accepted, in the caller's transaction: held items go (api §14
     /// `request_pending`), and the one who accepted is a friend.
     nonisolated static func applyAccept(conversation: ID16, by account: ID16, nowMs: UInt64, in db: Database) throws {
-        if let id = try db.conversationRowID(conversation) {
-            try db.execute(sql: "UPDATE conversation SET outgoing_request = 0 WHERE id = ?", arguments: [id])
-            try db.execute(
-                sql: "UPDATE outbox SET state = 1, next_attempt_at = ? WHERE conversation_id = ? AND state = 0", arguments: [Int64(nowMs), id]
-            )
-            // Photos and files that waited go up now.
-            try Self.releaseHeldUploads(conversationRow: id, in: db)
-        }
+        guard let id = try db.conversationRowID(conversation) else { return }
+        try applyAccept(conversationRow: id, by: account, nowMs: nowMs, in: db)
+    }
+
+    nonisolated static func applyAccept(conversationRow id: Int64, by account: ID16, nowMs: UInt64, in db: Database) throws {
+        try db.execute(sql: "UPDATE conversation SET outgoing_request = 0 WHERE id = ?", arguments: [id])
+        try db.execute(
+            sql: "UPDATE outbox SET state = 1, next_attempt_at = ? WHERE conversation_id = ? AND state = 0", arguments: [Int64(nowMs), id]
+        )
+        // Photos and files that waited go up now.
+        try Self.releaseHeldUploads(conversationRow: id, in: db)
         try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [account.uuidString])
+    }
+
+    /// A `request_accepted` row (api §8): an accept only where the other member's device proves
+    /// it, or, before the cut-over, on the server's word as older builds send it. The row names
+    /// this account's DM with the account it says accepted; anything else is no accept. Applied
+    /// once: a row for a DM that no longer waits changes nothing but the proof kept with it.
+    private func takeAcceptRow(_ r: Wire.RequestAcceptedRow, nowMs now: UInt64) async throws {
+        guard let store, let own else { return }
+        var verdict = AcceptVerdict.refused
+        if r.accountID != own.account, Identifiers.dmConversationID(own.account, r.accountID) == r.conversationID {
+            verdict = await judgeAccept(r.proof, conversation: r.conversationID, peer: r.accountID)
+        }
+        // The server's word alone: not past the cut-over, and never for a DM that holds no
+        // request of this account's (the other member made it: nothing waits there).
+        let counts: Bool = switch verdict {
+        case .proven: true
+        case .bare: !(await acceptProofRequired())
+        case .refused: false
+        }
+        guard counts else {
+            Self.log.error("request_accepted without a proof that holds; ignored")
+            try await store.write { db in try self.commitQueue(r.q, in: db) }
+            return
+        }
+        noteAccept(r.conversationID)
+        let proven = verdict == .proven
+        let ended = try await store.write { db -> Bool in
+            try self.commitQueue(r.q, in: db)
+            guard let id = try db.conversationRowID(r.conversationID) else { return false }
+            if proven { return try Self.noteProvenAccept(conversationRow: id, nowMs: now, in: db) }
+            guard try db.int(
+                "SELECT 1 FROM conversation c JOIN contact p ON p.id = c.peer_contact_id WHERE c.id = ? AND c.kind = 0 AND c.outgoing_request = 1 AND p.state != ?",
+                [id, StoredContactState.deleted.rawValue]
+            ) != nil else { return false }
+            try Self.applyAccept(conversationRow: id, by: r.accountID, nowMs: now, in: db)
+            return true
+        }
+        if ended { didAccept(r.conversationID, by: r.accountID) }
     }
 
     /// After the accept is stored.
@@ -1196,6 +1248,7 @@ extension MessagesEngine {
         // before it was read lost them (api §8, `void`). The photo goes under the ref already
         // sent while the server keeps it. Off this row's processing: the queue does not wait
         // for an upload.
+        // Never to someone this account blocked since it asked (`sendProfileIfNeeded`).
         Task { await self.resendProfile(to: conversation) }
         // People Nearby shows the match live.
         let accepted = account.uuidString.lowercased()

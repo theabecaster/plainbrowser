@@ -72,7 +72,16 @@ extension MessagesEngine {
                     """,
                 arguments: [conversation.uuidString]
             ), (row["state"] as Int64) == StoredConversationState.active.rawValue,
-            withMessage || (row["outgoing_request"] as Int64) == 0
+            withMessage || (row["outgoing_request"] as Int64) == 0,
+            // Never to a DM whose other member this account blocked: the server drops it, and
+            // nothing here relies on the server for that.
+            try db.int(
+                """
+                SELECT 1 FROM conversation c JOIN contact p ON p.id = c.peer_contact_id JOIN block b ON b.account_id = p.account_id
+                WHERE c.id = ? AND c.kind = 0
+                """,
+                [row["id"] as Int64]
+            ) == nil
             else { return false }
             let sent: Int64 = row["profile_sent"]
             guard sent != 1 else { return false }

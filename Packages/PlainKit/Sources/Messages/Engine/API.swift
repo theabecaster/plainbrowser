@@ -115,6 +115,15 @@ struct MessagesAPI: Sendable {
         }
     }
 
+    /// As `call`, for an endpoint whose answer may have no body (204, or an older server): nil then.
+    func callOptional<Response: Decodable>(
+        _ method: String, _ path: String, token: String?, body: any Encodable, as type: Response.Type = Response.self
+    ) async throws(APIError) -> Response? {
+        guard let encoded = try? Wire.encode(body) else { throw .http(status: 0, code: "encode", body: Data(), retryAfter: nil) }
+        let (data, _) = try await send(request(method, path, token: token, body: encoded))
+        return data.isEmpty ? nil : try? Wire.decode(Response.self, from: data)
+    }
+
     func run(_ method: String, _ path: String, token: String?, body: (any Encodable)? = nil, idempotencyKey: String? = nil) async throws(APIError) {
         _ = try await call(method, path, token: token, body: body, idempotencyKey: idempotencyKey, as: Empty.self)
     }

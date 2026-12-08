@@ -295,6 +295,7 @@ extension MessagesEngine {
         guard let store else { return }
         let now = nowMs
         var changed = true
+        let proofRequired = await acceptProofRequired()
         switch outcome {
         case .sent(let seq, let at, let excluded):
             _ = try? await store.write { db in
@@ -372,13 +373,17 @@ extension MessagesEngine {
                 // A send that was held for an accept went: the accept came, even if its row never
                 // reached this phone, and the conversation no longer waits. (A request the other
                 // side deleted takes this send as its new one; the next send held marks it again.)
-                try db.execute(
-                    sql: """
-                        UPDATE conversation SET outgoing_request = 0 WHERE id = ?
-                          AND EXISTS (SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND last_error = 'request_pending')
-                        """,
-                    arguments: item.rowArguments(after: item.conversationRow)
-                )
+                // The server's word: past the cut-over a send it takes ends no wait, and the
+                // connect's recheck asks for the accept's proof instead (protocol §10A).
+                if !proofRequired {
+                    try db.execute(
+                        sql: """
+                            UPDATE conversation SET outgoing_request = 0 WHERE id = ?
+                              AND EXISTS (SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND last_error = 'request_pending')
+                            """,
+                        arguments: item.rowArguments(after: item.conversationRow)
+                    )
+                }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
             }
             // The first message of a new DM is the request the other side sees.
@@ -628,7 +633,13 @@ extension MessagesEngine {
         kickTransfers()
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.
-        Task { await self.recheckRequests() }
+        // First, past the cut-over: accepts never proved wait again, and the recheck asks for
+        // their statements. Then the statements this device owes for accepts made on it.
+        Task {
+            _ = await self.acceptProofRequired()
+            await self.recheckRequests()
+            await self.sendOwedAccepts()
+        }
         guard moved > 0 else { return }
         await publishAll()
         for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
@@ -817,8 +828,22 @@ extension MessagesEngine {
         let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
         }
-        let theirs = info?.members.first { $0.accountID == peer }?.state
-        let asked = theirs == .request || (fresh && asksFirst && theirs == .accepted && info?.generation == nil)
+        let them = info?.members.first { $0.accountID == peer }
+        let theirs = them?.state
+        var asked = theirs == .request || (fresh && asksFirst && theirs == .accepted && info?.generation == nil)
+        // A DM this account made is a request it sent until the other member's device proves the
+        // accept (protocol §10A): "accepted" here is the server's word. A statement that does not
+        // hold is never an accept; none at all counts only before the cut-over, unless this
+        // device already holds their message. A DM made again after the server lost it keeps
+        // what this device knew.
+        if !asked, !replacing, signed.commit.actorAccount == own.account {
+            switch await judgeAccept(them?.proof, conversation: conversation, peer: peer) {
+            case .proven: break
+            case .refused: asked = true
+            case .bare:
+                if await acceptProofRequired() { asked = !(await acceptEvident(conversation)) }
+            }
+        }
         // Their accept may have landed while this waited: it wins.
         if asked, !acceptsWhileCreating.contains(conversation) {
             _ = try? await store.write { db in

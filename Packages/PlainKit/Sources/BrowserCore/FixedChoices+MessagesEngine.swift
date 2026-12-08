@@ -84,6 +84,15 @@ extension FixedChoices {
     /// unanswered requests asks a few small questions per connect, not one per request it ever
     /// sent; the window moves on at each connect (newest first), so an older one is reached in turn.
     public static let messagesRequestRecheckLimit = 20
+    /// From this moment (Unix ms: 2027-03-15 00:00 UTC) an accept counts only with proof made by
+    /// the accepting friend's phone (docs/messages-protocol.md §10A; decisions.md, "An accept is
+    /// proved by the friend's phone"). Before it a bare accept, the server's word, still counts:
+    /// builds from before 2026-12-08 sign nothing, and a friend on one could not be accepted
+    /// otherwise. The date is the day the last such build has expired: TestFlight builds stop
+    /// running 90 days after upload, and Plain is not on the App Store yet. It moves later if
+    /// the first build with proofs is uploaded after 2026-12-15, never earlier. A phone that has
+    /// passed it once stays past it, whatever its clock says later.
+    public static let messagesAcceptProofRequiredFromMs: UInt64 = 1_805_068_800_000
     /// "Not Delivered" for want of an answer is tried again by itself when the connection comes
     /// back, for messages sent within this long: a message from this morning still goes once the
     /// phone is online; one from last week waits for the person's Retry (it may no longer fit).

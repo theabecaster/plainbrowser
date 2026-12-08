@@ -550,6 +550,8 @@ extension MessagesEngine {
         trust = [:]
         resetTyping()
         chains = [:]
+        acceptLatched = false
+        acceptLatchRead = false
         offered = [:]
         dataKeys = nil
         lastSettings = nil
@@ -1327,6 +1329,8 @@ extension MessagesEngine {
         trust = [:]
         resetTyping()
         chains = [:]
+        acceptLatched = false
+        acceptLatchRead = false
         offered = [:]
         dataKeys = nil
         lastSettings = nil

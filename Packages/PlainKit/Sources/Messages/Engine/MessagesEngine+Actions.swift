@@ -85,9 +85,9 @@ extension MessagesEngine {
         let conversation = try conversationID(requestID)
         guard let store else { throw MessagesError.notSignedIn }
         do {
-            try await authed { token throws(APIError) in
-                try await self.api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
-            }
+            // With this device's signed statement (protocol §10A): the one who asked takes the
+            // accept from it, not from the server's word.
+            try await authed { token throws(APIError) in try await self.postAccept(conversation, token: token) }
         } catch { throw surfaced(error) }
         _ = try? await store.write { db in
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])

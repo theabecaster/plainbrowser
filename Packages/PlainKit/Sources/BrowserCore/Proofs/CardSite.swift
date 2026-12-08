@@ -79,6 +79,16 @@ extension PostCard {
     /// The SF Symbol on the card: the site's, or a link's.
     public var markSymbol: String { site?.symbolName ?? "link" }
 
+    /// A person's or a page's own address on a social site (`instagram.com/natgeo`,
+    /// `threads.com/@zuck`, `facebook.com/NASA`), not a post: its picture is a profile picture,
+    /// which the card shows small (`FixedChoices.messagesCardProfilePictureSide`).
+    public var isProfile: Bool {
+        guard platform == nil, let key = site?.key, [.instagram, .tiktok, .x, .facebook, .threads].contains(key) else { return false }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        // A story's card is its account's (Instagram shows a signed-out reader nothing else).
+        return parts.count == 1 || (key == .instagram && parts.count == 2 && parts[0] == "stories")
+    }
+
     /// The address's host without `www.`: what a card of no known site is called.
     public var hostName: String? {
         guard var host = url.host()?.lowercased(), !host.isEmpty else { return nil }

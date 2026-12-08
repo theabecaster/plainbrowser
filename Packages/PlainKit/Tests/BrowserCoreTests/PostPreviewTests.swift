@@ -218,4 +218,15 @@ import Testing
         #expect(key("https://notinstagram.com/p/x") == nil && key("https://instagram.com.evil.example/p/x") == nil)
         #expect(key("https://www.apple.com/music/") == nil && key("https://www.spotify.com/us/") == nil)
     }
+
+    @Test func aProfileIsToldFromAPost() {
+        func profile(_ link: String) -> Bool {
+            let url = URL(string: link)!
+            return PostCard(url: url, platform: SocialLink(url)?.platform).isProfile
+        }
+        #expect(profile("https://www.instagram.com/natgeo/") && profile("https://www.threads.com/@zuck") && profile("https://www.facebook.com/NASA/"))
+        #expect(profile("https://www.instagram.com/stories/natgeo/"))
+        #expect(!profile("https://www.instagram.com/p/CUyGAcRJBLx/") && !profile("https://www.threads.com/@zuck/post/abc"))
+        #expect(!profile("https://arstechnica.com/gadgets") && !profile("https://www.facebook.com/NASA/videos/1/"))
+    }
 }

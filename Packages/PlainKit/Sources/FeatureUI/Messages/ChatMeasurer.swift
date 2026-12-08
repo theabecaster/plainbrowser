@@ -77,10 +77,13 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     /// A post's words are its caption; a page's or a song's are its title (the headline), with
     /// the description only when there is no title.
     static func captionText(_ card: PostCard) -> String? {
-        switch card.site?.key {
+        let text = switch card.site?.key {
         case .instagram, .tiktok, .x, .threads, .facebook: card.caption ?? card.title
         default: card.title ?? card.caption
         }
+        // Words that only repeat the first line add height and nothing else ("Ars Technica").
+        guard let text, text.caseInsensitiveCompare(authorText(card)) != .orderedSame else { return nil }
+        return text
     }
 
     /// The site's name at the header's end, when the first line does not already say it.
@@ -99,7 +102,7 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     init(card: PostCard, width: CGFloat, fonts: ChatFonts) {
         var width = width
         // A tall picture narrows its card (never under 200 pt) so the picture keeps its shape.
-        if let aspect = card.imageAspect, !card.isFallback || card.imageData != nil {
+        if let aspect = card.imageAspect, !card.isProfile, !card.isFallback || card.imageData != nil {
             let clamped = min(max(aspect, Self.aspects.lowerBound), Self.aspects.upperBound)
             let limit = CGFloat(FixedChoices.messagesCardPictureMaxHeight)
             if (width - Self.padding * 2) / clamped > limit {
@@ -122,14 +125,28 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         let authorX = mark.maxX + 6
         author = CGRect(x: authorX, y: y, width: max(0, platform.minX - (platformWidth > 0 ? Self.gap : 0) - authorX), height: headerHeight)
         y += headerHeight
-        if let aspect = card.imageAspect, !card.isFallback || card.imageData != nil {
+        let hasPicture = card.imageAspect != nil && (!card.isFallback || card.imageData != nil)
+        if hasPicture, card.isProfile {
+            // A profile's picture: a small square, its words beside it.
+            y += Self.gap
+            let side = CGFloat(FixedChoices.messagesCardProfilePictureSide)
+            image = CGRect(x: Self.padding, y: y, width: side, height: side)
+            if let text = Self.captionText(card) {
+                let textWidth = inner - side - Self.gap
+                let lines = Array(repeating: "A", count: Self.captionLines).joined(separator: "\n")
+                let limit = ChatMeasurer.height(of: lines, font: fonts.cardCaption, width: textWidth)
+                let height = min(side, limit, ChatMeasurer.height(of: text, font: fonts.cardCaption, width: textWidth))
+                caption = CGRect(x: Self.padding + side + Self.gap, y: y + ((side - height) / 2).rounded(), width: textWidth, height: height)
+            }
+            y += side
+        } else if let aspect = card.imageAspect, hasPicture {
             let clamped = min(max(aspect, Self.aspects.lowerBound), Self.aspects.upperBound)
             y += Self.gap
             let height = (inner / clamped).rounded()
             image = CGRect(x: Self.padding, y: y, width: inner, height: height)
             y += height
         }
-        if let text = Self.captionText(card) {
+        if caption == nil, let text = Self.captionText(card) {
             y += Self.gap
             // The lines' own height as the text system lays them out (the font's leading between
             // them included: a limit of line heights alone left room for one line only).

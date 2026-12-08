@@ -122,7 +122,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
   the line's end. Then the picture at its own shape (9:16 for a reel or a Short, never taller than
   340 pt), with a play glyph for video and the length where the site says it. Then two lines: a
   post's caption, a page's headline, a song's title. A card with nothing read adds its address
-  and never says only "Link". In the composer the card's row shows as soon as a link settles,
+  and never says only "Link". A person's or a page's own address (a profile, not a post) shows its picture as a small square beside the words. Words that only repeat the first line are left out. In the composer the card's row shows as soon as a link settles,
   with a spinner where the picture goes; Send waits for it 1.5 s at most.
 - **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
   + leads the composer's field (Photos, Camera, Files); what is picked waits in a tray above the

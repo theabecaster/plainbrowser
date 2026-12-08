@@ -13,6 +13,10 @@ extension FixedChoices {
     /// A card's picture is never taller than this: a tall video narrows its card instead, so one
     /// post does not take the whole conversation and what was said about it stays on screen.
     public static let messagesCardPictureMaxHeight = 340.0
+    /// A profile's picture on its card (a person's or a page's address, not a post): a small
+    /// square beside the words, so a face does not take the room a post's picture does
+    /// (design round, 2026-12-07).
+    public static let messagesCardProfilePictureSide = 64.0
     /// The conversation's column on a wide screen: messages and the composer share its edges,
     /// centered, so neither side's messages sit a screen away from the other's.
     public static let messagesColumnMaxWidth = 680.0

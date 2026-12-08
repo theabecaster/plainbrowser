@@ -11793,6 +11793,9 @@ Owner: "make reactions quote the message like iMessage does".
   say "your message" as before. Two sources are proposed in the spec (a sealed
   `target_preview` in the reaction body, recommended; or a local quote file). Either needs the
   lead's decision: one changes the protocol, the other the storage contract.
+- **Owner decision (2026-12-08): keep "your message".** Neither source is built. No quote of the
+  message text in a reaction row, so nothing unsent can ever show. Both proposals stay in the spec
+  as not chosen.
 - **Never "your" for someone else's message.** The server's `quiet` is the sender's claim; the
   row now checks the signed `target_author` and says "Reacted ❤️ to a message" otherwise.
 - **A removal pushes nothing.** The sender now sends a reaction removal with `notify: none`

@@ -295,18 +295,28 @@ struct PassportPage: Equatable {
 }
 
 /// The Passport's crossings: a leaving part's ink goes first, then the arriving one fades in as it
-/// clears (docs/ui-motion.md §4.2, "two texts never show at once"). Reduce Motion: the 0.2 s
-/// crossfade.
+/// clears (docs/ui-motion.md §4.2, "two texts never show at once"). Reduce Motion: `still`.
 enum PassportMotion {
     /// How long a leaving part's ink takes to go (s).
     static let partOut: TimeInterval = 0.15
 
     static func swap(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion ? .opacity.animation(IntroMotion.crossfade) : .asymmetric(
+        reduceMotion ? still : .asymmetric(
             insertion: .opacity.animation(Motion.reveal.delay(partOut)),
             removal: .opacity.animation(.easeOut(duration: partOut))
         )
     }
+
+    /// Reduce Motion: the same order in plain fades, nothing moves (docs/ui-motion.md §4.4): the
+    /// old words go in half the crossfade, then the new ones come in the other half.
+    static var still: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(.easeIn(duration: stillHalf).delay(stillHalf)),
+            removal: .opacity.animation(.easeOut(duration: stillHalf))
+        )
+    }
+
+    private static let stillHalf: TimeInterval = 0.1
 }
 
 /// The top of the sign-in page, one place with two contents (`PassportFlow.art`): signed out, a

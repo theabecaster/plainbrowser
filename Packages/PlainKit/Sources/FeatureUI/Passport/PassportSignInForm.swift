@@ -138,7 +138,7 @@ struct PassportSignInForm: View {
     /// as it clears, so two parts' words never show over each other (docs/ui-motion.md §4.2:
     /// the start's buttons giving way to a new account's name and username).
     private var arrival: AnyTransition {
-        reduceMotion ? .opacity.animation(IntroMotion.crossfade) : .asymmetric(
+        reduceMotion ? PassportMotion.still : .asymmetric(
             insertion: .opacity.animation(Motion.reveal.delay(PassportMotion.partOut)).combined(with: .offset(y: -6)),
             removal: .opacity.animation(.easeOut(duration: PassportMotion.partOut))
         )

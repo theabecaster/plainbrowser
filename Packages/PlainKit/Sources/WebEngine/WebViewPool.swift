@@ -175,6 +175,10 @@ public final class WebViewPool {
     /// rules are released when they are.
     var hiddenWebViews: [ObjectIdentifier: WKUserContentController] = [:]
     private var useClock: UInt64 = 0
+    /// How long the link menu waits for the pressed image (`EngineChoices.pressedElementTimeout`).
+    /// Tests on a loaded simulator raise it: a cap that runs out leaves the menu without image
+    /// items, which is what the product wants on a busy page but not what those tests check.
+    var pressedElementTimeout = EngineChoices.pressedElementTimeout
     private var popupLimiter = RateLimiter(limit: EngineChoices.popupLimit, window: EngineChoices.popupWindow)
     private var dialogLimiter = RateLimiter(limit: EngineChoices.dialogLimit, window: EngineChoices.dialogWindow)
     var externalLimiter = RateLimiter(

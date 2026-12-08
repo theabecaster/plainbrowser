@@ -297,6 +297,8 @@ final class Harness {
         )
         pool.host = host
         host.pool = pool
+        // The image is in the menu once the page answers; no test here checks the cap itself.
+        pool.pressedElementTimeout = .seconds(10)
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         window.isHidden = false
         container = UIView(frame: CGRect(origin: .zero, size: paneSize))

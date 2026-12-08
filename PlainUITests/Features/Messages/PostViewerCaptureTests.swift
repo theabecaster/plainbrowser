@@ -20,6 +20,7 @@ final class PostViewerCaptureTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitFor(timeout: 30), "a reel opens in the post frame, inside the viewer")
         XCTAssertFalse(app.buttons["back"].firstMatch.isHittable, "no tab's bar shows: the viewer is not a tab")
         pause(8)
+        logReady("instagram-reel", in: app)
         shot("strip-reel-3-open")
         viewer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         pause(6)
@@ -53,6 +54,7 @@ final class PostViewerCaptureTests: XCTestCase {
         card(in: app).tap()
         XCTAssertTrue(viewer.waitFor(timeout: 10))
         pause(0.8)
+        logReady("instagram-post-warm", in: app)
         shot("strip-close-6-reopened-warm")
         XCTAssertFalse(app.descendants(matching: .any)["postFrame.fallback"].firstMatch.exists)
 
@@ -71,6 +73,7 @@ final class PostViewerCaptureTests: XCTestCase {
         let app = launch("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         let viewer = openCard(in: app, strip: "strip-youtube")
         pause(10)
+        logReady("youtube", in: app)
         shot("strip-youtube-3-open")
         viewer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         pause(6)
@@ -115,6 +118,7 @@ final class PostViewerCaptureTests: XCTestCase {
             let app = launch(address)
             let viewer = openCard(in: app, strip: nil)
             pause(10)
+            logReady(name, in: app)
             shot("platform-\(name)")
             if tapY > 0 {
                 viewer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: tapY)).tap()
@@ -168,6 +172,15 @@ final class PostViewerCaptureTests: XCTestCase {
         XCTAssertTrue(promoted.waitFor(timeout: 10), "Open as Tab made a tab")
         XCTAssertEqual(promoted.value as? String, "same", "the page did not load again: the same web view moved")
         XCTAssertFalse(viewer.exists, "the viewer is gone")
+    }
+
+    /// The tap-to-ready time the app measured (`postViewer.ready`: the page's load ended, or the
+    /// embed shows the post), written to the log as `POSTVIEWER_READY <name> <how> <ms>`.
+    private func logReady(_ name: String, in app: XCUIApplication) {
+        let ready = app.descendants(matching: .any)["postViewer.ready"].firstMatch
+        let value = ready.exists ? (ready.value as? String ?? "none") : "none"
+        print("POSTVIEWER_READY \(name) \(value)")
+        XCTContext.runActivity(named: "POSTVIEWER_READY \(name) \(value)") { _ in }
     }
 
     private func shot(_ name: String) {

@@ -36,6 +36,9 @@ final class PostViewerShellState {
     /// The page's navigations when "Open as Tab" was tapped, and after the tab showed: equal
     /// means the promotion loaded nothing (the UI test reads `postViewer.promoted`'s value).
     var promotedNavigations: (before: Int, after: Int)?
+    /// When the card was tapped: the UI test reads the tap-to-ready time (`postViewer.ready`).
+    var tappedAt: ContinuousClock.Instant?
+    var markers: [String: UIView] = [:]
     #endif
 }
 
@@ -105,6 +108,8 @@ extension BrowserViewController {
         viewer.source = controller
         #if DEBUG
         viewer.promotedNavigations = nil
+        viewer.tappedAt = .now
+        postViewerMarker("postViewer.ready").accessibilityValue = "waiting"
         #endif
 
         let viewerView = viewer.view ?? makePostViewerView()
@@ -298,6 +303,13 @@ extension BrowserViewController {
         guard let interval = viewerUI.readyInterval else { return }
         viewerUI.readyInterval = nil
         Signposts.signposter.endInterval(Signposts.postViewerReady, interval, "\(how, privacy: .public)")
+        #if DEBUG
+        if let tappedAt = viewerUI.tappedAt {
+            let elapsed = ContinuousClock.now - tappedAt
+            let ms = Int(Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15)
+            postViewerMarker("postViewer.ready").accessibilityValue = "\(how) \(ms)"
+        }
+        #endif
     }
 
     /// The viewer holds no page and is off screen.
@@ -496,7 +508,9 @@ extension BrowserViewController {
         viewer.generation += 1
         endPostViewerReady("left")
         let placement = viewer.placement
+        #if DEBUG
         let navigationsBefore = tab.navigationCount
+        #endif
         // The viewer's picture stays over the change of place for one crossfade.
         let picture = viewerView.snapshotView(afterScreenUpdates: false)
         picture?.frame = viewerView.frame
@@ -555,20 +569,26 @@ extension BrowserViewController {
     /// For the UI test: an element whose value says whether "Open as Tab" loaded anything
     /// ("same" when the page's navigation count did not change).
     private func postViewerNotePromotion() {
-        guard TestIsolation.isActive, let navigations = viewerUI.promotedNavigations else { return }
-        let marker = view.viewWithTag(Self.postViewerMarkerTag) ?? {
-            let marker = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            marker.tag = Self.postViewerMarkerTag
-            marker.isAccessibilityElement = true
-            marker.accessibilityIdentifier = "postViewer.promoted"
-            marker.isUserInteractionEnabled = false
-            view.addSubview(marker)
-            return marker
-        }()
-        marker.accessibilityValue = navigations.before == navigations.after ? "same" : "reloaded"
+        guard let navigations = viewerUI.promotedNavigations else { return }
+        postViewerMarker("postViewer.promoted").accessibilityValue = navigations.before == navigations.after ? "same" : "reloaded"
     }
 
-    private static let postViewerMarkerTag = 0x9057
+    /// An invisible element a UI test reads a value from (isolated runs only; elsewhere a view
+    /// that is never added).
+    private func postViewerMarker(_ identifier: String) -> UIView {
+        guard TestIsolation.isActive else { return UIView() }
+        if let marker = viewerUI.markers[identifier] {
+            view.bringSubviewToFront(marker)
+            return marker
+        }
+        let marker = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        marker.isAccessibilityElement = true
+        marker.accessibilityIdentifier = identifier
+        marker.isUserInteractionEnabled = false
+        view.addSubview(marker)
+        viewerUI.markers[identifier] = marker
+        return marker
+    }
     #endif
 }
 

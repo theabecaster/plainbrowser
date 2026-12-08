@@ -69,7 +69,9 @@ committed URL of the page on screen, after redirects; with Reader open, the arti
 
 1. Scheme `http` or `https`. Anything else: no Site Comments.
 2. No user name or password in the URL. Port absent or the scheme's default (80, 443). Otherwise:
-   none. A non-default port is a developer's server, not a site.
+   none. A non-default port is a developer's server, not a site. A `%` anywhere in the host
+   (`exa%2emple.com`, `%00`, an IPv6 zone id `[fe80::1%25en0]`): none, never decoded. Why: decoded,
+   an escape can name another host or cut one short (audit, 2026-12-08).
 3. Host: IDNA ToASCII (UTS 46, nontransitional), then lowercase, then one trailing dot removed.
    The exact flags are pinned in `messages-api.md` §16a ("Host mapping", 2026-12-08) and held by
    the shared vectors `messages-fixtures/comment-host-idna.json`. ToASCII fails: none. The key is the ASCII form (`xn--…`), so one host has one key however it

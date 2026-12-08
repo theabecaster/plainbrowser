@@ -3,7 +3,6 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
-import Nearby
 import Network
 import Observation
 import UniformTypeIdentifiers
@@ -265,29 +264,6 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     @ObservationIgnored private var memberRereads: Set<UUID> = []
-
-    /// People Nearby's live list (`NearbyPresence`, fed by the Passport's session only while it
-    /// runs), narrowed to this conversation's accepted friends: never this account, someone
-    /// blocked, a request either way, or a DM still waiting for its accept. Nothing is kept.
-    func nearby(in conversation: UUID) -> Set<UUID> {
-        let near = NearbyPresence.shared.near
-        guard !near.isEmpty, let row = service.conversations.first(where: { $0.id == Self.string(conversation) }) else { return [] }
-        let candidates: [String]
-        switch row.kind {
-        case .dm:
-            guard !row.isWaitingForAccept, !row.isReadOnly, let peer = row.peer else { return [] }
-            candidates = [peer.id]
-        case .group:
-            guard !row.isReadOnly else { return [] }
-            candidates = members(of: conversation).filter { !$0.isMe }.map { Self.string($0.id) }
-        }
-        let ids = NearbyPresence.qualifying(
-            candidates, near: near, me: service.account.account?.id,
-            friends: Set(service.friends.filter { !$0.isBlocked }.map(\.id)), blocked: service.blockedAccountIDs,
-            requests: Set(service.requests.filter { !$0.isGroup }.map(\.from.id))
-        )
-        return Set(ids.compactMap(UUID.init(uuidString:)))
-    }
 
     /// The draft as this process last set it, else as the engine last published it: a write
     /// reaches the published list a moment later, and a conversation opening in that moment (the

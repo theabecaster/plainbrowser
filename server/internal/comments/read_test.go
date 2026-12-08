@@ -155,7 +155,8 @@ func TestReadPagesIndexAndGet(t *testing.T) {
 	}
 
 	// bad_host on every read route for anything that is not a key.
-	for _, h := range []string{"www.nytimes.com", "NYTimes.com", "192.168.1.1", "printer.local", "example.com:8080", "localhost", ""} {
+	for _, h := range []string{"www.nytimes.com", "NYTimes.com", "192.168.1.1", "printer.local", "example.com:8080", "localhost", "",
+		"exa%2emple.com", "example.com%00", "%", "b%C3%BCcher.de", "[fe80::1%25en0]"} {
 		e.want(e.call("POST", "/v1/comments/read", "", map[string]any{"host": h}), 400, "bad_host")
 		e.want(e.replies(h, all[0]), 400, "bad_host")
 		e.want(e.one(h, all[0]), 400, "bad_host")

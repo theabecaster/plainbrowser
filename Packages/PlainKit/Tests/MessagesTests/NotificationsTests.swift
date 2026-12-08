@@ -43,6 +43,8 @@ import Testing
             pushSecret = try PushSecret.ensure(in: secrets)
             let key = Crypto.random32()
             try secrets.write(.snapshotKey, key)
+            // The session's token: the Share extension offers nothing without one.
+            try secrets.write(.session, Crypto.random32())
             try secrets.store(prekey)
             let snapshot = TrustSnapshot(
                 generation: 1, generatedAt: NotificationsTests.now, accountID: me.id, deviceID: me.device, selfHandle: "me",

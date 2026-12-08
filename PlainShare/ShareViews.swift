@@ -370,6 +370,8 @@ final class StatusView: UIView {
     private var run: (() -> Void)?
     /// The line it shows, for a test.
     var text: String? { isHidden ? nil : label.text }
+    /// Its button's title, when it has one, for a test.
+    var actionTitle: String? { isHidden || button.isHidden ? nil : button.configuration?.title }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

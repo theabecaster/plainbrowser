@@ -64,7 +64,9 @@ enum SharedInput {
         // memory.
         await withCheckedContinuation { done in
             _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { file, _ in
-                done.resume(returning: file.flatMap { CardBuilder.thumbnail(file: $0)?.0 })
+                done.resume(returning: file.flatMap {
+                    CardBuilder.thumbnail(file: $0, wholeDecodePixels: CardBuilder.shareExtensionWholeDecodePixels)?.0
+                })
             }
         }
     }

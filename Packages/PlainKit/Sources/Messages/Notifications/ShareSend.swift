@@ -20,9 +20,42 @@ struct ShareSender: Sendable {
     let secrets: any SecretStore
     let api: MessagesAPI
     var now: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+    /// The refusal this sheet heard, kept in memory whatever became of the shared mark.
+    var heard = SessionEndLatch()
 
     /// Why nothing was sealed.
-    private enum Refusal: Error { case failed(ShareFailure) }
+    private enum Refusal: Error {
+        case failed(ShareFailure)
+        /// The server refused the session itself: `session_invalid` or `account_banned`.
+        case ended(MessagesSessionFile.Ended)
+    }
+
+    /// The session's end in a server's answer: the codes that refuse the session, not the send.
+    static func ended(by code: String?) -> MessagesSessionFile.Ended? {
+        switch code {
+        case "session_invalid": .signInAgain
+        case "account_banned": .banned
+        default: nil
+        }
+    }
+
+    /// The server refused the session: the mark says so to this sheet and to Plain
+    /// (`MessagesSessionEndMark`), and the pick fails as the sheet's ended state.
+    private func refused(_ ended: MessagesSessionFile.Ended, session: MessagesSessionFile, token: Data, open: OpenHandoff) -> ShareFailure {
+        open.removeBundle()
+        let mark = MessagesSessionEndMark(generation: session.generation, token: token, ended: ended)
+        heard.set(mark)
+        mark.publish(in: files)
+        return ended == .banned ? .banned : .signedOut
+    }
+
+    /// Before each request under the session: the session file unchanged, and no refusal of
+    /// this session another sheet heard meanwhile.
+    private func stillCurrent(_ session: MessagesSessionFile, token: Data) throws {
+        guard MessagesSessionFile.read(files.session) == session else { throw Refusal.failed(.signedOut) }
+        if let ended = heard.ended(for: session, token: token) { throw Refusal.ended(ended) }
+        if let mark = MessagesSessionEndMark.read(files.sessionEndMark), mark.applies(to: session, token: token) { throw Refusal.ended(mark.ended) }
+    }
 
     /// Seals and posts one record. On `.offline` the stored bundle stays in the record (the
     /// answer is unknown); on every other failure nothing of this record was accepted and no
@@ -32,7 +65,9 @@ struct ShareSender: Sendable {
         var stored = open.bundle
         for _ in 0..<ShareSendChoices.attempts {
             // Before sealing and before sending (protocol §14 "Generations and invalidation").
-            guard MessagesSessionFile.read(files.session) == session, session.signedIn, let token = try? secrets.read(.session) else {
+            guard MessagesSessionFile.read(files.session) == session, session.signedIn, session.ended == nil,
+                  let token = (try? secrets.read(.session)).flatMap({ $0 })
+            else {
                 open.removeBundle()
                 return .failure(.signedOut)
             }
@@ -40,10 +75,16 @@ struct ShareSender: Sendable {
                 // The card's picture goes up first, once: its ref is durable in the record before
                 // the bundle that carries it, so the app knows what that bundle's card holds. A
                 // picture that did not go up leaves the card without one (as the app's send does).
-                let picture = await uploadedPicture(for: open, token: token)
                 let sealed: (bundle: Wire.BundleRequest, generation: UInt64)
-                do { sealed = try await seal(open.record, picture: picture, session: session, token: token) } catch Refusal.failed(let why) {
+                do {
+                    try stillCurrent(session, token: token)
+                    let picture = try await uploadedPicture(for: open, session: session, token: token)
+                    sealed = try await seal(open.record, picture: picture, session: session, token: token)
+                } catch Refusal.failed(let why) {
+                    if why == .signedOut { open.removeBundle() }
                     return .failure(why)
+                } catch Refusal.ended(let ended) {
+                    return .failure(refused(ended, session: session, token: token, open: open))
                 } catch { return .failure(.needsPlain) }
                 // The trust state moved while this sealed (a block, a removed device): seal again on it.
                 guard files.snapshot(secrets: secrets, session: session)?.generation == sealed.generation else { continue }
@@ -51,6 +92,10 @@ struct ShareSender: Sendable {
                 stored = data
             }
             guard let body = stored, MessagesSessionFile.read(files.session) == session else { continue }
+            do { try stillCurrent(session, token: token) } catch Refusal.ended(let ended) {
+                open.removeBundle()
+                return .failure(ended == .banned ? .banned : .signedOut)
+            } catch { continue }
             do {
                 let (data, _) = try await api.send(api.request("POST", "/v1/bundles", token: Base64URL.encode(token), body: body))
                 guard let answer = try? Wire.decode(Wire.BundleResponse.self, from: data) else { return .failure(.offline) }
@@ -58,6 +103,7 @@ struct ShareSender: Sendable {
             } catch {
                 // No answer, or a 5xx: the bundle may be in. It stays, and goes again as it is.
                 if error.isUnknownOutcome { return .failure(.offline) }
+                if let ended = Self.ended(by: error.code) { return .failure(refused(ended, session: session, token: token, open: open)) }
                 switch error.code ?? "" {
                 case "id_reused":
                     // A bundle of this device with this id is committed: it is sent (api §14).
@@ -66,7 +112,7 @@ struct ShareSender: Sendable {
                     // Nothing was accepted: the lists and prekeys are read again, once more.
                     open.removeBundle()
                     stored = nil
-                case "session_invalid", "device_required":
+                case "device_required":
                     open.removeBundle()
                     return .failure(.signedOut)
                 case "request_pending":
@@ -128,6 +174,7 @@ struct ShareSender: Sendable {
         for member in conversation.members.map(\.account) {
             let own = member == snapshot.accountID
             guard var pin = pins[member] else { throw Refusal.failed(.needsPlain) }
+            try stillCurrent(session, token: token)
             let answer: Wire.DevicesResponse = try await get("/v1/accounts/\(member.uuidString)/devices", bearer)
             if answer.deleted, !own {
                 // A deleted account is never sealed to (protocol §10 "Deleted accounts").
@@ -139,6 +186,7 @@ struct ShareSender: Sendable {
             var outcome = pin.offer([list], source: .outOfBand(nowMs: nowMs))
             if case .refused(.missingVersions(let after)) = outcome {
                 // The lists between the pinned one and the server's: one page, each one checked.
+                try stillCurrent(session, token: token)
                 let page: Wire.ListHistoryResponse = try await get("/v1/accounts/\(member.uuidString)/devices/history?after=\(after)&limit=100", bearer)
                 outcome = pin.offer(page.lists.compactMap { try? $0.parsed() }, source: .outOfBand(nowMs: nowMs))
             }
@@ -179,7 +227,8 @@ struct ShareSender: Sendable {
     private func get<Response: Decodable>(_ path: String, _ bearer: String) async throws -> Response {
         do { return try await api.call("GET", path, token: bearer) } catch {
             if error.isUnknownOutcome { throw Refusal.failed(.offline) }
-            throw Refusal.failed(error.code == "session_invalid" ? .signedOut : .needsPlain)
+            if let ended = Self.ended(by: error.code) { throw Refusal.ended(ended) }
+            throw Refusal.failed(.needsPlain)
         }
     }
 
@@ -203,7 +252,9 @@ struct ShareSender: Sendable {
     /// The record's card picture on the server: the one an earlier seal of this record uploaded,
     /// else uploaded now (sealed under a fresh key; reserve, PUT, finalize: api §9) and stored in
     /// the record. Nil: the card has no picture, or it did not go up; the card goes without it.
-    private func uploadedPicture(for open: OpenHandoff, token: Data) async -> HandoffRecord.Picture? {
+    /// Throws a `Refusal` when the session is no longer this one or the server refused it: nothing
+    /// more is asked under it.
+    private func uploadedPicture(for open: OpenHandoff, session: MessagesSessionFile, token: Data) async throws -> HandoffRecord.Picture? {
         let message = MessagesEngine.linkAsTextUnlessHTTPS(open.record.content.message)
         guard message.card != nil, let jpeg = message.cardImage else { return nil }
         if let earlier = open.pictureRef { return earlier }
@@ -212,6 +263,7 @@ struct ShareSender: Sendable {
         guard let sealed = try? AttachmentCipher.seal(jpeg, key: key) else { return nil }
         let hash = Crypto.sha256(sealed)
         let bearer = Base64URL.encode(token)
+        try stillCurrent(session, token: token)
         do {
             let reserved: Wire.AttachmentReserveResponse = try await api.call(
                 "POST", "/v1/attachments", token: bearer,
@@ -219,11 +271,13 @@ struct ShareSender: Sendable {
                 idempotencyKey: Identifiers.makeClientID(nowMs: now()).uuidString
             )
             guard let url = URL(string: reserved.upload.url) else { return nil }
+            try stillCurrent(session, token: token)
             var put = URLRequest(url: url, timeoutInterval: ShareSendChoices.requestTimeout)
             put.httpMethod = reserved.upload.method
             for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
             put.httpBody = sealed
             guard let (_, response) = try? await api.transport.data(for: put), (200..<300).contains(response.statusCode) else { return nil }
+            try stillCurrent(session, token: token)
             let final: Wire.AttachmentFinalizeResponse = try await api.call(
                 "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: bearer
             )
@@ -233,6 +287,11 @@ struct ShareSender: Sendable {
             )
             // Not in the record: the bundle must not carry a picture the app cannot know of.
             return open.publishPictureRef(picture) ? picture : nil
+        } catch let refusal as Refusal {
+            throw refusal
+        } catch let error as APIError {
+            if let ended = Self.ended(by: error.code) { throw Refusal.ended(ended) }
+            return nil
         } catch { return nil }
     }
 }
@@ -245,4 +304,17 @@ enum ShareSendChoices {
     /// A request with no answer for this long has failed: the sheet is open and someone waits
     /// on it (the app's own 20 s suits a queue nobody watches).
     static let requestTimeout: TimeInterval = 10
+}
+
+/// The refusal one sheet heard from the server, in memory: the sheet stops asking under that
+/// session even when the shared mark could not be written.
+final class SessionEndLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var mark: MessagesSessionEndMark?
+
+    func set(_ mark: MessagesSessionEndMark) { lock.withLock { self.mark = mark } }
+
+    func ended(for session: MessagesSessionFile, token: Data?) -> MessagesSessionFile.Ended? {
+        lock.withLock { mark.flatMap { $0.applies(to: session, token: token) ? $0.ended : nil } }
+    }
 }

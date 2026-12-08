@@ -1,4 +1,4 @@
-import BrowserCore
+@testable import BrowserCore
 import Foundation
 import Testing
 
@@ -50,6 +50,32 @@ import Testing
         }
     }
 
+    /// The legacy rule's round trip: encoding a label's Unicode form gives the label back
+    /// (RFC 3492's own sample among them).
+    @Test(arguments: ["bcher-kva", "fa-hia", "nxasmm1c", "kz9a", "a-wbb", "58d", "80ak6aa92e", "ls8h", "ihqwcrb4cv8a8dqg056pqjye"])
+    func punycodeRoundTrips(label: String) throws {
+        let unicode = try #require(Punycode.decode(label[...]))
+        #expect(Punycode.encode(unicode) == label)
+    }
+
+    /// Old-style `xn--` labels have a key, as on the server, but no browser mapping; invalid
+    /// Punycode has neither, in any label of a name. Keys are always the ASCII form.
+    @Test(arguments: [
+        ("xn--kz9a.com", "xn--kz9a.com"),
+        ("xn--oce.com", "xn--oce.com"),
+        ("xn--a-8pc64b.com", "xn--a-8pc64b.com"),
+        ("news.xn--kz9a.com", "news.xn--kz9a.com"),
+        ("xn--kz9a.xn--abc-.com", nil),
+        ("xn--bcher-kva-.de", nil),
+        ("xn---.com", nil),
+        ("xn--1-.com", nil),
+    ] as [(String, String?)])
+    func oldStyleLabels(host: String, key: String?) {
+        #expect(CommentHost.key(forHost: host) == key, "\(host)")
+        #expect(CommentHost.ascii(forHost: host) == nil, "\(host): no browser loads it")
+        #expect(CommentHost.key(for: URL(string: "https://\(host)/")) == key, "url \(host)")
+    }
+
     @Test func aPrivateTabHasNoKey() {
         #expect(CommentHost.key(for: URL(string: "https://nytimes.com/"), isPrivate: true) == nil)
         #expect(CommentHost.key(for: nil) == nil)
@@ -61,6 +87,21 @@ import Testing
         #expect(long.utf8.count > 253)
         #expect(CommentHost.key(forHost: long) == nil)
         #expect(CommentHost.key(forHost: label + ".example.com") == label + ".example.com")
+    }
+
+    /// A `%` anywhere in a host: no key, never decoded (audit, 2026-12-08), as the server's
+    /// `TestPercentHostRefused`.
+    @Test(arguments: [
+        "exa%2emple.com", "exa%2Emple.com", "%65xample.com", "example.com%00.evil.com", "example.com%00", "%",
+        "exa%mple.com", "example.com%", "b%C3%BCcher.de", "[fe80::1%25en0]", "fe80::1%en0", "exa\u{FF05}mple.com",
+    ])
+    func aHostWithAPercentHasNoKey(_ host: String) {
+        #expect(CommentHost.key(forHost: host) == nil)
+        #expect(!CommentHost.isKey(host))
+        if host.contains("%") { #expect(CommentHost.ascii(forHost: host) == nil) }
+        for scheme in ["https", "http"] {
+            if let url = URL(string: "\(scheme)://\(host)/x") { #expect(CommentHost.key(for: url) == nil, "\(url)") }
+        }
     }
 
     /// The Swift list is generated from the file the server reads: they never drift apart.

@@ -85,15 +85,17 @@ struct AddressPillPrivateFitTests {
 
     /// On the SE's narrow pill a private page that is not secure keeps more of its host by
     /// dropping the warning's symbol (it was "✋ ⚠ …lhost"); a pill that is not private never drops it.
+    /// 116 pt: the host's room the SE's 150 pt pill had beside Reload, which gives its room there
+    /// since 2026-12-08 (the name does not fit beside it).
     @Test func onlyAPrivatePillDropsTheWarningSymbolToKeepTheHost() throws {
         let url = try #require(URL(string: "http://localhost:8080/a"))
-        let narrow = pill(width: 150, url: url, notSecure: true)
+        let narrow = pill(width: 116, url: url, notSecure: true)
         let text = try #require(narrow.restingHostText).string
         #expect(text.filter { $0 == "\u{FFFC}" }.count == 1, "the mark alone: \(text)")
         #expect(text.hasSuffix("alhost"), "more of the host than beside the symbol (it kept \"lhost\"): \(text)")
 
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 190, height: 200))
-        let regular = AddressPill(frame: CGRect(x: 20, y: 80, width: 150, height: ChromeGeometry.pillHeight))
+        let regular = AddressPill(frame: CGRect(x: 20, y: 80, width: 116, height: ChromeGeometry.pillHeight))
         window.addSubview(regular)
         regular.fitsNarrowRow = true
         regular.display(url: url, notSecure: true)

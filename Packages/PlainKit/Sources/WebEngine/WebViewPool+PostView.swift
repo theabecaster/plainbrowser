@@ -19,6 +19,12 @@ extension WebViewPool {
         /// The main-frame navigation in flight that went to a post: the first post address it
         /// reached and what Plain knew of the navigation then. Nil for any other navigation.
         var pending: (url: URL, navigation: PostViewRules.Navigation, id: WKNavigation?)?
+        /// The post (`PostViewRules.websiteKey`) whose open Post View put in History, until the
+        /// tab's next reported page: Show Website's load of that very post is the same open, not
+        /// a second visit (`Slot.reportVisit`).
+        var visited: String?
+        /// The page that load showed: its title does not rename the post's visit.
+        weak var quietItem: WKBackForwardListItem?
         /// Post View's picture over the website while it loads (`revealWebsite`).
         var revealCover: UIView?
         var revealWatch: Task<Void, Never>?
@@ -82,9 +88,19 @@ extension WebViewPool {
         // The tab shows the post now: its title, its address (`showPostFrame`) and, once the
         // frame is on screen, its embed. The page under it is no longer loading.
         tab.set(\.isLoading, tab.postFrame?.phase == .loading)
-        // A visit to the post, as its page would have been: History finds it later (the shell
-        // keeps none for a private tab, and a viewer's page in no list reports nothing).
-        if let post = tab.postFrame?.post { tab.onVisit?(post.url, post.title) }
+        // A visit to the post once the post shows, as its page's would be once it loaded
+        // (`PostFrame.change`). A post the platform will not show falls back to its page, whose
+        // own load is then the one visit.
+        tab.postFrame?.recordsVisit = true
+    }
+
+    /// The post Post View took a page's place for is on screen: one visit to it, as its page
+    /// would have been. History finds it later (the shell keeps none for a private tab, and a
+    /// viewer's page in no list reports nothing).
+    func recordPostViewVisit(_ frame: PostFrame) {
+        guard let tab = frame.tab, tab.postFrame === frame, tab.showsPostFrame else { return }
+        tab.onVisit?(frame.post.url, frame.post.title)
+        slot(for: tab)?.postView.visited = PostViewRules.websiteKey(frame.post.link)
     }
 
     /// Show Website (or the platform would not show the post): the post's own page loads in

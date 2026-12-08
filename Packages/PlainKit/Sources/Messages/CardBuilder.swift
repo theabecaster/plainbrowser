@@ -180,7 +180,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
                     build.card.imageAspect = width / height
                 }
                 build.fetchMs = fetchMs
-                if link == nil {
+                if link == nil || link?.platform == .reddit {
                     // Reddit: the post's title, under its community (from the address) or its author.
                     build.card.authorName = CardRead.subreddit(url) ?? CardText.clean(oembed.authorName, limit: 80).map { "u/" + $0 }
                     build.card.title = CardText.clean(oembed.title, limit: 200)

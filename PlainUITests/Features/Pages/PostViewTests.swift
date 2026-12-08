@@ -82,11 +82,8 @@ final class PostViewTests: XCTestCase {
         XCTAssertFalse(postView(app).exists)
     }
 
-    /// Opening a post in Post View is one visit in History, as its page would have been.
-    func testPostViewRecordsOneVisit() throws {
-        let app = try launch()
-        app.webViews.links["Shared post"].tap()
-        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
+    /// History, opened: the list its rows are in.
+    private func openHistory(_ app: XCUIApplication) -> XCUIElement {
         // The history writer batches: give it a moment, then open History.
         pause(1.5)
         app.buttons["more"].tap()
@@ -95,11 +92,38 @@ final class PostViewTests: XCTestCase {
         history.tap()
         let pane = app.otherElements["sidePane"]
         let list: XCUIElement = pane.waitFor(timeout: 2) ? pane : app
-        let post = list.staticTexts.matching(NSPredicate(format: "label == %@", "Instagram post"))
-        XCTAssertTrue(post.firstMatch.waitFor(timeout: 5), "the post's visit is in History")
+        XCTAssertTrue(list.staticTexts["Post Links"].waitFor(timeout: 5), "History lists the visits")
         pause(0.5)
-        shot("history")
-        XCTAssertEqual(post.count, 1, "one visit for one post opened in Post View")
+        return list
+    }
+
+    private func rows(_ list: XCUIElement, titled title: String) -> Int {
+        list.staticTexts.matching(NSPredicate(format: "label == %@", title)).count
+    }
+
+    /// Opening a post in Post View is one visit in History, as its page would have been, and
+    /// Show Website on it is the same open, not a second visit.
+    func testPostViewRecordsOneVisit() throws {
+        let app = try launch()
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
+        app.buttons["postFrame.open"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10), "Show Website loads the post's page")
+        let list = openHistory(app)
+        shot("one-visit-history")
+        XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post")
+        XCTAssertEqual(rows(list, titled: "Post Website"), 0, "Show Website added no second visit")
+    }
+
+    /// A post that falls back to its page is one visit too: the page's.
+    func testFallbackRecordsOneVisit() throws {
+        let app = try launch()
+        app.webViews.links["Removed post"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website GONE99"].waitFor(timeout: 15))
+        let list = openHistory(app)
+        shot("fallback-history")
+        XCTAssertEqual(rows(list, titled: "Post Website"), 1, "the post's page is one visit")
+        XCTAssertEqual(rows(list, titled: "Instagram post"), 0, "the stand-in left no visit of its own")
     }
 
     /// Back on Post View shows the page its link was tapped on, as it was.

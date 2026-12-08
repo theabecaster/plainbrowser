@@ -39,6 +39,9 @@ public final class PostFrame: EmbedObserver {
     /// Post View shows over the page the post's link was tapped on (`WebViewPool.showPostView`):
     /// Back shows that page; Show Website leaves nothing to return to.
     public internal(set) var coversPage = false
+    /// Post View took a page's place for this post: its first showing is a visit
+    /// (`WebViewPool.recordPostViewVisit`). A card's frame and a restored one record none.
+    var recordsVisit = false
     var surface: (any PostFrameSurface)?
 
     private weak var pool: WebViewPool?
@@ -182,6 +185,10 @@ public final class PostFrame: EmbedObserver {
             endTabLoad()
         }
         if phase == .shown || phase == .unavailable { endPlayable(phase.rawValue) }
+        if phase == .shown, recordsVisit {
+            recordsVisit = false
+            pool?.recordPostViewVisit(self)
+        }
         if phase == .unavailable || phase == .stopped {
             // Nothing of a wall or a dead page stays behind the fallback.
             pool?.releaseEmbedWebView(in: slot)

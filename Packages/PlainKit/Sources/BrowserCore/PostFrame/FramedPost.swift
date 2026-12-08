@@ -55,6 +55,37 @@ public struct SavedPostFrame: Hashable, Sendable, Codable {
         self.post = post
         self.isShown = isShown
     }
+
+    /// The platforms of the first builds with saved frames (before 2026-12-08). Those builds
+    /// decode the whole list or nothing, and a platform they do not know fails it, so they get
+    /// only these frames, under the store's first key (`PostFrames`).
+    public static let firstPlatforms: Set<SocialLink.Platform> = [.instagram, .tiktok, .youtube, .x]
+
+    /// Whether a build from before 2026-12-08 can decode this frame.
+    public var isReadableByFirstBuilds: Bool { Self.firstPlatforms.contains(post.link.platform) }
+}
+
+/// A list decoded element by element: one that fails (a platform a later build added) is left
+/// out, never the whole list.
+public struct LossyList<Element: Decodable>: Decodable {
+    public var elements: [Element]
+
+    public init(from decoder: any Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var elements: [Element] = []
+        while !container.isAtEnd {
+            if let element = try? container.decode(Element.self) {
+                elements.append(element)
+            } else {
+                // Step past the element that failed (a failed decode does not move on); one
+                // that is not even an object ends the list.
+                guard (try? container.decode(Skipped.self)) != nil else { break }
+            }
+        }
+        self.elements = elements
+    }
+
+    private struct Skipped: Decodable {}
 }
 
 /// What the frame shows in place of the embed.
@@ -163,6 +194,10 @@ extension SocialLink.Platform {
         case .youtube: "play.rectangle"
         // Not `text.bubble`, which is Site Comments (docs/ui-motion.md §2.1).
         case .x: "quote.bubble"
+        case .reddit: "bubble.left.and.bubble.right"
+        case .facebook: "person.2"
+        case .threads: "at"
+        case .spotify: "waveform"
         }
     }
 }

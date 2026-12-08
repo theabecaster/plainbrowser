@@ -9,7 +9,13 @@ import WebEngine
 /// tabs keep nothing.
 @MainActor
 enum PostFrames {
-    private static let key = "messages.postFrames"
+    /// Every frame, in order. Read element by element (`LossyList`), so a frame of a platform a
+    /// later build adds never costs the others.
+    private static let key = "messages.postFrames.2"
+    /// The frames builds before 2026-12-08 can decode (`SavedPostFrame.firstPlatforms`), for
+    /// those builds only: they read the whole list or nothing. Read here when `key` is not there
+    /// yet (the first launch after the update).
+    private static let firstKey = "messages.postFrames"
     /// The most frames kept: past it the oldest noted go first. Closed tabs' entries are never
     /// removed one by one (the store spans every window), so recency bounds the store, and a
     /// frame noted recently is never lost to old ones.
@@ -39,10 +45,10 @@ enum PostFrames {
     static func restore(into pool: WebViewPool) {
         if isLoaded { return pool.restorePostFrames(saved) }
         let reading = load ?? Task {
-            let key = key, limit = limit
+            let key = key, firstKey = firstKey, limit = limit
             let stored = await Task.detached(priority: .userInitiated) { () -> [Entry] in
-                guard let data = TestIsolation.defaults.data(forKey: key),
-                      let entries = try? JSONDecoder().decode([Entry].self, from: data)
+                guard let data = TestIsolation.defaults.data(forKey: key) ?? TestIsolation.defaults.data(forKey: firstKey),
+                      let entries = try? JSONDecoder().decode(LossyList<Entry>.self, from: data).elements
                 else { return [] }
                 return Array(entries.suffix(limit))
             }.value
@@ -79,12 +85,15 @@ enum PostFrames {
         guard isLoaded else { return needsSave = true }
         needsSave = false
         let entries = order.compactMap { id in saved[id].map { Entry(id: id, frame: $0) } }
-        let key = key
+        let key = key, firstKey = firstKey
         let previous = writing
         writing = Task.detached(priority: .utility) {
             await previous?.value
-            guard let data = try? JSONEncoder().encode(entries) else { return }
+            guard let data = try? JSONEncoder().encode(entries),
+                  let first = try? JSONEncoder().encode(entries.filter(\.frame.isReadableByFirstBuilds))
+            else { return }
             TestIsolation.defaults.set(data, forKey: key)
+            TestIsolation.defaults.set(first, forKey: firstKey)
         }
     }
 }

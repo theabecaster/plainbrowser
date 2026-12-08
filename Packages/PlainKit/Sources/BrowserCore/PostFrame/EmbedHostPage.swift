@@ -81,6 +81,40 @@ public struct EmbedHostPage: Sendable {
             aspectRatio = 0.8
             measuresItself = true
             holdsMediaForTap = true
+        case .reddit:
+            // Reddit's embed (`widgets.js` makes the same frame): the post with its media, and
+            // its height in a `resize.embed` message. It needs the community (`scope`).
+            let community = link.scope ?? ""
+            embedURL = URL(string: "https://embed.reddit.com/r/\(community)/comments/\(link.id)/?embed=true&showmedia=true")!
+            embedOrigin = "https://embed.reddit.com"
+            aspectRatio = 0.8
+            measuresItself = true
+            holdsMediaForTap = true
+        case .facebook:
+            // Facebook's video embed: a public video or reel plays signed out. It says no height
+            // of its own worth taking (its resize message is the size it was asked for), so it
+            // fills the frame as a player does.
+            let href = link.canonicalURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            embedURL = URL(string: "https://www.facebook.com/plugins/video.php?href=\(href)&show_text=false")!
+            embedOrigin = "https://www.facebook.com"
+            aspectRatio = link.shape == .reel ? 9.0 / 16.0 : 16.0 / 9.0
+            measuresItself = false
+            holdsMediaForTap = true
+        case .threads:
+            // The frame Threads' `embed.js` makes: the post, and its height as a bare number.
+            embedURL = URL(string: "https://www.threads.com/@\(link.handle ?? "")/post/\(link.id)/embed/")!
+            embedOrigin = "https://www.threads.com"
+            aspectRatio = 0.8
+            measuresItself = true
+            holdsMediaForTap = true
+        case .spotify:
+            // Spotify's embed player: the same preview its page plays to a signed-out visitor,
+            // without the sign-in card over it.
+            embedURL = URL(string: "https://open.spotify.com/embed/\(link.scope ?? "track")/\(link.id)")!
+            embedOrigin = "https://open.spotify.com"
+            aspectRatio = 1
+            measuresItself = false
+            holdsMediaForTap = true
         }
         #if DEBUG
         if let origin = PostViewTestSite.origin {
@@ -90,9 +124,18 @@ public struct EmbedHostPage: Sendable {
         #endif
     }
 
-    /// The iframe's address: X's embed takes its light or dark look from the address.
+    /// The iframe's address: X's, Reddit's and Threads' embeds take their light or dark look
+    /// from the address.
     func source(dark: Bool) -> String {
-        link.platform == .x ? embedURL.absoluteString + "&theme=\(dark ? "dark" : "light")" : embedURL.absoluteString
+        #if DEBUG
+        if PostViewTestSite.origin != nil { return embedURL.absoluteString }
+        #endif
+        switch link.platform {
+        case .x: return embedURL.absoluteString + "&theme=\(dark ? "dark" : "light")"
+        case .reddit: return dark ? embedURL.absoluteString + "&theme=dark" : embedURL.absoluteString
+        case .threads: return dark ? embedURL.absoluteString + "?theme=dark" : embedURL.absoluteString
+        default: return embedURL.absoluteString
+        }
     }
 
     /// The page's HTML. `dark`: the black ground for video, else paper. `framed` (the post
@@ -152,10 +195,24 @@ public struct EmbedHostPage: Sendable {
               if (data.length > 20000) return;
               try { data = JSON.parse(data); } catch (e) { return; }
             }
+            const clampHeight = (h) => Math.min(4000, Math.max(200, h));
+            if (platform === "threads" && typeof data === "number" && isFinite(data)) {
+              // Threads' embed tells its height as a bare number (its `embed.js` sets it as is).
+              const height = clampHeight(data);
+              frame.style.aspectRatio = "auto";
+              frame.style.height = height + "px";
+              send({kind: "measure", height: height, ms: performance.now()});
+              return;
+            }
             if (!data || typeof data !== "object") return;
             heard = true;
-            const clampHeight = (h) => Math.min(4000, Math.max(200, h));
-            if (platform === "instagram" && data.type === "MEASURE" && data.details && typeof data.details.height === "number") {
+            if (platform === "reddit" && data.type === "resize.embed" && typeof data.data === "number" && isFinite(data.data)) {
+              // Reddit's embed tells its height as `widgets.js` would hear it.
+              const height = clampHeight(data.data);
+              frame.style.aspectRatio = "auto";
+              frame.style.height = height + "px";
+              send({kind: "measure", height: height, ms: performance.now()});
+            } else if (platform === "instagram" && data.type === "MEASURE" && data.details && typeof data.details.height === "number") {
               const height = clampHeight(data.details.height);
               frame.style.aspectRatio = "auto";
               frame.style.height = height + "px";

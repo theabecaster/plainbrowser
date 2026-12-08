@@ -12855,13 +12855,20 @@ sites".
   its page. Spotify: `open.spotify.com/embed/<kind>/<id>` for a track, album, playlist or
   episode: the same preview the page plays, without its sign-in card. Artist and show pages
   stay pages. Apple Music stays its page: the Music app takes its links.
-- **Facebook's refusals show in Post View.** Its video embed answers a video it will not show
-  with its own "Video Unavailable" note and the same messages as a video it shows, so Plain
-  cannot fall back by itself there; Show Website is on screen. A wrong video address is rare: a
+- **Facebook's and Threads' refusals show in Post View.** Facebook's video embed answers a
+  video it will not show with its own "Video Unavailable" note, and Threads' embed a post it
+  will not show with "Thread not available", each with the same messages as a post it shows, so
+  Plain cannot fall back by itself there; Show Website is on screen. Reddit's refusal sends no
+  height, so it falls back to its page (checked on real posts, 2026-12-08). A wrong video address is rare: a
   shared reel or video is public in the case Post View is for.
 - **One History visit per open.** Post View's visit is recorded when the post shows
   (`PostFrame.recordsVisit`, `WebViewPool.recordPostViewVisit`), not when it is decided: a post
   that falls back to its page leaves that page's visit only. Show Website's load of the post
   Post View already recorded is the same open: it adds no visit and does not rename it
-  (`SlotPostView.visited`, `quietItem`). Before, both cases recorded two visits.
+  (`Tab.postViewVisited`, kept on the tab so a discarded web view loses nothing, and
+  `quietItem`). A post left before it shows records none. Before, both cases recorded two
+  visits.
+- **Links tapped in an embed go to their app first.** The author, another post: iOS offers the
+  link to the app that claims it (`LinkSource.frameExit`), and only then does it load in the
+  tab. A tap on the post itself keeps Post View, as before.
 

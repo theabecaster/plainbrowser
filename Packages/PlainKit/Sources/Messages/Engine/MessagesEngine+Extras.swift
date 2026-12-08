@@ -519,7 +519,7 @@ extension MessagesEngine {
     /// without its picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
         guard let store, let size = Self.pixelSize(jpeg),
-              let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage)
+              let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
         else { return nil }
         let thumb = Self.thumb(jpeg)
         var name: String?
@@ -566,15 +566,39 @@ extension MessagesEngine {
         }
     }
 
-    func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind) async throws -> Uploaded {
+    /// Reserves an attachment (api §9). A request takes no attachments (403 `request_pending`),
+    /// the server's own refusal while this account's membership is a request too. A reply's
+    /// photos, files and card picture (`replying`) in a DM this account was asked in (the reply
+    /// made it active here, `replyAccepts`; this device has not asked the other side) accept the
+    /// request first, as a text reply's bundle does (api §8, OQ-55), and reserve once more. The
+    /// accept is safe to repeat, so a kill anywhere before the reserve repeats it at the next try.
+    /// Still `request_pending` after it: the other side has not accepted, and the caller holds.
+    func reserveAttachment(_ body: Wire.AttachmentReserveRequest, token: String, replying: Bool) async throws(APIError) -> Wire.AttachmentReserveResponse {
+        do {
+            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
+        } catch {
+            guard replying, case .http(_, "request_pending", _, _) = error, let store else { throw error }
+            let conversation = body.conversationID
+            let asked = (try? await store.read { db in
+                try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND kind = 0 AND state = 0 AND outgoing_request = 0", [conversation.uuidString]) != nil
+            }) ?? false
+            guard asked else { throw error }
+            try await api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
+            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
+        }
+    }
+
+    /// `replying`: the object belongs to a message this account sends (a card's picture), so a
+    /// DM request this account was asked in is accepted first (`reserveAttachment`). A profile
+    /// photo is not a reply and never accepts.
+    func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind, replying: Bool = false) async throws -> Uploaded {
         guard let token else { throw APIError.transport }
         let key = Crypto.random32()
         let sealed = try AttachmentCipher.seal(plain, key: key)
         let hash = Crypto.sha256(sealed)
-        let reserved: Wire.AttachmentReserveResponse = try await api.call(
-            "POST", "/v1/attachments", token: token,
-            body: Wire.AttachmentReserveRequest(conversationID: conversation, size: UInt64(sealed.count), sha256: hash, kind: kind),
-            idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString
+        let reserved = try await reserveAttachment(
+            Wire.AttachmentReserveRequest(conversationID: conversation, size: UInt64(sealed.count), sha256: hash, kind: kind),
+            token: token, replying: replying
         )
         guard let url = URL(string: reserved.upload.url) else { throw APIError.transport }
         var put = URLRequest(url: url)

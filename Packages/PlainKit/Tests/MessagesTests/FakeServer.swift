@@ -155,6 +155,10 @@ actor FakeServer: MessagesTransport {
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
+    /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
+    func queuedEnvelopes(_ account: String) -> Int {
+        (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
+    }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
@@ -434,6 +438,28 @@ actor FakeServer: MessagesTransport {
     private func session(_ request: URLRequest) -> (name: String, device: ID16?)? {
         guard let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ") else { return nil }
         return sessions[String(header.dropFirst(7))]
+    }
+
+    /// Ends `me`'s request in `id`, if it has one (api §8): it accepts the account that asked,
+    /// which hears of it in a DM; `me`'s other devices hear of it either way. `POST …/accept`
+    /// and a reply's `message` bundle both do it.
+    private func acceptRequest(_ id: ID16, me: Account, except: ID16?) {
+        guard let conversation = conversations[id], let by = conversation.requests[me.id] else { return }
+        accept(me.id, by)
+        conversations[id]?.requests[me.id] = nil
+        if !conversation.isGroup, !losesRequestAccepted, let name = byID[by], let a = accounts[name] {
+            for device in a.devices.keys.sorted() {
+                enqueue([
+                    "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
+                ], to: device)
+            }
+        }
+        for device in me.devices.keys.sorted() where device != except {
+            enqueue([
+                "kind": "conversation_state", "at": nowMs(), "conversation_id": id.uuidString, "state": "accepted",
+                "generation": conversation.isGroup ? NSNull() : 1 as Any, "muted_until": NSNull(),
+            ], to: device)
+        }
     }
 
     private func enqueue(_ row: [String: Any], to device: ID16) {
@@ -766,6 +792,11 @@ actor FakeServer: MessagesTransport {
                bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
                 guard requestMessages.insert(bundle.conversationID.uuidString + me.id.uuidString).inserted else { return error(403, "request_pending") }
             }
+            // A reply accepts: the sender's own request ends (api §8).
+            if conversation.requests[me.id] != nil, bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
+                acceptRequest(bundle.conversationID, me: me, except: device)
+                conversation.requests[me.id] = nil
+            }
             conversation.seq += 1
             conversations[bundle.conversationID] = conversation
             acceptedBundles += 1
@@ -877,23 +908,7 @@ actor FakeServer: MessagesTransport {
                 // Ends this account's request: it accepts the account that asked, which hears of it
                 // in a DM; its own other devices hear of it either way (api §8).
                 guard conversation.members.contains(me.id) else { return error(404, "not_found") }
-                if let by = conversation.requests[me.id] {
-                    accept(me.id, by)
-                    conversations[id]?.requests[me.id] = nil
-                    if !conversation.isGroup, !losesRequestAccepted, let name = byID[by], let a = accounts[name] {
-                        for device in a.devices.keys.sorted() {
-                            enqueue([
-                                "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
-                            ], to: device)
-                        }
-                    }
-                    for device in me.devices.keys.sorted() where device != session.device {
-                        enqueue([
-                            "kind": "conversation_state", "at": nowMs(), "conversation_id": id.uuidString, "state": "accepted",
-                            "generation": conversation.isGroup ? NSNull() : 1 as Any, "muted_until": NSNull(),
-                        ], to: device)
-                    }
-                }
+                acceptRequest(id, me: me, except: session.device)
                 return (204, nil)
             }
             if method == "POST", tail == "read" {

@@ -83,6 +83,7 @@ extension MessagesEngine {
         let stored = try? await store.write { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
+            try Self.replyAccepts(conversationRow: conversationRow, in: db)
             if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
                 || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
             { return .exists }
@@ -507,12 +508,11 @@ extension MessagesEngine {
         do {
             try Task.checkCancellation()
             // Files go in the 100 MiB size class: the server never learns an object is a file.
-            let reserved: Wire.AttachmentReserveResponse = try await api.call(
-                "POST", "/v1/attachments", token: token,
-                body: Wire.AttachmentReserveRequest(
+            let reserved = try await reserveAttachment(
+                Wire.AttachmentReserveRequest(
                     conversationID: conversation, size: UInt64(sealed.size), sha256: sealed.sha256, kind: item.kind == .photo ? .image : .video
                 ),
-                idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString
+                token: token, replying: true
             )
             guard let url = URL(string: reserved.upload.url), url.scheme == "https" else { throw UploadError.transient }
             var put = URLRequest(url: url)

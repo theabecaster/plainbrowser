@@ -72,6 +72,14 @@ extension FixedChoices {
     /// The Passport's print, once after sign-up: the card rises, the handle types itself, the
     /// stamp lands. Short enough to watch, and a tap ends it at its end state.
     public static let passportPrintRise: TimeInterval = 0.5
+    /// A new account's card waits this long after the username field opens before it shows, so
+    /// it arrives once the keyboard has risen (a keyboard's rise is about 0.35 s) and only where
+    /// it still fits: never for a moment only to step aside (owner, 2026-12-08).
+    public static let passportCardSettle: TimeInterval = 0.45
+    /// The longest the sign-in page stays blank for the keyboard when a new account's profile
+    /// replaces the start (`PassportSignUpView.cross`): about a keyboard's rise; past it the page
+    /// comes anyway (a hardware keyboard raises none).
+    public static let passportKeyboardWait: TimeInterval = 0.6
     public static let passportPrintLetter: TimeInterval = 0.07
     public static let passportPrintStampDelay: TimeInterval = 0.25
     /// How long a sign-in tapped in the intro waits for the engine's first Keychain read

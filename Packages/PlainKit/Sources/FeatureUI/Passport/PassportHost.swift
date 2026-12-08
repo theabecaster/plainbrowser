@@ -281,7 +281,8 @@ public final class PassportHost {
     /// `email-retry`, `handle`,
     /// `handle-taken`, `print`, `home`, `code`,
     /// `scanned`, `add`, `mycode`, `profile`, `requests`, `requests-busy`, `requests-failed`,
-    /// `banned`, `scanner`, `found:<handle>`,
+    /// `banned`, `scanner`, `found:<handle>`, the account's motion for recordings (`motion-in`,
+    /// `motion-return`, `motion-out`, `motion-ended`),
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
     /// installed by the shell), and People Nearby's states on a scripted radio: `nearby-ask`,
     /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`.
@@ -304,7 +305,7 @@ public final class PassportHost {
         let argument = parts.count > 1 ? parts[1] : "ben"
         let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "email-late", "email-retry",
                          "handle", "handle-taken", "print",
-                         "again-replaced", "again-email", "deleted", "switch"].contains(name)
+                         "again-replaced", "again-email", "deleted", "switch", "motion-in", "motion-return"].contains(name)
         let service = name == "banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
         // `-PlainFixturePhotos`: friends' made-up photos, and the user's own.
@@ -502,6 +503,32 @@ public final class PassportHost {
             await flow.continueWithApple()
         case "offer", "again-replaced", "again-email", "deleted":
             return true
+        case "motion-in":
+            // The sign-in's motion, for recordings: the signed-out page, then a new account's
+            // card arriving where the conversation stood, its username written, the print.
+            try? await Task.sleep(for: .seconds(2.5))
+            await flow.continueWithApple()
+            try? await Task.sleep(for: .seconds(1.5))
+            for count in 1...3 {
+                flow.setHandleText(String("abe".prefix(count)))
+                try? await Task.sleep(for: .seconds(0.25))
+            }
+            try? await Task.sleep(for: .seconds(1.5))
+            await flow.setHandle()
+        case "motion-return":
+            // A returning account's sign-in from the signed-out page, for recordings.
+            service.script.existingHandle = "abe"
+            try? await Task.sleep(for: .seconds(2.5))
+            await flow.continueWithApple()
+        case "motion-out", "motion-ended":
+            // Signed in, then out (Sign Out, or the session the server ended), for recordings:
+            // the card goes and the signed-out page arrives.
+            try? await Task.sleep(for: .seconds(2.5))
+            if name == "motion-out" {
+                await service.signOut()
+            } else {
+                service.show(.signInAgain, end: .removed, method: .apple)
+            }
         case "switch":
             // "Sign in again" with a code that belongs to another account.
             flow.setEmailText("ana@example.com")

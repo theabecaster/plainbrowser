@@ -43,6 +43,7 @@ struct ChatInfoView: View {
     /// row in half (`InfoFold`).
     var onFold: ((CGFloat) -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var name = ""
     @State private var isAdding = false
     @State private var confirmsLeave = false
@@ -281,7 +282,8 @@ struct ChatInfoView: View {
                     if isNear {
                         ChatNearbyPlate()
                             .offset(x: 5, y: 4)
-                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                            // Reduce Motion: it fades in place, nothing grows.
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
                     }
                 }
                 .animation(Motion.orCrossfade(Motion.content), value: isNear)

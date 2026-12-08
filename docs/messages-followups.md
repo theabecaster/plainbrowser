@@ -13,17 +13,12 @@ then. Read this before every Messages release; remove an entry only when its fix
 - **The caveat users live with until then:** a notification already on the other person's phone
   stays there. An unsend doesn't remove it, an edit doesn't change it, a mute doesn't hide what
   already arrived, and reading on one device doesn't clear the others until Plain opens there.
-- **When granted:**
-  1. Add `com.apple.developer.usernotifications.filtering` to `PlainNotifications`' entitlements
-     for the prod build only (Plain Dev keeps signing without it; check the App ID shows it).
-  2. In the extension, return empty content for the cases the request named: unsend (and remove
-     the earlier row), edit or reaction to a shown message, blocked sender, muted conversation,
-     read on another device (clear the read rows). See
-     `docs/research/messages-notifications.md` §1 ("Suppressing a push") and §4.
-  3. Server: the pushes for those cases must be `alert` type with `mutable-content: 1`.
-  4. Device proof on the Duo: unsend from a second account removes the row; mute hides the next
-     push; reading on one device clears the other.
-  5. Delete this entry.
+- **When granted:** follow the checklist in `docs/research/messages-notifications.md` §13, "When
+  the filtering entitlement arrives (N86APMPNY9): checklist": what to switch on (the prod
+  extension's entitlements file, `filtering: true` at registration), which paths change (clears,
+  unsend, the generic row, reaction removals and reactions to others' messages, the reaction
+  quote's fallback), what to test, and the docs to update. It gates the 1.0.0 build. Delete this
+  entry once it lands.
 
 ## 2. Smaller known limits
 

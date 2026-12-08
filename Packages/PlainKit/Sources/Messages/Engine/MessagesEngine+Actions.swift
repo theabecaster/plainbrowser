@@ -490,7 +490,10 @@ extension MessagesEngine {
             let content = OutboxContent(
                 body: BodyEncoder.reaction(target: ref.clientID, targetAuthor: ref.author, emoji: wire, remove: one == nil),
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
-                quietAccount: ref.author == own.account ? nil : ref.author.uuidString
+                // Only a reaction that adds tells the author (`quiet`); a removal pushes nothing
+                // (notifications spec §8: a removal never shows, and without the filtering
+                // entitlement the extension could only show "New message" for it).
+                quietAccount: ref.author == own.account || one == nil ? nil : ref.author.uuidString
             )
             try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             return nil

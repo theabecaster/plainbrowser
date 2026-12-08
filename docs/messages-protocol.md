@@ -474,7 +474,7 @@ class's allowed set with 400 **[server]**.
 
 `notify` (`u8`): `none` 0, `normal` 1, `quiet` 2, `ping` 3, `retract` 4. The sender sets it per
 recipient: `ping` when the text mentions that account or the reply target is that account's
-message; `quiet` to the author of a reacted-to message and `none` to everyone else; `retract` to
+message; `quiet` to the author of a reacted-to message for a reaction that adds (`remove` false), and `none` to everyone else and for a removal (2026-12-07: a removal never shows); `retract` to
 every recipient of the original that got `normal` or `ping`.
 
 **When `ping` stands [recipient].** A recipient keeps `ping` only if (a) the header's reply target
@@ -1141,8 +1141,8 @@ moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length an
 `sender_device`'s key from a list of `sender_account` that verifies with that account's key, from
 the server's list history (`messages-api.md` §4; kept 90 days after an account is deleted,
 `messages-operations.md`); `recipient_account` is the reporter; `conversation_id` is the reported
-conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`
-and `media`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
+conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`,
+`media` and `file`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
 edited message carries the original envelope and each `edit` envelope applied to it, each an item
 checked the same way, so the words shown at the time of the report are proven too. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20

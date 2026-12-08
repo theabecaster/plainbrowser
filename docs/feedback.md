@@ -15,6 +15,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   fetched, and the queue row was already acknowledged: Plain killed in that moment kept the card
   without its picture for good, and one the network failed never tried again. The key is now
   stored with the message, and each run fetches what still waits (`AckDurabilityTests`).
+- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
+  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
+  gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
+  paths change, what to test): docs/research/messages-notifications.md §13, "When the filtering
+  entitlement arrives (N86APMPNY9): checklist".
+- **Reactions quote the message like iMessage (2026-12-07):** in progress on branch
+  `reaction-quote`. Owner: "make reactions quote the message like iMessage does". The wording is
+  built and tested (`Reacted ❤️ to “see you at 8”`, "your photo", the file's name); the
+  notification extension has no copy of the reacted-to message, so rows still say "your
+  message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
+  quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
+  message no longer says "your message".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's
@@ -45,12 +57,45 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   where it moved. Guarded by four more `SavedTabTests` (`leavingTheScreenDuringANavigation…`,
   `closingDuringANavigationKeepsThePage…`, `closingDuringANavigationKeepsWhereThePageMovedItself`,
   `discardingDuringANavigation…`).
-- **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
-  tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations
-  complete" (it gives up after 60 s, every step), so something in the link menu or its preview
-  animates without end.
-  `DuoTests/testOpenInOtherPaneFromTheLinkMenu` is quarantined until the fix; take it off the
-  list then.
+- **The app never goes idle while a link menu is open on the iPad (2026-12-06):** closed
+  2026-12-07, not an app bug. The idle probe (`-PlainIdleProbe`) names one open animation state
+  under the menu: UIKit's drag lift (`_UIDragSourceLiftEffect`), paused at 0 while the menu is up
+  so the link can still be dragged out of it. It draws nothing and costs no frames; the link
+  preview and Plain animate nothing. This is the known cause in docs/decisions.md, "UI test idle
+  stalls", and users keep the drag. The test now passes `-PlainUITestNoMenuDrag`, as the other
+  menu-only tests do: 13 to 24 s instead of 145 s, and off the quarantine list.
+- **The test debt handed over on 2026-12-07 (tests-debt lane):** the quarantine list is empty.
+  - `DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip`: neither the test
+    nor the suggestion is wrong on dev. It passed 5 of 5 on the iPad Pro 13" simulator (4 on
+    template clones, 1 on a simulator made from scratch, the last under heavy load). The failing
+    run of 2026-12-06 took 358 s: every step waited 60 s for the app to idle, so the card's 8 s
+    were over before the test looked. That run could not be made to happen again.
+  - `AppLinkTests/testALinkAnAppClaimsOpensTheAppAndMakesNoTab`: Maps did take the link; three
+    faults in the tests hid it. The fast waits slept the main thread between looks, and XCTest
+    brings `XCUIApplication.state` to the main queue, so a wait for Plain to leave the foreground
+    never saw it leave when the other app came up after the wait began. `waitUntil` now runs the
+    main run loop between looks. Back in Plain, the tap on Tabs was aimed while the window still
+    zoomed in and landed beside the button, on Messages; the tap now waits until the button
+    stands still. And Maps' first launches on a new simulator ask for location, then contacts,
+    system alerts that stay over Plain when the test comes back. The tests now use a link the
+    simulator's Shortcuts claims (`TestServer.appLink`), which asks the system for nothing. The
+    two redirect tests failed the same ways in turn and are covered by the same fixes.
+  - `ContentModeTests` (`foldSwitchesToMobileAndBackKeepingTheParagraph`,
+    `unfoldKeepsThePlaceReadBeforeTheFirstReflow`): two races in the tests, none in the app. They
+    scrolled by script 100 ms before they read the place. On a busy simulator the load ends
+    before the scroll view has the page's height (518 pt of a page many screens long), it answers
+    the script's scroll with the top, and the page goes back there. The tests now wait for the
+    page's height in the scroll view, scroll, and wait until the scroll view is where the page
+    says it is. The unfold test also waited a fixed 150 ms, then on the page's answer, between
+    the fold's first notice and its resize; past the 450 ms settle delay the app checks, forgets
+    the place and reads it again after the reflow. That wait is now for the page's new width,
+    with the settle delay held longer meanwhile (`ContentModeCoordinator.settleDelay`, the app's
+    value unchanged).
+  - `DarkPagesTests/lightAppLeavesPagesAloneAndDarkensLiveWithoutReload`: it expected `.inactive`
+    200 ms after the load, but that is only the state before the engine's check, which runs
+    250 ms (`darkPagesCheckDelay`) after the page's load event and answers `.native` for a light
+    page in a light app. Under load the 50 ms between the two went. The test now waits for
+    `.native`, the answer that stays.
 
 - **An Instagram ad link said "This site is restricted on this iPhone" (2026-12-05):** fixed on
   dev, ships in the next release. Owner: "I got a page that says the site is restricted on this

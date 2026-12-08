@@ -13,13 +13,18 @@ let waitPollInterval: TimeInterval = 0.1
 
 /// Waits until `condition` is true, looking at once and then every `waitPollInterval`, for at most
 /// `timeout` seconds. Returns whether it became true (it is checked one last time at the deadline).
+///
+/// Between looks the main run loop runs, as it does in XCTest's own waits. XCTest brings some of
+/// what a condition reads to the main queue (`XCUIApplication.state`), and with the main thread
+/// asleep instead, that never arrived: a wait for Plain to leave the foreground timed out with
+/// another app in front (`AppLinkTests`, 2026-12-07).
 @MainActor
 @discardableResult
 func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
     if condition() { return true }
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
-        Thread.sleep(forTimeInterval: waitPollInterval)
+        RunLoop.current.run(until: Date().addingTimeInterval(waitPollInterval))
         if condition() { return true }
     }
     return condition()

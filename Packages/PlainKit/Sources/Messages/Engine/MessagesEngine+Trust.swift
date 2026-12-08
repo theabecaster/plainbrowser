@@ -18,13 +18,18 @@ extension MessagesEngine {
     /// Writes a contact's pin: the whole pin as one record (read back as it is), and beside it the
     /// accepted chain, its devices and the key state that the snapshot and the lists read.
     /// `notice`: the row of a change settled without waiting (`KeyNotice`).
-    func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async {
+    ///
+    /// A failed write drops the cached pin, so memory never holds a pin the store does not: the
+    /// next `pin(of:)` reads the stored one back, and the list or choice is offered again (a
+    /// queue row that brought it waits, `trustWriteFailures`; a person's choice shows as not made).
+    @discardableResult
+    func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async -> Bool {
         let wasChanged = trust[t.accountID]?.state == .changed
         // History records parked for this sender (a device not learned yet, a key change not
         // accepted yet) are tried again once its pin moves (review N7).
         let moved = trust[t.accountID] != t
         trust[t.accountID] = t
-        guard let store else { return }
+        guard let store else { return true }
         let now = nowMs
         let account = t.accountID
         // A change that starts or ends here is a line in every conversation shared with the
@@ -40,7 +45,7 @@ extension MessagesEngine {
         let removed = t.removed
         let record = t.record()
         let live = Set(head.list.devices.map(\.deviceID))
-        let saved = try? await store.write { db -> (noted: [String], retry: Bool) in
+        let saved = await store.attempt("messages.saveTrust") { db -> (noted: [String], retry: Bool) in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
                 sql: """
@@ -103,8 +108,14 @@ extension MessagesEngine {
             }
             return ([], retry)
         }
-        for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
-        if saved?.retry == true { Task { await self.readHistory() } }
+        guard let saved else {
+            if trust[account] == t { trust[account] = nil }
+            trustWriteFailures += 1
+            return false
+        }
+        for conversation in saved.noted { emit(.messagesChanged(conversationID: conversation)) }
+        if saved.retry { Task { await self.readHistory() } }
+        return true
     }
 
     /// "Ana's identity changed.": one row in each conversation shared with the account, where
@@ -158,7 +169,8 @@ extension MessagesEngine {
         guard !changed.isEmpty else { return }
         let now = nowMs
         let found = changed
-        let noted = (try? await store.write { db -> [String] in
+        // Lost, the next publish finds the rows still missing and asks again.
+        let noted = (await store.attempt("messages.reconcileKeyNotices") { db -> [String] in
             var out: [String] = []
             for c in found {
                 guard let contact = try db.int("SELECT id FROM contact WHERE account_id = ?", [c.account.uuidString]) else { continue }
@@ -393,7 +405,8 @@ extension MessagesEngine {
     func noteHandle(_ handle: String?, of account: ID16) async {
         guard let store, let handle else { return }
         let now = nowMs
-        _ = try? await store.write { db in
+        // A hint: the handle comes again with the next list or lookup.
+        await store.attempt("messages.noteHandle") { db -> Void in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(sql: "UPDATE contact SET handle = ? WHERE id = ? AND handle IS NOT ?", arguments: [handle, contact, handle])
         }
@@ -406,7 +419,8 @@ extension MessagesEngine {
     func acceptCandidate(_ account: ID16, verified: Bool) async {
         guard var t = await pin(of: account), t.candidate != nil else { return }
         t.accept(verified: verified)
-        await saveTrust(t)
+        // Not stored: the change still waits for Accept, as the person sees it.
+        guard await saveTrust(t) else { return }
         await afterAccept(account, automatic: false)
     }
 
@@ -478,7 +492,8 @@ extension MessagesEngine {
                   let take = await keyPolicy(account, before: t, candidate: candidate)
             else { continue }
             t.accept(verified: take.verified)
-            await saveTrust(t, notice: take.notice)
+            // Not stored: it is looked at again at the next start.
+            guard await saveTrust(t, notice: take.notice) else { continue }
             followAccept(account, automatic: take.notice.quiet)
         }
     }
@@ -499,7 +514,8 @@ extension MessagesEngine {
                   Base64URL.encode(candidate.head.list.accountKey.raw) == key
             else { return }
             t.accept(verified: verified)
-            await saveTrust(t, notice: auto ? KeyNotice(quiet: true, devicesOnly: false) : nil)
+            // Not stored: the account's record brings it again at the next settings read.
+            guard await saveTrust(t, notice: auto ? KeyNotice(quiet: true, devicesOnly: false) : nil) else { return }
             followAccept(account, automatic: auto)
             return
         }

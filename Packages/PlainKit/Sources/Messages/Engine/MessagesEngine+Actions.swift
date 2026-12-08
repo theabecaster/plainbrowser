@@ -99,7 +99,9 @@ extension MessagesEngine {
     /// server holds the statement (`held`).
     func finishAccept(_ conversation: ID16, owed: (mark: Int64, held: Bool)? = nil) async {
         guard let store else { return }
-        let done = (try? await store.write { db -> Bool in
+        // Lost, the request stays one here until the server's `conversation_state` row (accepted)
+        // moves it, or the person taps Accept again.
+        let done = (await store.attempt("messages.finishAccept") { db -> Bool in
             var wasRequest = true
             if let owed {
                 guard let state = try Int64.fetchOne(
@@ -151,7 +153,10 @@ extension MessagesEngine {
         }
         // Stored before anything is sent, as a leave is: an Accept whose answer is still on its
         // way finishes nothing after this, whatever becomes of the delete itself.
-        _ = try? await store.write { db in try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE id = ?", arguments: [row.id]) }
+        // Not stored: nothing is sent, and the person can try again.
+        do {
+            try await store.write("messages.refuseOnDelete") { db -> Void in try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE id = ?", arguments: [row.id]) }
+        } catch { throw surfaced(error) }
         do {
             // The generation fences a delayed delete against a newer request (api §8).
             var generation = row.generation.map { UInt64($0) }
@@ -169,7 +174,8 @@ extension MessagesEngine {
                 )
             }
         } catch { throw surfaced(error) }
-        _ = try? await store.write { db in
+        // Lost, the server's `conversation_state` row (deleted) clears it here.
+        await store.attempt("messages.deleteRequest") { db -> Void in
             try Self.clearConversation(row.id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ?", arguments: [row.id])
         }
@@ -191,14 +197,16 @@ extension MessagesEngine {
             }
         } catch { throw surfaced(error) }
         let now = nowMs
-        _ = try? await store.write { db in
+        // Not stored: the person is told it did not work (the server call repeats harmlessly), so
+        // a block never looks made while messages from that person still show.
+        do { try await store.write("messages.setBlocked") { db -> Void in
             if blocked {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
                 try Self.dropOwedAccepts(of: account.uuidString, in: db)
             } else {
                 try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
             }
-        }
+        } } catch { throw surfaced(error) }
         if blocked { await typingEnded(byBlocked: account) }
         await publishAll()
     }
@@ -313,7 +321,9 @@ extension MessagesEngine {
         enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         // The bubble and its outbox row commit together, so a quit can neither lose the send nor
         // leave a bubble that never goes.
-        let stored = try? await store.write { db -> Stored in
+        // Not stored: false, and the caller keeps the words (the composer, a notification's
+        // reply as the draft, the Share extension's record).
+        let stored = await store.attempt("messages.storeMessage") { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
             try Self.replyAccepts(conversationRow: conversationRow, in: db)
@@ -387,7 +397,8 @@ extension MessagesEngine {
             withPicture.imageRef = ref
             let final = content(withPicture, reply: reply)
             let after = nowMs
-            _ = try? await store.write { db in
+            // Lost, the stored body goes after its wait as the card without the picture.
+            await store.attempt("messages.cardPictureRef") { db -> Void in
                 // The picture did not go up (a request takes only its one message's picture, api
                 // §9, and a server from before 2026-12-07 none; no network): the card goes as its
                 // title, host and text, never failed, and this device's own bubble shows the
@@ -444,7 +455,8 @@ extension MessagesEngine {
     func retry(messageID: String, conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
         let now = nowMs
-        _ = try? await store.write { db in
+        // Lost, the message still shows "Not Delivered" with Retry.
+        await store.attempt("messages.retry") { db -> Void in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db), ref.state == .failed else { return }
             try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ?", arguments: [ref.rowID])
             // Items that did not all go up go up again first (`requeueUploads`).
@@ -588,8 +600,10 @@ extension MessagesEngine {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
         let keys = accountDataKeys()
         let now = nowMs
-        let deleted = try? await store.write { db -> (forget: ForgetTarget?, deleted: Bool) in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (nil, false) }
+        // The deletion, its record and its words' removal from the log commit together. Lost, the
+        // message is still there, as the person sees it.
+        let deleted = await store.attempt("messages.deleteForMe") { db -> Bool in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return false }
             let entry = DeletedEntry(conversation: conversation, author: ref.author, client: ref.clientID, seq: ref.seq ?? 0, at: now)
             let target = try Self.deleteForMe(entry, in: db)
             if let keys, let plain = try? entry.record.plaintext() {
@@ -597,10 +611,11 @@ extension MessagesEngine {
                 try db.execute(sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)", arguments: [id, plain, Int64(now)])
                 try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
             }
-            return (target, true)
+            if let target { try Self.noteForget([target], keys: keys, in: db) }
+            return true
         }
-        guard let deleted, deleted.deleted else { return }
-        if let target = deleted.forget { await forget([target]) } else { Task { await self.flushHistory() } }
+        guard deleted == true else { return }
+        Task { await self.flushHistory() }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()
@@ -625,7 +640,7 @@ extension MessagesEngine {
         pendingDelivered = [:]
         pendingRead = [:]
         let now = nowMs
-        _ = try? await store.write { db in
+        let stored = await store.attempt("messages.flushReceipts") { db -> Void in
             let receiptsOn = try Self.readReceiptsOn(db)
             for conversation in Set(delivered.keys).union(read.keys) {
                 guard let row = try Row.fetchOne(db, sql: "SELECT id, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
@@ -658,6 +673,16 @@ extension MessagesEngine {
                 }
             }
         }
+        guard stored != nil else {
+            // Kept for the next batch's flush: the receipts and the read position are not lost.
+            for (conversation, senders) in delivered {
+                for (sender, clients) in senders { pendingDelivered[conversation, default: [:]][sender, default: []].insert(contentsOf: clients, at: 0) }
+            }
+            for (conversation, senders) in read {
+                for (sender, targets) in senders { pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: targets, at: 0) }
+            }
+            return
+        }
         // The batch publishes the list after this; a held message's release publishes its own.
         for conversation in read.keys { await sendReadPosition(conversation) }
         wakeOutbox()
@@ -666,16 +691,15 @@ extension MessagesEngine {
     func markRead(conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
         let now = nowMs
-        let wasMarked = ((try? await store.read { db in
-            try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
-        }) ?? nil) == 1
-        let changed = try? await store.write { db -> Bool in
+        // Lost, the conversation stays unread, as shown, and is marked again when next opened.
+        // Nil inside: nothing to mark; else whether it was marked unread.
+        let changed = await store.attempt("messages.markRead") { db -> Bool? in
             guard let row = try Row.fetchOne(
                 db, sql: "SELECT id, state, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
-            ) else { return false }
+            ) else { return nil }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
-            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || (row["marked_unread"] as Int64) == 1 else { return false }
+            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || (row["marked_unread"] as Int64) == 1 else { return nil }
             // Read receipts go only with the switch On and once this device knows the account's
             // choice (protocol §9B, M18).
             let receipts = try Self.readReceiptsOn(db)
@@ -705,11 +729,14 @@ extension MessagesEngine {
                 }
             }
             try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, last_seq), unread_count = 0, marked_unread = 0 WHERE id = ?", arguments: [id])
-            return true
+            // "Marked unread" ends on the account too, in this transaction: the account's record
+            // never brings the mark back over a read that stuck here.
+            let wasMarked = (row["marked_unread"] as Int64) == 1
+            if wasMarked { try Self.keepSettings([.mark(conversationID, false)], in: db) }
+            return wasMarked
         }
-        guard changed == true else { return }
-        // "Marked unread" ends on the account too.
-        if wasMarked { await noteSettings([.mark(conversationID, false)]) }
+        guard let wasMarked = changed ?? nil else { return }
+        if wasMarked { Task { await self.syncSettings() } }
         await publishAll()
         await sendReadPosition(conversation)
         wakeOutbox()
@@ -737,7 +764,8 @@ extension MessagesEngine {
                 return
             }
         }
-        _ = try? await store.write { db in
+        // Lost, the position is sent again on the next connect (the server keeps the highest).
+        await store.attempt("messages.readPositionSent") { db -> Void in
             try db.execute(
                 sql: "UPDATE conversation SET read_seq_sent = max(read_seq_sent, ?) WHERE server_id = ?", arguments: [position.read, conversation.uuidString]
             )
@@ -747,7 +775,8 @@ extension MessagesEngine {
     /// Another device of this account read up to `seq` (the stream's `read` event).
     func noteAccountRead(_ conversation: ID16, seq: UInt64) async {
         guard let store else { return }
-        _ = try? await store.write { db in
+        // Lost, the connect's unread summary (`refreshUnread`) brings the position again.
+        await store.attempt("messages.accountRead") { db -> Void in
             guard let id = try db.conversationRowID(conversation) else { return }
             try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?), read_seq_sent = max(read_seq_sent, ?) WHERE id = ?", arguments: [Int64(seq), Int64(seq), id])
             try Self.recountUnread(id, in: db)
@@ -806,7 +835,8 @@ extension MessagesEngine {
     func setDraft(_ text: String, conversationID: String) async {
         guard let store else { return }
         let now = nowMs
-        _ = try? await store.write { db in
+        // A draft is kept as typed on the next change; lost, the composer still holds the words.
+        await store.attempt("messages.setDraft") { db -> Void in
             guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
             if text.isEmpty {
                 try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
@@ -838,9 +868,12 @@ extension MessagesEngine {
             }
         } catch { throw surfaced(error) }
         let stored: Int64? = until == nil ? nil : (always ? Int64.max : Int64(untilMs ?? 0))
-        _ = try? await store.write { db in
-            try db.execute(sql: "UPDATE conversation SET muted_until = ? WHERE server_id = ?", arguments: [stored, conversationID])
-        }
+        // Not stored: the person is told, and trying again repeats the server's call harmlessly.
+        do {
+            try await store.write("messages.setMuted") { db -> Void in
+                try db.execute(sql: "UPDATE conversation SET muted_until = ? WHERE server_id = ?", arguments: [stored, conversationID])
+            }
+        } catch { throw surfaced(error) }
         await publishAll()
     }
 
@@ -848,7 +881,11 @@ extension MessagesEngine {
         let conversation = try self.conversationID(conversationID)
         guard let store else { throw MessagesError.notSignedIn }
         let now = nowMs
-        let deleted = try await store.write { db -> (through: UInt64, forget: [ForgetTarget])? in
+        let keys = accountDataKeys()
+        // The deletion, the words' removal from the log and the account's record of it (a new
+        // phone does not bring it back) commit together, or nothing changes and the person is told.
+        let deleted: UInt64?
+        do { deleted = try await store.write("messages.deleteConversation") { db -> UInt64? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
@@ -862,15 +899,15 @@ extension MessagesEngine {
                 audience: .own
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
-            return (through, forget)
-        }
+            try Self.noteForget(forget, keys: keys, in: db)
+            try Self.keepSettings([.clear(conversationID, through), .pin(conversationID, false), .mark(conversationID, false)], in: db)
+            return through
+        } } catch { throw surfaced(error) }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
-        if let deleted {
-            // The account keeps the deletion (a new phone does not bring it back) and the words
-            // leave its history log.
-            await forget(deleted.forget)
-            await noteSettings([.clear(conversationID, deleted.through), .pin(conversationID, false), .mark(conversationID, false)])
+        if deleted != nil {
+            Task { await self.flushHistory() }
+            Task { await self.syncSettings() }
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
@@ -889,9 +926,10 @@ extension MessagesEngine {
     /// follows, a new phone gets it back, and Off drops the `read` receipts still waiting (M18).
     func setReadReceipts(_ on: Bool) async throws {
         guard store != nil else { throw MessagesError.notSignedIn }
-        await noteSettings([.readReceipts(on)])
+        // Off drops the `read` receipts still waiting, in the same transaction. Not stored: the
+        // switch stays as it was and the person is told.
+        guard await noteSettings([.readReceipts(on)]) else { throw surfaced(StoreWriteFailed()) }
         if !on {
-            await dropReadReceipts()
             // Off: this account neither sends nor shows typing.
             clearTypingIn()
         }

@@ -112,6 +112,9 @@ actor MessagesEngine: MessagesBackend {
     // Protocol state, cached from the store.
     var trust: [ID16: ContactTrust] = [:]
     var chains: [ID16: MembershipChain] = [:]
+    /// Counts `saveTrust` writes that failed, so a caller that must not go on without its pin
+    /// stored (a queue row) can tell.
+    var trustWriteFailures = 0
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 

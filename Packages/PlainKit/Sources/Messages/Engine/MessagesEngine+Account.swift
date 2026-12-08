@@ -291,7 +291,8 @@ extension MessagesEngine {
             saveSession()
             if let own { self.own = OwnIdentity(account: own.account, device: own.device, handle: answer.account.handle) }
             if let store, let h = answer.account.handle {
-                _ = try? await store.write { db in try db.execute(sql: "UPDATE account SET handle = ? WHERE id = 1", arguments: [h]) }
+                // Lost, the session keeps the handle and the next account read writes it again.
+                await store.attempt("messages.ownHandle") { db -> Void in try db.execute(sql: "UPDATE account SET handle = ? WHERE id = 1", arguments: [h]) }
             }
             emitAccount()
             active = true
@@ -718,13 +719,21 @@ extension MessagesEngine {
         let gone = restored ? [] : local.subtracting(server)
         let missing = server.subtracting(local)
         guard blocksSettled(since: changes) else { return true }
-        _ = try? await store.write { db in
+        // Not stored: the list is read again after a rest, so a block made on another phone is
+        // never left out here.
+        guard await store.attempt("messages.syncBlocks", { db -> Void in
             for account in missing {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
                 try Self.dropOwedAccepts(of: account, in: db)
             }
                 for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
+        }) != nil else {
+            Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                await self?.syncBlocks(token: token)
+            }
+            return false
         }
         for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }

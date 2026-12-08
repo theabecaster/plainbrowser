@@ -98,43 +98,50 @@ extension MessagesEngine {
 
     // MARK: Local changes
 
-    /// A change made on this device: shown here at once, kept until the account has it.
-    func noteSettings(_ ops: [SettingsOp]) async {
-        guard let store, !ops.isEmpty else { return }
-        _ = try? await store.write { db in
-            var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
-            pending += ops
-            try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
-        }
-        await applyLocally(ops)
+    /// A change made on this device: shown here at once, kept until the account has it. Both in
+    /// one transaction: a change shown here is never missing from what goes to the account (which
+    /// would bring the old value back at the next read), and one that could not be kept is not
+    /// shown. False when it could not be stored.
+    @discardableResult
+    func noteSettings(_ ops: [SettingsOp]) async -> Bool {
+        guard let store, !ops.isEmpty else { return true }
+        guard await store.attempt("messages.noteSettings", { db -> Void in try Self.keepSettings(ops, in: db) }) != nil else { return false }
+        await publishAll()
         Task { await self.syncSettings() }
+        return true
+    }
+
+    /// `noteSettings`' writes, in the caller's transaction.
+    nonisolated static func keepSettings(_ ops: [SettingsOp], in db: Database) throws {
+        var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+        pending += ops
+        try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
+        try applyLocally(ops, in: db)
     }
 
     /// The parts of an operation this device shows before the account has it.
-    private func applyLocally(_ ops: [SettingsOp]) async {
-        guard let store else { return }
-        _ = try? await store.write { db in
-            for op in ops {
-                switch op {
-                case .readReceipts(let on):
-                    try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
-                    // Chosen here: in force at once, before the account's record is read.
-                    try db.setEngineValue("settings.receipts-chosen", Data([1]))
-                case .pin(let conversation, let on):
-                    if on {
-                        let next = (try db.int("SELECT max(pin_order) FROM conversation") ?? -1) + 1
-                        try db.execute(sql: "UPDATE conversation SET pin_order = coalesce(pin_order, ?) WHERE server_id = ?", arguments: [next, conversation])
-                    } else {
-                        try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
-                    }
-                case .mark(let conversation, let on):
-                    try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
-                case .clear, .trust, .trustAuto:
-                    break
+    private nonisolated static func applyLocally(_ ops: [SettingsOp], in db: Database) throws {
+        for op in ops {
+            switch op {
+            case .readReceipts(let on):
+                try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
+                // Chosen here: in force at once, before the account's record is read.
+                try db.setEngineValue("settings.receipts-chosen", Data([1]))
+                // Off: the `read` receipts still waiting go with the switch, never after it.
+                if !on { try dropReadReceipts(in: db) }
+            case .pin(let conversation, let on):
+                if on {
+                    let next = (try db.int("SELECT max(pin_order) FROM conversation") ?? -1) + 1
+                    try db.execute(sql: "UPDATE conversation SET pin_order = coalesce(pin_order, ?) WHERE server_id = ?", arguments: [next, conversation])
+                } else {
+                    try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
                 }
+            case .mark(let conversation, let on):
+                try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
+            case .clear, .trust, .trustAuto:
+                break
             }
         }
-        await publishAll()
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) async {
@@ -208,7 +215,8 @@ extension MessagesEngine {
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
                 let count = persisted.count
-                _ = try? await store.write { db in
+                // Lost, they stay pending and are written again on top (each is idempotent).
+                await store.attempt("messages.settingsWritten") { db -> Void in
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
@@ -319,7 +327,8 @@ extension MessagesEngine {
         for op in await pendingSettings() { Self.apply(op, to: &shown) }
         lastSettings = shown
         let data = Self.settingsData(shown)
-        _ = try? await store.write { db in
+        // Lost, the record is read again at the next settings sync.
+        await store.attempt("messages.settingsRecord") { db -> Void in
             try db.setEngineValue("settings.record", data)
             try db.setEngineValue("settings.restored", Data([1]))
         }
@@ -335,9 +344,13 @@ extension MessagesEngine {
         let marks = Set((record["unread_marks"] as? [String]) ?? [])
         let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
         let wasOn = await readReceiptsOn()
-        let forget = (try? await store.write { db -> [ForgetTarget] in
+        let keys = accountDataKeys()
+        // One transaction with the words' removal from the log and the `read` receipts that may
+        // no longer go. Lost, the record applies again at the next settings sync.
+        let applied = await store.attempt("messages.applySettings") { db -> Bool in
             var forget = [ForgetTarget]()
             try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
+            if !receipts { try Self.dropReadReceipts(in: db) }
             try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE pin_order IS NOT NULL")
             for (i, c) in pins.enumerated() {
                 try db.execute(sql: "UPDATE conversation SET pin_order = ? WHERE server_id = ?", arguments: [i, c])
@@ -350,15 +363,15 @@ extension MessagesEngine {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
             }
-            return forget
-        }) ?? []
-        await self.forget(forget)
+            try Self.noteForget(forget, keys: keys, in: db)
+            return !forget.isEmpty
+        }
+        if applied == true { Task { await self.flushHistory() } }
         if !cleared.isEmpty {
             await cancelOrphanedUploads()
             await sweepAttachmentFiles()
         }
         if wasOn, !receipts {
-            await dropReadReceipts()
             // Turned off on another phone: this one stops showing typing too.
             clearTypingIn()
         }
@@ -414,17 +427,15 @@ extension MessagesEngine {
         return try db.engineValue("settings.restored") != nil || db.engineValue("settings.receipts-chosen") != nil
     }
 
-    /// Turning the switch Off drops the `read` receipts still waiting to go.
-    func dropReadReceipts() async {
-        guard let store else { return }
-        _ = try? await store.write { db in
-            let rows = try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.receipt.rawValue])
-            for r in rows {
-                guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
-                      case .receipt(.read, _)? = try? Body.parse(content.body)
-                else { continue }
-                try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
-            }
+    /// Turning the switch Off drops the `read` receipts still waiting to go, in the caller's
+    /// transaction (the one that turns it off).
+    nonisolated static func dropReadReceipts(in db: Database) throws {
+        let rows = try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.receipt.rawValue])
+        for r in rows {
+            guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
+                  case .receipt(.read, _)? = try? Body.parse(content.body)
+            else { continue }
+            try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
         }
     }
 
@@ -447,7 +458,7 @@ extension MessagesEngine {
         }) ?? []
         for row in rows {
             guard let conversation = ID16(uuidString: row.id) else { continue }
-            _ = try? await store.write { db in
+            await store.attempt("messages.profileOwed") { db -> Void in
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ?", arguments: [row.id])
             }
             await sendProfileIfNeeded(conversation)
@@ -463,7 +474,8 @@ extension MessagesEngine {
     func sendGroupName(_ name: String, conversation: ID16, hash: Bytes32) async {
         guard let store else { return }
         let now = nowMs
-        _ = try? await store.write { db in
+        // Lost, the name goes again with the next resend to that account (`resendAccountData`).
+        await store.attempt("messages.sendGroupName") { db -> Void in
             guard let row = try db.conversationRowID(conversation) else { return }
             let content = OutboxContent(
                 body: BodyEncoder.groupMeta(commit: hash, name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members

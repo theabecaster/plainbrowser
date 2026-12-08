@@ -188,7 +188,8 @@ extension MessagesEngine {
             throw MessagesError.notAllowed
         }
         if stagedCheck.verified {
-            _ = try? await store.write { db in
+            // The pin is stored verified above; lost, only the date and method of the check are.
+            await store.attempt("messages.verifiedAt") { db -> Void in
                 try db.execute(
                     sql: "UPDATE contact SET verified_at = ?, verified_method = 1 WHERE account_id = ? AND key_state = 1",
                     arguments: [Int64(now), account.uuidString]
@@ -418,7 +419,8 @@ extension MessagesEngine {
         guard reportsInFlight.insert(id).inserted else { return false }
         defer { reportsInFlight.remove(id) }
         func remove() async {
-            _ = try? await store.write { db in try db.execute(sql: "DELETE FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) }
+            // Lost, the report goes again with the next flush (its id is the same).
+            await store.attempt("messages.reportSent") { db -> Void in try db.execute(sql: "DELETE FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) }
         }
         do {
             try await api.send(api.request("POST", "/v1/reports", token: token, body: bytes))
@@ -438,7 +440,7 @@ extension MessagesEngine {
                 // (moderation 12).
                 if case .http(_, _, _, let retry) = error {
                     let at = nowMs + UInt64((retry ?? 3600) * 1000)
-                    _ = try? await store.write { db in
+                    await store.attempt("messages.reportLater") { db -> Void in
                         try db.execute(sql: "UPDATE report_outbox SET next_attempt_at = ?, attempts = attempts + 1 WHERE report_id = ?", arguments: [Int64(at), id.bytes])
                     }
                 }
@@ -531,7 +533,9 @@ extension MessagesEngine {
         else { return nil }
         let file = saveCardImage(jpeg, id: up.id)
         let now = nowMs
-        _ = try? await store?.write { db in
+        // Lost, this device's own bubble shows the card without its picture; the card that goes
+        // carries the ref either way.
+        await store?.attempt("messages.ownCardPicture") { db -> Void in
             try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
         }
         return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))
@@ -703,7 +707,8 @@ extension MessagesEngine {
         guard let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
         let now = nowMs
         func record(state: Int64, file: String?) async {
-            _ = try? await store.write { db in
+            // Lost, the picture is fetched again at the next start (`resumeCardImages`).
+            await store.attempt("messages.cardPicture") { db -> Void in
                 // A message unsent or deleted while its picture was on its way keeps none: its
                 // row is gone or no longer waiting.
                 guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }

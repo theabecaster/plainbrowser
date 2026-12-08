@@ -70,7 +70,8 @@ extension MessagesEngine {
         }
         guard self.token == token else { return }
         let positions = summary.conversations.map { ($0.id, $0.readSeq) } + (summary.reads ?? []).map { ($0.id, $0.seq) }
-        let changed = (try? await store.write { db -> Bool in
+        // Lost, the next connect's summary brings the positions again.
+        let changed = (await store.attempt("messages.refreshUnread") { db -> Bool in
             var changed = false
             for (conversation, seq) in positions {
                 guard seq > 0, let id = try db.conversationRowID(conversation) else { continue }

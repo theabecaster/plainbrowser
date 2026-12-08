@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import PerfSignposts
 import PlainSQLite
 
 // The queue and the event stream (docs/messages-api.md §6): fetch, open, check, store, dedupe,
@@ -173,7 +174,8 @@ extension MessagesEngine {
 
     private func resetQueueCursor() async {
         guard let store else { return }
-        _ = try? await store.write { db in try db.execute(sql: "UPDATE account SET queue_committed = 0, queue_acked = 0 WHERE id = 1") }
+        // Lost, the next connect is refused `ack_ahead` again and comes back here.
+        await store.attempt("messages.resetQueueCursor") { db -> Void in try db.execute(sql: "UPDATE account SET queue_committed = 0, queue_acked = 0 WHERE id = 1") }
     }
 
     /// Pages the queue to its head. False when the server could not be reached.
@@ -201,7 +203,8 @@ extension MessagesEngine {
     /// and unblocks made on another phone may have been among them: the list is read again.
     private func skipExpired(through: UInt64) async {
         guard let store else { return }
-        _ = try? await store.write { db in
+        // Lost, the next page or meta says `expiredThrough` again.
+        await store.attempt("messages.skipExpired") { db -> Void in
             try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(through)])
         }
         if let token { Task { await self.syncBlocks(token: token) } }
@@ -210,7 +213,8 @@ extension MessagesEngine {
     private func noteRetired(_ retired: [Wire.RetiredPrekey]) async {
         guard let store, !retired.isEmpty else { return }
         let now = nowMs
-        _ = try? await store.write { db in
+        // A hint: the server names retired prekeys again, and the prekey upkeep reads the server.
+        await store.attempt("messages.noteRetired") { db -> Void in
             for r in retired {
                 try db.execute(
                     sql: "UPDATE own_prekey SET state = max(state, 1), watermark = ?, retired_at = coalesce(retired_at, ?) WHERE prekey_id = ?",
@@ -283,11 +287,14 @@ extension MessagesEngine {
                 .map { (committed: UInt64($0["queue_committed"] as Int64), acked: UInt64($0["queue_acked"] as Int64)) }
         }
         guard let marks = marks ?? nil else { return }
-        let target = through ?? marks.committed
+        // Never past what is committed: a row whose effect did not commit (a failed write) is
+        // still the server's to send again.
+        let target = min(through ?? marks.committed, marks.committed)
         guard target > marks.acked else { return }
         guard let answer: Wire.AckResponse = try? await api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
         else { return }
-        _ = try? await store.write { db in
+        // Lost, the next batch or connect acknowledges again (the server takes a repeat).
+        await store.attempt("messages.ackMark") { db -> Void in
             // The connect's retry and a batch's can cross: the mark only grows.
             try db.execute(sql: "UPDATE account SET queue_acked = max(queue_acked, ?) WHERE id = 1", arguments: [Int64(answer.ackedThrough)])
         }
@@ -312,13 +319,21 @@ extension MessagesEngine {
                 throw error
             }
         case .commit(let c):
-            return try await handleCommit(c)
+            do { return try await handleCommit(c) } catch {
+                // The row waits: a chain moved in memory before its write failed is read again
+                // from the store, so the retry applies the commit and saves it.
+                chains[c.conversationID] = nil
+                throw error
+            }
         case .deviceList(let r):
             let before = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
+            let failures = trustWriteFailures
             if let list = try? r.list.parsed(), list.list.accountID == r.accountID {
                 await offerList(list, of: r.accountID, source: .queueRow(q: r.q))
                 offered[r.accountID] = nil
             }
+            // The pin it moved was not stored: the row waits and is offered again.
+            guard trustWriteFailures == failures else { throw StoreWriteFailed() }
             try await store.write { db in try self.commitQueue(r.q, in: db) }
             await resumeHeldNow(from: r.accountID)
             // A friend's new device learns this account's name and its groups' names (M25).
@@ -328,7 +343,9 @@ extension MessagesEngine {
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
                 t.markDeleted()
+                let failures = trustWriteFailures
                 await saveTrust(t)
+                guard trustWriteFailures == failures else { throw StoreWriteFailed() }
             }
             try await store.write { db in
                 try db.execute(sql: "UPDATE contact SET state = 3 WHERE account_id = ?", arguments: [r.accountID.uuidString])
@@ -339,6 +356,7 @@ extension MessagesEngine {
             let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }
             let muted = r.mutedUntil, generation = r.generation
             let ownAccount: ID16? = own.account
+            let keys = accountDataKeys()
             let forget = try await store.write { db -> [ForgetTarget] in
                 var forget = [ForgetTarget]()
                 if let id = try db.conversationRowID(r.conversationID) {
@@ -372,12 +390,13 @@ extension MessagesEngine {
                     if clears {
                         forget = try Self.forgetTargets(id, server: r.conversationID, through: nil, in: db)
                         try Self.clearConversation(id, in: db)
+                        try Self.noteForget(forget, keys: keys, in: db)
                     }
                 }
                 try self.commitQueue(r.q, in: db)
                 return forget
             }
-            await self.forget(forget)
+            if !forget.isEmpty { Task { await self.flushHistory() } }
             return r.conversationID
         case .requestAccepted(let r):
             try await takeAcceptRow(r, nowMs: now)
@@ -603,7 +622,12 @@ extension MessagesEngine {
             // reinstalled phone could not send into a DM its old phone had made).
             // The pin as it is after the fetch: it may have moved meanwhile.
             var current = trust[account] ?? t
-            if current.addHistory(page.lists.compactMap { try? $0.parsed() }) { await saveTrust(current) }
+            if current.addHistory(page.lists.compactMap { try? $0.parsed() }) {
+                let failures = trustWriteFailures
+                await saveTrust(current)
+                // Not kept: the row waits, so the chain is never built from lists a relaunch loses.
+                guard trustWriteFailures == failures else { throw StoreWriteFailed() }
+            }
         }
         var chainToBuild = fetched
         // A DM holds only its create commits; the row is the one that counts.
@@ -990,7 +1014,8 @@ extension MessagesEngine {
         // on a person's identity change waits for that choice, however long it takes (review
         // N12); the Accept starts its clock again.
         let oldest = nowMs - min(nowMs, UInt64(FixedChoices.messagesHeldCommitMaxAge * 1000))
-        let stale = (try? await store.write { db -> [String] in
+        // Lost, the same commits are found stale again on the next resume.
+        let stale = (await store.attempt("messages.dropStaleHeld") { db -> [String] in
             let stale = try String.fetchAll(
                 db,
                 sql: """
@@ -1023,7 +1048,7 @@ extension MessagesEngine {
             guard let conversation = ID16(uuidString: held.conversation), var chain = await chain(of: conversation) else {
                 // A conversation that is gone or can't be verified applies nothing more.
                 stopped.insert(held.conversation)
-                _ = try? await store.write { db in
+                await store.attempt("messages.dropHeld") { db -> Void in
                     guard try db.int(
                         "SELECT 1 FROM conversation WHERE server_id = ? AND state NOT IN (?, ?)",
                         [held.conversation, StoredConversationState.unverifiable.rawValue, StoredConversationState.deleted.rawValue]
@@ -1033,7 +1058,7 @@ extension MessagesEngine {
                 continue
             }
             guard let (c, sig) = SignedBlob.decode(held.change), let commit = try? SignedCommit(c: c, sig: sig) else {
-                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id]) }
+                await store.attempt("messages.dropUnreadableHeld") { db -> Void in try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id]) }
                 continue
             }
             let outcome: CommitRowOutcome?
@@ -1048,9 +1073,10 @@ extension MessagesEngine {
             }
             let applied = chain
             let unverifiable = chain.unverifiable
-            chains[conversation] = unverifiable ? nil : applied
             let account = own.account, now = nowMs
-            _ = try? await store.write { db in
+            // The chain moves in memory only once its move is stored with the held row's removal:
+            // a failed write leaves both as they were, and the commit is applied on the next resume.
+            let saved: Void? = await store.attempt("messages.applyHeldCommit") { db -> Void in
                 try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id])
                 guard let id = try db.conversationRowID(conversation) else { return }
                 if unverifiable {
@@ -1061,6 +1087,12 @@ extension MessagesEngine {
                     try self.saveChain(applied, in: db, nowMs: now, own: account)
                 }
             }
+            guard saved != nil else {
+                chains[conversation] = nil
+                stopped.insert(held.conversation)
+                continue
+            }
+            chains[conversation] = unverifiable ? nil : applied
             if unverifiable { stopped.insert(held.conversation) }
             moved.insert(conversation)
         }
@@ -1138,20 +1170,31 @@ extension MessagesEngine {
                 let version = c.receiveState.version
                 guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { continue }
                 if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
-                    chains[conversation] = c
                     let moved = c, account = own.account
-                    _ = try? await store.write { db in try self.saveChain(moved, in: db, nowMs: now, own: account) }
+                    // Stored before it counts: a failed write leaves the chain and the envelope
+                    // as they were, for the next re-check.
+                    guard await store.attempt("messages.saveFilledChain", { db -> Void in try self.saveChain(moved, in: db, nowMs: now, own: account) }) != nil
+                    else {
+                        chains[conversation] = nil
+                        continue
+                    }
+                    chains[conversation] = c
                     outcome = check(c)
                 }
             }
             guard case .accepted(let opened) = outcome else {
                 if case .failed = outcome {
-                    _ = try? await store.write { db in try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [held.id]) }
+                    // Lost, the next re-check fails it again and tries once more.
+                    await store.attempt("messages.dropHeldEnvelope") { db -> Void in try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [held.id]) }
                 }
                 continue
             }
             let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: h.senderTs, conversationID: conversation, header: h)
-            try? await applyBody(opened, fields: fields, heldID: held.id)
+            // Its removal commits with its effect: a failed write keeps it held for the next re-check.
+            do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {
+                WriteFailures.note("messages.applyHeldEnvelope", error)
+                continue
+            }
             touched.insert(conversation)
         }
         if !touched.isEmpty {

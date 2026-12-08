@@ -100,7 +100,7 @@ extension MessagesEngine {
     /// the clear, protocol §9 `profile`).
     func announceProfile(removed: Bool = false) async {
         guard let store else { return }
-        _ = try? await store.write { db in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }
+        await store.attempt("messages.profileResend") { db -> Void in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }
         let conversations = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0") }) ?? []
         for c in conversations.compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c, removed: removed) }
     }

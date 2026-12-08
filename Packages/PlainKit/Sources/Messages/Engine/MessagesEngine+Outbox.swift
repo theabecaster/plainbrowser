@@ -154,8 +154,25 @@ extension MessagesEngine {
             }
             acceptsWhileSending.remove(item.conversation)
             let outcome = await deliver(item)
-            await settle(item, outcome)
+            let settled = await settle(item, outcome)
             if case .stop = outcome { return }
+            // The answer could not be stored (a full disk, an I/O error): the item stays as it was
+            // and the loop rests instead of sending it again at once. A bundle the server took
+            // answers `id_reused` on the next try, and that answer is stored then; the message
+            // shows as still sending meanwhile, never as sent.
+            guard settled else {
+                retryOutboxAfterWriteFailure()
+                return
+            }
+        }
+    }
+
+    /// The outbox looks again after `messagesWriteRetryDelay`, once.
+    func retryOutboxAfterWriteFailure() {
+        guard outboxWake != nil else { return }
+        Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await self?.wakeOutbox()
         }
     }
 
@@ -175,6 +192,8 @@ extension MessagesEngine {
         case stop
         /// The item left the outbox while it was being sealed: nothing was posted.
         case gone
+        /// The sealed bundle could not be stored: nothing was posted, the item stays as it was.
+        case notStored
     }
 
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
@@ -197,7 +216,12 @@ extension MessagesEngine {
                 } catch { return .failed("seal") }
                 // The item is marked sealed before anything is posted; one removed meanwhile
                 // (an unsend before it left) is not sent.
-                guard let bundle, let data = try? Wire.encode(bundle), await storeBundle(item, data) else { return .gone }
+                guard let bundle, let data = try? Wire.encode(bundle) else { return .gone }
+                switch await storeBundle(item, data) {
+                case true?: break
+                case false?: return .gone
+                case nil: return .notStored
+                }
             }
             guard let request = bundle else { return .failed("seal") }
             // This account's name and photo go to a DM only once its accept counts (protocol
@@ -286,23 +310,27 @@ extension MessagesEngine {
         return .retry(after: nil)
     }
 
-    /// False when the item is no longer in the outbox.
-    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> Bool {
+    /// False when the item is no longer in the outbox; nil when the write failed.
+    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> Bool? {
         guard let store else { return false }
-        return (try? await store.write { db in
+        return await store.attempt("messages.storeBundle") { db -> Bool in
             try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE \(OutboxItem.row) AND state IN (1, 2)", arguments: item.rowArguments(after: data))
             return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil
-        }) ?? false
+        }
     }
 
-    func settle(_ item: OutboxItem, _ outcome: SendOutcome) async {
-        guard let store else { return }
+    /// Stores what the server answered for an item. False when that write failed: the item is
+    /// left as it was (sealed items keep their bundle), for the next try.
+    @discardableResult
+    func settle(_ item: OutboxItem, _ outcome: SendOutcome) async -> Bool {
+        guard let store else { return true }
         let now = nowMs
         var changed = true
         let needsProof = acceptNeedsProof()
         switch outcome {
         case .sent(let seq, let at, let excluded):
-            _ = try? await store.write { db in
+            // Marked sent only with everything that follows from the answer, in one transaction.
+            guard await store.attempt("messages.settleSent", { db -> Void in
                 let message = try item.message(in: db)
                 if let message, item.kind == .message {
                     if item.content.audience == .account, let to = item.content.toAccount.flatMap(ID16.init(uuidString:)) {
@@ -389,7 +417,7 @@ extension MessagesEngine {
                     )
                 }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-            }
+            }) != nil else { return false }
             // The first message of a new DM is the request the other side sees.
         case .retry(let after):
             let age = Double(now - min(now, item.createdAt)) / 1000
@@ -397,31 +425,33 @@ extension MessagesEngine {
             // closed gets its tries before it gives up (and comes back on the next connect).
             let tried = item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
             if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
-                await markFailed(item, error: "no_answer")
+                guard await markFailed(item, error: "no_answer") else { return false }
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
-                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments()) }
+                guard await store.attempt("messages.dropOldReceipt", { db -> Void in
+                    try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                }) != nil else { return false }
             } else {
                 let wait = after ?? Self.outboxDelay(attempts: item.attempts + 1)
-                _ = try? await store.write { db in
+                guard await store.attempt("messages.outboxBackoff", { db -> Void in
                     try db.execute(
                         sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
                         arguments: item.rowArguments(after: Int64(now + UInt64(wait * 1000)))
                     )
-                }
+                }) != nil else { return false }
                 changed = false
             }
         case .waitForKey(let excluded):
-            _ = try? await store.write { db in
+            guard await store.attempt("messages.waitForKey", { db -> Void in
                 try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 if let message = try item.message(in: db) {
                     try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                 }
-            }
+            }) != nil else { return false }
         case .waitForAccept:
             // The accept came while this was on its way: the refusal is older than it, so the
             // item goes again now rather than wait for an accept that already came.
             let acceptedMeanwhile = acceptsWhileSending.remove(item.conversation) != nil
-            _ = try? await store.write { db in
+            guard await store.attempt("messages.waitForAccept", { db -> Void in
                 if acceptedMeanwhile {
                     try db.execute(
                         sql: "UPDATE outbox SET state = 1, bundle = NULL, attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
@@ -435,14 +465,22 @@ extension MessagesEngine {
                     sql: "UPDATE outbox SET state = 0, bundle = NULL, last_error = 'request_pending' WHERE \(OutboxItem.row)", arguments: item.rowArguments()
                 )
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [item.conversationRow])
+            }) != nil else {
+                // The accept that came meanwhile is still to be taken on the next try.
+                if acceptedMeanwhile { acceptsWhileSending.insert(item.conversation) }
+                return false
             }
         case .failed(let why):
             if item.kind == .receipt || item.kind == .control {
-                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments()) }
+                guard await store.attempt("messages.dropRefusedControl", { db -> Void in
+                    try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                }) != nil else { return false }
                 changed = false
             } else {
-                await markFailed(item, error: why)
+                guard await markFailed(item, error: why) else { return false }
             }
+        case .notStored:
+            return false
         case .stop, .gone:
             changed = false
         }
@@ -450,12 +488,14 @@ extension MessagesEngine {
             await publishAll()
             emit(.messagesChanged(conversationID: item.conversation.uuidString))
         }
+        return true
     }
 
-    private func markFailed(_ item: OutboxItem, error: String) async {
-        guard let store else { return }
+    /// "Not Delivered". False when that could not be stored: the item stays as it was.
+    private func markFailed(_ item: OutboxItem, error: String) async -> Bool {
+        guard let store else { return true }
         Self.log.error("outbox item failed: \(error, privacy: .public)")
-        _ = try? await store.write { db in
+        return await store.attempt("messages.markFailed") { db -> Void in
             // No answer is not a refusal: the identical bundle is what a retry resends (api §14).
             try db.execute(
                 sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = CASE WHEN ? THEN bundle ELSE NULL END WHERE \(OutboxItem.row)",
@@ -472,7 +512,7 @@ extension MessagesEngine {
                     try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
                 }
             }
-        }
+        } != nil
     }
 
     // MARK: Sealing (protocol §8 "Signing and sealing")
@@ -579,7 +619,8 @@ extension MessagesEngine {
         guard let store else { return }
         let now = nowMs
         let since = Int64(now) - Int64(FixedChoices.messagesOutboxAutoRetryWithin * 1000)
-        let moved = (try? await store.write { db -> Int in
+        // Lost, the next connect moves them again.
+        let moved = (await store.attempt("messages.requeueUnanswered") { db -> Int in
             let ids = try Int64.fetchAll(
                 db,
                 sql: """
@@ -683,7 +724,8 @@ extension MessagesEngine {
     func resendExcluded(to account: ID16) async {
         guard let store else { return }
         let now = nowMs
-        _ = try? await store.write { db in
+        // Lost, the copies are made the next time this account's list or key moves (`afterAccept`).
+        await store.attempt("messages.resendExcluded") { db -> Void in
             // Past the resend window nothing more is copied: what was kept to copy goes.
             try db.execute(
                 sql: "UPDATE message_exclusion SET content = NULL WHERE content IS NOT NULL AND message_id IN (SELECT id FROM message WHERE sent_at < ?)",
@@ -812,13 +854,14 @@ extension MessagesEngine {
             actorKey = key
         }
         guard let chain = MembershipChain(created: signed, actorKey: actorKey) else { throw MessagesError.notAllowed }
-        chains[conversation] = chain
         let account = own.account
         // A DM this account made waits from its first row here, until what the server says of
         // it is judged below (protocol §10A): nothing is told to its other member meanwhile, and
         // a quit in between leaves it waiting, for the connect's recheck.
         let judged = !replacing && signed.commit.actorAccount == account
-        try await store.write { db in
+        // The chain counts once it is stored; a failed write leaves the DM to be made again
+        // (the server answers `exists` and its commit is adopted).
+        do { try await store.write("messages.createDM") { db -> Void in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
@@ -829,7 +872,8 @@ extension MessagesEngine {
                     arguments: [conversation.uuidString]
                 )
             }
-        }
+        } } catch { throw surfaced(error) }
+        chains[conversation] = chain
         // A DM made here is a request this account sent until the other side accepts (api §8):
         // the server's member state says so (a group co-member's too). A server from before
         // requests at creation answers "accepted" with no generation: an Add then knows it asked.
@@ -857,7 +901,8 @@ extension MessagesEngine {
         // Their accept may have landed while this waited: it wins (it was judged where it came).
         let waits = asked && !acceptsWhileCreating.contains(conversation)
         let kept = proved, ends = judged && !asked
-        _ = try? await store.write { db in
+        // Lost, the DM keeps waiting as stored above, and the connect's recheck asks again.
+        await store.attempt("messages.judgeDM") { db -> Void in
             // The statement that held is kept.
             if kept { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE server_id = ?", arguments: [conversation.uuidString]) }
             if waits {

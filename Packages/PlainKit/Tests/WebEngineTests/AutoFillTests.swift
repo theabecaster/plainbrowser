@@ -92,6 +92,13 @@ struct AutoFillEngineTests {
                 <iframe id=pay style="width:300px;height:120px"></iframe>
                 <script>document.getElementById('pay').src = location.origin.replace('127.0.0.1', 'localhost') + '/card-frame';</script>
                 """))
+        case "/overlay":
+            // A frame from another site laid transparent over the shop's own card field.
+            return .html(Pages.page(title: "Overlay", body: """
+                <div style="position:relative;height:120px"><input id=own autocomplete=cc-number style="width:300px;height:40px">
+                <iframe id=pay style="position:absolute;left:0;top:0;width:300px;height:120px;opacity:0;border:0"></iframe></div>
+                <script>document.getElementById('pay').src = location.origin.replace('127.0.0.1', 'localhost') + '/card-frame';</script>
+                """))
         case "/split":
             return .html(Pages.page(title: "Split", body: """
                 <iframe id=a style="width:300px;height:60px"></iframe><iframe id=b style="width:300px;height:60px"></iframe>
@@ -283,6 +290,27 @@ struct AutoFillEngineTests {
         #expect(try await values(["name", "street"], in: harness, tab: tab) == ["", ""])
         // An address is never offered inside another site's frame.
         #expect(try await focus("street", in: harness, tab: tab, frame: frame) == nil)
+    }
+
+    @Test func aFrameNobodyCanSeeIsOfferedNothing() async throws {
+        let harness = try await Harness(route: Self.route)
+        defer { harness.cleanUp() }
+        // The transparent frame takes the tap meant for the shop's field under it: the card
+        // would go to the frame's site. Nothing is offered there, and a fill asked for is refused.
+        let tab = try await open("/overlay", in: harness)
+        let frame = try #require(try await frames(in: harness, tab: tab).first).frame
+        #expect(try await focus("number", in: harness, tab: tab, frame: frame) == nil)
+        let forged = AutoFillOffer(id: harness.pool.slot(for: tab)!.autoFill.serial, group: .card, frameSite: "localhost")
+        #expect(await tab.fill(.card(Self.card), for: forged) == .nothing)
+        #expect(try await values(["number"], in: harness, tab: tab, frame: frame) == [""])
+        // The same frame made visible is offered the card, and loses it when hidden again
+        // between the offer and the fill.
+        try await page("document.getElementById('pay').style.opacity = 1", in: harness, tab: tab)
+        try await page("document.activeElement.blur()", in: harness, tab: tab, frame: frame)
+        let offer = try #require(try await focus("number", in: harness, tab: tab, frame: frame))
+        try await page("document.getElementById('pay').style.opacity = 0", in: harness, tab: tab)
+        #expect(await tab.fill(.card(Self.card), for: offer) == .nothing)
+        #expect(try await values(["number"], in: harness, tab: tab, frame: frame) == [""])
     }
 
     @Test func aCardPickedInOneFrameFillsItsSiblingsOfTheSameOrigin() async throws {

@@ -367,6 +367,15 @@ enum AutoFillScripts {
               const entry = forms.get(key);
               if (entry) entry.marked = indexes;
             },
+            // Asked of the page's own document when a field in one of its frames has the
+            // keyboard: is that frame something a person can see? A frame laid transparent over
+            // the page's own fields would otherwise take a tap meant for them.
+            frameShown() {
+              const frame = document.activeElement;
+              if (!frame || (frame.localName !== 'iframe' && frame.localName !== 'frame')) return false;
+              const rect = frame.getBoundingClientRect();
+              return rect.width >= 40 && rect.height >= 20 && visible(frame) && !covered(frame);
+            },
             // Keeps the focused field clear of the bar over the keyboard.
             reveal(clearance) {
               if (!focused || !focused.isConnected) return;

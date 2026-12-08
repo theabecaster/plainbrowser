@@ -243,7 +243,14 @@ extension WebViewPool {
                 if isFocus {
                     // A blur, a newer focus or a new page came meanwhile.
                     guard slot.autoFill.serial == serial else { return }
-                    self.autoFillFocused(known, at: focused, in: slot, tab: tab)
+                    // A field inside a frame: the page's own document says whether that frame is
+                    // something a person can see. Nothing is offered into one that is not.
+                    var isShown = true
+                    if !frame.isMainFrame {
+                        isShown = await self.frameIsShown(in: slot)
+                        guard slot.autoFill.serial == serial, slot.tab === tab else { return }
+                    }
+                    self.autoFillFocused(known, at: focused, in: slot, tab: tab, frameIsShown: isShown)
                 } else {
                     slot.autoFill.remember(known)
                     slot.autoFill.frames[document] = known
@@ -287,10 +294,23 @@ extension WebViewPool {
         return secure(frame) && secure(page)
     }
 
-    private func autoFillFocused(_ known: SlotAutoFill.Known, at focused: Int, in slot: Slot, tab: Tab) {
+    /// Whether the frame that holds the keyboard's field is visible in the page's own document:
+    /// laid out, not transparent, not tiny, not covered (`AutoFillScripts`, `frameShown`). Asked
+    /// of the main frame's script, which a frame's own script can't answer for.
+    private func frameIsShown(in slot: Slot) async -> Bool {
+        let answer = try? await slot.webView.callAsyncJavaScript(
+            "return globalThis.__plainAutoFill ? __plainAutoFill.frameShown() : false", in: nil,
+            contentWorld: AutoFillScripts.world
+        )
+        return answer as? Bool ?? false
+    }
+
+    private func autoFillFocused(
+        _ known: SlotAutoFill.Known, at focused: Int, in slot: Slot, tab: Tab, frameIsShown: Bool
+    ) {
         slot.autoFill.remember(known)
         let field = known.form.fields[focused]
-        var group = field.isVisible && field.isEditable ? known.form.group(at: focused) : nil
+        var group = field.isVisible && field.isEditable && frameIsShown ? known.form.group(at: focused) : nil
         if group == .card, !known.isSecure { group = nil }
         // Another site's frame gets a card and nothing else.
         if group == .address, FixedChoices.autoFillOtherSiteFramesGetCardsOnly, !known.isPageOrigin { group = nil }
@@ -395,6 +415,10 @@ extension WebViewPool {
         // Decided again at the fill, from the same facts as the offer.
         if source.group == .card, !known.isSecure { return .nothing }
         if source.group == .address, !known.isPageOrigin { return .nothing }
+        // And the frame is still one a person can see: a page may not hide it after the offer.
+        if !known.frame.isMainFrame {
+            guard await frameIsShown(in: slot), slot.tab === tab else { return .nothing }
+        }
         let interval = Signposts.signposter.beginInterval(Signposts.autoFillFill)
         let instructions = AutoFillPlan.instructions(for: source, in: known.form, focused: active.focused)
         let next = source.group == .card ? known.form.securityCodeField(near: active.focused) : nil

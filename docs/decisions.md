@@ -11817,6 +11817,11 @@ to save what was typed. Settings > AutoFill lists, adds, edits and deletes. No s
     address, and the suggestion names that site ("•••• 4242 js.stripe.com") before the tap. A fill
     goes to the focused frame and to frames of that same origin (a provider's one-frame-per-field
     form), never to another origin: Chromium's rule.
+  - A frame must itself be something a person can see. A frame laid transparent over the page's
+    own fields would take the tap meant for them, and the card with it; so when a field inside a
+    frame takes the keyboard, the page's own document is asked whether that frame is visible, of
+    a real size and not covered (`frameShown`), at the offer and again at the fill. A frame that
+    is not gets no offer and no fill.
   - The fill is for one document and one form: a page or frame that navigated since the offer
     gets nothing (the script instance's id and its origin are both checked).
   - Private tabs fill and never save: their script is built without the part that reports a sent

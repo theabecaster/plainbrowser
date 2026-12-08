@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Hardware-keyboard Return in the Messages composer was never checked (2026-12-08, inventory
+  review):** checked on branch small-fixes; no fix needed. The rule (docs/ui-reference.md,
+  "Composers"): on a hardware keyboard Return sends, Shift-Return makes a new line, and text still
+  being composed keeps Return. `ComposerTextView` already does this. The UI tests
+  (`KeyboardReturnTests/testComposerReturn`, `testCommentsComposerReturn`) skip on the test Macs'
+  simulators, which give the typed key to no text view (both skipped again on macdesk, 2026-12-08).
+  `ComposerReturnKeyTests` (FeatureUITests, iOS simulator) now reads the composer's key commands
+  and performs them as UIKit does: Return sends, Shift- and Option-Return add a line, composed
+  text and a read-only chat take no Return. It always runs.
 - **People Nearby on the Passport home looked dead (2026-12-08, inventory FE-120):** removed on
   branch small-fixes. The Passport's home already showed no People Nearby since Add Friends took it
   over (2026-12-07); what remained was the old drop-down's code, never shown, and the state it

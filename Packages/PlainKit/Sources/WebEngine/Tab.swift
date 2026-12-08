@@ -184,6 +184,9 @@ public final class Tab: Identifiable {
     /// main-frame page navigation (a tapped link, a script's, a redirect). Work that waited on
     /// something compares it to tell the tab moved on meanwhile.
     @ObservationIgnored public internal(set) var navigationCount = 0
+    /// The tab is in no list (the post viewer's page, `WebViewPool.makeDetachedTab`): nothing of
+    /// it is written to disk (no state file, no thumbnail) until `WebViewPool.adoptDetached`.
+    @ObservationIgnored public internal(set) var isDetached = false
     /// `restoration` holds only the address: the full state (history, scroll, sessionStorage) is
     /// in the tab's saved file, read off the main thread when the tab first gets a web view.
     @ObservationIgnored var readsSavedState = false

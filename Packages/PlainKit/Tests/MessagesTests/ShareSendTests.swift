@@ -27,10 +27,7 @@ import Testing
             guard let session = MessagesSessionFile.read(files.session) else { return 0 }
             let engine = pair.ana.engine
             return await HandoffStore(files: files).importAll(generation: session.generation, nowMs: UInt64(Date().timeIntervalSince1970 * 1000)) { record in
-                await engine.enqueueHandoff(
-                    clientID: record.clientID.uuidString, message: record.content.message, conversationID: record.conversationID.uuidString,
-                    createdAt: Date(), sealed: record.bundle, sent: record.sent
-                )
+                await MessagesService.enqueue(record, into: engine, builder: nil)
             }
         }
 
@@ -173,6 +170,190 @@ import Testing
             let body = try JSONDecoder().decode(OutboxContent.self, from: try #require(stored ?? nil)).body
             #expect(ShareSender.body(content) == body)
         }
+        await w.stop()
+    }
+
+    // MARK: A post's card (docs/research/post-previews.md)
+
+    static let post = URL(string: "https://www.instagram.com/reel/C0ffee/")!
+    static let postCard = MessageCard(
+        url: post, title: "NASA on Instagram", caption: "Launch day", authorName: "NASA", handle: "nasa", isVideo: true, imageAspect: 0.5625
+    )
+
+    static func shownCard(_ device: TestDevice, _ conversation: String) async -> MessageCard? {
+        for item in await device.engine.messages(conversationID: conversation, limit: 50).items.reversed() {
+            if case .card(let card, _) = item.content { return card }
+        }
+        return nil
+    }
+
+    /// The card pictures a device knows, by the server's id (its own copy from the queue may
+    /// have taken the row over by then: the id is the same).
+    static func cardPictures(_ device: TestDevice) async -> [String] {
+        let store = await device.engine.store
+        return ((try? await store?.read { db in
+            try String.fetchAll(db, sql: "SELECT server_id FROM attachment WHERE kind = 2")
+        }) ?? nil) ?? []
+    }
+
+    /// The record keeps the built card, so the sheet and Plain read the same one.
+    @Test func theRecordKeepsItsCard() throws {
+        let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", card: Self.postCard)
+        let record = HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: 1_700_000_000_000), generation: 3, conversationID: ID16.random(), content: content,
+            createdAt: 1_700_000_000_000
+        )
+        let back = try #require(HandoffRecord.parse(record.json))
+        #expect(back.content.card == Self.postCard)
+        // With no picture beside the record, the card keeps no room for one.
+        #expect(back.content.message.card?.imageAspect == nil && back.content.message.cardImage == nil)
+        #expect(back.content.message.card?.authorName == "NASA" && back.content.message.card?.caption == "Launch day")
+    }
+
+    /// The sheet sends a post as its whole card: it uploads the picture once, seals the card
+    /// with it, and Plain's import shows that same card with that same picture, uploading and
+    /// posting nothing.
+    @Test func aPostGoesFromTheSheetAsItsCardWithItsPicture() async throws {
+        let w = try await Self.world(activate: false)
+        let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
+        let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg, card: Self.postCard)
+        let result = await w.share.send(content, to: [w.ben])
+        #expect(result.sent == [w.ben], "\(result.failed.map(\.reason))")
+        #expect(await w.pair.server.reservedKinds == ["card_image"])
+        let folder = try #require(try FileManager.default.contentsOfDirectory(at: w.files.handoff, includingPropertiesForKeys: nil).first { !$0.lastPathComponent.hasPrefix(".") })
+        let ref = try JSONDecoder().decode(HandoffRecord.Picture.self, from: Data(contentsOf: folder.appending(path: HandoffStore.pictureRefName)))
+        #expect(ref.width == 360 && ref.height == 640)
+
+        #expect(await w.importRecords() == 1)
+        #expect(await w.mine() == ["look:sent"])
+        #expect(await w.outbox() == 0)
+        // The sheet's upload is the only one, and Plain's bubble holds it.
+        #expect(await w.pair.server.reservedKinds == ["card_image"])
+        let kept = await Self.cardPictures(w.pair.ana)
+        #expect(kept == [ref.id], "\(kept) \(ref.id)")
+        let mine = try #require(await Self.shownCard(w.pair.ana, w.pair.conversation))
+        #expect(mine.authorName == "NASA" && mine.caption == "Launch day" && mine.isVideo && mine.imageAspect == 0.5625)
+        #expect(await w.pair.server.duplicateBundles == 0)
+
+        await w.pair.ana.engine.setActive(true)
+        await w.pair.ben.engine.setActive(true)
+        try await eventually("Ben has the card") { await w.pair.ben.texts(in: w.pair.conversation) == ["card:\(Self.post.absoluteString):look"] }
+        let theirs = try #require(await Self.shownCard(w.pair.ben, w.pair.conversation))
+        #expect(theirs.authorName == "NASA" && theirs.handle == "nasa" && theirs.caption == "Launch day" && theirs.isVideo && theirs.imageAspect != nil)
+        // Ben's picture is the one the sheet uploaded.
+        try await eventually("Ben knows the picture") { await Self.cardPictures(w.pair.ben) == [ref.id] }
+        #expect(await w.pair.server.reusedIDs == 0)
+        await w.stop()
+    }
+
+    /// Plain was running and its own copy came from the queue before the record: the record
+    /// still brings the picture to Plain's bubble, and nothing is uploaded or posted again.
+    @Test func theQueuesCopyFirstStillGetsThePicture() async throws {
+        let w = try await Self.world()
+        let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
+        let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg, card: Self.postCard)
+        #expect(await w.share.send(content, to: [w.ben]).sent == [w.ben])
+        try await eventually("Plain has its own copy") { await w.mine().count == 1 }
+        #expect(await w.importRecords() == 1)
+        #expect(await w.mine().count == 1)
+        let kept = await Self.cardPictures(w.pair.ana)
+        #expect(kept.count == 1)
+        #expect(await Self.shownCard(w.pair.ana, w.pair.conversation)?.imageAspect != nil)
+        #expect(await w.pair.server.reservedKinds == ["card_image"])
+        #expect(await w.outbox() == 0)
+        await w.stop()
+    }
+
+    /// The picture did not go up: the card goes with its words, and Plain's bubble shows the
+    /// same, with no room for a picture and no upload of its own.
+    @Test func aPictureThatDidNotGoUpLeavesTheCardWithoutOne() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.fail("/v1/attachments", times: 1)
+        let content = HandoffRecord.Content(
+            url: Self.post, title: "Reel", text: "look", picture: try CardBuilderPlatformTests.picture(width: 360, height: 640), card: Self.postCard
+        )
+        #expect(await w.share.send(content, to: [w.ben]).sent == [w.ben])
+        #expect(await w.importRecords() == 1)
+        let mine = try #require(await Self.shownCard(w.pair.ana, w.pair.conversation))
+        #expect(mine.authorName == "NASA" && mine.imageAspect == nil)
+        #expect(await Self.cardPictures(w.pair.ana).isEmpty)
+        #expect(await w.outbox() == 0)
+        #expect(await w.pair.server.duplicateBundles == 0)
+        await w.stop()
+    }
+
+    /// A lost answer, then Plain sends the record: the bundle the sheet sealed (card, picture
+    /// and all) is the one that goes, once, and Plain builds no other card for it.
+    @Test func aSealedPostIsNeverSealedAgainWithAnotherCard() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.loseAnswer("/v1/bundles", times: 1)
+        let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
+        // No card was built for this one: it was sealed as its address and title.
+        let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg)
+        let result = await w.share.send(content, to: [w.ben])
+        #expect(result.sent.isEmpty)
+        w.share.sendLater()
+        #expect(await w.importRecords() == 1)
+        // Plain did not add the sharing app's picture to a card that was sealed without it.
+        let mine = try #require(await Self.shownCard(w.pair.ana, w.pair.conversation))
+        #expect(mine.title == "Reel" && mine.imageAspect == nil)
+        #expect(await w.pair.server.reservedKinds.isEmpty)
+        await w.pair.ana.engine.setActive(true)
+        await w.pair.ben.engine.setActive(true)
+        try await eventually("Ben has it once") { await w.pair.ben.texts(in: w.pair.conversation) == ["card:\(Self.post.absoluteString):look"] }
+        #expect(await Self.shownCard(w.pair.ben, w.pair.conversation)?.imageAspect == nil)
+        #expect(await w.pair.server.reservedKinds.isEmpty)
+        await w.stop()
+    }
+
+    /// A sealed record whose bundle does not check out is sealed here as the same card: with the
+    /// sheet's picture ref when it uploaded one, with no picture when it did not. Plain uploads
+    /// nothing either way.
+    @Test func aSealedCardStaysTheSameWhenPlainMustSealIt() async throws {
+        let w = try await Self.world()
+        await w.pair.server.holdBundles(of: "ana", true)
+        let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
+        let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg, card: Self.postCard)
+        let ref = HandoffRecord.Picture(
+            id: ID16.random().uuidString, key: Crypto.random32(), sha256: Crypto.sha256(jpeg).raw, sealedSize: 4096,
+            expiresAt: w.pair.clock.now + 86_400_000, width: 360, height: 640, thumb: nil
+        )
+        for picture in [ref, nil] as [HandoffRecord.Picture?] {
+            let id = Identifiers.makeClientID(nowMs: w.pair.clock.now)
+            #expect(await w.pair.ana.engine.enqueueHandoff(
+                clientID: id.uuidString, message: content.message, conversationID: w.pair.conversation, createdAt: Date(),
+                sealed: Data("not a bundle".utf8), sent: nil, picture: picture
+            ))
+            let store = await w.pair.ana.engine.store
+            let stored = try await store?.read { db in
+                try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE client_id = ?", arguments: [id.bytes]).map { $0["content"] as Data }
+            }
+            let body = try JSONDecoder().decode(OutboxContent.self, from: try #require(stored ?? nil)).body
+            #expect(ShareSender.body(content, picture: picture) == body)
+            #expect(String(decoding: body, as: UTF8.self).contains(ref.id) == (picture != nil))
+        }
+        #expect(await w.pair.server.reservedKinds.isEmpty)
+        #expect(await Self.cardPictures(w.pair.ana) == [ref.id])
+        await w.stop()
+    }
+
+    /// Nothing was sealed (the sheet was offline): Plain builds the card at import, with the
+    /// sharing app's picture, and sends it once.
+    @Test func anUnsealedPostGetsItsCardInPlain() async throws {
+        let w = try await Self.world()
+        let record = HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: w.pair.clock.now), generation: try #require(MessagesSessionFile.read(w.files.session)).generation,
+            conversationID: w.ben.id,
+            content: .init(url: Self.post, title: "Reel", text: "look", picture: try CardBuilderPlatformTests.picture(width: 360, height: 640)),
+            createdAt: w.pair.clock.now
+        )
+        try HandoffStore(files: w.files).publish(record)
+        #expect(await w.importRecords() == 1)
+        try await eventually("Ben has the card with a picture") {
+            await Self.shownCard(w.pair.ben, w.pair.conversation)?.imageAspect != nil
+        }
+        #expect(await w.pair.server.reservedKinds == ["card_image"])
+        #expect(await Self.shownCard(w.pair.ana, w.pair.conversation)?.imageAspect != nil)
         await w.stop()
     }
 

@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -19,20 +20,37 @@ public struct HandoffRecord: Equatable, Sendable {
         /// The page's title as the sharing app gave it, when it gave one.
         public var title: String?
         public var text: String?
+        /// The link's preview picture as the sharing app gave it, already made a card picture
+        /// (`CardBuilder.thumbnail`: a JPEG of at most 1,080 px). Kept beside the record as
+        /// `picture.jpg`, never in its JSON.
+        public var picture: Data?
+        /// The link's card as it was built for this share (`ShareSession.prepare`): the page's
+        /// author, caption and shape. Kept in the record, so whoever sends it (the extension
+        /// now, the app later) sends this card and no other. Nil: no card was built; the link
+        /// goes as its address and the sharing app's title, unless the app builds one at import
+        /// (only for a record nothing was sealed for).
+        public var card: MessageCard?
 
-        public init(url: URL?, title: String? = nil, text: String?) {
+        public init(url: URL?, title: String? = nil, text: String?, picture: Data? = nil, card: MessageCard? = nil) {
             self.url = url
             self.title = title
             self.text = text
+            self.picture = picture
+            self.card = card
         }
 
         public var isEmpty: Bool { url == nil && (text ?? "").isEmpty }
 
-        /// The message this content is: the link as a card of its address and the title the
-        /// sharing app gave, the text beside it. The extension seals it and the app stores it
-        /// from this one place, so both hold the same words.
+        /// The message this content is: the link as its built card with the card's picture, or,
+        /// with no card built, as a card of its address and the title the sharing app gave; the
+        /// text beside it. The extension seals it and the app stores it from this one place, so
+        /// both hold the same words.
         public var message: OutgoingMessage {
-            OutgoingMessage(text: text ?? "", card: url.map { MessageCard(url: $0, title: title) })
+            guard let url else { return OutgoingMessage(text: text ?? "") }
+            guard var card else { return OutgoingMessage(text: text ?? "", card: MessageCard(url: url, title: title)) }
+            // No picture came with the record (it could not be written or read): no room for one.
+            if picture == nil { card.imageAspect = nil }
+            return OutgoingMessage(text: text ?? "", card: card, cardImage: card.imageAspect == nil ? nil : picture)
         }
     }
 
@@ -49,6 +67,31 @@ public struct HandoffRecord: Equatable, Sendable {
     public var bundle: Data?
     /// `sent.json`: the server's answer to the extension's post.
     public var sent: Sent?
+    /// `picture-ref.json`: the card's picture as the extension uploaded it and sealed it into
+    /// `bundle.bin`. With a bundle: present exactly when that bundle's card carries the picture.
+    public var pictureRef: Picture?
+
+    /// A card picture the extension uploaded (api §9): what the attachment ref in the sealed
+    /// body says, kept in the clear beside the record so the app can show the same picture on
+    /// its own bubble without opening the bundle or uploading again.
+    public struct Picture: Equatable, Sendable, Codable {
+        public var id: String
+        public var key: Data
+        public var sha256: Data
+        public var sealedSize: Int
+        public var expiresAt: UInt64
+        public var width: Int
+        public var height: Int
+        public var thumb: Data?
+
+        /// The attachment ref's JSON members (protocol §9), as the card's body carries them.
+        var ref: Data? { uploaded?.ref(w: width, h: height, thumb: thumb) }
+
+        var uploaded: MessagesEngine.Uploaded? {
+            guard let id = ID16(uuidString: id), let hash = Bytes32(sha256), key.count == 32, sealedSize > 0, width > 0, height > 0 else { return nil }
+            return MessagesEngine.Uploaded(id: id, key: key, sha256: hash, sealedSize: sealedSize, expiresAt: expiresAt)
+        }
+    }
 
     /// The server's answer to a bundle (api §5): its place in the conversation and when.
     public struct Sent: Equatable, Sendable, Codable {
@@ -80,12 +123,45 @@ public struct HandoffRecord: Equatable, Sendable {
         var title: String?
         var text: String?
         var created_at: UInt64
+        var card: Card?
+    }
+
+    /// The built card's words in `record.json` (its picture is `picture.jpg`).
+    private struct Card: Codable {
+        var url: String
+        var title: String?
+        var caption: String?
+        var author: String?
+        var handle: String?
+        var video: Bool?
+        var duration_s: Int?
+        var aspect: Double?
+
+        init(_ card: MessageCard) {
+            url = card.url.absoluteString
+            title = card.title
+            caption = card.caption
+            author = card.authorName
+            handle = card.handle
+            video = card.isVideo ? true : nil
+            duration_s = card.durationSeconds
+            aspect = card.imageAspect
+        }
+
+        var card: MessageCard? {
+            guard let url = URL(string: url) else { return nil }
+            return MessageCard(
+                url: url, title: title, caption: caption, authorName: author, handle: handle, isVideo: video ?? false,
+                durationSeconds: duration_s, imageAspect: aspect
+            )
+        }
     }
 
     var json: Data {
         let f = File(
             v: Self.version, generation: generation, client_id: clientID.uuidString, conversation_id: conversationID.uuidString,
-            url: content.url?.absoluteString, title: content.title, text: content.text, created_at: createdAt
+            url: content.url?.absoluteString, title: content.title, text: content.text, created_at: createdAt,
+            card: content.card.map(Card.init)
         )
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -96,13 +172,14 @@ public struct HandoffRecord: Equatable, Sendable {
         guard let f = try? JSONDecoder().decode(File.self, from: data), f.v == version, let generation = f.generation,
               let client = f.client_id.flatMap(ID16.init(uuidString:)), let conversation = f.conversation_id.flatMap(ID16.init(uuidString:))
         else { return nil }
-        let content = Content(url: f.url.flatMap(URL.init(string:)), title: f.title, text: f.text)
+        var content = Content(url: f.url.flatMap(URL.init(string:)), title: f.title, text: f.text)
         guard !content.isEmpty else { return nil }
+        if content.url != nil { content.card = f.card?.card }
         return HandoffRecord(clientID: client, generation: generation, conversationID: conversation, content: content, createdAt: f.created_at)
     }
 
     static func savedJSON(_ content: Content, createdAt: UInt64) -> Data {
-        let f = File(v: version, generation: nil, client_id: nil, conversation_id: nil, url: content.url?.absoluteString, title: content.title, text: content.text, created_at: createdAt)
+        let f = File(v: version, generation: nil, client_id: nil, conversation_id: nil, url: content.url?.absoluteString, title: content.title, text: content.text, created_at: createdAt, card: nil)
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return (try? e.encode(f)) ?? Data()
@@ -114,9 +191,13 @@ public struct HandoffStore: Sendable {
     public enum Failure: Error { case io(Int32), sessionChanged }
 
     static let recordName = "record.json"
+    static let pictureName = "picture.jpg"
+    /// A card picture is a few hundred KB; anything past this beside a record is not one.
+    static let pictureMaxBytes = 2 * 1024 * 1024
     static let lockName = "lock"
     static let bundleName = "bundle.bin"
     static let sentName = "sent.json"
+    static let pictureRefName = "picture-ref.json"
     static let savedPrefix = "saved-"
     static let tmpPrefix = ".tmp-"
     /// A Save for Later record is discarded after 7 days; a `.tmp-` folder (an extension killed
@@ -144,8 +225,17 @@ public struct HandoffStore: Sendable {
     /// sent exactly once, by this process or, once the lock is free, by the app.
     public func open(_ record: HandoffRecord) throws -> OpenHandoff {
         let name = record.clientID.uuidString
-        guard let lock = try publish(json: record.json, as: name, locked: true) else { throw Failure.io(EWOULDBLOCK) }
-        return OpenHandoff(record: record, folder: directory.appending(path: name, directoryHint: .isDirectory), lock: lock)
+        // The picture is written with the record, before the folder has its name: the app never
+        // sees a record whose picture is still to come.
+        guard let lock = try publish(json: record.json, as: name, locked: true, picture: record.content.picture) else { throw Failure.io(EWOULDBLOCK) }
+        let folder = directory.appending(path: name, directoryHint: .isDirectory)
+        // The record on disk is what both processes go by: a picture that was not written (too
+        // large, no room) is not part of it, so the sender neither uploads nor seals it.
+        var record = record
+        if record.content.picture != nil, !FileManager.default.fileExists(atPath: folder.appending(path: Self.pictureName).path) {
+            record.content.picture = nil
+        }
+        return OpenHandoff(record: record, folder: folder, lock: lock)
     }
 
     /// Save for Later, signed out (S6.22): no client id, generation or conversation. Never sent by
@@ -158,7 +248,7 @@ public struct HandoffStore: Sendable {
     /// process ever sees the record without its writer's lock on it (`flock` follows the file
     /// through the rename).
     @discardableResult
-    private func publish(json: Data, as name: String, locked: Bool) throws -> Lock? {
+    private func publish(json: Data, as name: String, locked: Bool, picture: Data? = nil) throws -> Lock? {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -170,6 +260,12 @@ public struct HandoffStore: Sendable {
         var lock: Lock?
         do {
             try DurableFile.write(json, to: tmp.appending(path: Self.recordName))
+            // The picture is a nicety: a record goes without one that could not be written.
+            if let picture, picture.count <= Self.pictureMaxBytes {
+                let file = tmp.appending(path: Self.pictureName)
+                // Whole or not at all.
+                if (try? DurableFile.write(picture, to: file)) == nil { try? fm.removeItem(at: file) }
+            }
             try DurableFile.write(Data(), to: tmp.appending(path: Self.lockName))
             if locked {
                 lock = Lock(tmp.appending(path: Self.lockName))
@@ -221,9 +317,16 @@ public struct HandoffStore: Sendable {
                 try? fm.removeItem(at: folder)
                 continue
             }
-            // What the extension's own send left: its sealed bundle, and the server's answer.
+            let picture = folder.appending(path: Self.pictureName)
+            if let size = (try? fm.attributesOfItem(atPath: picture.path))?[.size] as? Int, size <= Self.pictureMaxBytes {
+                record.content.picture = try? Data(contentsOf: picture)
+            }
+            // What the extension's own send left: its sealed bundle, the server's answer, and
+            // the picture it uploaded for that bundle's card.
             record.bundle = try? Data(contentsOf: folder.appending(path: Self.bundleName))
             record.sent = (try? Data(contentsOf: folder.appending(path: Self.sentName))).flatMap { try? JSONDecoder().decode(HandoffRecord.Sent.self, from: $0) }
+            record.pictureRef = (try? Data(contentsOf: folder.appending(path: Self.pictureRefName)))
+                .flatMap { try? JSONDecoder().decode(HandoffRecord.Picture.self, from: $0) }
             if await commit(record) {
                 try? fm.removeItem(at: folder)
                 imported += 1
@@ -303,6 +406,25 @@ public final class OpenHandoff: @unchecked Sendable {
     /// The bundle stored by an earlier attempt whose answer never came: the next attempt posts
     /// these bytes again (protocol §14 "Handoff records" rule 3).
     var bundle: Data? { try? Data(contentsOf: folder.appending(path: HandoffStore.bundleName)) }
+
+    /// The picture an earlier seal of this record uploaded: the next seal carries the same one.
+    var pictureRef: HandoffRecord.Picture? {
+        (try? Data(contentsOf: folder.appending(path: HandoffStore.pictureRefName))).flatMap { try? JSONDecoder().decode(HandoffRecord.Picture.self, from: $0) }
+    }
+
+    /// Stores the uploaded picture's ref, durable before the bundle that carries it: a record
+    /// with a bundle and this file is a card with its picture; with a bundle and without it, a
+    /// card without.
+    /// - Returns: false when the ref is not in the record (the card is sealed without its
+    ///   picture). A ref whose file is there but could not be made durable or removed counts as
+    ///   there: the import goes by the file.
+    func publishPictureRef(_ picture: HandoffRecord.Picture) -> Bool {
+        let file = folder.appending(path: HandoffStore.pictureRefName)
+        guard let data = try? JSONEncoder().encode(picture) else { return false }
+        if (try? DurableFile.publish(data, at: file)) != nil { return true }
+        try? FileManager.default.removeItem(at: file)
+        return FileManager.default.fileExists(atPath: file.path)
+    }
 
     /// Stores the sealed bundle, durable before its first post.
     func publishBundle(_ data: Data) throws {
@@ -567,20 +689,44 @@ public struct ShareSession: Sendable {
     /// The records of picks that were not sent, each still under its lock: Try Again sends the
     /// same record, Send Later lets it go to the app, Cancel deletes it.
     let kept = KeptRecords()
+    private let building = CardBuilds()
+    /// Builds a shared link's card (docs/research/post-previews.md). Nil (tests, the made-up
+    /// world): no site is asked, and the link goes as its address and the sharing app's title.
+    let cards: CardBuilder?
 
     public init(environment: MessagesSharedEnvironment, secrets: any SecretStore) {
-        self.init(environment: environment, secrets: secrets, transport: URLSessionTransport(), clientHeader: QueueRowFetch.clientHeader())
+        self.init(
+            environment: environment, secrets: secrets, transport: URLSessionTransport(), clientHeader: QueueRowFetch.clientHeader(),
+            cards: MessagesService.wantsFixtures ? nil : CardBuilder()
+        )
     }
 
     init(
         environment: MessagesSharedEnvironment, secrets: any SecretStore, transport: any MessagesTransport, clientHeader: String = "ios/1/1",
-        now: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+        cards: CardBuilder? = nil, now: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
     ) {
         self.environment = environment
         self.secrets = secrets
         self.transport = transport
         self.clientHeader = clientHeader
+        self.cards = cards
         self.now = now
+    }
+
+    /// The content with its link's card built, once: the page's own words and picture, and what
+    /// the sharing app handed over where the page gave less. The sheet calls it as soon as it
+    /// has the content, so the card is usually ready by the tap on Send; `send` calls it for a
+    /// content that was not prepared. Bounded by `FixedChoices.messagesShareCardWait`. Content
+    /// with no link, with a card already, or with no builder comes back as it is.
+    public func prepare(_ content: HandoffRecord.Content) async -> HandoffRecord.Content {
+        guard let cards, content.card == nil, let url = content.url else { return content }
+        let asked = content
+        // One build per link: the sheet's early call and Send's share it.
+        guard let built = await building.task(for: url, { await MessagesService.shareCard(asked, builder: cards) }).value else { return content }
+        var content = content
+        content.card = built.card
+        content.picture = built.image
+        return content
     }
 
     public func state() -> State {
@@ -605,6 +751,8 @@ public struct ShareSession: Sendable {
             api: MessagesAPI(baseURL: environment.api, clientHeader: clientHeader, transport: transport, timeout: ShareSendChoices.requestTimeout),
             now: now
         )
+        // A pick whose record an earlier try kept sends that record: nothing is built for it.
+        let content = kept.holdsAll(targets.map(\.id)) ? content : await prepare(content)
         return await send(content, to: targets, open: { try store.open($0) }, deliver: { await sender.deliver($0, session: $1) })
     }
 
@@ -696,6 +844,24 @@ public struct ShareSession: Sendable {
     }
 }
 
+/// One card build per shared link, for the life of one Share sheet.
+final class CardBuilds: @unchecked Sendable {
+    typealias Built = (card: MessageCard, image: Data?)?
+    private let lock = NSLock()
+    private var url: URL?
+    private var task: Task<Built, Never>?
+
+    func task(for url: URL, _ build: @escaping @Sendable () async -> Built) -> Task<Built, Never> {
+        lock.withLock {
+            if self.url == url, let task { return task }
+            let made = Task(priority: .userInitiated) { await build() }
+            self.url = url
+            task = made
+            return made
+        }
+    }
+}
+
 /// The records of picks that were not sent, by conversation, each under its lock. If the
 /// extension dies holding them, the kernel frees the locks and the app sends them: a tap on Send
 /// is never lost without a word.
@@ -705,6 +871,7 @@ final class KeptRecords: @unchecked Sendable {
 
     func keep(_ record: OpenHandoff, for conversation: ID16) { lock.withLock { records[conversation] = record } }
     func take(_ conversation: ID16) -> OpenHandoff? { lock.withLock { records.removeValue(forKey: conversation) } }
+    func holdsAll(_ conversations: [ID16]) -> Bool { lock.withLock { !conversations.isEmpty && conversations.allSatisfy { records[$0] != nil } } }
 
     private func takeAll() -> [OpenHandoff] {
         lock.withLock {
@@ -744,9 +911,27 @@ public protocol HandoffOutbox: Sendable {
     func enqueueHandoff(
         clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool
+
+    /// The same, for a record whose bundle may carry the card's picture. With `sealed`, the
+    /// bundle says what the card is: `picture` is the picture the extension uploaded for it
+    /// (this device's bubble shows it from `message.cardImage`, and nothing is uploaded again);
+    /// nil means the sealed card has no picture, and the bubble shows none either. Without
+    /// `sealed` nothing was sealed and the outbox uploads `message.cardImage` itself.
+    func enqueueHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
+        picture: HandoffRecord.Picture?
+    ) async -> Bool
 }
 
 extension HandoffOutbox {
+    /// An outbox that keeps no pictures of its own (the fixtures' stand-in, tests).
+    func enqueueHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
+        picture: HandoffRecord.Picture?
+    ) async -> Bool {
+        await enqueueHandoff(clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt, sealed: sealed, sent: sent)
+    }
+
     /// A record the extension never sealed.
     func enqueueHandoff(clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date) async -> Bool {
         await enqueueHandoff(clientID: clientID, message: message, conversationID: conversationID, createdAt: createdAt, sealed: nil, sent: nil)
@@ -776,18 +961,53 @@ extension MessagesService {
     /// Imports the Share extension's records into the outbox (S6.21). Call at launch once
     /// Messages is ready, at each foreground, and on `handoffNotification`.
     @discardableResult
-    public func importHandoff(environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil) async -> Int {
+    public func importHandoff(
+        environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil
+    ) async -> Int {
         guard case .ready = account, let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return 0 }
         // The engine imports under the record's own id, durably; the fixtures have no outbox.
         let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
+        // The made-up world (`-PlainMessagesFixtures`, UI tests) asks no site: a shared link goes
+        // with what the sharing app gave.
+        let builder = cards ?? (Self.wantsFixtures ? nil : CardBuilder())
         return await HandoffStore(files: environment.files).importAll(
             generation: session.generation, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
-        ) { record in
-            await outbox.enqueueHandoff(
-                clientID: record.clientID.uuidString, message: record.content.message,
-                conversationID: record.conversationID.uuidString, createdAt: Date(timeIntervalSince1970: Double(record.createdAt) / 1000),
-                sealed: record.bundle, sent: record.sent
-            )
+        ) { record in await Self.enqueue(record, into: outbox, builder: builder) }
+    }
+
+    /// One record into the outbox, as the message its sender meant. A record the extension
+    /// sealed a bundle for goes exactly as that bundle: the card in the record is the sealed
+    /// one, its picture only if the extension uploaded it (`pictureRef`), and nothing is built
+    /// or changed here, so this device's bubble and the bytes that reach people never differ.
+    /// A record with no bundle and no card (a share made with no network, a build that did not
+    /// end in time, an older record) gets its card built here, on the sender's phone, as a
+    /// pasted link's is; the outbox seals it once.
+    nonisolated static func enqueue(_ record: HandoffRecord, into outbox: any HandoffOutbox, builder: CardBuilder?) async -> Bool {
+        var content = record.content
+        if record.bundle == nil, content.card == nil, let shared = await shareCard(content, builder: builder) {
+            content.card = shared.card
+            content.picture = shared.image
         }
+        return await outbox.enqueueHandoff(
+            clientID: record.clientID.uuidString, message: content.message,
+            conversationID: record.conversationID.uuidString, createdAt: Date(timeIntervalSince1970: Double(record.createdAt) / 1000),
+            sealed: record.bundle, sent: record.sent, picture: record.bundle == nil ? nil : record.pictureRef
+        )
+    }
+
+    /// A shared link's card and its picture. An https address Plain may fetch is read within
+    /// `FixedChoices.messagesShareCardWait`; any other keeps the sharing app's title only (the
+    /// engine sends a link that is not https as text).
+    nonisolated static func shareCard(
+        _ content: HandoffRecord.Content, builder: CardBuilder?, within seconds: Double = FixedChoices.messagesShareCardWait
+    ) async -> (card: MessageCard, image: Data?)? {
+        guard let url = content.url else { return nil }
+        let picture = content.picture.flatMap { data in CardBuilder.thumbnail(data).map { (jpeg: $0.0, aspect: $0.1) } }
+        var post = PostCard(url: url, platform: SocialLink(url)?.platform)
+        if let builder, url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) {
+            post = await builder.build(url, within: seconds).card
+        }
+        post = post.filled(title: content.title, picture: picture)
+        return (MessageCard(post), post.imageData)
     }
 }

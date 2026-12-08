@@ -55,6 +55,11 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// Links whose card the user dismissed: not offered again for this message.
     private var dismissed: Set<URL> = []
     private var cardTask: Task<Void, Never>?
+    /// The card of `cardURL` is still being read.
+    private var cardBuilding = false
+    /// Send was tapped while the card was being read: the wait for it, at most
+    /// `FixedChoices.messagesCardSendWait`.
+    private var sendWait: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
 
     override init(frame: CGRect) {
@@ -339,16 +344,56 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     private func send() {
-        guard canSend, !isReadOnly else { return }
+        guard canSend, !isReadOnly, sendWait == nil else { return }
         if !attachments.isEmpty, !isEditingMessage {
             // Photos go with the text as their caption; a link's card does not go with them.
             return onSendAttachments(trimmed, attachments)
         }
-        onSend(trimmed, isEditingMessage ? nil : card)
+        if isEditingMessage { return onSend(trimmed, nil) }
+        // A link whose card is still being read: Send waits for it, but only
+        // `FixedChoices.messagesCardSendWait`. The message then goes with what is ready (the
+        // whole card, its text without the picture, or the link as text) and is never changed
+        // after (docs/research/post-previews.md).
+        if cardProvider != nil, let url = ChatMeasurer.links(in: text).first?.url, url.scheme?.lowercased() == "https",
+           !dismissed.contains(url) {
+            if cardURL != url {
+                settleTask?.cancel()
+                buildCard(for: url)
+            }
+            if cardBuilding, let building = cardTask {
+                let text = trimmed
+                sendWait = Task { [weak self] in
+                    // Whichever comes first, the card or the wait's end. Not a task group: a
+                    // group would wait for the build itself before returning.
+                    await withCheckedContinuation { (first: CheckedContinuation<Void, Never>) in
+                        let gate = SendGate(first)
+                        Task { @MainActor in
+                            await building.value
+                            gate.open()
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: FixedChoices.messagesCardSendWait)
+                            gate.open()
+                        }
+                    }
+                    guard !Task.isCancelled, let self else { return }
+                    self.sendWait = nil
+                    // The draft changed while Send waited (more typing, an edit begun): that tap
+                    // is over, and nothing goes until Send is tapped again.
+                    guard self.trimmed == text, !self.isEditingMessage, !self.isReadOnly else { return }
+                    self.onSend(text, self.cardURL == url ? self.card : nil)
+                }
+                return
+            }
+        }
+        onSend(trimmed, card)
     }
 
     /// After a send: an empty field, nothing above it.
     func reset() {
+        sendWait?.cancel()
+        sendWait = nil
+        cardBuilding = false
         cardTask?.cancel()
         settleTask?.cancel()
         card = nil
@@ -503,6 +548,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         cardTask?.cancel()
         cardURL = url
         card = nil
+        cardBuilding = true
+        // The row shows at once, with the link's site and a spinner where the picture goes: the
+        // wait is seen, and the row's place is taken before the card lands.
+        if url.scheme?.lowercased() == "https" { showCard(PostCard(url: url, platform: SocialLink(url)?.platform), loading: true) }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesComposerCard)
         var ended = false
         let end = {
@@ -519,14 +568,15 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             }
             end()
             guard !Task.isCancelled, let self, self.cardURL == url else { return }
+            self.cardBuilding = false
             guard let built else { return self.clearCard() }
             self.card = built
             self.showCard(built)
         }
     }
 
-    private func showCard(_ card: PostCard) {
-        cardRow.show(card)
+    private func showCard(_ card: PostCard, loading: Bool = false) {
+        cardRow.show(card, loading: loading)
         if cardRow.isHidden {
             Motion.animate(Motion.reflow, crossfading: self) {
                 self.cardRow.isHidden = false
@@ -538,6 +588,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     private func clearCard() {
         cardTask?.cancel()
+        cardBuilding = false
         card = nil
         cardURL = nil
         guard !cardRow.isHidden else { return }
@@ -552,6 +603,17 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private func dropCard() {
         if let cardURL { dismissed.insert(cardURL) }
         clearCard()
+    }
+}
+
+/// Opens once: the first of the card and the wait's end lets Send go.
+@MainActor
+private final class SendGate {
+    private var waiting: CheckedContinuation<Void, Never>?
+    init(_ waiting: CheckedContinuation<Void, Never>) { self.waiting = waiting }
+    func open() {
+        waiting?.resume()
+        waiting = nil
     }
 }
 
@@ -820,6 +882,8 @@ final class ComposerCardRow: UIView {
     private let caption = UILabel()
     private let close = UIButton(type: .system)
     private var shownData: Data?
+    /// Shown in the picture's place while the card is read.
+    private let spinner = UIActivityIndicatorView(style: .medium)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -877,18 +941,27 @@ final class ComposerCardRow: UIView {
             close.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             close.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
         ])
+        spinner.color = Palette.inkSecondary
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        picture.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: picture.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: picture.centerYAnchor),
+        ])
         accessibilityIdentifier = "chat.composer.card"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ card: PostCard) {
-        mark.image = UIImage(systemName: MessageCardView.symbol(for: card.platform))
+    func show(_ card: PostCard, loading: Bool = false) {
+        mark.image = UIImage(systemName: card.markSymbol)
         author.text = ChatCardLayout.authorText(card)
         caption.text = ChatCardLayout.captionText(card) ?? ChatCardLayout.addressText(card.url)
         caption.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        picture.isHidden = card.imageAspect == nil && card.imageData == nil
+        picture.isHidden = card.imageAspect == nil && card.imageData == nil && !loading
+        if loading { spinner.startAnimating() } else { spinner.stopAnimating() }
+        accessibilityValue = loading ? String(localized: "Loading preview") : nil
         guard card.imageData != shownData else { return }
         shownData = card.imageData
         guard let data = card.imageData else {

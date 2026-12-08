@@ -101,6 +101,8 @@ final class MessagesShellState {
     var openInterval: OSSignpostIntervalState?
     /// Messages was connected to this window (`startMessagesIfNeeded`), once.
     var didStart = false
+    /// The post viewer: a card's post over the chat (`BrowserViewController+PostViewer`).
+    let viewer = PostViewerShellState()
 }
 
 extension BrowserViewController {
@@ -117,6 +119,8 @@ extension BrowserViewController {
     /// Messages: a finished sign-up or sign-in lands there instead of on the Passport again.
     func showMessages(opening conversation: UUID? = nil) {
         guard let model = messagesModel else { return }
+        // Another conversation was asked for (a notification's tap): the viewer over this one goes.
+        if conversation != nil { dismissPostViewer() }
         if let service = MessagesEntry.service, service.account.account?.handle == nil, let showPassport = MessagesEntry.showPassport {
             return showPassport(self)
         }
@@ -305,6 +309,8 @@ extension BrowserViewController {
 
     func hideMessagesSurface(animated: Bool) {
         let state = messagesUI
+        // Messages leaves the screen: the viewer over it goes first.
+        dismissPostViewer()
         guard let surface = state.surface, state.isSurfaceShown, state.zoom == nil else { return }
         Signposts.signposter.emitEvent(Signposts.messagesClose)
         state.isSurfaceShown = false
@@ -428,6 +434,10 @@ extension BrowserViewController {
         if presentedViewController != nil { return }
         let url = Self.postAddress(for: post.card)
         if messagesOpenSiteComment(url) { return }
+        // The post opens in the viewer over the chat, never in a new tab (owner, 2026-12-07;
+        // docs/research/post-viewing.md). What follows is the post tab this replaced: kept for an
+        // address the viewer does not load.
+        if openPostViewer(post, from: controller) { return }
         guard controller === state.surface, state.isSurfaceShown else {
             // Beside the page: the conversation stays where it is.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")

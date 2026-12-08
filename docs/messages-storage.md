@@ -1057,6 +1057,13 @@ Accepted limits:
   - `bundle.bin`, optional: the sealed bundle, its hash, and for each payload the finalized
     attachment's server id, key, SHA-256 and `expires_at`. (As built, 2026-12-07: the bundle
     request's JSON, which carries its hash; no payloads yet.)
+  - `picture.jpg`, optional: a link card's picture (a card-sized JPEG), written with the record
+    before its rename. `record.json` carries the card's words (`card`).
+  - `picture-ref.json`, optional: the attachment ref of that picture as the extension uploaded
+    it (id, key, SHA-256, sealed size, `expires_at`, width, height, thumb), durable before the
+    `bundle.bin` whose card carries it. With `bundle.bin`, the import keeps the picture's file
+    and its outgoing `attachment` row from this and uploads nothing; without this file the
+    sealed card has no picture and the bubble shows none.
   - `sent.json`, optional, written after the server's answer: `{"seq", "accepted_at"}`. The
     import settles the outbox row with it in the same pass, so nothing is posted again.
 

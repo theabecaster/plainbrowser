@@ -14,8 +14,8 @@ import Observation
 @MainActor
 public final class MessagesService {
     /// The launch argument that makes the app use `preview()`.
-    public static let fixturesArgument = "-PlainMessagesFixtures"
-    public static var wantsFixtures: Bool { ProcessInfo.processInfo.arguments.contains(fixturesArgument) }
+    public nonisolated static let fixturesArgument = "-PlainMessagesFixtures"
+    public nonisolated static var wantsFixtures: Bool { ProcessInfo.processInfo.arguments.contains(fixturesArgument) }
 
     // MARK: State
 

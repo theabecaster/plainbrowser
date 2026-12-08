@@ -37,8 +37,12 @@ struct ShareSender: Sendable {
                 return .failure(.signedOut)
             }
             if stored == nil {
+                // The card's picture goes up first, once: its ref is durable in the record before
+                // the bundle that carries it, so the app knows what that bundle's card holds. A
+                // picture that did not go up leaves the card without one (as the app's send does).
+                let picture = await uploadedPicture(for: open, token: token)
                 let sealed: (bundle: Wire.BundleRequest, generation: UInt64)
-                do { sealed = try await seal(open.record, session: session, token: token) } catch Refusal.failed(let why) {
+                do { sealed = try await seal(open.record, picture: picture, session: session, token: token) } catch Refusal.failed(let why) {
                     return .failure(why)
                 } catch { return .failure(.needsPlain) }
                 // The trust state moved while this sealed (a block, a removed device): seal again on it.
@@ -82,7 +86,9 @@ struct ShareSender: Sendable {
 
     /// The bundle for one record: the audience is the conversation's members as the snapshot has
     /// them, each account's devices from the server's current list, checked against the pin.
-    private func seal(_ record: HandoffRecord, session: MessagesSessionFile, token: Data) async throws -> (bundle: Wire.BundleRequest, generation: UInt64) {
+    private func seal(
+        _ record: HandoffRecord, picture: HandoffRecord.Picture?, session: MessagesSessionFile, token: Data
+    ) async throws -> (bundle: Wire.BundleRequest, generation: UInt64) {
         // No snapshot to judge by (missing, unreadable, or full and this chat left out): that is
         // not "gone". Nothing is sealed and the record stays for the app (protocol §14).
         guard let snapshot = files.snapshot(secrets: secrets, session: session), let conversation = snapshot.conversation(record.conversationID)
@@ -92,7 +98,7 @@ struct ShareSender: Sendable {
         // This device's key is the one the account's accepted list names for it.
         guard let key = try? secrets.deviceKey(), snapshot.selfList.list.device(snapshot.deviceID)?.deviceKey == key.publicKey
         else { throw Refusal.failed(.needsPlain) }
-        guard let body = Self.body(record.content) else { throw Refusal.failed(.needsPlain) }
+        guard let body = Self.body(record.content, picture: picture) else { throw Refusal.failed(.needsPlain) }
 
         let nowMs = now()
         // Everything the snapshot alone decides comes first: nothing is asked of the server for a
@@ -180,13 +186,54 @@ struct ShareSender: Sendable {
     /// The body of a shared link or text, as the app's composer path makes it
     /// (`MessagesEngine.store`): a link that is not https goes as text, the text is cleaned and
     /// cut to the protocol's limit.
-    static func body(_ content: HandoffRecord.Content) -> Data? {
+    /// `picture`: the card's picture as this extension uploaded it; nil sends the card's words.
+    static func body(_ content: HandoffRecord.Content, picture: HandoffRecord.Picture? = nil) -> Data? {
         let message = MessagesEngine.linkAsTextUnlessHTTPS(content.message)
         let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(MessagesRules.maxTextScalars)))
         if let card = message.card {
-            return BodyEncoder.card(BodyEncoder.Card(url: card.url.absoluteString, title: card.title), text: text)
+            return BodyEncoder.card(BodyEncoder.Card(
+                url: card.url.absoluteString, title: card.title, caption: card.caption, author: card.authorName, handle: card.handle,
+                video: card.isVideo ? true : nil, durationMs: card.durationSeconds.map { UInt64($0) * 1000 },
+                imageRef: message.cardImage == nil ? nil : picture?.ref
+            ), text: text)
         }
         return text.isEmpty ? nil : BodyEncoder.text(text)
+    }
+
+    /// The record's card picture on the server: the one an earlier seal of this record uploaded,
+    /// else uploaded now (sealed under a fresh key; reserve, PUT, finalize: api §9) and stored in
+    /// the record. Nil: the card has no picture, or it did not go up; the card goes without it.
+    private func uploadedPicture(for open: OpenHandoff, token: Data) async -> HandoffRecord.Picture? {
+        let message = MessagesEngine.linkAsTextUnlessHTTPS(open.record.content.message)
+        guard message.card != nil, let jpeg = message.cardImage else { return nil }
+        if let earlier = open.pictureRef { return earlier }
+        guard let size = MessagesEngine.pixelSize(jpeg) else { return nil }
+        let key = Crypto.random32()
+        guard let sealed = try? AttachmentCipher.seal(jpeg, key: key) else { return nil }
+        let hash = Crypto.sha256(sealed)
+        let bearer = Base64URL.encode(token)
+        do {
+            let reserved: Wire.AttachmentReserveResponse = try await api.call(
+                "POST", "/v1/attachments", token: bearer,
+                body: Wire.AttachmentReserveRequest(conversationID: open.record.conversationID, size: UInt64(sealed.count), sha256: hash, kind: .cardImage),
+                idempotencyKey: Identifiers.makeClientID(nowMs: now()).uuidString
+            )
+            guard let url = URL(string: reserved.upload.url) else { return nil }
+            var put = URLRequest(url: url, timeoutInterval: ShareSendChoices.requestTimeout)
+            put.httpMethod = reserved.upload.method
+            for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
+            put.httpBody = sealed
+            guard let (_, response) = try? await api.transport.data(for: put), (200..<300).contains(response.statusCode) else { return nil }
+            let final: Wire.AttachmentFinalizeResponse = try await api.call(
+                "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: bearer
+            )
+            let picture = HandoffRecord.Picture(
+                id: reserved.attachmentID.uuidString, key: key, sha256: hash.raw, sealedSize: sealed.count, expiresAt: final.expiresAt,
+                width: size.w, height: size.h, thumb: MessagesEngine.thumb(jpeg)
+            )
+            // Not in the record: the bundle must not carry a picture the app cannot know of.
+            return open.publishPictureRef(picture) ? picture : nil
+        } catch { return nil }
     }
 }
 

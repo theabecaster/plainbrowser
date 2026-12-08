@@ -141,10 +141,19 @@ extension MessagesEngine: HandoffOutbox {
     nonisolated func enqueueHandoff(
         clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool {
-        await importHandoff(clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent)
+        await importHandoff(clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: nil)
     }
 
-    private func importHandoff(clientID: String, message: OutgoingMessage, conversationID: String, sealed: Data?, sent: HandoffRecord.Sent?) async -> Bool {
+    nonisolated func enqueueHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date, sealed: Data?, sent: HandoffRecord.Sent?,
+        picture: HandoffRecord.Picture?
+    ) async -> Bool {
+        await importHandoff(clientID: clientID, message: message, conversationID: conversationID, sealed: sealed, sent: sent, picture: picture)
+    }
+
+    private func importHandoff(
+        clientID: String, message: OutgoingMessage, conversationID: String, sealed: Data?, sent: HandoffRecord.Sent?, picture: HandoffRecord.Picture?
+    ) async -> Bool {
         guard let client = ID16(uuidString: clientID), let conversation = ID16(uuidString: conversationID) else { return false }
         // Only a bundle that is this record's own, from this device, whole: any other is left out
         // and the outbox seals afresh under the same id (`id_reused` then says it had gone).
@@ -155,7 +164,22 @@ extension MessagesEngine: HandoffOutbox {
             return request
         }
         let answered = bundle != nil && (sent?.seq ?? 0) > 0
-        guard await store(message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered) else { return false }
+        var message = message
+        var uploaded: HandoffRecord.Picture?
+        if sealed != nil {
+            // The extension sealed this record: its card is settled, the picture in it only if
+            // the extension uploaded one. That holds whatever becomes of the bundle here (it
+            // goes as it is, or it does not check out and the outbox seals afresh): the bubble
+            // and any seal made here carry that card, and nothing is uploaded for it again.
+            uploaded = message.cardImage == nil ? nil : picture.flatMap { $0.uploaded == nil || $0.ref == nil ? nil : $0 }
+            if uploaded == nil {
+                message.cardImage = nil
+                message.card?.imageAspect = nil
+                message.card?.imageThumb = nil
+            }
+        }
+        guard await store(message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded)
+        else { return false }
         guard let bundle, let sent, sent.seq > 0, let store else { return true }
         // The extension has the server's answer: the row this import just made (and only that
         // one: a message that was already here has no sealed row of this id) is settled with it.

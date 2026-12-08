@@ -47,6 +47,9 @@ public struct SocialLink: Hashable, Sendable, Codable {
         switch host {
         case "instagram.com", "instagr.am":
             // /p/<code>, /reel/<code>, /reels/<code>, /tv/<code>, and /<user>/p/<code>.
+            // Not /share/reel/<code>: a share link's code is not the post's, and only its page
+            // says which post it is (`CardRead.link`).
+            guard parts.first != "share" else { return nil }
             let path = parts.count >= 3 && ["p", "reel", "reels", "tv"].contains(parts[1]) ? Array(parts.dropFirst()) : parts
             guard path.count >= 2, let shape = Self.instagramShape(path[0]), Self.isID(path[1]) else { return nil }
             let segment = shape == .reel ? "reel" : "p"

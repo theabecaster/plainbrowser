@@ -499,7 +499,7 @@ extension MessagesEngine {
     }
 
     /// The inline stand-in: a tiny JPEG, at most the protocol's 2,048 bytes.
-    private nonisolated static func thumb(_ jpeg: Data) -> Data? {
+    nonisolated static func thumb(_ jpeg: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil) else { return nil }
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
@@ -517,30 +517,38 @@ extension MessagesEngine {
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
     func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
-        guard let store, let size = Self.pixelSize(jpeg),
+        guard let size = Self.pixelSize(jpeg),
               let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
         else { return nil }
-        let thumb = Self.thumb(jpeg)
-        var name: String?
-        if let directory = attachmentsDirectory() {
-            let file = up.id.uuidString + ".jpg"
-            if (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil { name = file }
-        }
+        let file = saveCardImage(jpeg, id: up.id)
         let now = nowMs
-        let fileName = name
-        _ = try? await store.write { db in
-            try db.execute(
-                sql: """
-                    INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
-                    VALUES (?, ?, 2, 1, ?, ?, ?, 'image/jpeg', ?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    messageID, up.id.uuidString, up.sealedSize, up.sha256.raw, up.key, size.w, size.h, fileName == nil ? 5 : 2, fileName,
-                    Int64(up.expiresAt), Int64(now),
-                ]
-            )
+        _ = try? await store?.write { db in
+            try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
         }
-        return up.ref(w: size.w, h: size.h, thumb: thumb)
+        return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))
+    }
+
+    /// A card picture that is on the server, kept as a file for this device's own bubble. The
+    /// file's name, or nil when there is no folder or it could not be written.
+    func saveCardImage(_ jpeg: Data, id: ID16) -> String? {
+        guard let directory = attachmentsDirectory() else { return nil }
+        let file = id.uuidString + ".jpg"
+        return (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil ? file : nil
+    }
+
+    /// The outgoing row of a card picture that is on the server (this device's upload, or the
+    /// Share extension's for a card it sealed).
+    nonisolated static func insertCardImage(_ up: Uploaded, w: Int, h: Int, fileName: String?, messageID: Int64, nowMs: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
+                VALUES (?, ?, 2, 1, ?, ?, ?, 'image/jpeg', ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                messageID, up.id.uuidString, up.sealedSize, up.sha256.raw, up.key, w, h, fileName == nil ? 5 : 2, fileName,
+                Int64(up.expiresAt), Int64(nowMs),
+            ]
+        )
     }
 
     /// One attachment, sealed under a fresh key and uploaded (api §9, protocol §9 "Attachment

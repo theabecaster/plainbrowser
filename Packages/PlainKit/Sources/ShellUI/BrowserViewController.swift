@@ -2262,6 +2262,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func showSettings() {
         // Tab Layout applies only where a tab list fits; elsewhere its row says why (docs/plan.md, section 4b).
         let isTabLayoutAvailable = duo.layout?.tabLayoutAvailable ?? false
+        // AutoFill's first address starts with the name the user already gave Plain (the Passport's).
+        sheets.autoFillModel?.suggestedName = autoFillSuggestedName
         present(
             sheets.settings(isTabLayoutAvailable: isTabLayoutAvailable) { [weak self] in self?.closeSheet() },
             signpost: Signposts.settingsOpen

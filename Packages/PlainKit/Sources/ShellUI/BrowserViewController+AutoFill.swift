@@ -37,6 +37,29 @@ extension BrowserViewController {
     /// Settings > AutoFill reads and writes the app's one store.
     func installAutoFill() {
         sheets.autoFillModel = AutoFillSettingsModel(store: autoFillStore)
+        #if DEBUG
+        // `-PlainAutoFillKeychainProbe` (the device check, `AutoFillDeviceTests`): the real
+        // Keychain's answers to a test card and address, shown as one label the test reads.
+        if ProcessInfo.processInfo.arguments.contains("-PlainAutoFillKeychainProbe") {
+            Task { [weak self] in
+                let report = await KeychainAutoFillStore.probe()
+                guard let self else { return }
+                let label = UILabel()
+                label.numberOfLines = 0
+                label.font = .preferredFont(forTextStyle: .caption2)
+                label.text = report
+                label.accessibilityIdentifier = "autoFill.probe"
+                label.frame = CGRect(x: 16, y: 80, width: 300, height: 160)
+                view.addSubview(label)
+            }
+        }
+        #endif
+    }
+
+    /// The name the user set in the Passport, when there is one: where a first address starts.
+    var autoFillSuggestedName: String? {
+        guard let name = MessagesEntry.service?.profile.name.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
+        return name
     }
 
     /// The offers the user let pass in a row, kept across launches: three and Plain stops asking

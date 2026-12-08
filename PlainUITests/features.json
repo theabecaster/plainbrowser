@@ -611,7 +611,8 @@
       ],
       "classes": [
         "AutoFillTests",
-        "AutoFillCaptureTests"
+        "AutoFillCaptureTests",
+        "AutoFillDeviceTests"
       ]
     },
     "store-listing": {

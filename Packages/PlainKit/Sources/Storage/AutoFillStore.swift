@@ -165,8 +165,17 @@ public enum AutoFillKeychainItem: Sendable, Equatable {
 /// Every call runs on the store's own queue: a card's read blocks while the system asks.
 public final class KeychainAutoFillStore: AutoFillStoring {
     private let queue = DispatchQueue(label: "plain.autofill.keychain", qos: .userInitiated)
+    /// False only for the hardware probe (`probe()`): a read then never asks, so it shows what
+    /// the Keychain gives with nobody there to answer.
+    private let asks: Bool
 
-    public init() {}
+    public init() {
+        asks = true
+    }
+
+    init(asks: Bool) {
+        self.asks = asks
+    }
 
     /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests
     /// run on the owner's phone), which gets `isolated()` and never calls `SecItem*`.
@@ -292,10 +301,12 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     }
 
     public func card(_ id: UUID, reason: String) async throws -> PaymentCard {
-        try await run("card") {
+        let asks = asks
+        return try await run("card") {
             guard Self.hasPasscode else { throw AutoFillStoreError.noPasscode }
             let context = LAContext()
             context.localizedReason = reason
+            context.interactionNotAllowed = !asks
             var query = AutoFillKeychainItem.card.query(account: id.uuidString)
             query[kSecReturnData] = true
             query[kSecMatchLimit] = kSecMatchLimitOne
@@ -321,6 +332,63 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             try Self.delete(.cardSummary, account: id.uuidString)
         }
     }
+
+    #if DEBUG
+    /// The check of the real Keychain on a phone (the simulator's skips access control): saves a
+    /// test card and a test address, shows that the card is listed but not readable with nobody
+    /// answering the ask, and removes both. One line per step, for
+    /// `AutoFillDeviceTests`. Test numbers only; nothing of the user's is read or changed.
+    public static func probe() async -> String {
+        let store = KeychainAutoFillStore(asks: false)
+        var lines: [String] = []
+        let hasPasscode = await store.canKeepCards()
+        lines.append("passcode: \(hasPasscode ? "set" : "none")")
+        let card = PaymentCard(number: "4242424242424242", expiryMonth: 3, expiryYear: 2099, holderName: "Plain Probe")
+        do {
+            try await store.save(card)
+            lines.append("save card: ok")
+        } catch AutoFillStoreError.noPasscode {
+            lines.append("save card: refused, no passcode")
+        } catch {
+            lines.append("save card: failed \(error)")
+        }
+        if hasPasscode {
+            let listed = ((try? await store.cards()) ?? []).contains { $0.id == card.id && $0.lastFour == "4242" }
+            lines.append("listed without ask: \(listed ? "yes" : "no")")
+            do {
+                _ = try await store.card(card.id, reason: "Plain probe")
+                lines.append("read without ask: READ")
+            } catch AutoFillStoreError.keychain(let status) where status == errSecInteractionNotAllowed {
+                lines.append("read without ask: refused")
+            } catch {
+                lines.append("read without ask: other \(error)")
+            }
+            // The raw item, asked for with no context at all and the system's ask switched off.
+            var query = AutoFillKeychainItem.card.query(account: card.id.uuidString)
+            query[kSecReturnData] = true
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext] = context
+            var out: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &out)
+            lines.append("raw read: \(status == errSecInteractionNotAllowed ? "refused" : "status \(status)")")
+        }
+        try? await store.deleteCard(card.id)
+        let gone = !((try? await store.cards()) ?? []).contains { $0.id == card.id }
+        lines.append("card removed: \(gone ? "yes" : "no")")
+        let address = AutoFillAddress(givenName: "Plain", familyName: "Probe", line1: "1 Probe Street", city: "Testville", postalCode: "00000")
+        do {
+            try await store.save(address)
+            let kept = try await store.addresses().contains { $0.id == address.id }
+            try await store.deleteAddress(address.id)
+            let removed = try await !store.addresses().contains { $0.id == address.id }
+            lines.append("address: \(kept && removed ? "saved, listed, removed" : "kept \(kept) removed \(removed)")")
+        } catch {
+            lines.append("address: failed \(error)")
+        }
+        return lines.joined(separator: "\n")
+    }
+    #endif
 }
 #endif
 

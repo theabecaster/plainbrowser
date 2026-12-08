@@ -3,7 +3,7 @@ import BrowserCore
 import DesignSystem
 import SwiftUI
 
-/// The Settings sheet: seven rows (six where the icon can't change), each showing its value, and
+/// The Settings sheet: its rows (docs/ui-reference.md, "Settings"), each showing its value, and
 /// one Done button.
 ///
 /// Present it in a sheet. `onDone` runs when Done is tapped; without it the view dismisses itself.

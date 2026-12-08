@@ -402,6 +402,31 @@ BrowserCore's `SystemAccess.swift`).
    - *Downloads UI:* FeatureUI's `DownloadsView` and `FilePreviewController` (Quick Look) read
      `DownloadListSource`/`DownloadListItem`, which `DownloadCoordinator`/`Download` match exactly.
 
+### AutoFill (2026-12-07)
+
+Addresses and cards for web forms (docs/decisions.md, "AutoFill for addresses and cards"). Each
+layer does one thing:
+
+- **BrowserCore/AutoFill** (pure): `AutoFillField` (what a page says about a field),
+  `AutoFillClassifier` (what the field asks for), `AutoFillForm` and `AutoFillPlan` (which fields a
+  tap fills, with what), `AutoFillCapture` (what a sent form held), `PaymentCard`,
+  `AutoFillAddress`, `CardScan`, and `AutoFillRules` (wording and when to offer a save).
+- **Storage** `AutoFillStoring`: `KeychainAutoFillStore` (cards behind user presence on this
+  device, addresses in iCloud Keychain), `InMemoryAutoFillStore` for tests and isolated runs. Its
+  own queue; never the main thread.
+- **WebEngine** `AutoFillScripts` (one all-frames script in its own configured content world:
+  describes on focus, fills on call, reports a sent form) and `WebViewPool+AutoFill` (the slot's
+  state; every rule about origins, HTTPS and frames; `Tab.autoFillOffer`, `Tab.fill`,
+  `Tab.holdAutoFill`). The engine never touches the store: the shell hands it the address or the
+  card for one fill.
+- **ShellUI** `AutoFillBar` and `BrowserViewController+AutoFill` (`AutoFillPresenter`): reads the
+  store for an offer, asks the Keychain on a tap, fills, and offers to save.
+- **FeatureUI/AutoFill**: Settings > AutoFill and the card scanner (VisionKit).
+
+Data flow of a fill: focus in the page → script posts field descriptions → classifier (off main)
+→ `AutoFillOffer` to the shell → store read (off main) → bar → tap → Keychain ask (cards) →
+`Tab.fill` → `AutoFillPlan` → one `callAsyncJavaScript` into the field's frame.
+
 ## Messages engine (phase 1)
 
 `Messages` is an engine-layer target (Foundation, ImageIO, CryptoKit through `MessagesCore`; no

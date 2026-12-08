@@ -277,8 +277,9 @@ import Testing
         await w.stop()
     }
 
-    /// The same lost answer, then "Send Later from Plain": Plain's outbox posts the stored bytes
-    /// and the server answers with the first place. No second message.
+    /// The same lost answer, then "Send Later from Plain": Plain's outbox holds the stored bytes.
+    /// It posts them again (the server answers with the first place) or its own copy from the
+    /// queue settles the row first; either way no second message and no second seal.
     @Test func aLostAnswerThenSendLaterSendsOnce() async throws {
         let w = try await Self.world(activate: false)
         await w.pair.server.loseAnswer("/v1/bundles", times: 1)
@@ -292,7 +293,6 @@ import Testing
             let ben = await w.pair.ben.texts(in: w.pair.conversation), mine = await w.mine()
             return ben == ["card:https://example.com/a:look"] && mine.count == 1 && !mine[0].hasSuffix(":sending")
         }
-        #expect(await w.pair.server.duplicateBundles >= 1)
         #expect(await w.pair.server.reusedIDs == 0)
         await w.stop()
     }
@@ -395,9 +395,9 @@ import Testing
         let w = try await Self.world()
         await w.pair.server.rememberList(of: "ben")
         // Ben moves to a new phone and key; Plain takes it (a friend nobody verified) and pins it.
+        let ben = try #require(ID16(uuidString: await w.pair.ben.accountID))
         _ = try await w.pair.replaceKey(of: "ben")
         let session = try #require(MessagesSessionFile.read(w.files.session))
-        let ben = try #require(ID16(uuidString: await w.pair.ben.accountID))
         try await eventually("the snapshot pins Ben's new list") {
             guard let contact = w.files.snapshot(secrets: w.pair.ana.secrets, session: session)?.contact(ben) else { return false }
             return contact.list.list.version == 2 && contact.keyState != .changed

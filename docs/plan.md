@@ -288,7 +288,7 @@ Dropped: outer-screen "peek" (no API), hinge gestures (gimmick), tabletop video 
 
 - Reader mode, Apple Translation (in-page, on-device), print/PDF export, per-site settings, cookie banners, dark mode for sites.
 - Bookmarks UI, reading list, tab groups, profiles.
-- App Intents / Shortcuts, Spotlight, search widget, Control Center control, Handoff.
+- App Intents / Shortcuts, Spotlight, search widget, Control Center control, Handoff. Built 2026-11-27 (`Plain/Intents`, `PlainWidgets`, `SystemSync`).
 - Supporting pane, "Open in New Window".
 - On-device AI (section 8).
 - Web-browser entitlement (default browser, passkeys, service workers) once Apple grants it.

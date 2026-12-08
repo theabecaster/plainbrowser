@@ -81,6 +81,32 @@ import Testing
         #expect(seen == [0, 1, 2] || seen == [0, 2])
     }
 
+    /// Commits that leave the value as it was make a deduplicating observation fetch again but
+    /// yield nothing, so a consumer waits for the next real change, and gets it. This is why the
+    /// fuzz test's consumers stop at the final value: a no-op commit never wakes them.
+    @Test(arguments: WriterKind.allCases)
+    func removeDuplicatesStaysQuietThroughNoOpCommits(_ kind: WriterKind) async throws {
+        let database = try make(kind)
+        // One row, so the no-op update below touches a row and SQLite reports the change.
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('a', 'x')") }
+        let fetches = Mutex(0)
+        let values = Collector(database.writer.observe(tracking: ["syncOutbox"], removeDuplicates: true) { db in
+            fetches.withLock { $0 += 1 }
+            return try Int.fetchOne(db, sql: "SELECT count(*) FROM syncOutbox")!
+        })
+        try await values.wait { $0 == [1] }
+        for _ in 0..<3 {
+            try await database.writer.write { db in try db.execute(sql: "UPDATE syncOutbox SET op = op") }
+        }
+        // Each no-op commit still notifies: the observation fetches again (bursts may coalesce).
+        let deadline = ContinuousClock.now + .seconds(10)
+        while fetches.withLock({ $0 }) < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(fetches.withLock { $0 } >= 2, "a no-op commit did not notify")
+        try await database.writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('b', 'x')") }
+        // Nothing between the first value and the real change.
+        #expect(try await values.wait(timeout: 10) { $0.count >= 2 } == [1, 2])
+    }
+
     @Test(arguments: WriterKind.allCases)
     func aFetchErrorEndsTheStream(_ kind: WriterKind) async throws {
         let database = try make(kind)

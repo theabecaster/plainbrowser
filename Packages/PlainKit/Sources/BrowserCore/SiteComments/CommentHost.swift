@@ -99,7 +99,10 @@ public enum CommentHost {
                     || age.major == legacyUnicodeVersion.major && age.minor <= legacyUnicodeVersion.minor,
                   legacyCategories.contains(scalar.properties.generalCategory) else { return false }
         }
-        guard outside, unicode.lowercased().precomposedStringWithCompatibilityMapping == unicode,
+        // Scalar by scalar, as the server compares bytes: Swift's `==` takes canonically equal
+        // strings as equal ("e" and a combining acute is "é" to it), which would let a label
+        // NFKC changes through.
+        guard outside, unicode.lowercased().precomposedStringWithCompatibilityMapping.unicodeScalars.elementsEqual(unicode.unicodeScalars),
               let back = Punycode.encode(unicode) else { return false }
         return "xn--" + back == label
     }

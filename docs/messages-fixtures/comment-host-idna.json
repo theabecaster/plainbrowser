@@ -466,5 +466,11 @@
   "ascii": "xn--bcher-kva.de",
   "key": "xn--bcher-kva.de",
   "why": "ASCII form in mixed case"
+ },
+ {
+  "host": "xn--e-xbb.com",
+  "ascii": null,
+  "key": null,
+  "why": "e and a combining acute: NFKC makes it é, so no key under either rule (compared scalar by scalar)"
  }
 ]

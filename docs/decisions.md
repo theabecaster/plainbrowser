@@ -12912,7 +12912,7 @@ Closes the "Known difference" of "The app maps Unicode hosts as the server does"
   decode to raw Unicode): both show whole, as escapes, with no site vouched for.
 - **Not taken:** showing Unicode for "safe" scripts (Chrome's IDN policy). It needs a script and
   confusable table kept current, and the decision of 2026-12 stands: no look-alike letters.
-- **Tests:** shared vectors `comment-host-idna.json` (13 new: old-style, upper case, `www` folded,
+- **Tests:** shared vectors `comment-host-idna.json` (14 new: old-style, upper case, `www` folded, a label NFKC changes,
   mixed with a valid or an invalid label, invalid Punycode), run by the server's
   `TestHostIDNAFixture` and the app's `SiteCommentsRulesTests`; `oldStyleLabels` and
   `punycodeRoundTrips` there; `HostDisplayTests/internationalHostsShowInASCII` and

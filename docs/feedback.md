@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Typing indicators (2026-12-07):** built on branch `typing`, for the next TestFlight once
+  merged. Owner: "can you add typing indicators for single chats and for group chats. note how
+  iMessage does it to show who is typing in a group chat", and "ensure the ui is smooth and
+  elegant like the rest of the app". A bubble with three dots shows under the last message
+  while the other person writes; in a group the faces of who is writing stand beside it. The
+  list says "Typing…" or "Ana is typing…" on the row. It is end-to-end encrypted, never stored,
+  never a notification, and never counts as unread. Nothing goes to or from a request or a
+  blocked person. No new setting: it follows Read Receipts (off: you neither send nor see
+  typing). Older builds show nothing and are not disturbed. A message takes the bubble's place
+  without a jump. docs/decisions.md, "Messages: typing indicators".
 - **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
   `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
   going through to Gabriela". The hotfix made held messages go; this is what the person sees

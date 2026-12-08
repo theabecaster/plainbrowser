@@ -11742,3 +11742,92 @@ and didn't add it to my wallet at all."
   real (`WalletPassTests` in WebEngineTests and PlainUITests). The system sheet itself is
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
+
+## Messages: typing indicators (2026-12-07, typing lane)
+
+Owner: "can you add typing indicators for single chats and for group chats. note how iMessage
+does it to show who is typing in a group chat". And: "ensure the ui is smooth and elegant like
+the rest of the app".
+
+- **What shows.** In a conversation, a bubble on the other side's edge under the last message,
+  with three dots, in the other side's bubble color and shape. In a group the faces of who is
+  typing stand beside it where a message's avatar would, overlapping, up to three
+  (`messagesTypingFaces`), the first to start in front. No names in the thread: the faces say
+  who, as in iMessage. In the list, the row says it in place of the last message: "Typing…" in
+  a DM (the row is the person), "Ana is typing…", "Ana and Leo are typing…" or "3 people are
+  typing…" in a group; a pinned person's name line says "Typing…". Words in the list, not dots:
+  a list of loops would move all the time, and a row must be readable by VoiceOver.
+- **Transport: the protocol's `ephemeral` class, which was specified and built on the server
+  from the start but never used by the app** (protocol §8, §9 `typing`; api §10). One
+  end-to-end encrypted envelope per device of the other members, body `{"t":"typing","on":bool}`,
+  signed and sealed like a message, padded to one size (528 bytes), posted to
+  `POST /v1/conversations/{id}/typing`. The server relays it to open streams only: it is never
+  queued, never pushed, never counted, and nothing about it is stored on either phone (memory
+  only, gone with the stream). Chosen over a `control` bundle like receipts: a control bundle is
+  queued for 30 days, takes a `seq`, wakes the outbox and reaches closed apps hours later, all
+  wrong for a signal that is stale in seconds. The server sees that an account is typing in a
+  conversation, as it sees that it sends; it cannot read the body, and "typing" and "stopped"
+  are the same size. The account's own other devices are not told.
+- **When a signal goes** (`TypingRules`, values in `FixedChoices`): the first keystroke sends
+  "typing"; while typing continues one more goes at most every 5 s (`messagesTypingRefresh`),
+  never one per keystroke; "stopped" goes when the field is cleared, the conversation leaves the
+  screen or Plain leaves the foreground. Sending a message sends no "stopped": the message
+  itself ends the bubble on the other side, one request fewer. Two signals of a conversation are
+  never closer than 3.5 s (`messagesTypingMinGap`; the server takes one per 3 s), so a "stopped"
+  inside the gap waits for its end and nothing is ever refused. The receiver drops a bubble 10 s
+  after its last "typing" (`messagesTypingTimeout`: two refreshes, so one lost signal changes
+  nothing). A "stopped" the other side no longer needs (10 s passed) is not sent. A signal is
+  never retried. The service tells the engine about keystrokes at most once a second, so a
+  keystroke costs the main thread a dictionary lookup.
+- **Who never gets one, and whose never shows.** Checked on both phones, so neither relies on
+  the other or on the server: only an accepted conversation, never a request in either
+  direction (a request must not learn that its target is there); never to or from a blocked
+  person (in a group the blocked member is left out of the audience, and theirs is dropped);
+  never to someone whose key change waits for Accept (as a message leaves them out); never in a
+  group this account left. The server drops typing between blocked accounts already; it now
+  also drops it to and from a member whose conversation is a request (`typing.go`, flow test
+  `TestTypingInRequests`; the answer is the same 202). That is defense in depth: the app's rules
+  hold without it, so the app does not wait for the deploy.
+- **No new setting: typing follows Read Receipts.** Off means this account neither sends nor
+  shows typing. Why not always on, as iMessage: a typing bubble says "I have your message open
+  right now", which is more than a read receipt says, so someone who turned Read Receipts off
+  would be telling what they chose not to tell. Why not its own switch: Plain adds a setting
+  only when no single default can be right, and one privacy choice ("tell others what I am
+  doing in a conversation") covers both. It is reciprocal like receipts (others' Read shows
+  only while this account sends its own), and like them it is off on a new phone until the
+  account's choice has been read. The row keeps its name and gains no words.
+- **Checks on a signal received.** The full opening of protocol §8 (steps 4 to 10) against the
+  current device list and the receive state, plus: what the stream said about it (conversation,
+  sender account and device) must be what the sender signed; it must be newer than the last
+  signal from that device in that conversation (typing has no replay record, so this is what
+  keeps a replayed "typing" from bringing a bubble back); the gates above. A device this phone
+  does not know yet has its list read once, at most once an hour per person. Every failure
+  drops the signal silently: nothing is stored, shown or answered.
+- **Old builds ignore it.** Every build since Messages shipped reads the stream's `typing`
+  event and drops it before opening it (`readStream`: `case .heartbeat, .typing, .unknown,
+  .malformed: break`, checked at the released tag and on `dev`), and `typing` has been a known
+  body kind since protocol v1. So no version or capability gate: an old build shows nothing and
+  sends nothing, and a new one simply never sees a bubble from it.
+- **Motion** (docs/ui-motion.md §3). The bubble is not a row: it sits in room the layout keeps
+  under the rows (`ChatCollectionLayout.footer`), so a signal never measures a message again.
+  Arriving: it grows from the corner by the avatar's side (0.6 to 1) and fades in while the
+  history rises by its height, all on `Motion.content`; reading further up, it takes its room
+  below and nothing on screen moves. A message from the person typing takes the bubble's place:
+  the engine ends the bubble as the message is published, the bubble holds its place up to 0.3 s
+  (`messagesTypingHandoff`) for it, and then the message fades in where the bubble is while the
+  bubble fades out, with no rise from the composer. Leaving with no message: the ink goes and
+  the bubble folds back toward its corner (`stepFadeOut`), then its room closes on
+  `Motion.content`. A second person joining: their face fades in and the bubble makes room on
+  `Motion.content`. The dots: `Motion.typingDot…`, one wave every 1.2 s, each dot rising 3 pt
+  and coming to full ink 0.16 s after the one before, at rest between; one Core Animation loop
+  capped at 60 frames a second, running only while the bubble is in a window. Reduce Motion:
+  the dots stand still, and every move is the crossfade.
+- **Signposts:** `messages.typingSend` (interval, off main), `messages.typingReceive` (event),
+  `messages.typingBubble` (interval: "in", "out", "message").
+- **Tests.** `TypingTests` (engine, fake server): start, refresh, stop, the stop inside the gap,
+  the timeout, a message in the bubble's place with no "stopped", backgrounding and a lost
+  stream, a group with two typers in order, nothing to or from a request or a blocked person
+  (also when a client or a server sends anyway), Read Receipts off, and that a signal, a replay
+  and an unreadable one store nothing. `LiveRoundTripTests/typingReachesTheOtherPhone` (dev
+  server). `TestTypingInRequests`, `TestTyping`, `TestBlocks` (server). Captures and strips:
+  `MessagesTypingCaptureTests` on the `typing` fixture.

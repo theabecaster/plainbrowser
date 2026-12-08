@@ -55,7 +55,8 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
               browser.presentedViewController == nil, closing == nil, reader == nil,
-              !browser.messagesUI.isSurfaceShown else { return false }
+              !browser.messagesUI.isSurfaceShown, !browser.isShowingPostViewer else { return false }
+        // The post viewer over the page area leaves the edge to its own page's Back (WebKit's).
         // Messages over the page owns the edge (its own Back); Reader goes first, as Back does,
         // with its own pan: toward the trailing edge, from the leading edge's zone.
         if browser.isShowingReader {

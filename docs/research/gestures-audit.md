@@ -38,6 +38,7 @@ follow the leading edge (`OpenerEdgeSwipe.leadingEdge`, the conversation's swipe
 | Info → member | No member screen: members are rows with menus | — | — | — | Nothing to add |
 | Info → Add People, New Message | Sheets over the conversation / list | — | — | — | Swipe down closes (system), unchanged |
 | Media viewer | Custom `overFullScreen` zoom | — (no Back) | — | Sideways is the carousel | Swipe down closes, follows the finger, a short one springs back *t* (it already did) |
+| Post viewer (a card's post over the chat, `docs/research/post-viewing.md`) | Custom zoom out of the card; beside the side pane it takes the page area | — (no Back of its own; its header's Back is the page's) | — | The leading edge is the page's own Back when it has history (WebKit's). The browser's edges (opener, sidebar, side pane) stand down while it is up | A swipe down on the header closes, follows the finger, a short one springs back (`FixedChoices.postViewerSwipeCommit`). The page itself scrolls |
 | Add Friends from Messages (and Requests) | The Passport sheet with Add Friends as its root (Done) | — | — | — | Swipe down closes (system) |
 | Passport → Add Friends, → Name and Photo | SwiftUI push, bar hidden for the pinned header (`sheetTitle`) | **No** (the hidden bar) | No | — | Edge and full-width pops *t* |
 | Passport → Settings for Messages → Blocked | SwiftUI push in a form sheet, bar hidden | No | No | — | Edge and full-width pops |

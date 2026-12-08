@@ -184,3 +184,23 @@ Checked against the code and by test:
   asks only Plain's hosts.
 - `PostPreviewCaptureTests` (`-PlainMessagesDesign previews`): one card per platform, built
   live by the app's builder from public links, on the SE and the iPhone 17, light and dark.
+
+Results, 2026-12-07 (after the merge of `dev` at c61c2a06):
+
+- Package tests: `BrowserCoreTests` and `MessagesTests` pass on a test Mac (717 tests).
+- Captures: all four rows pass, and every capture was read. Each of the 14 live links made its
+  card on a simulator: picture, author, two caption lines, the site's mark and name. TikTok gave
+  its handle and address only (section 5). What the captures found and this lane fixed: captions
+  held one line, not two (the limit left out the font's leading); a fallback card that leads
+  with a handle did not name its site; Apple Music's live title uses no-break spaces, so the
+  artist read "Rick Astley on Apple Music".
+- Design round (Codex, one round, on the contact sheets): a profile's picture took the room of
+  a post's (now a 64 pt square beside the words, `PostCard.isProfile`); a caption that only
+  repeats the first line ("Ars Technica" twice) is left out. Not this lane's: Jump to Latest
+  covers the corner of a card under it (the conversation's control).
+- Privacy round (Codex, one round): fixed a duration overflow, a wait that was not bounded, a
+  draft that could change during the send's wait, a redirect to another site keeping the first
+  site's mark, a wall served at the post's own address, and the share extension's picture
+  memory. Left as they were before this lane, for the lead: `og:image` may name any public
+  host (and so can a DNS answer that changes); `importHandoff` reads the session's file on the
+  main actor; Save for Later drops the shared picture.

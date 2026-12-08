@@ -172,14 +172,16 @@ extension MessagesEngine {
 
     /// Hide Media for a chat: every photo, video, file and link in it is covered until shown.
     func setHidesMedia(_ on: Bool, conversationID: String) async {
-        guard ID16(uuidString: conversationID) != nil else { return }
-        await noteSettings([.hideMedia(conversationID, on)])
+        // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
+        guard let conversation = ID16(uuidString: conversationID) else { return }
+        await noteSettings([.hideMedia(conversation.uuidString, on)])
     }
 
     /// Marks a message hidden, or takes the mark away. Past the account record's limit a new mark
     /// is kept on this phone only (`local_only`), never dropped.
-    func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async {
-        guard ID16(uuidString: conversationID) != nil, ID16(uuidString: messageID) != nil, let store else { return }
+    func setHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async {
+        guard let conversation = ID16(uuidString: rawConversation), let message = ID16(uuidString: rawMessage), let store else { return }
+        let conversationID = conversation.uuidString, messageID = message.uuidString
         if hidden {
             var record = await knownSettings() ?? [:]
             for op in await pendingSettings() { Self.apply(op, to: &record) }

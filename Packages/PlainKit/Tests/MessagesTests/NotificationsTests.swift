@@ -37,7 +37,7 @@ import Testing
         let pushSecret: Data
         var fetched: [UInt64: Wire.EnvelopeRow] = [:]
 
-        init(groupMutedUntil: UInt64? = nil, dmMutedUntil: UInt64? = nil, anaBlocked: Bool = false) throws {
+        init(groupMutedUntil: UInt64? = nil, dmMutedUntil: UInt64? = nil, anaBlocked: Bool = false, dmHidesMedia: Bool = false, dmHasHidden: Bool = false) throws {
             folder = FileManager.default.temporaryDirectory.appending(path: "plain-notifications-" + UUID().uuidString)
             files = MessagesSharedFiles(container: folder)
             pushSecret = try PushSecret.ensure(in: secrets)
@@ -54,7 +54,8 @@ import Testing
                 ],
                 conversations: [
                     .init(id: dm, kind: .dm, name: nil, avatar: nil, membershipVersion: 1, membershipHash: hash,
-                          members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .admin)], state: .accepted, mutedUntil: dmMutedUntil),
+                          members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .admin)], state: .accepted, mutedUntil: dmMutedUntil,
+                          hidesMedia: dmHidesMedia, hasHidden: dmHasHidden),
                     .init(id: group, kind: .group, name: "Trip", avatar: nil, membershipVersion: 1, membershipHash: hash,
                           members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .member), Member(account: ben.id, role: .member)],
                           state: .accepted, mutedUntil: groupMutedUntil),
@@ -72,6 +73,17 @@ import Testing
         }
 
         /// The app writes the snapshot again without `conversation` (left, deleted).
+        /// The app writes the snapshot again with `change` made to `conversation`.
+        func change(_ conversation: ID16, _ change: (inout TrustSnapshot.Conversation) -> Void) throws {
+            let session = try #require(MessagesSessionFile.read(files.session))
+            var snapshot = try #require(files.snapshot(secrets: secrets, session: session))
+            let index = try #require(snapshot.conversations.firstIndex { $0.id == conversation })
+            change(&snapshot.conversations[index])
+            snapshot.generation += 1
+            let key = try #require(try secrets.read(.snapshotKey))
+            try DurableFile.publish(try #require(snapshot.file(key: key)), at: files.trustSnapshot)
+        }
+
         func drop(_ conversation: ID16) throws {
             let session = try #require(MessagesSessionFile.read(files.session))
             var snapshot = try #require(files.snapshot(secrets: secrets, session: session))

@@ -22,7 +22,7 @@ final class GestureUIState {
     var pinch: UIPinchGestureRecognizer?
     var pinchDelegate: PinchToSummarize?
     /// The Back and Forward menus as last applied, so a pass changes them only when they change.
-    var historyMenus: (back: Bool, forward: Bool) = (false, false)
+    var historyMenus: (back: Bool, forward: Bool, forwardInBack: Bool) = (false, false, false)
 }
 
 /// The UIKit side of the shortcut table (BrowserCore `KeyShortcut`).

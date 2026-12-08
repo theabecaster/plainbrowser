@@ -173,7 +173,8 @@ let package = Package(
             // Soundtrack: the intro's music.
             // Messages: the engine seam (`MessagesService`) the Messages screens and their safety read.
             // Nearby: the Passport's People Nearby drop-down.
-            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "Nearby"],
+            // MessagesCore: `ShownName`, the one rule for the name a person shows by.
+            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "MessagesCore", "Nearby"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             resources: [.copy("Resources/AppIcons")],

@@ -114,4 +114,70 @@ public enum AttachmentCipher {
         }
         return out
     }
+
+    // MARK: Files
+
+    /// Seals the file at `source` into `destination`, chunk by chunk (a 100 MB video never sits in
+    /// memory), and returns the object's length and SHA-256. `progress` gets the fraction sealed.
+    public static func sealFile(
+        from source: URL, to destination: URL, key: Data, progress: ((Double) -> Void)? = nil
+    ) throws -> (size: Int, sha256: Bytes32) {
+        let length = try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int ?? 0
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        var hash = SHA256()
+        let n = chunkCount(plaintextLength: length)
+        var written = 0
+        for i in 0..<n {
+            let part = try input.read(upToCount: chunk) ?? Data()
+            let final = i == n - 1
+            // The file changed under us: a chunk short of its framing.
+            guard final ? part.count == length - i * chunk : part.count == chunk else { throw AttachmentError.badLength }
+            let sealed = try sealChunk(part, index: UInt64(i), final: final, key: key)
+            hash.update(data: sealed)
+            try output.write(contentsOf: sealed)
+            written += sealed.count
+            progress?(Double(i + 1) / Double(n))
+        }
+        try output.synchronize()
+        return (written, Bytes32(Data(hash.finalize()))!)
+    }
+
+    /// Opens the object at `source` into `destination`, chunk by chunk. Refuses the object whole,
+    /// as `open` does: its length against the ref and the framing first, then its SHA-256 over the
+    /// whole object before a byte is written, then each chunk; a failure leaves no `destination`.
+    public static func openFile(from source: URL, to destination: URL, key: Data, expectedSize: Int, expectedSHA256: Bytes32) throws {
+        let length = try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int ?? -1
+        guard length == expectedSize, let frame = framing(objectLength: length) else { throw AttachmentError.badLength }
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        // The hash first, in its own pass: nothing of an object that is not the one named is opened.
+        var hash = SHA256()
+        while let part = try input.read(upToCount: 1 << 20), !part.isEmpty { hash.update(data: part) }
+        guard Bytes32(Data(hash.finalize()))! == expectedSHA256 else { throw AttachmentError.badHash }
+        try input.seek(toOffset: 0)
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        do {
+            let output = try FileHandle(forWritingTo: destination)
+            defer { try? output.close() }
+            for i in 0..<frame.chunks {
+                let final = i == frame.chunks - 1
+                let sealed = try input.read(upToCount: final ? frame.lastLength : sealedChunk) ?? Data()
+                guard sealed.count == (final ? frame.lastLength : sealedChunk) else { throw AttachmentError.badLength }
+                try output.write(contentsOf: try openChunk(sealed, index: UInt64(i), final: final, key: key))
+            }
+            try output.synchronize()
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    /// The plaintext length of a well-framed object of `length` bytes.
+    public static func plaintextLength(objectLength length: Int) -> Int? {
+        framing(objectLength: length).map { length - $0.chunks * MessagesRules.attachmentTagBytes }
+    }
 }

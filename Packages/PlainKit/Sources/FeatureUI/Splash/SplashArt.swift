@@ -370,7 +370,7 @@ nonisolated struct SplashIrisArt: Sendable {
     }
 }
 
-/// The fold's pictures, for the first-run launch (`SplashFold`), drawn off the main thread beside
+/// The fold's pictures (`SplashFold`), drawn off the main thread beside
 /// `SplashArt` and from the same shapes, so that once the corner has landed they compose to the
 /// mark's own picture:
 ///
@@ -380,7 +380,7 @@ nonisolated struct SplashIrisArt: Sendable {
 ///   coral underside (the underside's gradient runs crease to free edge, so after the half turn
 ///   it is the fold the icon shows). They cover `capFrame` only.
 ///
-/// Only the first-run launch draws them: no other launch pays for them.
+/// Drawn only for a splash that folds (not under Reduce Motion), never on the main thread.
 nonisolated struct SplashFoldArt: Sendable {
     let base: SplashBitmap
     let shadow: SplashBitmap

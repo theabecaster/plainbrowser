@@ -34,6 +34,9 @@ nonisolated struct ChatTimeline: Sendable {
         case failedAgain
         /// Sent, but not to these people yet: on every such message, not only the last.
         case notDelivered([String])
+        /// Held until the other person accepts the user's request: the clock on every such
+        /// message, and under the last of them the line, "Sends when Ana accepts" (`name` is who).
+        case waitingForAccept(name: String?, showsLine: Bool)
     }
 
     nonisolated enum Row: Hashable, Sendable {
@@ -57,14 +60,17 @@ nonisolated struct ChatTimeline: Sendable {
     /// - Parameter now: for "Today" and "Yesterday".
     /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose
     ///   Retry failed again.
+    /// - Parameter acceptName: who a held message waits for (a DM's other person).
     init(
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
-        retrying: Set<UUID> = [], failedAgain: Set<UUID> = []
+        retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil
     ) {
         rows.reserveCapacity(messages.count + messages.count / 8)
         // The user's last message that left (or tried to): its state shows under it. A failed one
         // always shows its line.
         let lastOwn = messages.lastIndex { $0.isOwn && $0.kind == .message }
+        // The last message held for an accept says so in words; the ones before it show the clock.
+        let lastHeld = messages.lastIndex { $0.isOwn && $0.kind == .message && $0.delivery == .waitingForAccept && $0.notDeliveredTo.isEmpty }
         var previous: ChatMessage?
         for (index, message) in messages.enumerated() {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
@@ -97,6 +103,8 @@ nonisolated struct ChatTimeline: Sendable {
                         status = failedAgain.contains(message.id) ? .failedAgain : .failed
                     } else if !message.notDeliveredTo.isEmpty {
                         status = .notDelivered(message.notDeliveredTo)
+                    } else if delivery == .waitingForAccept {
+                        status = .waitingForAccept(name: acceptName, showsLine: index == lastHeld)
                     } else if index == lastOwn {
                         status = .delivery(delivery)
                     }

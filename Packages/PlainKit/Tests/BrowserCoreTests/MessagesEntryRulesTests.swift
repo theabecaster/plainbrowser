@@ -2,8 +2,8 @@ import Foundation
 @testable import BrowserCore
 import Testing
 
-/// Messages, easy to find (owner, 2026-12-07; docs/state-rules.md, "Messages glyph"): the pill's
-/// glyph, the start screen's shortcut, More's dot, and the unread count they show.
+/// Messages, easy to find (owner, 2026-12-07; docs/state-rules.md, "Messages button"): the bar's
+/// own Messages button, and the unread count it shows.
 @Suite struct MessagesEntryRulesTests {
     static func page(private isPrivate: Bool = false) -> ChromeState {
         var state = ControlRulesTests.page(isPrivate: isPrivate)
@@ -19,89 +19,93 @@ import Testing
 
     static let three = MessagesUnread(3)
 
-    /// Only while something is unread (owner, 2026-12-07, build 2612070846), then for everyone, in
-    /// every resting state: a page, the start screen, private, the reader, an error page, the Duo's
-    /// top bar and vertical bar.
-    @Test func theGlyphShowsOnlyWhileSomethingIsUnread() {
-        #expect(ControlRules(Self.page()).pillMessages(.none) == .hidden, "nothing unread: not in the pill")
-        #expect(ControlRules(Self.start()).pillMessages(.none) == .hidden)
-        #expect(ControlRules(Self.page(private: true)).pillMessages(.none) == .hidden)
-        #expect(ControlRules(Self.page()).pillMessages(Self.three) == .shown)
-        #expect(ControlRules(Self.start()).pillMessages(Self.three) == .shown, "the start screen too")
-        #expect(ControlRules(Self.page(private: true)).pillMessages(Self.three) == .shown, "a place, not a page: private too")
-        #expect(ControlRules(Self.start(private: true)).pillMessages(Self.three) == .shown)
+    /// The bar's Messages button (owner, 2026-12-07: "add the messages button to the side bar and
+    /// equivalent in other screens"): wherever the app has Messages, in every bar and resting
+    /// state, private tabs too.
+    @Test func theBarHasMessagesEverywhere() {
+        #expect(ControlRules(Self.page()).messagesButton == .shown)
+        #expect(ControlRules(Self.start()).messagesButton == .shown, "the start screen too")
+        #expect(ControlRules(Self.page(private: true)).messagesButton == .shown, "a place, not a page: private too")
         var reader = Self.page()
         reader.isReaderOpen = true
-        #expect(ControlRules(reader).pillMessages(Self.three) == .shown)
+        #expect(ControlRules(reader).messagesButton == .shown)
         var failed = Self.page()
         failed.condition = .failed
-        #expect(ControlRules(failed).pillMessages(Self.three) == .shown)
-        var loading = Self.page()
-        loading.condition = .loading
-        #expect(ControlRules(loading).pillMessages(Self.three) == .shown)
+        #expect(ControlRules(failed).messagesButton == .shown)
         var top = Self.page()
         top.usesTopBar = true
-        #expect(ControlRules(top).pillMessages(Self.three) == .shown)
+        #expect(ControlRules(top).messagesButton == .shown)
+        var skinny = top
+        skinny.sideTabs = true
+        #expect(ControlRules(skinny).messagesButton == .shown, "the skinny bar keeps it")
         var vertical = Self.page()
         vertical.usesVerticalBar = true
-        #expect(ControlRules(vertical).pillMessages(Self.three) == .shown)
+        #expect(ControlRules(vertical).messagesButton == .shown)
     }
 
-    @Test func theGlyphStepsAsideWhileTypingAndPicking() {
-        var editing = Self.page()
-        editing.isEditing = true
-        #expect(ControlRules(editing).pillMessages(Self.three) == .hidden, "the field takes the pill")
-        var picking = Self.page()
-        picking.isHidingItems = true
-        #expect(ControlRules(picking).pillMessages(Self.three) == .hidden, "the bar stands aside for Hide Items")
+    /// The other ways in are gone: the pill's glyph, More's dot, the page sheet's chip (the
+    /// shell), the start screen's shortcut.
+    @Test func theOtherWaysInAreGone() {
+        #expect(ControlRules(Self.page()).pillMessages(Self.three) == .hidden)
+        #expect(!ControlRules(Self.page()).moreShowsUnread(Self.three))
+        #expect(!ControlRules(Self.start()).startShortcuts.contains(.messages))
     }
 
     @Test func withoutMessagesNothingShows() {
         var state = Self.page()
         state.offersMessages = false
-        let rules = ControlRules(state)
-        #expect(rules.pillMessages(Self.three) == .hidden)
-        #expect(!rules.moreShowsUnread(MessagesUnread(3)))
-        var start = Self.start()
-        start.offersMessages = false
-        #expect(!ControlRules(start).startShortcuts.contains(.messages))
+        #expect(ControlRules(state).messagesButton == .hidden)
     }
 
-    /// Messages as the side pane's section with something unread: the glyph is selected (its tap
-    /// hides the pane).
-    @Test func theGlyphIsSelectedWhileMessagesIsThePanesSection() {
-        var state = Self.page()
-        state.usesTopBar = true
-        state.canShowSidePane = true
-        state.isSidePaneOpen = true
-        state.isMessagesInPane = true
-        #expect(ControlRules(state).pillMessages(Self.three) == .selected)
-        #expect(ControlRules(state).pillMessages(.none) == .hidden)
-        state.isEditing = true
-        #expect(ControlRules(state).pillMessages(Self.three) == .hidden)
+    /// Selected while Messages is on screen: the side pane's section, or its full-screen surface.
+    /// Beside the Duo's vertical bar the page's buttons rest meanwhile.
+    @Test func theButtonIsSelectedWhileMessagesIsOnScreen() {
+        var pane = Self.page()
+        pane.usesTopBar = true
+        pane.canShowSidePane = true
+        pane.isSidePaneOpen = true
+        pane.isMessagesInPane = true
+        #expect(ControlRules(pane).messagesButtonSelected)
+        #expect(!ControlRules(pane).barRestsForMessages, "the top bar's buttons still act on the page beside")
+        var surface = Self.page()
+        surface.usesVerticalBar = true
+        surface.isMessagesSurfaceOpen = true
+        #expect(ControlRules(surface).messagesButtonSelected)
+        #expect(ControlRules(surface).barRestsForMessages)
+        #expect(!ControlRules(Self.page()).messagesButtonSelected)
     }
 
-    /// Second under the mark, in every mode, before the shortcuts that come and go.
-    @Test func theStartScreenOffersMessagesSecond() {
+    /// The start screen's shortcuts, without Messages: the bar's button is there.
+    @Test func theStartScreenHasNoMessagesShortcut() {
         var state = Self.start()
-        #expect(ControlRules(state).startShortcuts == [.privateTab, .messages])
+        #expect(ControlRules(state).startShortcuts == [.privateTab])
         state.hasClosed = true
         state.hasArchived = true
         state.offersImport = true
-        #expect(ControlRules(state).startShortcuts == [.privateTab, .messages, .reopenClosedTab, .archivedTabs, .importData])
-        #expect(ControlRules(Self.start(private: true)).startShortcuts == [.regularTab, .messages])
-        #expect(ControlRules(Self.page()).startShortcuts.isEmpty, "a page has no shortcuts")
+        #expect(ControlRules(state).startShortcuts == [.privateTab, .reopenClosedTab, .archivedTabs, .importData])
+        #expect(ControlRules(Self.start(private: true)).startShortcuts == [.regularTab])
     }
 
-    /// More's dot: something unread, wherever More shows.
-    @Test func moreShowsTheDotOnlyWithUnreadWhereMoreShows() {
-        let rules = ControlRules(Self.page())
-        #expect(!rules.moreShowsUnread(.none))
-        #expect(rules.moreShowsUnread(MessagesUnread(1)))
-        var skinny = Self.page()
-        skinny.usesTopBar = true
-        skinny.sideTabs = true
-        #expect(!ControlRules(skinny).moreShowsUnread(MessagesUnread(2)), "the skinny bar has no More")
+    /// A narrow phone's bar (the SE, the mini) has no Forward: Back, the pill, Messages, Tabs and
+    /// More fill it. Elsewhere Forward keeps its place.
+    @Test func forwardLeavesANarrowPhonesBar() {
+        var narrow = Self.page()
+        narrow.isNarrowWindow = true
+        narrow.canGoBack = true
+        narrow.canGoForward = true
+        #expect(!ControlRules(narrow).forwardInPhoneBar, "Back has the place; Forward is in its long press")
+        #expect(ControlRules(narrow).forward == .shown, "still somewhere forward: the page sheet's row has it")
+        // Nowhere back: Forward takes Back's place.
+        var first = narrow
+        first.canGoBack = false
+        #expect(ControlRules(first).forwardInPhoneBar)
+        #expect(ControlRules(first).back == .hidden)
+        var wide = narrow
+        wide.isNarrowWindow = false
+        #expect(ControlRules(wide).forwardInPhoneBar)
+        var top = narrow
+        top.usesTopBar = true
+        #expect(ControlRules(top).forwardInPhoneBar, "only the phone bar")
     }
 
     @Test func theUnreadCountReadsAsTheBadgeAndTheWords() {

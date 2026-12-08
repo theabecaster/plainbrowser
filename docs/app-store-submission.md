@@ -1,0 +1,433 @@
+# App Store submission
+
+The App Store listing for Plain 1.0, set up in App Store Connect on 2026-12-07 so that, once a
+shippable build exists, the owner picks the build and submits. The audit behind it is
+`docs/app-store-readiness.md` (privacy label, age rating, guidelines, proofs).
+
+App: ASC app `6839659861`, bundle `dev.abrahamgonzalez.plainbrowser`, team `R2PVQ496X7`, SKU `002`,
+primary locale en-US. Version: iOS `1.0`, state Prepare for Submission.
+
+Status words: **Done (API)** set through the App Store Connect API and read back on 2026-12-07;
+**Owner** only the owner can do it (web UI, an agreement, a decision); **At submit** happens when
+the build is chosen.
+
+Sources (read 2026-12-07): App Store Connect Help "Screenshot specifications", "Creative assets
+specifications", "Manage your App Store assets", "Age ratings values
+and definitions", "Manage app privacy", "Manage European Union Digital Services Act trader
+requirements", "Overview of Accessibility Nutrition Labels"; developer news `kkphp5qo` (iPhone Duo
+screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12), `sg176nne` and
+`2ezb6jhj` (Texas), `f5zj08ey` (Utah, Louisiana); the App Store Connect OpenAPI spec 4.6.1.
+
+## What still needs the owner, in order
+
+0. **Blocker: the notification filtering entitlement.** The App Store 1.0 release waits for Apple
+   to grant `com.apple.developer.usernotifications.filtering`, request **N86APMPNY9**, for the
+   notification extension. Nothing can check it through the API. The owner watches his email and
+   the developer portal for the grant. When it comes, apply it as `docs/messages-followups.md` §1
+   says, before the 1.0 build. What App Review sees with and without it:
+   `docs/app-review-guide.md`, "Notifications".
+1. **Marketing version.** The ASC version is `1.0`; `project.yml` has `MARKETING_VERSION: "0.1.0"`, and
+   App Store Connect attaches only a build whose version string equals the version's. Set
+   `MARKETING_VERSION: "1.0"` before the release build (recommended), or rename the ASC version to
+   match the build. Builds uploaded so far are all `0.1.0`.
+   A build is already attached to version 1.0: `2611261539` (0.1.0, 2026-11-26), attached before
+   this work. Replace it with the shippable build at submission (step 3 below).
+2. **App name.** "Plain" and "Plain Browser" are taken by other accounts (App Store Connect answers
+   `DUPLICATE.DIFFERENT_ACCOUNT`). The name is now **Plain: Web Browser** (was "Plain Browser App").
+   Also free on 2026-12-07: "Plain Web Browser", "Plain – Web Browser". The Home Screen name stays
+   "Plain" (`CFBundleDisplayName`). A trademark claim is the only way to "Plain".
+3. **App Privacy** (web UI only; no API). App Store Connect > Plain > App Privacy:
+   - Privacy Policy URL: `https://plainbrowser.com/privacy` (already set on the app; the page answers 200).
+   - "Do you or your third-party partners collect data from this app?" **Yes**.
+   - Tick exactly these types, and for each answer: used for **App Functionality** only; **linked
+     to the user: Yes**; **used for tracking: No**.
+
+     | Category | Type | Why (for the owner, not entered) |
+     |---|---|---|
+     | Contact Info | Email Address | Email sign-in codes; deleted with the account |
+     | Identifiers | User ID | Account id and handle |
+     | Identifiers | Device ID | Each device's push token and public keys, to deliver messages |
+     | User Content | Emails or Text Messages | Only a report's messages: the ones the user picks and the context shown before Send (kept 90 days); messages themselves are end-to-end encrypted |
+     | User Content | Photos or Videos | Only a link card's picture inside a reported message |
+     | User Content | Other User Content | Site Comments (public), likes, a report's note |
+     | Contacts | Contacts | Who is in which conversation, and blocks (a social graph inside Plain; Plain never reads the address book) |
+     | Usage Data | Product Interaction | Likes on comments, each chat's last read message, posting-limit counters |
+
+   - Recommended, conservative: also tick **Diagnostics > Other Diagnostic Data**, App
+     Functionality, **not linked** to the user, no tracking. The server's request log keeps the
+     route, status, duration and an error code per request (`server/internal/httpx/middleware.go`),
+     with no account, device or IP address. Leaving it unticked is defensible for logs with no
+     identifier; ticking it costs nothing and can't be wrong.
+   - Leave unticked: Name, Phone, Physical Address, Other Contact Info, Health, Fitness, Financial,
+     Location, Sensitive Info, Browsing History, Search History, Purchases, Audio Data, Gameplay,
+     Customer Support, Advertising Data, Other Usage Data, Crash Data, Performance Data, Other Data.
+   - Press **Publish**. The table matches `Plain/PrivacyInfo.xcprivacy` and `docs/app-store-readiness.md`.
+4. **EU Digital Services Act trader status** (web UI only, Account Holder or Admin). Business >
+   Compliance, then per app. Price alone doesn't decide it: a trader is anyone acting for purposes
+   of their trade, business, craft or profession (Apple's DSA guidance). A trader must publish an
+   address, phone and email on the EU App Store, so this is the owner's call, with the lawyer if
+   unsure. Without an answer, EU storefronts are not available.
+5. **Agreements.** A free app needs only the Free Apps agreement, which every developer account
+   accepts with the Program License Agreement. The API cannot read agreements: check Business >
+   Agreements shows no pending agreement (an updated agreement blocks submission until accepted).
+   No paid agreement, tax or banking is needed.
+6. **Demo account for App Review** (built on `review-ready`; the lead runs the steps in
+   `docs/app-review-guide.md`, "Steps for the lead"). Review Information then takes the address
+   and the code (below).
+7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
+   check and publish them, or delete them. See below.
+8. **Moderation gates (Guideline 1.2, block submission):** the production server runs the seeded
+   word filter (readiness B5; verify a blocked word is refused on production), and someone reads
+   reports within 24 hours during review and after, as the review notes promise.
+9. **Earlier owner items still open** (`docs/app-store-readiness.md`, "Owner to-dos"): the Sign in
+   with Apple server notification URL on the production App ID; data processing agreements with
+   Railway, Cloudflare and Resend; the lawyer's read (terms, GPL, Texas); the production word
+   filter (item 8). `/privacy`, `/terms` and `/support` answer 200 (checked 2026-12-07).
+
+## What is set (Done, API)
+
+### App information
+
+| Field | Value |
+|---|---|
+| Name (en-US) | Plain: Web Browser |
+| Subtitle | Fast, calm, private browsing |
+| Privacy Policy URL | https://plainbrowser.com/privacy |
+| Privacy Choices URL | none |
+| Primary category | Utilities (where Safari's peers sit) |
+| Secondary category | Productivity |
+| Content Rights | Contains third-party content, with the rights to it (`USES_THIRD_PARTY_CONTENT`): a browser shows the web; bundled lists and music are licensed (decisions, readiness "Music licensing", "Third-party licenses") |
+| Age rating | 16+ by Apple's table for these answers. The API's computed field still reads `SEVENTEEN_PLUS` (the old scale's name for the same answers), France 18, Brazil self-rated 16; check the App Information page shows 16+ |
+| Price | Free (USD base, tier 0) |
+| Availability | 174 of 175 storefronts, and new storefronts automatically. Not China mainland: Apple needs an ICP filing number for a new app there, which Plain doesn't have |
+
+### Age rating answers
+
+| Question | Answer |
+|---|---|
+| Unrestricted Web Access | Yes (sets 16+) |
+| User-Generated Content | Yes (Site Comments) |
+| Messaging and Chat | Yes (Messages) |
+| Social Media | Yes, conservative (public comment threads with likes; 13+, below 16+) |
+| Social Media Disabled for Users Under 13 | No (Plain doesn't call the Declared Age Range API) |
+| Advertising, Parental Controls, Age Assurance, Shared Location, Health or Wellness Topics, Dating and Relationships, Gambling, Loot Boxes | No |
+| Every frequency descriptor (violence, sexual content, profanity, alcohol, horror, mature themes, medical, contests, simulated gambling, weapons) | None |
+| Override | None |
+
+The new questions (Shared Location, Dating and Relationships; Apple's deadline 2027-01-12) are answered.
+
+**Texas (SB 2420), Utah, Louisiana.** In force for new accounts in those states (Texas since
+2026-06-04). Nothing to set in App Store Connect beyond a correct age rating; a later rating change
+counts as a significant change. Apple asks developers to consider the Declared Age Range API,
+PermissionKit's significant-change API and the `RESCIND_CONSENT` notification. Plain is 16+, has no
+purchases and needs no account to browse; whether it must adopt those APIs is the lawyer's call
+(readiness, Owner to-do 9). Not a submission blocker.
+
+### Version 1.0 (en-US)
+
+| Field | Value |
+|---|---|
+| Promotional text (152 of 170) | A fast, quiet browser. Plain blocks known ads, trackers and cookie banners on every site, and Messages lets you chat with friends, end-to-end encrypted. |
+| Keywords (95 of 100 bytes) | `ad blocker,private,reader,tabs,tracker,privacy,encrypted,chat,messages,duo,split view,dark mode` |
+| Support URL | https://plainbrowser.com/support |
+| Marketing URL | https://plainbrowser.com |
+| Copyright | 2026 Abraham Gonzalez |
+| What's New | Not editable on a first version (App Store Connect: "cannot be edited at this time"); it opens with 1.1 |
+| Release | **Manually release this version** (was "automatically after approval"): approval never publishes by itself |
+| Description | Below |
+
+Description (1981 of 4,000):
+
+```
+Plain is a web browser that stays out of the way. It opens fast, scrolls smoothly and keeps its controls small and quiet, so the page gets the screen.
+
+BLOCKING, ON BY DEFAULT
+Plain blocks known ads, trackers and cookie banners on every site. If a site breaks, turn blocking off for that site alone, and Plain remembers.
+
+READER
+The article, without the clutter, on a clean page.
+
+TABS
+Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a week move to a searchable archive.
+
+PRIVATE TABS
+Private visits stay out of your history, and their site data is cleared when you close your last private tab. On a device with a passcode, private tabs lock when you leave Plain, and Face ID, Touch ID or your passcode opens them again.
+
+MESSAGES
+Chat with friends and groups right in Plain, and send them the page you are on. What you send is end-to-end encrypted: only the devices in the conversation can read it, and Plain's server can't, unless you report a message. Add friends by username, by scanning their code, or with People Nearby. Messages is optional and needs a free account. Browsing never does.
+
+SITE COMMENTS
+One public comment thread for each site, when you want to talk about it. Plain's server learns a site's name only when you open its comments, never the pages you visit.
+
+MADE FOR IPHONE DUO AND IPAD
+Unfold for two pages side by side, your tabs in a sidebar, and Reader beside the page.
+
+AND THE REST
+Page Appearance shows any site dark or light. Find on Page, Translate, Zoom, Favorites, Reading List, History and Profiles. Summarize Page and Browse for Me, written on your phone by Apple Intelligence where your phone supports it. iCloud syncs your tabs, favorites, reading list and recent history, encrypted on your device first. Widgets, and keyboard shortcuts when a keyboard is attached.
+
+PRIVACY
+No analytics, no ads, no tracking. Browsing needs no account and doesn't use a server of Plain's.
+```
+
+Where each claim comes from: blocking, per-site switch and memory (`docs/ui-reference.md`, Site
+Settings); Reader (decisions, "Reader"); tabs, archive after a week (decisions, "Archive after a
+week by default"); private tabs and the lock (`docs/state-rules.md`, "Private lock"; privacy policy);
+Messages' encryption scope, People Nearby, the code scanner, Site Comments never learning pages
+(`docs/privacy.md`); Duo and iPad (decisions, "M3 Duo layouts", "iPad: the Duo's inner screen",
+the side pane); the rest (README, privacy policy: sync is the last month of history). "End-to-end
+encrypted" covers what is sent in Messages (text, cards, reactions, edits, receipts), not Site
+Comments, which are public; the server still sees handles, membership and timing, which the
+listing doesn't deny, and a report shares the reported messages with Plain, which it says.
+Blocking says "known" (lists, not a promise); private tabs say their site data clears with the
+last private tab and that the lock needs a passcode (`PrivateLockRules`); Reader keeps images, so
+it isn't "just the words". Codex reviewed the copy and this checklist on 2026-12-07 (18 findings,
+all fixed or recorded here).
+
+### App Review information
+
+Set in App Store Connect when the build is chosen. The review accounts and why they're safe are in
+`docs/app-review-guide.md` ("The review accounts") and decisions ("App Review: the review accounts").
+
+| Field | Value |
+|---|---|
+| Contact (name, phone, email) | Copied from the app's TestFlight beta review contact (not printed here) |
+| Sign-in required | **Yes** |
+| User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
+| Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
+| Attachment | Recommended: a 30-second screen recording of the sign-in and Plain Team's hello (guide, Gap 3) |
+| Notes | Below (about 3,000 bytes of 4,000, with the code pasted) |
+
+```
+Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
+
+SIGN IN (no email is sent)
+1. Tap + to open a new tab. On the start screen, tap Messages (two speech bubbles).
+2. Tap Continue with Email, enter the User Name above, tap Continue.
+3. On the code screen, enter the Password above. It is this address's fixed sign-in code and does not expire. No email arrives.
+Sign-in code: <paste at submission>
+The account is @plain.review. Notifications are optional. If Plain says your Messages key hasn't arrived, tap Set Up on This iPhone.
+
+MESSAGES
+About 15 seconds after you sign in, Plain Team (@plain.team), a test account that answers automatically, opens a chat and says hello. Reply, send a photo or a link, or touch and hold a message to react or reply. Only the devices in the chat can decrypt it, not our server; a report shares the reported messages with us.
+Add Friends (person+ button in Messages): by username, or Show My Code and Scan Code. People Nearby needs two phones, each signed in to a different account, on the same Wi-Fi: on both, open Add Friends, tap Turn On under Nearby and allow Local Network.
+
+SITE COMMENTS
+Open plainbrowser.com in a regular tab, tap More (•••), then Site Comments. Plain Team's comments are there.
+
+REPORT AND BLOCK (Guideline 1.2)
+- Message: touch and hold, Report…
+- Chat: tap its name at the top, or touch and hold it in the list: Report… or Block.
+- Friend request: its •••, Report… or Block.
+- Comment: touch and hold, Report or Block @username (their comments leave at once).
+The Terms (plainbrowser.com/terms), agreed at sign-in, do not tolerate objectionable content or abusive users. We act on every report within 24 hours: we remove what breaks the rules and end the author's account. Comments pass a word and link filter. Messages can't be scanned (end-to-end encrypted), so a stranger's request carries one message until accepted, and sending is rate-limited.
+
+DELETE ACCOUNT
+Messages, your picture (top right), Delete Account (last row). It may ask for the same code again. It deletes the account and its data, comments included. If you delete the demo account early, write to us and we will restore it within hours.
+
+DEFAULT BROWSER
+Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to the page.
+
+PERMISSIONS
+Asked only when needed: camera, microphone or location when a website asks; the camera to scan a friend's code or take a photo in a chat; Local Network for People Nearby.
+
+ENCRYPTION
+Only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
+```
+
+Every path above was checked against the code on 2026-12-07:
+- the start screen's Messages shortcut (the pill's glyph shows only while something is unread, owner 2026-12-07);
+- the Passport is the user's picture in the Messages header;
+- Delete Account is the Passport's last row;
+- the chat's title opens its info, with Report and Block (`ConversationViewController`, `ChatInfoView`);
+- People Nearby's Turn On is in Add Friends (`AddFriendsModel`); the composer offers the camera (`ChatComposerView`);
+- the list row's menu has Report and Block;
+- a comment's menu has "Block @user".
+
+Sign-ups must stay open and under `max_accounts`, and the away switch off, while in review
+(readiness B6).
+
+### Export compliance
+
+`ITSAppUsesNonExemptEncryption = NO` in `Plain/Info.plist`; every uploaded build reads
+`usesNonExemptEncryption: false`, so App Store Connect asks nothing at submission. Plain uses only
+the operating system's encryption (decision in `docs/app-store-readiness.md`, "Export compliance").
+If a crypto library is ever added: set it to YES and answer the questions.
+
+### Accessibility Nutrition Labels (drafts, Owner publishes)
+
+Voluntary today. Two drafts exist (iPhone, iPad), not published, with only what the project has
+checked: **Dark Interface**, **Larger Text** (the matrix's AX3 rows), **Reduced Motion**
+(`Motion.prefersCrossfade`, the `17-motion` row). VoiceOver, Voice Control, Sufficient Contrast,
+Differentiate Without Color, Captions and Audio Descriptions are No until someone runs Apple's
+evaluation criteria over the common tasks. Publish from App Store Connect > Accessibility, or
+`PATCH /v1/accessibilityDeclarations/<id>` with `publish: true`.
+
+## Screenshots
+
+`scripts/store-shots.sh` makes them from real captures: `PlainUITests/Features/Store/StoreShotsTests`
+launches Plain on `plain-store-*` simulators (status bar 9:41, light) and `scripts/store-frame.swift`
+frames each one on Paper with a New York headline from `scripts/store-shots.json`, one word on the
+Coral underline (the intro's and plainbrowser.com's headline style). The pages are three made-up
+sites in `scripts/store-site/sites` (a long read, a recipe, a front page; our own text and
+drawn SVG pictures, under the reserved `.example` domain): `scripts/store-site/server.py` serves
+them over TLS as an HTTP CONNECT proxy on the test Mac's loopback, Plain uses it through the
+Debug-only `-PlainDemoProxy` (`WebEngine/DemoProxy.swift`), and a throwaway root certificate is
+trusted by the capture simulator only, so the field shows a real host on a secure page. Messages
+shows the `store` world (`-PlainMessagesDesign store`: made-up friends, no link cards, nothing
+failed) and Add Friends the Passport's scripted `add-live` scene. No third-party sites, logos,
+brands or real people appear.
+
+| Set | Required | Size (px) | Simulator | API |
+|---|---|---|---|---|
+| iPhone 6.9" | Yes (one iPhone set is required; the smaller iPhones scale from it) | 1320x2868 portrait | iPhone 18 Pro Max | `APP_IPHONE_67` |
+| iPad 13" | Yes (the app runs on iPad; 12.9" and 11" scale from it) | 2064x2752 portrait | iPad Pro 13-inch (M5) | `APP_IPAD_PRO_3GEN_129` |
+| iPhone Duo | Optional now, required from April 2027; adds the "made for iPhone Duo" badge | inner 2853x2007 landscape | iPhone Duo, opened in Device Hub | Asset Library, `APP_SCREENSHOT` / `IPHONE_DUO_PROFILE` |
+
+Uploaded 2026-12-07 (second pass, after a Codex design review against `docs/ui-motion.md`,
+`docs/ui-reference.md` and Brand/identity.md), all processed (`COMPLETE`, placements `ACTIVE`):
+iPhone 8, iPad 7, Duo 8, in this order:
+
+| # | Headline | iPhone 6.9" | iPad 13" | Duo inner |
+|---|---|---|---|---|
+| 1 | The web, *plainly*. | The long read | same | same |
+| 2 | Blocks ads and *trackers*. | Intro's blocking step (sample page, "9 blocked") | same | same |
+| 3 | Chat with *friends*, end-to-end encrypted. | Run club group chat | beside the long read (side pane) | same |
+| 4 | The *article*, not the clutter. | Reader on the long read | Reader in a half-width side pane | same |
+| 5 | *Messages*, right in your browser. | Messages list | beside the long read | same |
+| 6 | Add friends by username or *nearby*. | Add Friends, requests and people nearby | (left out: a small sheet on an empty screen) | same as iPhone |
+| 7 | Private tabs, kept out of *history*. | New private tab | same | same |
+| 8 | Two pages, side by *side*. | (wide only) | long read + recipe split | same |
+| 9 | Every tab, one *tap* away. | Tab switcher, recipe in front | (phone only) | (phone only) |
+
+Known, from the app itself (not the frames): the iPhone 27.2 runtime draws the status bar's
+override as "09:41" (the Duo's draws "9:41"); the phone's Reader pill reads "…ader —
+longwalk.example" (the Messages glyph squeezes "Reader"); on the Duo's inner screen the private
+start page's mark sits close under the tab strip.
+
+- No plainbrowser.com page appears: its home page has "Android · Coming soon", and screenshots
+  must not name other mobile platforms (Guideline 2.3.10).
+- The Duo row opens the fold through Device Hub (`scripts/duo-fold.sh`), so it needs a test Mac
+  with Accessibility access for `sshd` (m6desk worked on 2026-12-07). Its inner capture comes in
+  the panel's portrait axes and is turned to landscape before framing.
+- Regenerate: `~/.claude/scripts/plain-remote.zsh macdesk store-listing 'scripts/store-shots.sh'`
+  (or `--only iphone,ipad` / `--only duo` on a host with Device Hub access), pull
+  `build/store-shots`, read every framed PNG, then `set -a; source scripts/local.env; set +a;
+  node scripts/store-upload.mjs build/store-shots/framed` (`--dry-run` first). Each set is
+  replaced, never added to.
+
+**App Preview video (recommended, not made).** One 15 to 30 second preview for the 6.9" set
+(886x1920 for Duo, 1290x2796 or similar for iPhone; App Store Connect Help, "App preview
+specifications"): the address bar's search, a swipe between tabs, the switcher's zoom, the
+private lock, a message arriving. Motion is Plain's strength and a still can't show it. Optional.
+
+## Header and search results (creative assets)
+
+New on 2026-10-05 (developer news `ljpl7kyn`, "Showcase your apps with new assets on the App
+Store"): optional images or videos for the **product page header** and **search results**, shown
+on iOS 27 and iPadOS 27 and later. App Store Connect: the version page > Product Page Information >
+**Header and Search Results** tab, or the **Asset Library**. Without a search results asset, search
+shows In-App Events, app previews and screenshots, as before.
+
+Sources (read 2026-12-07): App Store Connect Help "Manage your App Store assets" and "Creative
+assets specifications"; "App Store asset best practices" (developer.apple.com/app-store/asset-best-practices)
+and its Photoshop templates; the App Store Connect OpenAPI spec 4.6.1 and the live
+`GET /v1/appAssetLibraryRefData` for these two placements.
+
+| | Header | Search results | Universal (either or both) |
+|---|---|---|---|
+| Aspect, size (px) | 21:9, exactly 3840x1646 | 3:2, 1920x1280 to 3840x2560 | 16:9, exactly 5244x2950 |
+| Art safe area (w x h at x, y) | 1646x661 at 1097, 493 (centered) | max 2168x1030 at 836, 765 (centered) | 1402x962 at 1921, 660 |
+| Image files | PNG | PNG or JPEG | PNG |
+| Video | 3840x1646, 30 or 60 fps, 5-30 s, .mov/.m4v/.mp4, muted by default (people can unmute), loops | 3:2 as above, 30 or 60 fps, 5-30 s, muted, can't be unmuted, loops | images only |
+| API spec id (shortName) | `i3840x1646a0` | `i3x2w1920~3840a0` | `i5244x2950a0` |
+| Max file size | 500 MB | 500 MB | 500 MB |
+
+- **No alpha** (`alphaAllowed: false`). One asset per placement per localization (API: placement
+  group `DEFAULT_PROFILE`, `maxCount: 1`). No separate dark, iPhone or iPad variant exists: one image
+  serves Light and Dark Mode, every device and orientation, cropped toward the safe area. App
+  Store Connect's Preview shows each case.
+- **Universal:** one 16:9 asset can fill both slots ("Use header asset in search results"); a
+  dedicated header and search asset can't be shared.
+- **Content rules** (best practices): key art and all text inside the safe area, atmosphere
+  across the full canvas; one clear idea; text a short phrase that enhances the picture, legible,
+  **localized for every language the app supports**; no prices, discounts, website URLs,
+  copyright symbols, unverifiable claims, Apple recognitions, or other platforms' logos; 4+
+  content even for a 16+ app. Header: brand, for a first-time visitor. Search: "state the
+  obvious", show the firsthand experience.
+- **Review:** reviewed with the version it is placed on (or alone, as a standalone Asset Library
+  submission, against the latest version); goes live when that version is released. On a live
+  version, an approved asset can be swapped in without a new version.
+- Roles: Account Holder, Admin, App Manager or Marketing.
+
+**What Plain has (Done, API, 2026-12-07).** Two dedicated assets, made by
+`scripts/store-creative.swift` (copy in `scripts/store-creative.json`), read in full and through
+one Codex design round:
+
+| Placement | File | Design | Image / placement id | State |
+|---|---|---|---|---|
+| Header | `header.png` 3840x1646 | The mark's dawn, full bleed: the sky from night violet to peach, the sun just risen over the deep-blue planet's thin mint rim; "The web, *plainly*." in New York on Paper, Coral underline | `40c00019-7ace-8d55-803b-90f173291268` / `cbc00019-7ace-8d55-8f29-33c96dafc53c` | image `PREPARE_FOR_SUBMISSION` (processed, spec `i3840x1646a0`), placement `ACTIVE` on 1.0 en-US |
+| Search results | `search.png` 3840x2560 | Paper; "Browse without the *clutter*." in ink; the Duo's inner screen on the long read, from the tab strip down (the page title in the tab, then the page), in the safe area, dissolving into the paper below it | `f8c00019-7ace-8d55-801a-05c424e327e5` / `0bc00019-7ace-8d55-8f1a-00bfce74ca5d` | image `PREPARE_FOR_SUBMISSION` (processed, spec `i3x2w1920~3840a0`), placement `ACTIVE` on 1.0 en-US |
+
+- No website text and no screen chrome: the capture's toolbar row is cut off
+  (`captureTop` in `scripts/store-creative.json`), so neither the field's host
+  (`longwalk.example`, which reads as a URL under Apple's rule) nor the Duo inner screen's status
+  time and Wi-Fi ring show. The tab strip carries the page title. Replaced the first search
+  asset (which showed the toolbar) the same day; that image was never submitted and is deleted.
+- Regenerate: `scripts/store-shots.sh --only duo` on a host with Device Hub access, then
+  `swift scripts/store-creative.swift build/store-creative/creative build/store-shots/raw/duo/store-1-browse-turned.png --guides`
+  (`--guides` also writes `*-guides.png` with the safe area drawn, for review only). With a new
+  capture, set `captureTop` again (the line under the field, above the tab strip). Read both, then
+  `node scripts/store-upload.mjs build/store-creative creative --dry-run` and without `--dry-run`.
+  Only the files present are uploaded; each placement is replaced, and the old image is archived
+  if approved or deleted if never submitted (Apple allows nothing else).
+
+## Other product page items, empty on purpose
+
+| Item | State | Why |
+|---|---|---|
+| App Preview video | none | Optional. Recommended (see Screenshots); needs a recorded run of the app. |
+| In-App Events | none | Optional; Plain has no events. Event card 16:9 (1920x1080 to 3840x2160), details 9:16. |
+| Custom product pages, product page tests | none | Optional marketing tools. |
+| What's New | empty | Not editable on a first version. |
+| Privacy Choices URL | none | Optional; Plain has no privacy choices page beyond the policy. |
+| Accessibility URL (app) | none | Optional, goes with Accessibility Nutrition Labels; plainbrowser.com has no accessibility page (`/accessibility` answers 404). |
+| Demo account | none | Owner decision (above). |
+| App Privacy, DSA trader status | web UI only | Owner items 3 and 4. |
+
+## When a shippable build exists: swap in the build
+
+1. Make sure `project.yml` `MARKETING_VERSION` equals the ASC version (`1.0`; owner item 1).
+2. Upload: `scripts/testflight.sh <notes-file>` archives and uploads to App Store Connect and waits
+   for `VALID` (TestFlight groups as usual). Every upload is available to the App Store version too.
+3. App Store Connect > Plain > iOS App 1.0 > Build: remove the old `2611261539`, **Add Build**, pick the new one. (API:
+   `PATCH /v1/appStoreVersions/dc6318ed-770b-4641-bcb3-184740e18af7/relationships/build` with the
+   build id.)
+4. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does
+   appear: "Uses encryption: Yes, only encryption within Apple's operating system; exempt", no documents.
+5. Check the owner items above are done: the filtering entitlement applied (item 0), App Privacy
+   published, DSA answered, agreements clear. Run the review-account steps
+   (`docs/app-review-guide.md`), with a `reset` and `review setup` last, so the reviewer starts
+   with no keys.
+6. **Add for Review**, then **Submit to App Review**. Release is manual: after approval, press
+   **Release This Version**.
+
+## Read back on 2026-12-07
+
+Every field above was read back through the API after it was set:
+
+- App: name "Plain: Web Browser", content rights `USES_THIRD_PARTY_CONTENT`, locale en-US.
+- App info (en-US): subtitle "Fast, calm, private browsing", privacy policy URL set; categories
+  `UTILITIES`, `PRODUCTIVITY`.
+- Age rating declaration: Yes only for Messaging and Chat, Social Media, Unrestricted Web Access,
+  User-Generated Content; every other answer No or None; computed `SEVENTEEN_PLUS` (see the table).
+- Version 1.0: Prepare for Submission, copyright "2026 Abraham Gonzalez", release `MANUAL`.
+- Version localization: description (1,981 characters), keywords, promotional text, support and
+  marketing URLs as above; What's New empty (not editable on a first version).
+- App Review detail: contact set (4 of 4 fields), demo account not required (yet), notes (1,499 characters).
+- Price: Free (USD 0.0 base). Availability: 174 of 175 territories, new territories automatic.
+- Accessibility declarations: iPhone and iPad, both `DRAFT`.
+- Screenshots: iPhone 6.9" 8, iPad 13" 7, iPhone Duo 8 (second pass).
+- Creative assets (read back later the same day): header and search results placed, as above;
+  no app previews, In-App Events or custom product pages.
+- Build on the version, as read later the same day: `2612070846`. This work never changes it;
+  nothing was submitted, released or changed in TestFlight.

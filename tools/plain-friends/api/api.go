@@ -401,3 +401,66 @@ func (c *Client) FinalizeAttachment(ctx context.Context, id proto.ID) (int64, er
 	err := c.do(ctx, "POST", "/v1/attachments/"+id.String()+"/finalize", nil, &out, false)
 	return out.ExpiresAt, err
 }
+
+// EmailStart is POST /v1/auth/email/start (messages-api §3A). For a review
+// address no email is sent: the fixed review code is set instead.
+func (c *Client) EmailStart(ctx context.Context, email string) error {
+	return c.do(ctx, "POST", "/v1/auth/email/start", map[string]string{"email": email}, nil, false)
+}
+
+// EmailFinish is POST /v1/auth/email/finish with allow_create false: it
+// signs in to an existing account and never makes one.
+func (c *Client) EmailFinish(ctx context.Context, email, code string) (*SignedIn, error) {
+	var out SignedIn
+	err := c.do(ctx, "POST", "/v1/auth/email/finish", map[string]any{"email": email, "code": code, "allow_create": false}, &out, false)
+	return &out, err
+}
+
+// Comment is one Site Comment (messages-api §16a), the members the bot reads.
+type Comment struct {
+	ID     string `json:"id"`
+	Author *struct {
+		Handle string `json:"handle"`
+	} `json:"author"`
+	Body string `json:"body"`
+}
+
+// ReadComments is POST /v1/comments/read: the first page of host's thread.
+func (c *Client) ReadComments(ctx context.Context, host string) (mode string, comments []Comment, err error) {
+	var out struct {
+		Mode     string    `json:"mode"`
+		Comments []Comment `json:"comments"`
+	}
+	err = c.do(ctx, "POST", "/v1/comments/read", map[string]string{"host": host}, &out, false)
+	return out.Mode, out.Comments, err
+}
+
+// PostComment is POST /v1/comments; parent "" posts at the top level.
+func (c *Client) PostComment(ctx context.Context, host, parent, body string) (string, error) {
+	in := map[string]string{"id": proto.NewV7(time.Now()).String(), "host": host, "body": body}
+	if parent != "" {
+		in["parent_id"] = parent
+	}
+	var out Comment
+	err := c.do(ctx, "POST", "/v1/comments", in, &out, false)
+	return out.ID, err
+}
+
+// ConversationStates is GET /v1/conversations: each conversation's state
+// for the caller (accepted, request or deleted).
+func (c *Client) ConversationStates(ctx context.Context) (map[proto.ID]string, error) {
+	var out struct {
+		Conversations []struct {
+			ID    proto.ID `json:"id"`
+			State string   `json:"state"`
+		} `json:"conversations"`
+	}
+	if err := c.do(ctx, "GET", "/v1/conversations", nil, &out, false); err != nil {
+		return nil, err
+	}
+	m := map[proto.ID]string{}
+	for _, cv := range out.Conversations {
+		m[cv.ID] = cv.State
+	}
+	return m, nil
+}

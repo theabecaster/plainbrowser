@@ -129,6 +129,105 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     private static let xs: CGFloat = ChatMetrics.xs
 }
 
+/// Where a message's photos, videos or file sit, in the block's own coordinates. Measured from
+/// the message (aspects, count), never from the pictures: the block is the same before and after
+/// they land.
+nonisolated struct ChatMediaLayout: Hashable, Sendable {
+    enum Style: Hashable, Sendable {
+        /// One photo or video at its own shape.
+        case single
+        /// Two or more, as a pile of cards (Messages since iOS 17): one card shows, the rest peek.
+        case stack
+        /// The pile opened: every item as a tile.
+        case grid
+        /// A document: its icon, name and size.
+        case file
+    }
+
+    var style: Style
+    var size: CGSize = .zero
+    /// `single`: the picture. `stack`: the top card's place (every card shares it). `grid`: one
+    /// tile per item, in order.
+    var tiles: [CGRect] = []
+    /// The grid's Stack control (top trailing), and a file's parts.
+    var collapse: CGRect?
+    var fileIcon: CGRect = .zero
+    var fileName: CGRect = .zero
+    var fileDetail: CGRect = .zero
+    var nameText: String = ""
+    var detailText: String = ""
+
+    static let filePadding: CGFloat = ChatMetrics.m
+
+    init(message: ChatMessage, maxWidth: CGFloat, expanded: Bool, fonts: ChatFonts) {
+        if let file = message.file {
+            style = .file
+            let width = min(maxWidth, CGFloat(FixedChoices.messagesFileMaxWidth))
+            let pad = Self.filePadding
+            let icon = CGFloat(FixedChoices.messagesFileIcon)
+            let textWidth = width - pad * 3 - icon
+            nameText = file.name
+            detailText = MessagesWording.fileDetail(name: file.name, mimeType: file.mimeType, bytes: file.byteSize)
+            let nameHeight = min(ceil(fonts.cardAuthor.lineHeight * 2), ChatMeasurer.height(of: file.name, font: fonts.cardAuthor, width: textWidth))
+            let detailHeight = ceil(fonts.cardMeta.lineHeight)
+            let inner = max(icon, nameHeight + 2 + detailHeight)
+            fileIcon = CGRect(x: pad, y: pad + (inner - icon) / 2, width: icon, height: icon)
+            let textTop = pad + (inner - nameHeight - 2 - detailHeight) / 2
+            fileName = CGRect(x: pad * 2 + icon, y: textTop, width: textWidth, height: nameHeight)
+            fileDetail = CGRect(x: pad * 2 + icon, y: textTop + nameHeight + 2, width: textWidth, height: detailHeight)
+            size = CGSize(width: width, height: inner + pad * 2)
+            return
+        }
+        let items = message.media
+        if items.count <= 1 {
+            style = .single
+            let aspects = FixedChoices.messagesMediaAspects
+            let aspect = min(max(items.first?.aspect ?? 1, aspects.lowerBound), aspects.upperBound)
+            var width = min(maxWidth, CGFloat(FixedChoices.messagesMediaMaxWidth))
+            var height = (width / aspect).rounded()
+            let maxHeight = CGFloat(FixedChoices.messagesMediaMaxHeight)
+            if height > maxHeight {
+                height = maxHeight
+                width = max(min(width, CGFloat(FixedChoices.messagesMediaMinWidth)), (maxHeight * aspect).rounded())
+            }
+            size = CGSize(width: width, height: height)
+            tiles = [CGRect(origin: .zero, size: size)]
+        } else if !expanded {
+            style = .stack
+            let width = min(maxWidth, CGFloat(FixedChoices.messagesStackWidth))
+            let height = (CGFloat(FixedChoices.messagesStackHeight) * width / CGFloat(FixedChoices.messagesStackWidth)).rounded()
+            size = CGSize(width: width, height: height)
+            // Room for the cards behind to turn and peek out on both sides.
+            let card = CGRect(x: 0, y: 0, width: width, height: height).insetBy(dx: 12, dy: 10)
+            tiles = Array(repeating: card, count: items.count)
+        } else {
+            style = .grid
+            let width = min(maxWidth, CGFloat(FixedChoices.messagesMediaMaxWidth))
+            let gap = CGFloat(FixedChoices.messagesGridGap)
+            let columns = FixedChoices.messagesGridColumns
+            let side = floor((width - gap * CGFloat(columns - 1)) / CGFloat(columns))
+            var y: CGFloat = 0
+            var index = 0
+            // An odd count: the first spans the row, as a cover.
+            if items.count % columns != 0 {
+                tiles.append(CGRect(x: 0, y: 0, width: width, height: side))
+                y = side + gap
+                index = 1
+            }
+            while index < items.count {
+                for column in 0..<columns where index < items.count {
+                    let x = column == columns - 1 ? width - side : (side + gap) * CGFloat(column)
+                    tiles.append(CGRect(x: x, y: y, width: side, height: side))
+                    index += 1
+                }
+                y += side + gap
+            }
+            size = CGSize(width: width, height: y - gap)
+            collapse = CGRect(x: width - 36, y: 6, width: 30, height: 30)
+        }
+    }
+}
+
 /// A row measured: its height and where each part sits, in the row's coordinates as a
 /// left-to-right layout places them (the cell mirrors them for right-to-left).
 nonisolated struct ChatRowLayout: @unchecked Sendable {
@@ -140,6 +239,12 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var avatar: CGRect?
     var card: CGRect?
     var cardLayout: ChatCardLayout?
+    /// Photos, videos or a file (`ChatMediaLayout`).
+    var media: CGRect?
+    var mediaLayout: ChatMediaLayout?
+    /// Earlier versions of an edited message, shown above it after a tap on "Edited": each
+    /// bubble and its text, oldest first.
+    var edits: [(bubble: CGRect, text: CGRect, string: NSAttributedString)] = []
     var bubble: CGRect?
     var quote: CGRect?
     var quoteAuthor: CGRect = .zero
@@ -153,10 +258,21 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var footer: CGRect?
     var footerText: String?
     var footerRetries = false
+    /// The footer's "Edited" (or "Hide Edits") opens and closes the earlier versions.
+    var footerEdits = false
     /// The footer shows a send on its way after Retry: a spinner beside "Sending…".
     var footerBusy = false
     /// The footer says something went wrong, with no action ("Not delivered to Ana").
     var footerWarns = false
+    /// The message waits for the other person to accept the request: the clock (`Glyph.waiting`)
+    /// leads the footer, alone on all but the last such message.
+    var footerWaits = false
+    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone).
+    var footerSpoken: String?
+
+    /// The room the footer's clock takes before its words.
+    static func footerGlyphSide(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.footer.lineHeight) }
+    static let footerGlyphGap = CGFloat(FixedChoices.messagesFooterGlyphGap)
     /// The time at the row's trailing edge, pulled into view with the timestamps.
     var time: String?
     /// A key change row's parts (`ChatKeyChangeCell`).
@@ -164,8 +280,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
 
     var id: ChatTimeline.RowID { row.id }
 
-    /// The part a tap, a menu or the zoom is about: the card when there is one, else the bubble.
-    var focus: CGRect? { card ?? bubble }
+    /// The part a tap, a menu or the zoom is about: the card or the photos when there are, else the bubble.
+    var focus: CGRect? { card ?? media ?? bubble }
 }
 
 /// Measures rows off the main thread (`messages.md` §8). TextKit's string measuring is safe on
@@ -205,7 +321,12 @@ nonisolated enum ChatMeasurer {
         min(bubbleWidth(in: width), CGFloat(FixedChoices.messagesCardMaxWidth))
     }
 
-    static func measure(_ rows: [ChatTimeline.Row], width: CGFloat, isGroup: Bool, fonts: ChatFonts) -> [ChatRowLayout] {
+    /// - Parameters:
+    ///   - expanded: messages whose stack shows as a grid.
+    ///   - editsShown: messages whose earlier versions show.
+    static func measure(
+        _ rows: [ChatTimeline.Row], width: CGFloat, isGroup: Bool, fonts: ChatFonts, expanded: Set<UUID> = [], editsShown: Set<UUID> = []
+    ) -> [ChatRowLayout] {
         var previousWasBubble = false
         return rows.enumerated().map { index, row in
             var layout = ChatRowLayout(row: row)
@@ -220,7 +341,10 @@ nonisolated enum ChatMeasurer {
                 layout.height = top + height + (isNotice ? ChatMetrics.s : ChatMetrics.xs)
                 previousWasBubble = false
             case .bubble(_, let bubble):
-                measure(bubble, into: &layout, width: width, isGroup: isGroup, fonts: fonts, afterBubble: previousWasBubble)
+                measure(
+                    bubble, into: &layout, width: width, isGroup: isGroup, fonts: fonts, afterBubble: previousWasBubble,
+                    expanded: expanded.contains(bubble.message.id), editsShown: editsShown.contains(bubble.message.id)
+                )
                 previousWasBubble = true
             case .keyChange(_, let message):
                 let change = ChatKeyChangeLayout(message: message, width: width, isFirst: index == 0, fonts: fonts)
@@ -233,7 +357,8 @@ nonisolated enum ChatMeasurer {
     }
 
     private static func measure(
-        _ bubble: ChatTimeline.Bubble, into layout: inout ChatRowLayout, width: CGFloat, isGroup: Bool, fonts: ChatFonts, afterBubble: Bool
+        _ bubble: ChatTimeline.Bubble, into layout: inout ChatRowLayout, width: CGFloat, isGroup: Bool, fonts: ChatFonts, afterBubble: Bool,
+        expanded: Bool = false, editsShown: Bool = false
     ) {
         let message = bubble.message
         let own = message.isOwn
@@ -252,6 +377,28 @@ nonisolated enum ChatMeasurer {
             layout.name = CGRect(x: leading + insets.left, y: y, width: maxBubble - insets.left, height: height)
             y += height + 2
         }
+        // Earlier versions above the message, oldest first, quieter (as Messages shows them).
+        if editsShown, message.isEdited, !message.editHistory.isEmpty {
+            let maxText = maxBubble - insets.left - insets.right
+            for version in message.editHistory {
+                let string = NSAttributedString(string: version, attributes: [
+                    .font: fonts.body, .foregroundColor: own ? fonts.ownText : fonts.theirText,
+                ])
+                let textSize = size(of: string, width: maxText)
+                let bubbleSize = CGSize(width: textSize.width + insets.left + insets.right, height: textSize.height + insets.top + insets.bottom)
+                let frame = place(bubbleSize, at: y)
+                layout.edits.append((
+                    frame, CGRect(x: frame.minX + insets.left, y: frame.minY + insets.top, width: textSize.width, height: textSize.height), string
+                ))
+                y += bubbleSize.height + ChatMetrics.xs
+            }
+        }
+        if !message.media.isEmpty || message.file != nil {
+            let mediaLayout = ChatMediaLayout(message: message, maxWidth: maxBubble, expanded: expanded, fonts: fonts)
+            layout.mediaLayout = mediaLayout
+            layout.media = place(mediaLayout.size, at: y)
+            y += mediaLayout.size.height
+        }
         if let card = message.card {
             let cardLayout = ChatCardLayout(card: card, width: min(cardWidth(in: width), maxBubble), fonts: fonts)
             layout.cardLayout = cardLayout
@@ -262,7 +409,7 @@ nonisolated enum ChatMeasurer {
         let isWaiting = message.kind == .waiting
         let text = isWaiting ? MessagesWording.waitingForMessage : message.text
         if !text.isEmpty || message.quote != nil {
-            if layout.card != nil { y += 3 }
+            if layout.card != nil || layout.media != nil { y += 3 }
             let emojiOnly = !isWaiting && message.quote == nil && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
             let textColor = own ? fonts.ownText : fonts.theirText
@@ -323,7 +470,7 @@ nonisolated enum ChatMeasurer {
             }
         }
 
-        if !message.reactions.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.card {
+        if !message.reactions.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
             let text = message.reactions.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
             let size = (text as NSString).size(withAttributes: [.font: fonts.reaction])
             let pill = CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
@@ -335,7 +482,11 @@ nonisolated enum ChatMeasurer {
         }
 
         var footerParts: [String] = []
-        if message.isEdited { footerParts.append(MessagesWording.edited) }
+        if message.isEdited {
+            // Tappable, in the accent, when there is something earlier to show.
+            footerParts.append(editsShown ? MessagesWording.hideEdits : MessagesWording.edited)
+            layout.footerEdits = !message.editHistory.isEmpty
+        }
         switch bubble.status {
         case .failed:
             footerParts.append(MessagesWording.notSent)
@@ -357,24 +508,32 @@ nonisolated enum ChatMeasurer {
             // The way to the row whose Accept lets it through, wherever it is (review N6).
             footerParts.append(MessagesWording.review)
             layout.footerWarns = true
+        case .waitingForAccept(let name, let showsLine):
+            // Calm: the clock and, once, the words. It goes by itself at the accept.
+            let line = MessagesWording.sendsWhenAccepted(by: name)
+            layout.footerWaits = true
+            // The clock alone still says it to VoiceOver.
+            if showsLine { footerParts.append(line) } else { layout.footerSpoken = (footerParts + [line]).joined(separator: " · ") }
         case nil:
             break
         }
-        if !footerParts.isEmpty {
+        if !footerParts.isEmpty || layout.footerWaits {
             let text = footerParts.joined(separator: " · ")
-            let size = (text as NSString).size(withAttributes: [.font: fonts.footerStrong])
-            let room = width - leading - margin
+            let size = text.isEmpty ? CGSize(width: 0, height: fonts.footerStrong.lineHeight) : (text as NSString).size(withAttributes: [.font: fonts.footerStrong])
+            // The clock's room, before the words.
+            let glyph = layout.footerWaits ? ChatRowLayout.footerGlyphSide(fonts) + (text.isEmpty ? 0 : ChatRowLayout.footerGlyphGap) : 0
+            let room = width - leading - margin - glyph
             // Too long for one line (large text): it wraps. An action is never cut.
             let footerHeight = size.width + 12 > room ? height(of: text, font: fonts.footerStrong, width: room) : ceil(size.height)
-            let footerSize = CGSize(width: min(ceil(size.width) + 12, room), height: footerHeight)
+            let footerSize = CGSize(width: min(ceil(size.width) + 12, room) + glyph, height: footerHeight)
             var frame = place(footerSize, at: y + 3)
             if !own { frame.origin.x += insets.left }
             layout.footer = frame
-            layout.footerText = text
+            layout.footerText = text.isEmpty ? nil : text
             y = frame.maxY
         }
         if bubble.showsAvatar, let focus = layout.focus ?? layout.text {
-            let bottom = (layout.bubble ?? layout.text ?? focus).maxY
+            let bottom = (layout.bubble ?? layout.text ?? layout.media ?? focus).maxY
             layout.avatar = CGRect(
                 x: margin, y: bottom - ChatMetrics.smallAvatar, width: ChatMetrics.smallAvatar, height: ChatMetrics.smallAvatar
             )

@@ -121,10 +121,14 @@ public protocol AddressBarData: AnyObject {
     /// Trackers newly blocked on a page of `host` in a regular tab of `profile`: the Privacy
     /// Report's last 30 days, written through that profile's history writer.
     func trackersBlocked(_ trackers: [String], onHost host: String, at date: Date, profile: ProfileID)
+    /// The sites `profile`'s history and favorites know (`AppDatabase.knownHosts`), for a typed
+    /// address that can't be found. Never asked for a private tab.
+    func knownHosts(profile: ProfileID) async -> Set<String>
 }
 
 extension AddressBarData {
     public func trackersBlocked(_ trackers: [String], onHost host: String, at date: Date, profile: ProfileID) {}
+    public func knownHosts(profile: ProfileID) async -> Set<String> { [] }
 
     public func focusContent() async -> FocusContent {
         FocusContent(favorites: await favorites())
@@ -231,6 +235,11 @@ public final class LiveAddressBarData: AddressBarData {
         await lastRecord?.value
         await database?.historyRecorder.flush()
         for recorder in recorders.values { await recorder.flush() }
+    }
+
+    public func knownHosts(profile: ProfileID) async -> Set<String> {
+        guard let database = await database(for: profile) else { return [] }
+        return (try? await database.knownHosts()) ?? []
     }
 
     /// `profile`'s history database: the main one for Personal.

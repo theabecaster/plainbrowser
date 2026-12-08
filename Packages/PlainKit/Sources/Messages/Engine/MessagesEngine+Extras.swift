@@ -220,6 +220,9 @@ extension MessagesEngine {
             }
             wakeOutbox()
         }
+        // Already friends both ways (they had asked, or accepted this account before): the name
+        // goes now. A request still unanswered waits for their accept (`sendProfileIfNeeded`).
+        await sendProfileIfNeeded(conversation)
         return conversation.uuidString
     }
 

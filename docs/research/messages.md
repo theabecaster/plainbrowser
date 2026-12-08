@@ -458,7 +458,7 @@ a wake-up, never the data
 
 - Envelopes carry a class in the clear (`message`, `control`, `self`) and a per-recipient
   `notify` value (replacing the mention flag), which the sender signs. Typing is never queued.
-  Requests and blocked senders never push.
+  Blocked senders never push; a request pushes once, quietly, without its message (2026-12-07).
 - Each conversation has at most two delivered rows, `m.<ref>` for messages and `p.<ref>` for
   mentions and replies to you, replaced in place; references are opaque per device.
 - The server records the sound reservation before sending: the first message of a burst may

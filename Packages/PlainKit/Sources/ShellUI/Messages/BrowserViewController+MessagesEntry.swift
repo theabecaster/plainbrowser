@@ -72,33 +72,31 @@ extension BrowserViewController {
     /// pane, as Safari's sidebar button does.
     func messagesEntryTapped(source: String) {
         Signposts.signposter.emitEvent(Signposts.messagesEntry, "\(source, privacy: .public)")
-        if source == "pill", rules.pillMessages(MessagesUnreadWatch.unread) == .selected {
-            closeSidePane(animated: true)
+        // The bar's button while Messages is on screen goes back to the page, as Safari's
+        // sidebar button hides its sidebar.
+        if source == "bar", rules.messagesButtonSelected {
+            if isMessagesInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
             return
         }
         if messagesModel == nil { MessagesEntry.makeService?() }
         showMessages()
     }
 
-    /// Applies the entry points' faces: the pill's glyph and its dot, More's dot (the bar's, or the
-    /// Duo's vertical bar item's badge), the start screen's count and the pane's segment. Cheap:
-    /// each view acts only on a change.
+    /// Applies the entry points' faces: the bar's Messages button (selected while Messages is on
+    /// screen, its red dot while something is unread: the phone or top bar's button, or the Duo's
+    /// vertical bar item) and the pane's segment. Cheap: each view acts only on a change.
     func applyMessagesEntry() {
         let unread = MessagesUnreadWatch.unread
-        let onPage = !isShowingGallery
-        pill.setMessages(onPage ? rules.pillMessages(unread) : .hidden, unread: unread)
-        let more = rules.moreShowsUnread(unread)
-        buttonBar.setUnread(more, spoken: rules.state.offersMessages ? unread.spokenOnMore : nil)
-        if let item = barItems[.more] {
-            let wants = more
-            if (item.badge != nil) != wants { item.badge = wants ? .indicator() : nil }
-            if item.accessibilityValue != unread.spokenOnMore { item.accessibilityValue = unread.spokenOnMore }
-        }
-        if tabsUI.startShortcuts?.contains(.messages) == true, tabsUI.startMessagesBadge != unread {
-            tabsUI.startMessagesBadge = unread
-            tabsUI.start.setShortcutBadge(id: StartShortcutIDs.messages, badge: unread.badge, spoken: unread.spoken)
-            // The empty tabs' cards show the shortcut too: drawn again at idle.
-            scheduleStartLookRefresh()
+        pill.setMessages(.hidden, unread: unread)
+        let selected = rules.messagesButtonSelected
+        buttonBar.setMessages(selected: selected, unread: unread)
+        if let item = barItems[.messages] {
+            let image = UIImage(glyph: selected ? .messagesShown : .messages)
+            if item.image != image { item.image = image }
+            if item.isSelected != selected { item.isSelected = selected }
+            let dot = unread.showsDot && !selected
+            if (item.badge != nil) != dot { item.badge = dot ? .indicator() : nil }
+            if item.accessibilityValue != unread.spoken { item.accessibilityValue = unread.spoken }
         }
         sidePaneUI.controller?.setMessagesUnread(unread)
     }

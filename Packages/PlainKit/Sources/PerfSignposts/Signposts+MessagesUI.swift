@@ -22,6 +22,10 @@ extension Signposts {
     public static let messagesSend: StaticString = "messages.send"
     /// Event: Retry on a message that did not leave.
     public static let messagesRetry: StaticString = "messages.retry"
+    /// A tap on a message that did not go: its menu (Retry, Delete) shows.
+    public static let messagesFailedMenu: StaticString = "messages.failedMenu"
+    /// Event: Delete on a message that never left (failed, or held for an accept).
+    public static let messagesDiscard: StaticString = "messages.discard"
     /// Event: a reaction set or taken back (message: the emoji).
     public static let messagesReact: StaticString = "messages.react"
     /// Event: a reply started (message: "swipe" or "menu").
@@ -72,6 +76,36 @@ extension Signposts {
     public static let messagesAcceptKey: StaticString = "messages.acceptKey"
     /// Event: Check Code on a key change row (the Passport's scanner opens).
     public static let messagesCheckCode: StaticString = "messages.checkCode"
+
+    // Photos, videos and files (media-ui lane, 2026-12-07).
+    /// Event: the composer's attach menu picked a source (message: photos, camera, files).
+    public static let messagesAttach: StaticString = "messages.attach"
+    /// Interval: picked items made ready for the tray (copies, small pictures), from the picker's close.
+    public static let messagesPick: StaticString = "messages.pick"
+    /// Event: photos, videos or files sent (message: how many).
+    public static let messagesSendMedia: StaticString = "messages.sendMedia"
+    /// Interval: a bubble's or a tile's picture decoded off the main thread.
+    public static let messagesMediaDecode: StaticString = "messages.mediaDecode"
+    /// Interval: a bubble's photo zooming into the viewer, from the tap to rest.
+    public static let messagesViewerOpen: StaticString = "messages.viewer.open"
+    /// Interval: the viewer closing back into its bubble (a tap or the swipe down's release).
+    public static let messagesViewerClose: StaticString = "messages.viewer.close"
+    /// Event: the viewer moved to another photo (the carousel).
+    public static let messagesViewerPage: StaticString = "messages.viewer.page"
+    /// Event: Share or Save in the viewer (message: which).
+    public static let messagesViewerAction: StaticString = "messages.viewer.action"
+    /// Event: a stack's top card sent to the back by a swipe, or the stack opened as a grid.
+    public static let messagesStack: StaticString = "messages.stack"
+    /// Event: a download asked for by a tap (a large video, a file), or a file opened in Quick Look.
+    public static let messagesLoadMedia: StaticString = "messages.loadMedia"
+    /// Event: Cancel on an upload in progress.
+    public static let messagesCancelUpload: StaticString = "messages.cancelUpload"
+    /// Event: a double tap opened the quick reactions.
+    public static let messagesTapback: StaticString = "messages.tapback"
+    /// Event: "Edited" opened or closed a message's earlier versions.
+    public static let messagesEditHistory: StaticString = "messages.editHistory"
+    /// Interval: the conversation scrolled in the media scroll test (UI tests read it).
+    public static let messagesMediaScroll: StaticString = "messages.mediaScroll"
 
     // The card builder (`Messages.CardBuilder`). The names keep the proofs' prefix: the proofs'
     // drivers and their results read them.

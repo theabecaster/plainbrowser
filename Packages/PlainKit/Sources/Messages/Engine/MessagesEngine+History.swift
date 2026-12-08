@@ -63,7 +63,7 @@ extension MessagesEngine {
     /// the account's own `sync`. Not `typing`, resends, or `met`.
     nonisolated static func isRecorded(_ body: Body, met: Bool) -> Bool {
         switch body {
-        case .text, .card, .media, .unknown: !met
+        case .text, .card, .media, .file, .unknown: !met
         case .reaction, .editText, .editCard, .unsend, .receipt, .profile, .groupMeta, .sync: true
         case .resendRequest, .resend, .typing: false
         }

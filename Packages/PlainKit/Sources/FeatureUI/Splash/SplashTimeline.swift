@@ -202,10 +202,10 @@ nonisolated enum SplashMesh {
     }
 }
 
-/// The fold before the dive, on the first-run launch only (docs/decisions.md, "Launch splash: the
-/// fold first"): the ring's cut corner lies flat as paper on the first frame, turns over about
+/// The fold before the dive, on every splash (docs/decisions.md, "Launch splash: the fold first",
+/// "the fold on every splash"): the ring's cut corner lies flat as paper on the first frame, turns over about
 /// the crease, coral side up, and lands as the icon's fold; a beat later the dive starts as on
-/// every other launch. Pure math: Core Animation plays it from these values, on the render
+/// a splash without the fold. Pure math: Core Animation plays it from these values, on the render
 /// server, and the haptics are scheduled from the same numbers.
 nonisolated enum SplashFold {
     static let duration = FixedChoices.splashFoldDuration

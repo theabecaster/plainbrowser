@@ -50,9 +50,15 @@
         "Packages/PlainKit/Sources/BrowserCore/AddressBarSuggestions.swift",
         "Packages/PlainKit/Sources/BrowserCore/AddressFieldIntent.swift",
         "Packages/PlainKit/Sources/BrowserCore/PillLead.swift",
-        "Packages/PlainKit/Sources/BrowserCore/SuggestionPolicy.swift"
+        "Packages/PlainKit/Sources/BrowserCore/SuggestionPolicy.swift",
+        "Packages/PlainKit/Sources/BrowserCore/HostCorrection.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+DidYouMean.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+DidYouMean.swift",
+        "Packages/PlainKit/Sources/ShellUI/DidYouMeanView.swift",
+        "Packages/PlainKit/Sources/WebEngine/HostLookup.swift"
       ],
       "classes": [
+        "DidYouMeanCaptureTests",
         "AddressFocusTests",
         "TypeInPlaceTests",
         "SuggestionTests",
@@ -207,7 +213,8 @@
       ],
       "classes": [
         "SidePaneTests",
-        "SidePaneDividerTests"
+        "SidePaneDividerTests",
+        "SidePaneMessagesLaunchTests"
       ]
     },
     "layout": {
@@ -324,10 +331,14 @@
       "paths": [
         "Packages/PlainKit/Sources/WebEngine/Downloads.swift",
         "Packages/PlainKit/Sources/FeatureUI/Downloads.swift",
-        "Packages/PlainKit/Sources/ShellUI/DownloadStore.swift"
+        "Packages/PlainKit/Sources/ShellUI/DownloadStore.swift",
+        "Packages/PlainKit/Sources/WebEngine/WalletPasses.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Wallet.swift",
+        "PlainUITests/Support/WalletTestPasses.swift"
       ],
       "classes": [
         "DownloadsTests",
+        "WalletPassTests",
         "HapticsTests/testSmallDownloadSucceedsOnceWithItsToast"
       ]
     },
@@ -581,7 +592,23 @@
       "classes": [
         "KeyboardLayoutTests",
         "KeyboardReturnTests",
-        "MessageMenuKeyboardTests"
+        "MessageMenuKeyboardTests",
+        "MessagesMediaCaptureTests",
+        "MessagesMediaPerfTests"
+      ]
+    },
+    "store-listing": {
+      "about": "The App Store screenshots: their captures, frames and copy (docs/app-store-submission.md). Captures run on request only.",
+      "paths": [
+        "scripts/store-shots.sh",
+        "scripts/store-frame.swift",
+        "scripts/store-shots.json",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift",
+        "scripts/store-site/**",
+        "Packages/PlainKit/Sources/WebEngine/DemoProxy.swift"
+      ],
+      "classes": [
+        "StoreShotsTests"
       ]
     }
   }

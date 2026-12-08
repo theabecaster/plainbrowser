@@ -1,16 +1,26 @@
 #!/bin/sh
 # Runs the test friends on this Mac under a LaunchAgent (docs/decisions.md,
 # "Messages: test friends on the dev server"). Run it on the always-on Mac:
-#   launchagent.sh install <plain-friends binary>   copy it to ~/.local/bin, (re)start the agent
-#   launchagent.sh uninstall                         stop it and remove the agent and binary (state kept)
-#   launchagent.sh status | logs
+#   launchagent.sh [--review] install <plain-friends binary>   copy it to ~/.local/bin, (re)start the agent
+#   launchagent.sh [--review] uninstall                         stop it and remove the agent and binary (state kept)
+#   launchagent.sh [--review] status | logs
 # The dev sign-in secret must be in this Mac's login Keychain, service
 # plain-dev-auth-secret. State: ~/Library/Application Support/plain-friends.
+# --review runs Plain Team for App Review on production instead (review.go;
+# docs/app-review-guide.md): its own agent, binary, log and state
+# (plain-review-friend), and the Keychain item plain-review-team.
 set -eu
-LABEL=com.plainbrowser.plain-friends
+NAME=plain-friends
+ARGS=""
+if [ "${1:-}" = "--review" ]; then
+  NAME=plain-review-friend
+  ARGS="<string>-review</string>"
+  shift
+fi
+LABEL=com.plainbrowser.$NAME
 PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
-BIN=$HOME/.local/bin/plain-friends
-LOG=$HOME/Library/Logs/plain-friends.log
+BIN=$HOME/.local/bin/$NAME
+LOG=$HOME/Library/Logs/$NAME.log
 DOMAIN=gui/$(id -u)
 case "${1:-}" in
 install)
@@ -23,7 +33,7 @@ install)
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>$BIN</string></array>
+  <key>ProgramArguments</key><array><string>$BIN</string>$ARGS</array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -37,8 +47,8 @@ PL
 uninstall)
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
   rm -f "$PLIST" "$BIN"
-  echo "removed (state kept in ~/Library/Application Support/plain-friends)" ;;
+  echo "removed (state kept in ~/Library/Application Support/$NAME)" ;;
 status) launchctl print "$DOMAIN/$LABEL" | grep -E "state|pid|last exit" ;;
 logs) tail -n "${2:-50}" "$LOG" ;;
-*) echo "usage: $0 install <binary> | uninstall | status | logs [n]" >&2; exit 2 ;;
+*) echo "usage: $0 [--review] install <binary> | uninstall | status | logs [n]" >&2; exit 2 ;;
 esac

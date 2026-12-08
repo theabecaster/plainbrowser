@@ -353,6 +353,10 @@ extension MessagesEngine {
             return forget
         }) ?? []
         await self.forget(forget)
+        if !cleared.isEmpty {
+            await cancelOrphanedUploads()
+            await sweepAttachmentFiles()
+        }
         if wasOn, !receipts { await dropReadReceipts() }
         // Keys the person verified or accepted on another device, and keys this device holds that
         // the account never accepted (review N13; "hold only verified friends").

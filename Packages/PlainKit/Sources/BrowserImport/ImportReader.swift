@@ -39,7 +39,7 @@ public nonisolated enum ImportReader {
     /// to inflate from zips.
     static func read(_ data: Data, name: String, now: Date, budget: inout Int) throws -> ImportContents? {
         if ZipReader.isZip(data) {
-            let zip = try ZipReader(data)
+            let zip = try ImportFailure.mapping { try ZipReader(data) }
             var contents = ImportContents()
             var any = false
             var read = 0
@@ -53,7 +53,9 @@ public nonisolated enum ImportReader {
                 guard read < FixedChoices.importMaxZipEntries else { break }
                 read += 1
                 guard entry.size <= budget else { throw ImportFailure.tooLarge }
-                let bytes = try zip.contents(of: entry, limit: min(budget, FixedChoices.importMaxEntryBytes))
+                let bytes = try ImportFailure.mapping {
+                    try zip.contents(of: entry, limit: min(budget, FixedChoices.importMaxEntryBytes))
+                }
                 budget -= bytes.count
                 let stem = (last as NSString).deletingPathExtension
                 if let inner = try self.read(bytes, name: stem, now: now, budget: &budget) {

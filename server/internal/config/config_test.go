@@ -364,3 +364,63 @@ func TestMailModes(t *testing.T) {
 		t.Fatal("an unknown mode was accepted")
 	}
 }
+
+// App Review's sign-ins (decisions, "App Review: the review accounts"):
+// both pairs go together, each address is at the service's own domain,
+// each code is 6 digits that are not a pattern, and no error echoes a value.
+func TestReviewSignIns(t *testing.T) {
+	base := func() map[string]string {
+		return withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key,
+			"PLAIN_REVIEW_EMAIL": " Review-AB12@PlainBrowser.com ", "PLAIN_REVIEW_CODE": "480613",
+			"PLAIN_REVIEW_TEAM_EMAIL": "team-cd34@plainbrowser.com", "PLAIN_REVIEW_TEAM_CODE": "926175"})
+	}
+	c, err := Load(env(base()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Review) != 2 || c.Review[0] != (ReviewSignIn{"reviewer", "review-ab12@plainbrowser.com", "480613"}) || c.Review[1].Role != "team" {
+		t.Fatalf("%+v", c.Review)
+	}
+	// None set: none.
+	m := base()
+	for _, k := range []string{"PLAIN_REVIEW_EMAIL", "PLAIN_REVIEW_CODE", "PLAIN_REVIEW_TEAM_EMAIL", "PLAIN_REVIEW_TEAM_CODE"} {
+		delete(m, k)
+	}
+	if c, err := Load(env(m)); err != nil || len(c.Review) != 0 {
+		t.Fatalf("unset: %+v %v", c.Review, err)
+	}
+	// The dev service takes its own host and the parent domain.
+	m = map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key,
+		"PLAIN_REVIEW_EMAIL": "r@dev.plainbrowser.com", "PLAIN_REVIEW_CODE": "480613",
+		"PLAIN_REVIEW_TEAM_EMAIL": "t@plainbrowser.com", "PLAIN_REVIEW_TEAM_CODE": "926175"}
+	if c, err := Load(env(m)); err != nil || len(c.Review) != 2 {
+		t.Fatalf("dev: %+v %v", c.Review, err)
+	}
+	for name, over := range map[string]map[string]string{
+		"PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_CODE go together": {"PLAIN_REVIEW_CODE": ""},
+		"PLAIN_REVIEW_TEAM_EMAIL and PLAIN_REVIEW_TEAM_CODE":   {"PLAIN_REVIEW_TEAM_EMAIL": ""},
+		"PLAIN_REVIEW_EMAIL must be an address at":             {"PLAIN_REVIEW_EMAIL": "someone@gmail.com"},
+		"PLAIN_REVIEW_TEAM_EMAIL must be an address at":        {"PLAIN_REVIEW_TEAM_EMAIL": "t@evilplainbrowser.com"},
+		"PLAIN_REVIEW_CODE must be 6 random digits":            {"PLAIN_REVIEW_CODE": "000000"},
+		"PLAIN_REVIEW_TEAM_CODE must be 6 random digits":       {"PLAIN_REVIEW_TEAM_CODE": "1234567"},
+		"must differ": {"PLAIN_REVIEW_TEAM_CODE": "480613"},
+	} {
+		m := base()
+		for k, v := range over {
+			m[k] = v
+		}
+		_, err := Load(env(m))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "480613") || strings.Contains(err.Error(), "926175") || strings.Contains(err.Error(), "gmail")) {
+			t.Errorf("%s: error leaks a value: %v", name, err)
+		}
+	}
+	for code, strong := range map[string]bool{"480613": true, "000000": false, "123456": false, "654321": false, "789012": false,
+		"210987": false, "12345a": false, "112233": true} {
+		if ReviewCodeStrong(code) != strong {
+			t.Errorf("%s: strong %v", code, !strong)
+		}
+	}
+}

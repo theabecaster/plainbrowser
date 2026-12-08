@@ -296,9 +296,24 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	default:
 		return errBadRequest
 	}
+	// A review address (review.go) never gets an email or a random code,
+	// and answers like any address when its account is not a review one.
+	review, isReview := s.reviewSignIn(email)
+	if isReview {
+		marked, err := reviewMarked(ctx, s.Pool, email)
+		if err != nil {
+			return err
+		}
+		if !marked {
+			s.reviewLog(slog.LevelWarn, "review sign-in for an address without its review account", review, purpose)
+			noContent(w)
+			return nil
+		}
+	}
 	// Every allowance is reserved in one statement each, in order: the
 	// source's hour and day, the account's re-checks, the address's hour
-	// and day, then the service's day. A refusal gives back what was taken.
+	// and day, then the service's day (not for a review address: nothing
+	// is sent). A refusal gives back what was taken.
 	toKey := s.emailLimitKey(purpose, email)
 	type held struct {
 		rule ratelimit.Rule
@@ -317,11 +332,14 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	if reauthKey != nil {
 		steps = append(steps, held{limReauth, reauthKey})
 	}
-	steps = append(steps, held{limEmailStartTo, toKey}, held{limEmailDayTo, toKey}, held{s.emailSendBudget(recheck), serviceKey})
+	steps = append(steps, held{limEmailStartTo, toKey}, held{limEmailDayTo, toKey})
+	if !isReview {
+		steps = append(steps, held{s.emailSendBudget(recheck), serviceKey})
+	}
 	for i, h := range steps {
 		if err := ratelimit.Reserve(ctx, s.Pool, now, h.rule, h.key); err != nil {
 			release()
-			if i == len(steps)-1 && errors.As(err, new(*httpx.Error)) {
+			if !isReview && i == len(steps)-1 && errors.As(err, new(*httpx.Error)) {
 				s.Log.Error("email budget used", slog.String("kind", "email_budget"), slog.Bool("recheck", recheck))
 				return errEmailUnavailable
 			}
@@ -333,6 +351,9 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	// replace the code. A used code's row keeps its send time until the sweep. Each
 	// purpose has its own row, so a sign-in never replaces a Delete Account code.
 	code := newEmailCode()
+	if isReview {
+		code = review.Code
+	}
 	var replaced bool
 	err := s.Pool.QueryRow(ctx, `INSERT INTO email_purpose_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, 0, $5, $6)
@@ -351,6 +372,11 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	} else if err != nil {
 		release()
 		return err
+	}
+	if isReview {
+		s.reviewLog(slog.LevelInfo, "review sign-in code ready", review, purpose)
+		noContent(w)
+		return nil
 	}
 	if s.DevAuthEnabled() {
 		s.devCodes.put(email, code)
@@ -504,8 +530,17 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 	if err := s.check(ctx, limEmailFailTo, key); err != nil {
 		return nil, err
 	}
+	// A review address also has one day's budget of wrong codes, whoever
+	// sends them (review.go).
+	review, isReview := s.reviewSignIn(email)
+	if isReview {
+		if err := s.check(ctx, limReviewFail, s.reviewFailKey(email)); err != nil {
+			s.reviewLog(slog.LevelError, "review sign-in locked for the day: too many wrong codes", review, wantPurpose)
+			return nil, err
+		}
+	}
 	var out *signedIn
-	wrong := false
+	wrong, reviewLocked := false, false
 	for attempt := 0; ; attempt++ {
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			wrong = false
@@ -525,11 +560,33 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				(sess != nil && (session == nil || *session != sess.ID)) {
 				return errEmailCodeExpired
 			}
+			// A review address's day budget is checked again under the code
+			// row's lock and counted in the same transaction, so finishes at
+			// once cannot all pass the check made before it.
+			if isReview {
+				if err := ratelimit.Check(ctx, tx, now, limReviewFail, s.reviewFailKey(email)); err != nil {
+					reviewLocked = true
+					return err
+				}
+			}
 			if subtle.ConstantTimeCompare(hash, s.emailCodeHash(email, code)) != 1 {
 				// Counted and committed: the fifth wrong code ends the code.
 				wrong = true
+				if isReview {
+					if err := ratelimit.Add(ctx, tx, now, limReviewFail, s.reviewFailKey(email)); err != nil {
+						return err
+					}
+				}
 				_, err := tx.Exec(ctx, `UPDATE email_purpose_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2`, email, wantPurpose)
 				return err
+			}
+			// Only an account the review command made takes a review code.
+			if isReview {
+				if marked, err := reviewMarked(ctx, tx, email); err != nil {
+					return err
+				} else if !marked {
+					return errEmailCodeExpired
+				}
 			}
 			// Used: dead at once, but its send time stays for the resend wait.
 			if _, err := tx.Exec(ctx, `UPDATE email_purpose_codes SET attempts = $2, expires_at = $3 WHERE email = $1 AND purpose = $4`,
@@ -554,7 +611,9 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				}
 				return grantReauth(ctx, tx, sess.ID, a, now)
 			}
-			out, err = s.emailAdoptTx(ctx, tx, email, s.addrKey(r), req.AllowCreate == nil || *req.AllowCreate, now)
+			// A review code never makes an account.
+			allowCreate := (req.AllowCreate == nil || *req.AllowCreate) && !isReview
+			out, err = s.emailAdoptTx(ctx, tx, email, s.addrKey(r), allowCreate, now)
 			return err
 		})
 		// Two first sign-ins racing past the code row cannot happen (the
@@ -564,13 +623,22 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 			continue
 		}
 		if err != nil {
+			if reviewLocked {
+				s.reviewLog(slog.LevelError, "review sign-in locked for the day: too many wrong codes", review, wantPurpose)
+			}
 			return nil, err
 		}
 		break
 	}
 	if wrong {
 		s.fail(ctx, limEmailFailTo, key)
+		if isReview {
+			s.reviewLog(slog.LevelWarn, "review sign-in: wrong code", review, wantPurpose)
+		}
 		return nil, errEmailCodeWrong
+	}
+	if isReview {
+		s.reviewLog(slog.LevelInfo, "review sign-in", review, wantPurpose)
 	}
 	return out, nil
 }

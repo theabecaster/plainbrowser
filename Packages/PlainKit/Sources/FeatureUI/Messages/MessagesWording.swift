@@ -50,7 +50,15 @@ nonisolated enum MessagesWording {
     static let youName = String(localized: "You")
     static let draft = String(localized: "Draft")
     static let waitingToSend = String(localized: "Waiting to send")
-    static let waitingForAccept = String(localized: "Waiting for them to accept")
+    /// Under a message held until the other person accepts the request. It goes by itself then:
+    /// nothing failed and nothing is asked (owner 2026-12-07). Without a name: a held message
+    /// whose conversation has none to show.
+    static func sendsWhenAccepted(by name: String?) -> String {
+        name.map { String(localized: "Sends when \($0) accepts") } ?? String(localized: "Sends when they accept")
+    }
+    /// Under the person's name in a conversation's header while they have not accepted the
+    /// user's request: once, in place of nothing, gone at the accept.
+    static let hasNotAccepted = String(localized: "Hasn't accepted yet")
     static let notSent = String(localized: "Not sent")
     /// Retry tapped: the message is going again (owner 2026-12-07: Retry "feels stuck").
     static let sendingAgain = String(localized: "Sending…")
@@ -97,7 +105,8 @@ nonisolated enum MessagesWording {
     static let copyLink = String(localized: "Copy Link")
     static let edit = String(localized: "Edit")
     static let editing = String(localized: "Editing")
-    static let unsend = String(localized: "Unsend")
+    /// iMessage's word for it: a message can be taken back for 2 minutes.
+    static let unsend = String(localized: "Undo Send")
     static let delete = String(localized: "Delete")
     static let cancel = String(localized: "Cancel")
     static let open = String(localized: "Open")
@@ -131,6 +140,73 @@ nonisolated enum MessagesWording {
     static let sendTo = String(localized: "Send To")
     static let webPost = String(localized: "Link")
     static let readOnly = String(localized: "You can't send messages here.")
+
+    // Photos, videos and files (media-ui lane, 2026-12-07).
+    static let attach = String(localized: "Add Photos or Files")
+    static let photos = String(localized: "Photos")
+    static let camera = String(localized: "Camera")
+    static let files = String(localized: "Files")
+    static let photo = String(localized: "Photo")
+    static let video = String(localized: "Video")
+    static let file = String(localized: "File")
+    static let removeAttachment = String(localized: "Remove")
+    static let cancelUpload = String(localized: "Cancel Upload")
+    static let noLongerAvailable = String(localized: "No longer available")
+    static let tapToLoad = String(localized: "Tap to load")
+    static let loading = String(localized: "Loading")
+    static let save = String(localized: "Save")
+    static let saved = String(localized: "Saved to Photos.")
+    static let couldNotSave = String(localized: "Couldn't save. Allow Plain to add photos in Settings.")
+    static let share = String(localized: "Share")
+    static let close = String(localized: "Close")
+    static let showAll = String(localized: "Show All")
+    static let stack = String(localized: "Stack")
+    static let hideEdits = String(localized: "Hide Edits")
+    static let earlierVersion = String(localized: "Earlier version")
+    static let fileTooLarge = String(localized: "Files up to 100 MB can be sent.")
+    static let couldNotRead = String(localized: "That item couldn't be opened.")
+    static let tooMany = String(localized: "Up to 10 photos and videos go in one message.")
+    static let playVideo = String(localized: "Play Video")
+    static let moreReactions = String(localized: "More Reactions")
+
+    /// "Photo", "Video", "3 Photos", "2 Photos, 1 Video": what a message's photos and videos are.
+    static func mediaLine(photos: Int, videos: Int) -> String {
+        switch (photos, videos) {
+        case (0, 1): return video
+        case (1, 0): return photo
+        case (0, _): return String(localized: "\(videos) Videos")
+        case (_, 0): return String(localized: "\(photos) Photos")
+        default:
+            let p = photos == 1 ? String(localized: "1 Photo") : String(localized: "\(photos) Photos")
+            let v = videos == 1 ? String(localized: "1 Video") : String(localized: "\(videos) Videos")
+            return "\(p), \(v)"
+        }
+    }
+
+    /// "3 of 4": the stack's top card, for VoiceOver.
+    static func itemOf(_ index: Int, _ count: Int) -> String { String(localized: "\(index) of \(count)") }
+
+    /// A video's length, "0:34", "1:02:05".
+    static func duration(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// "2.4 MB".
+    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+
+    /// "PDF · 2.4 MB": a file bubble's second line.
+    static func fileDetail(name: String, mimeType: String, bytes: Int64) -> String {
+        let ext = (name as NSString).pathExtension.uppercased()
+        let kind = ext.isEmpty ? file : ext
+        return bytes > 0 ? "\(kind) · \(size(bytes))" : kind
+    }
+
+    /// "Edited · 2 earlier versions" for VoiceOver's footer.
+    static func earlierVersions(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 earlier version") : String(localized: "\(count) earlier versions")
+    }
     static let readOnlyLeft = String(localized: "You left this group.")
     static let readOnlyRemoved = String(localized: "You were removed from this group.")
     /// With its next step (review §4): nothing brings this group back (protocol §10 rule 9), a
@@ -224,7 +300,7 @@ nonisolated enum MessagesWording {
     static func delivery(_ delivery: ChatDelivery) -> String {
         switch delivery {
         case .sending: sending
-        case .waitingForAccept: waitingForAccept
+        case .waitingForAccept: sendsWhenAccepted(by: nil)
         case .sent: sent
         case .delivered: delivered
         case .read: read

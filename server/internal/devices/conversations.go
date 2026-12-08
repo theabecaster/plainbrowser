@@ -345,6 +345,19 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			Body: map[string]any{"commit": req.Commit, "sig": req.Sig}}); err != nil {
 			return err
 		}
+		// A new request's one notification (request_push.go): after lock 5 on the recipients'
+		// queues, as a bundle's is, and in id order, so two transactions take the recipients'
+		// request locks in one order.
+		var asked []ids.ID
+		for a := range requests {
+			asked = append(asked, a)
+		}
+		sortIDs(asked)
+		for _, a := range asked {
+			if err := s.pushRequest(ctx, tx, conv, a, sess.Account, now); err != nil {
+				return err
+			}
+		}
 		// Then the bundle, at the new version.
 		if b != nil {
 			bseq, _, dup, err := s.accept(ctx, tx, sess, c, b, now)

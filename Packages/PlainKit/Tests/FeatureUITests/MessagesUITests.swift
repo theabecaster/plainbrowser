@@ -94,6 +94,58 @@ import Testing
         #endif
     }
 
+    /// A request the other person has not accepted: what waits says so calmly, never "Not
+    /// sent". The clock on every held message, the words once, under the last (owner 2026-12-07).
+    @Test func heldForAnAcceptShowsTheClockAndTheWordsOnce() {
+        let messages = [
+            Self.message(1, own: true, at: 0, delivery: .delivered), Self.message(2, own: true, at: 10, delivery: .waitingForAccept),
+            Self.message(3, own: true, at: 20, delivery: .waitingForAccept),
+        ]
+        let timeline = ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar, acceptName: "Gabriela")
+        #expect(Self.bubbles(timeline).map(\.status) == [
+            nil, .waitingForAccept(name: "Gabriela", showsLine: false), .waitingForAccept(name: "Gabriela", showsLine: true),
+        ])
+        #if canImport(UIKit)
+        let measured = ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: ChatFonts(category: .large))
+        let rows = measured.filter { $0.id.part == .message }
+        #expect(rows.map(\.footerText) == [nil, nil, "Sends when Gabriela accepts"])
+        #expect(rows.map(\.footerWaits) == [false, true, true])
+        // The clock alone still has its room, and VoiceOver its words.
+        #expect(rows[1].footer != nil && rows[1].footerSpoken == "Sends when Gabriela accepts")
+        // The clock's room is the words' line: the footer is wider than its words alone.
+        let words = ("Sends when Gabriela accepts" as NSString).size(withAttributes: [.font: ChatFonts(category: .large).footerStrong]).width
+        #expect((rows[2].footer?.width ?? 0) >= words + ChatRowLayout.footerGlyphSide(ChatFonts(category: .large)))
+        #expect(!measured.compactMap(\.footerText).contains { $0.contains("Not sent") })
+        // Accepted: they went, and nothing of the wait is left.
+        let after = messages.map { message in
+            var message = message
+            message.delivery = .delivered
+            return message
+        }
+        let settled = ChatMeasurer.measure(
+            ChatTimeline(messages: after, isGroup: false, now: Self.noon, calendar: Self.calendar, acceptName: "Gabriela").rows,
+            width: 390, isGroup: false, fonts: ChatFonts(category: .large)
+        ).filter { $0.id.part == .message }
+        #expect(settled.map(\.footerWaits) == [false, false, false] && settled.map(\.footerText) == [nil, nil, "Delivered"])
+        #endif
+    }
+
+    /// The made-up request: sends wait while it is not accepted, and go when it is.
+    @MainActor @Test func aPendingRequestHoldsSendsUntilTheAccept() async throws {
+        let model = MessagesFixtureModel(.pending, sendDelay: .milliseconds(5))
+        let conversation = MessagesFixtureModel.Conversation.gabriela
+        #expect(model.summary(conversation)?.isWaitingForAccept == true)
+        // The request's message is a link's card with no picture.
+        let first = try #require(model.messages(in: conversation).first)
+        #expect(first.card != nil && first.card?.imageAspect == nil && first.delivery == .delivered)
+        let id = model.send(text: "one more", card: nil, replyingTo: nil, in: conversation)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(model.messages(in: conversation).first { $0.id == id }?.delivery == .waitingForAccept)
+        model.acceptRequest(in: conversation)
+        #expect(model.summary(conversation)?.isWaitingForAccept == false)
+        #expect(!model.messages(in: conversation).contains { $0.delivery == .waitingForAccept })
+    }
+
     @Test func aNoticeIsALineAndBreaksARun() {
         let messages = [
             Self.message(1, own: false, at: 0), Self.message(2, own: false, at: 5, kind: .notice), Self.message(3, own: false, at: 10),
@@ -271,7 +323,9 @@ import Testing
         let edited = try #require(model.messages(in: conversation).last)
         #expect(edited.text == "Hello" && edited.isEdited)
         model.unsend(id, in: conversation)
-        #expect(model.messages(in: conversation).last?.id != id)
+        // As the service shows it: the place keeps one quiet line, "You unsent a message."
+        let unsent = try #require(model.messages(in: conversation).last)
+        #expect(unsent.id == id && unsent.kind == .notice && unsent.text == "You unsent a message.")
 
         model.setDraft("  ", in: conversation)
         #expect(model.draft(in: conversation).isEmpty && model.summary(conversation)?.draft == nil)

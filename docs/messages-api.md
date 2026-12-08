@@ -563,8 +563,11 @@ Client rules **[app]**:
   ends it. Deleting a group request is a signed `leave` commit by `a` (others see "Ana left").
   An account may hold at most 5 group requests from accounts it has not accepted; a further add is
   403 `not_allowed`.
-- Requests never push (notifications spec §5). Moderation's limits on new requests apply in the
-  accepting transaction (lock 1).
+- A request's envelopes never push (notifications spec §5). A new request queues one quiet push of
+  kind `r` (§13) to the recipient's devices, once per (recipient, sender) pair, never when either
+  blocked the other or the recipient reported the sender, and at most 10 a day per recipient
+  (docs/decisions.md, "Friend-request notifications"). Moderation's limits on new requests apply in
+  the accepting transaction (lock 1).
 
 | Method and path | Answer |
 |---|---|
@@ -625,7 +628,7 @@ proof of nearness.
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `POST /v1/attachments` (idem) | `{"conversation_id", "size", "sha256", "kind"}`; `kind` `image`, `video`, `card_image` | 200 `{"attachment_id", "upload": {"url", "method": "PUT", "headers": {...}, "expires_at"}}` |
+| `POST /v1/attachments` (idem) | `{"conversation_id", "size", "sha256", "kind"}`; `kind` `image`, `video`, `card_image` (a size class: a `file` body's object reserves as `video`, protocol §9 "File ref") | 200 `{"attachment_id", "upload": {"url", "method": "PUT", "headers": {...}, "expires_at"}}` |
 | `POST /v1/attachments/{id}/finalize` | — | 200 `{"attachment_id", "size", "expires_at"}` |
 | `GET /v1/attachments/{id}` | — | 200 `{"url", "url_expires_at", "expires_at"}`; `expires_at` is the object's deletion time, the same value finalize gave |
 
@@ -663,6 +666,19 @@ The cleanup job (operations spec) deletes staging objects of `final` and `failed
 reservation is older than 1 hour (conditionally on the attempt id it read), releases their quota
 and deletes their staging and final objects; and deletes final objects 30 days after
 `finalized_at`, which is set once.
+
+**Clients (2026-12-07, media-send).** Photos reserve as `image`, videos and files as `video`;
+the server never sees a type or a name. The client seals a file to disk chunk by chunk and uploads
+it from the file, so a 100 MB video is never in memory; each try is sealed under a fresh key and
+reserves again. A transient failure (network, 5xx, 429, `not_uploaded`) retries on
+`FixedChoices.messagesTransferRetries` and on each reconnect; past it the message shows "Not
+Delivered" with Retry. Downloads stream to a file with the ref's sealed `size` as the limit,
+check the SHA-256 over the whole object before opening a chunk, and refuse the object whole on any
+mismatch.
+The notification extension makes the same two calls for a photo's picture (2026-12-07,
+media-polish): `GET /v1/attachments/{id}` with the shared session token, then the presigned URL,
+for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
+one more download, from a device it already pushed to; nothing else changes.
 
 **Download.** A presigned GET valid 5 minutes (authorization in §3). Past 30 days or never final:
 410 `gone` ("No longer available").
@@ -725,7 +741,8 @@ Contract v1, moved here from the notifications spec §10:
 | `ephemeral` (typing) | not queued; open streams only | no | no |
 
 The server refuses any other pair with 400 `bad_class_notify`. Requests and blocks override every
-row. Clear and unsend pushes go only to devices that registered `filtering: true`.
+row; a request's one notification is kind `r` below. Clear and unsend pushes go only to devices that
+registered `filtering: true`.
 
 **Payload.** `aps`: `alert.loc-key` `NEW_MESSAGE`, `mutable-content` 1, `category` `msg`,
 `thread-id` `<ref>`, `sound` (`default` or absent), `interruption-level` (`active` or `passive`),
@@ -738,6 +755,7 @@ kind `k`:
 | `p` | Mentions row | `r`, `s`, `rs`, `n`, `w`, and `e` or `f` |
 | `c` | Clear (filtered) | `r`, `s`, `rs` |
 | `x` | Unsend (filtered) | `r`, `s` (the retracted seq), `rs`, and `e` or `f` (the unsend envelope) |
+| `r` | Friend request | `r` (the request conversation's ref), `s` 0, `rs` 0, `h` (sealed: who asks) |
 
 - `e`: base64url of `prekey_id || enc || ct`, only when `ct` is at most 2,064 bytes and the whole
   payload stays within 4,096 bytes.
@@ -745,6 +763,13 @@ kind `k`:
   /v1/queue/rows/{q}`.
 - `<ref>` = base64url(`HMAC-SHA256(push_secret, label("plain.pushref.v1") || conversation_id)`[0:16])
   (protocol vector `push_ref`).
+- `r` differs in `aps`: `alert.body` "New friend request" (no `loc-key`, so a build without kind `r`
+  shows it as is), `category` `req`, `thread-id` `requests`, `interruption-level` `passive`, no
+  `sound`, `relevance-score` or `target-content-id`; collapse id `r.<ref>`, priority 10, expiration
+  7 days. `h` = base64url(`nonce(12) || AES-256-GCM(key, nonce, {"a","c","h"}, label)`) with key =
+  `HMAC-SHA256(push_secret, label("plain.pushreq.v1"))` and the label `plain.pushreq.v1` as
+  additional data; `a` is the asker's account id, `c` the conversation, `h` their handle
+  (`RequestPushSeal`, `devices.SealRequest`).
 
 Headers: `apns-push-type: alert`, `apns-collapse-id` (`m.<ref>` or `p.<ref>`), `apns-priority` (10
 for alerts, mentions and filtered pushes; 5 for passive updates), `apns-expiration` (7 days for
@@ -761,7 +786,7 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 | 403 | `device_required` | any | Enroll the device (§4) |
 | 403 | `forbidden`, `not_allowed` | any | Show the action failed ("Couldn't add @ana.") |
 | 403 | `not_member` | §5, §9 | Process the queue; if removed, "You were removed." |
-| 403 | `request_pending` | §5, §8, §9 | Hold the item until a `request_accepted` row; show "Waiting for Ana to accept." |
+| 403 | `request_pending` | §5, §8, §9 | Hold the item (a message, or a message's photos and files at their reserve) until a `request_accepted` row or a connect that finds the request accepted; show "Sends when Ana accepts" on it, never a failure |
 | 403 | `reauth_required` | §4 | Re-authenticate (auth spec), then retry |
 | 403 | `account_banned` | any | Moderation's notice (moderation §7.4). `send_banned` is reserved, unused in phase 1 |
 | 404 | `not_found` | any | Item gone or never visible. For a send to a conversation the device holds: protocol §10 rule 9 (a DM is created again; a group shows "Can't verify this group.") |
@@ -846,6 +871,7 @@ are never sent.
 | `ack-request.json`, `ack-response.json` | Acknowledgement |
 | `events.sse` | Stream bytes: `meta`, two rows, a heartbeat, `read`, `rollover` |
 | `unread.json` | Unread summary, with `last_seq` |
+| `body-media.json`, `body-file.json` | Decrypted bodies (protocol §9): a photo and a video with a caption; a file with its name, type and caption (2026-12-07). Illustrative keys and hashes, not openable |
 | `attachment-reserve-request.json`, `attachment-reserve-response.json`, `attachment-finalize-response.json`, `attachment-download-response.json` | Attachments |
 | `push-message.json`, `push-fetch-hint.json`, `push-mention.json`, `push-clear.json`, `push-unsend.json` | APNs bodies with their headers under `_headers`. `push-fetch-hint.json` points at `queue-row.json`; the `f` values in the mention and unsend fixtures show shape only (`_note`) |
 | `invite-create-response.json`, `invite-preview.json` | Invites (the create answer with its `id`) |

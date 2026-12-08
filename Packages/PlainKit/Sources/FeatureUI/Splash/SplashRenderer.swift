@@ -35,16 +35,18 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let dawn: MTLTexture
     let indices: MTLBuffer
     let indexCount: Int
-    /// The first-run launch's fold: its own shaders and pictures, built only on that launch.
+    /// The fold: its own shaders and pictures, built only for a splash that folds (not under Reduce Motion).
     let fold: SplashFoldKit?
     /// Library compile plus both pipelines, and the whole build, in seconds.
     let compileTime: CFTimeInterval
     let buildTime: CFTimeInterval
 
     /// `art` is asked for after the shaders are compiled: the pictures are drawn meanwhile.
-    /// `fold`: the first-run launch's fold pictures, likewise; nil on every other launch, which
-    /// then compiles and uploads nothing of the fold's.
-    init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil) throws {
+    /// `fold`: the fold's pictures, likewise; nil when the splash does not fold (Reduce Motion
+    /// crossfades with no renderer; the iris-only debug path), which compiles and uploads nothing of the fold's.
+    /// `wantsFold` is asked once the dive's part is built: false (the fold's pictures missed the
+    /// first frame, so this launch has no fold) skips the fold's part, so the dive never waits for it.
+    init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil, wantsFold: () -> Bool = { true }) throws {
         let start = CACurrentMediaTime()
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw SplashError(description: "no Metal device")
@@ -122,7 +124,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
         indices = buffer
         indexCount = idx.count
         // Not a reason to give up the dive: without its fold kit the fold plays in Core Animation.
-        fold = foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw) }
+        fold = wantsFold() ? foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw) } : nil
         buildTime = CACurrentMediaTime() - start
     }
 
@@ -149,7 +151,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
 
 /// The fold's part of the kit (`splashFoldShaderSource`, Pteron's sticker peel adapted to the P's
 /// corner): its pipelines, its four pictures and the corner's mesh. Built with the kit, off the
-/// main thread, on the first-run launch only.
+/// main thread, for a splash that folds.
 ///
 /// `@unchecked Sendable`: every property is a `let` set in `init` and only read after it.
 nonisolated final class SplashFoldKit: @unchecked Sendable {
@@ -280,8 +282,8 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     private let t0: CFTimeInterval
     /// Debug slow motion: 1 is normal speed.
     private let slow: Double
-    /// The first-run launch: the corner folds first (`SplashFold`), ending `SplashFold.settle`
-    /// before the dive's start. Nil on every other launch.
+    /// The corner folds first (`SplashFold`), ending `SplashFold.settle` before the dive's start.
+    /// Nil when this renderer draws the dive alone.
     private let fold: SplashFoldKit?
     /// Whether it draws the fold before the dive.
     var folds: Bool { fold != nil }
@@ -337,7 +339,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// `wanted` says whether the splash still wants a renderer (it has not ended, and has not
     /// chosen Core Animation): it is read before anything is made, and the frame goes to the GPU
     /// under it, so nothing is drawn for a splash that is gone or an app in the background.
-    /// `folds`: the first-run launch, whose first frame is the corner lying flat and which draws
+    /// `folds`: a renderer whose first frame is the corner lying flat and which draws
     /// the fold before the dive (`onLanded` once it has landed, from the render thread).
     static func make(kit: SplashKit, layout: SplashLayout, t0: CFTimeInterval, slow: Double, wanted: SplashFlag,
                      folds: Bool = false, onLanded: (@Sendable () -> Void)? = nil,
@@ -440,7 +442,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         let t = (update.targetPresentationTimestamp - t0) / slow
         let done = t >= SplashTimeline.duration
         // Until the dive starts, the first frame (presented on the main thread) is still right;
-        // on the first-run launch the fold is drawn first, then its landed frame once.
+        // with a fold, the fold is drawn first, then its landed frame once.
         if t < 0 && !done {
             guard fold != nil, !landed, t + SplashFold.added >= 0 else { return }
         }

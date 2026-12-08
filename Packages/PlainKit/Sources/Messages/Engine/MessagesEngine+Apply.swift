@@ -26,13 +26,7 @@ extension MessagesEngine {
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields) : nil
-        // A `message` envelope (the person wrote, reacted or added back) at this DM's create commit.
-        var acceptsDM = false
-        if header.envelopeClass == .message, fields.senderAccount != own.account,
-           let create = await chain(of: fields.conversationID)?.receive.first?.commit, create.commit.kind == .dm {
-            acceptsDM = header.membershipHash == create.commitHash
-        }
-        let acceptsDMNow = acceptsDM
+        let waits = waitsSQL()
 
         let result = try await store.write { db -> ApplyResult in
             var result = ApplyResult()
@@ -75,10 +69,16 @@ extension MessagesEngine {
             let author = try db.contactID(fields.senderAccount, nowMs: now)
             let fromMe = fields.senderAccount == own.account
             let fromThisDevice = fromMe && fields.senderDevice == own.device
-            // A message the other member wrote in a DM is their accept, signed by their device
-            // and bound to this DM's create commit (protocol §10A): a wait this account's request
-            // was in ends on it, from the queue or from the account's history log.
-            if acceptsDMNow, !fromMe, try Self.noteProvenAccept(conversationRow: conversationID, nowMs: now, in: db) {
+            // A message the other member wrote in a DM (a `message` envelope: they wrote, reacted
+            // or added back) is their accept, signed by their device and bound to this DM's
+            // create commit (protocol §10A): a wait this account's request was in ends on it,
+            // from the queue or from the account's history log.
+            if !fromMe, header.envelopeClass == .message, (conversation["kind"] as Int64) == 0,
+               try db.int(
+                   "SELECT 1 FROM membership_change WHERE conversation_id = ? AND commit_hash = ? AND version = (SELECT min(version) FROM membership_change WHERE conversation_id = ?)",
+                   [conversationID, header.membershipHash.raw, conversationID]
+               ) != nil,
+               try Self.noteProvenAccept(conversationRow: conversationID, waits: waits, nowMs: now, in: db) {
                 result.acceptedBy = fields.senderAccount
                 result.wake = true
             }

@@ -85,6 +85,14 @@ extension MessagesEngine {
             guard parsed.count == list.count, !parsed.isEmpty else { throw MessagesError.notFound }
             return parsed
         }
+        // Leaving (declining a group request is leaving) is stored here first, whatever the server
+        // then answers or echoes: this group is never again a reason to sign an accept with no
+        // tap (protocol §10A).
+        if case .leave = change {
+            _ = try? await store.write { db in
+                try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE server_id = ? AND kind = 1", arguments: [conversation.uuidString])
+            }
+        }
         // A commit that lost a race is built again on the new state, once (protocol §10 "Ordering").
         for attempt in 0..<2 {
             guard var chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }

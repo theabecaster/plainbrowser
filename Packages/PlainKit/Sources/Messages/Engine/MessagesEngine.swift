@@ -288,13 +288,11 @@ actor MessagesEngine: MessagesBackend {
     /// Where the next recheck's window of waiting DMs starts (newest first): each connect looks
     /// at the next ones, so a request older than the window is reached in turn.
     var requestRecheckOffset = 0
-    /// This phone passed the day from which an accept needs proof (`acceptProofRequired`); read
-    /// from the store once, and never false again after.
+    /// This phone passed the day from which an accept needs proof (`acceptNeedsProof`): never
+    /// false again after, for any account on it. `Read`: its file was looked for; `Kept`: it is written.
     var acceptLatched = false
     var acceptLatchRead = false
-    /// The cut-over's sweep committed (`requireProofs`): nothing more to do, ever.
-    var acceptLatchStored = false
-    var acceptSweep: Task<Bool, Never>?
+    var acceptLatchKept = false
     /// `FixedChoices.messagesAcceptProofRequiredFromMs`; tests move it.
     var acceptProofFrom = FixedChoices.messagesAcceptProofRequiredFromMs
     /// One pass of `sendOwedAccepts` at a time.

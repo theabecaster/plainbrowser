@@ -88,42 +88,42 @@ extension MessagesEngine {
             // With this device's signed statement (protocol §10A): the one who asked takes the
             // accept from it, not from the server's word.
             let answer = try await authed { token throws(APIError) in try await self.postAccept(conversation, token: token) }
-            // A DM: only while this Accept's own mark still stands (the request was not deleted
-            // or replaced, nor its sender blocked, while the answer was on its way).
-            if let mark = answer.mark {
-                await finishAccept(conversation, owed: (mark, answer.held))
-                return
-            }
+            await finishAccept(conversation, owed: answer.mark.map { ($0, answer.held) })
         } catch { throw surfaced(error) }
-        await finishAccept(conversation)
     }
 
-    /// The server took the accept: the request is a conversation here, and its sender a friend.
-    /// `owed`: after a retry of an owed Accept, with its mark. Only while that mark still stands
-    /// (the same Accept: not deleted, replaced or blocked since), in one write with clearing it
-    /// when the server holds the statement (`held`).
+    /// The server took the person's Accept, made on this device: the request is a conversation
+    /// here, and its sender a friend. `owed`: a DM's, with the mark of this Accept; it finishes
+    /// only while that mark still stands (the request was not deleted or replaced, nor its
+    /// sender blocked, while the answer was on its way), in one write with clearing it when the
+    /// server holds the statement (`held`).
     func finishAccept(_ conversation: ID16, owed: (mark: Int64, held: Bool)? = nil) async {
         guard let store else { return }
         let done = (try? await store.write { db -> Bool in
+            var wasRequest = true
             if let owed {
                 guard let state = try Int64.fetchOne(
-                    db, sql: "SELECT c.state FROM conversation c WHERE c.server_id = ? AND c.accept_owed = ? AND \(Self.owedSQL)",
+                    db, sql: "SELECT c.state FROM conversation c WHERE c.server_id = ? AND c.kind = 0 AND c.state IN (0, 1) AND c.accept_owed = ? AND \(Self.notBlockedSQL)",
                     arguments: [conversation.uuidString, owed.mark]
                 ) else { return false }
-                if owed.held {
-                    try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ? AND accept_owed = ?", arguments: [conversation.uuidString, owed.mark])
-                }
-                // Already a conversation here: only the statement was owed.
-                guard state == StoredConversationState.request.rawValue else { return false }
+                if owed.held { try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ?", arguments: [conversation.uuidString]) }
+                // Already a conversation here (a reply made it one): only the statement was owed.
+                wasRequest = state == StoredConversationState.request.rawValue
             }
-            try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])
-            // The person's own Accept, on this device: what `acceptedInGroups` reads.
-            try db.execute(sql: "UPDATE conversation SET accepted_here = 1, accept_refused = 0 WHERE server_id = ?", arguments: [conversation.uuidString])
+            // The person's own Accept, on this device, and whom it accepted: a DM's other
+            // member, or who had added them to the group. What a statement is owed and signed on.
+            try db.execute(
+                sql: """
+                    UPDATE conversation SET state = 0, accepted_contact_id = coalesce(CASE kind WHEN 0 THEN peer_contact_id ELSE added_by_contact_id END, 0)
+                    WHERE server_id = ? AND state IN (0, 1)
+                    """,
+                arguments: [conversation.uuidString]
+            )
             try db.execute(
                 sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE server_id = ?)",
                 arguments: [conversation.uuidString]
             )
-            return true
+            return wasRequest
         }) ?? false
         guard done else { return }
         await sendProfileIfNeeded(conversation)
@@ -149,6 +149,9 @@ extension MessagesEngine {
             try await changeGroup(conversationID: requestID, change: .leave)
             return
         }
+        // Stored before anything is sent, as a leave is: an Accept whose answer is still on its
+        // way finishes nothing after this, whatever becomes of the delete itself.
+        _ = try? await store.write { db in try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE id = ?", arguments: [row.id]) }
         do {
             // The generation fences a delayed delete against a newer request (api §8).
             var generation = row.generation.map { UInt64($0) }
@@ -168,7 +171,7 @@ extension MessagesEngine {
         } catch { throw surfaced(error) }
         _ = try? await store.write { db in
             try Self.clearConversation(row.id, in: db)
-            try db.execute(sql: "UPDATE conversation SET state = 3, accept_owed = 0, accept_refused = 1 WHERE id = ?", arguments: [row.id])
+            try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ?", arguments: [row.id])
         }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
@@ -852,7 +855,7 @@ extension MessagesEngine {
             let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64))
             let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
             try Self.clearConversation(id, in: db)
-            try db.execute(sql: "UPDATE conversation SET state = 3, accept_owed = 0, accept_refused = 1 WHERE id = ? AND state IN (0, 1)", arguments: [id])
+            try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
             let content = OutboxContent(
                 body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through), envelopeClass: EnvelopeClass.selfCopy.rawValue,

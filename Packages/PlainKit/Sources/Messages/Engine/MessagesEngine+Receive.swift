@@ -359,13 +359,11 @@ extension MessagesEngine {
                     let clears = state == .deleted && moves
                     if moves {
                         try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [state.rawValue, id])
-                        // A request deleted elsewhere, or a new one: an Accept tapped here for
-                        // the earlier one is owed no statement (protocol §10A).
-                        if state == .deleted || (state == .request && current != .request) {
-                            try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE id = ?", arguments: [id])
-                        }
-                        // Deleted on another device of the account: refused here too.
-                        if state == .deleted { try db.execute(sql: "UPDATE conversation SET accept_refused = 1 WHERE id = ?", arguments: [id]) }
+                        // A new request: an Accept tapped here for the earlier one is owed no
+                        // statement (protocol §10A). Deleted on another device of the account:
+                        // refused here too.
+                        if state == .request, current != .request { try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE id = ?", arguments: [id]) }
+                        if state == .deleted { try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE id = ?", arguments: [id]) }
                     }
                     try db.execute(
                         sql: "UPDATE conversation SET muted_until = ?, request_generation = coalesce(?, request_generation) WHERE id = ?",
@@ -632,9 +630,10 @@ extension MessagesEngine {
         chains[conversation] = chain
         let account = own.account
         // "Accepted" is the server's word (protocol §10A). In a DM this account made, the other
-        // member's statement decides: one that holds is the accept, one that does not never is,
-        // and none counts only before the cut-over. A message of theirs that the history log
-        // brings later ends the wait then (`applyBody`).
+        // member's statement decides: one that holds is the accept and is kept, one that does
+        // not never is. None: the server's word stands as it does anywhere, and past the cut-over
+        // the DM waits by having no proof (`waitsSQL`). A message of theirs that the history log
+        // brings later is proof then (`applyBody`).
         // Who the other member is comes from the commit, and what the server says of this
         // account's own state there decides nothing about the wait: a list without them, or with
         // someone else, is a DM that waits.
@@ -649,9 +648,7 @@ extension MessagesEngine {
                     proven = true
                     outgoing = false
                 case .refused: outgoing = true
-                case .bare:
-                    let required = await acceptProofRequired()
-                    outgoing = required || them == nil || them?.state == .request
+                case .bare: outgoing = them == nil || them?.state == .request
                 }
             } else {
                 outgoing = true
@@ -676,17 +673,13 @@ extension MessagesEngine {
                         sql: "UPDATE conversation SET added_by_contact_id = ? WHERE id = ?", arguments: [try db.contactID(adder, nowMs: now), id]
                     )
                 }
-                // The server's word for a DM this account made, taken above: not once the
-                // cut-over is stored.
-                if try asked || (ownMade && !acceptProven && !Self.bareAcceptCounts(in: db)) {
-                    try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id])
-                }
+                if asked { try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id]) }
                 if acceptProven { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE id = ?", arguments: [id]) }
             }
             try self.commitQueue(row.q, in: db)
         }
-        // A DM someone made with this account, who this account accepted before in a group
-        // they share: this device says so, signed, with no tap (protocol §10A). Off this row.
+        // A DM someone made with this account, shown with no request: this device signs for it
+        // only on its own group record (`autoAccept`, protocol §10A). Off this row.
         if commit.commit.kind == .dm, !ownMade { Task { await self.autoAccept(conversation) } }
         // A group someone else put this account in, as a member (not a request): the others
         // hear its name and photo now, not only at its first message, as it hears theirs. A group
@@ -1239,25 +1232,20 @@ extension MessagesEngine {
         if r.accountID != own.account, Identifiers.dmConversationID(own.account, r.accountID) == r.conversationID {
             verdict = await judgeAccept(r.proof, conversation: r.conversationID, peer: r.accountID)
         }
-        // The server's word alone: not past the cut-over, and never for a DM that holds no
-        // request of this account's (the other member made it: nothing waits there).
-        let counts: Bool = switch verdict {
-        case .proven: true
-        case .bare: !(await acceptProofRequired())
-        case .refused: false
-        }
-        guard counts else {
+        // The server's word alone: not past the cut-over.
+        let proven = verdict == .proven
+        guard proven || (verdict == .bare && !acceptNeedsProof()) else {
             Self.log.error("request_accepted without a proof that holds; ignored")
             try await store.write { db in try self.commitQueue(r.q, in: db) }
             return
         }
         noteAccept(r.conversationID)
-        let proven = verdict == .proven
+        let waits = waitsSQL()
         let ended = try await store.write { db -> Bool in
             try self.commitQueue(r.q, in: db)
             guard let id = try db.conversationRowID(r.conversationID) else { return false }
-            if proven { return try Self.noteProvenAccept(conversationRow: id, nowMs: now, in: db) }
-            guard try Self.bareAcceptCounts(in: db) else { return false }
+            if proven { return try Self.noteProvenAccept(conversationRow: id, waits: waits, nowMs: now, in: db) }
+            // Never for a DM that holds no request of this account's (nothing waits there).
             guard try db.int(
                 "SELECT 1 FROM conversation c JOIN contact p ON p.id = c.peer_contact_id WHERE c.id = ? AND c.kind = 0 AND c.outgoing_request = 1 AND p.state != ?",
                 [id, StoredContactState.deleted.rawValue]

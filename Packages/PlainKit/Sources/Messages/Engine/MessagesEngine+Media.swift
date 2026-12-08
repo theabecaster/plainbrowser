@@ -215,6 +215,22 @@ extension MessagesEngine {
                 }
             }
         }
+        // Past the cut-over no photo or file goes up in a DM without proof, however its item
+        // came to be let go (a bare accept taken before the date, a retry that crossed it): it
+        // is held here, before any is picked, and goes at the proof (`applyAccept`).
+        if acceptNeedsProof() {
+            let held = (try? await store.write { db -> Int in
+                try db.execute(
+                    sql: """
+                        UPDATE outbox SET last_error = ? WHERE kind = 0 AND state = 6 AND last_error IS NOT ?
+                          AND conversation_id IN (SELECT c.id FROM conversation c WHERE \(Self.unprovenSQL))
+                        """,
+                    arguments: [Self.uploadHeld, Self.uploadHeld]
+                )
+                return db.changesCount
+            }) ?? 0
+            if held > 0 { await publishAll() }
+        }
         let now = Int64(nowMs)
         let due = try? await store.read { db -> (uploads: [Int64], loads: [Int64], next: Int64?) in
             // Messages with an item due, and ones whose every item is up but whose body was never
@@ -673,7 +689,8 @@ extension MessagesEngine {
     ///
     /// The answer carries the accepting device's statement when the server holds one, and the
     /// wait ends on that proof (protocol §10A). A bare `accepted` is the server's word, as a bare
-    /// `request_accepted` row is: it counts only before the cut-over (`acceptProofRequired`).
+    /// `request_accepted` row is: it counts only before the cut-over (`acceptNeedsProof`). Past
+    /// it, every DM without proof waits (`waitsSQL`), so each is asked for its statement here.
     func recheckRequests() async {
         // A connect while a pass runs asks for one more after it, never a second at once: the
         // running pass may have read the server before what this connect would see.
@@ -689,17 +706,18 @@ extension MessagesEngine {
     private func recheckRequestsOnce() async {
         guard let store, let own else { return }
         let limit = FixedChoices.messagesRequestRecheckLimit, offset = requestRecheckOffset
+        let waits = waitsSQL()
         typealias Asked = (row: Int64, id: String, dm: Bool, waiting: Bool, uploads: Bool)
         let (rows, waitingCount) = (try? await store.read { db -> ([Asked], Int) in
-            let waitingCount = Int(try db.int("SELECT count(*) FROM conversation WHERE kind = 0 AND outgoing_request = 1") ?? 0)
+            let waitingCount = Int(try db.int("SELECT count(*) FROM conversation c WHERE c.kind = 0 AND \(waits)") ?? 0)
             return (try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT c.server_id, c.id, c.kind = 0 AS dm, c.kind = 0 AND c.outgoing_request = 1 AS waiting,
+                    SELECT c.server_id, c.id, c.kind = 0 AS dm, c.kind = 0 AND \(waits) AS waiting,
                       EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND o.state = 6 AND o.last_error = ?) AS uploads
                     FROM conversation c
                     WHERE c.id IN (
-                        SELECT id FROM conversation WHERE kind = 0 AND outgoing_request = 1 ORDER BY last_activity_at DESC, id LIMIT ? OFFSET ?
+                        SELECT c.id FROM conversation c WHERE c.kind = 0 AND \(waits) ORDER BY c.last_activity_at DESC, c.id LIMIT ? OFFSET ?
                       )
                        OR c.id IN (SELECT conversation_id FROM outbox WHERE state = 6 AND last_error = ?)
                     """,
@@ -730,25 +748,23 @@ extension MessagesEngine {
                 if c.waiting {
                     if verdict == .proven {
                         await healAccept(conversation, by: others[0].accountID, proven: true)
-                    } else if await acceptEvident(conversation) {
+                    } else if await acceptProved(conversation) {
                         // Proved already by what this device holds (a message of theirs).
                         await healAccept(conversation, by: others[0].accountID, proven: true)
-                    } else if others[0].state == .accepted, !(await acceptProofRequired()) {
+                    } else if others[0].state == .accepted, !acceptNeedsProof() {
                         // The server's word while that still counts.
                         await healAccept(conversation, by: others[0].accountID, proven: false)
                     }
                 }
             }
-            // Held photos and files ask again once nobody there is a request. Past the cut-over,
-            // in a DM that still waits for a proved accept, "nobody is a request" is the server's
+            // Held photos and files ask again once nobody there is a request. In a DM that still
+            // waits for a proved accept past the cut-over, "nobody is a request" is the server's
             // word, and they stay held: read in the transaction that would release them.
             if c.uploads, !others.contains(where: { $0.state == .request }) {
-                let required = await acceptProofRequired()
+                let unproven = acceptNeedsProof() ? Self.unprovenSQL : "0"
                 let row = c.row
                 let letGo = (try? await store.write { db -> Bool in
-                    if try required || !Self.bareAcceptCounts(in: db) {
-                        guard try db.int("SELECT 1 FROM conversation WHERE id = ? AND (kind != 0 OR outgoing_request = 0)", [row]) != nil else { return false }
-                    }
+                    guard try db.int("SELECT 1 FROM conversation c WHERE c.id = ? AND NOT \(unproven)", [row]) != nil else { return false }
                     try Self.releaseHeldUploads(conversationRow: row, in: db)
                     return true
                 }) ?? false
@@ -775,10 +791,10 @@ extension MessagesEngine {
         guard let store, let own else { return false }
         if proven {
             noteAccept(conversation)
-            let now = nowMs
+            let now = nowMs, waits = waitsSQL()
             let ended = (try? await store.write { db -> Bool in
                 guard let id = try db.conversationRowID(conversation) else { return false }
-                return try Self.noteProvenAccept(conversationRow: id, nowMs: now, in: db)
+                return try Self.noteProvenAccept(conversationRow: id, waits: waits, nowMs: now, in: db)
             }) ?? false
             guard ended else { return false }
             didAccept(conversation, by: account)
@@ -800,11 +816,11 @@ extension MessagesEngine {
                 [conversation.uuidString, account.uuidString, own.account.uuidString]
             ) != nil
         }) ?? false
-        guard begun, let answer = try? await refreshDevices(account), !answer.deleted else { return false }
+        // The date may have come while the devices were read: the server's word counts no more.
+        guard begun, let answer = try? await refreshDevices(account), !answer.deleted, !acceptNeedsProof() else { return false }
         noteAccept(conversation)
         let now = nowMs
         let healed = (try? await store.write { db -> Bool in
-            guard try Self.bareAcceptCounts(in: db) else { return false }
             guard try db.int(
                 "SELECT 1 FROM conversation WHERE server_id = ? AND outgoing_request = 1 AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)",
                 [conversation.uuidString, account.uuidString]

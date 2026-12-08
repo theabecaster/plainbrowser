@@ -59,23 +59,22 @@ extension MessagesEngine {
     /// (a request shows who wrote, protocol §9 `profile`); a bare Add, a rename or a new phone of
     /// theirs tells a stranger nothing, and the name goes when they accept (`request_accepted`).
     func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false, withMessage: Bool = false) async {
-        // Past the cut-over, accepts never proved wait again before anything is told to anyone
-        // (a connection open across the date; protocol §10A).
-        guard await acceptSweepDone() else { return }
         guard let store, let session else { return }
         let name = session.profileName
         let photo = photoForFriends()
         let now = nowMs
         let margin = UInt64(FixedChoices.messagesProfilePhotoMargin * 1000)
+        // Whether the DM waits, as of now; `mayPost` decides again when the item is posted.
+        let waits = waitsSQL()
         let needsUpload = (try? await store.write { db -> Bool in
             guard let row = try Row.fetchOne(
                 db, sql: """
-                    SELECT id, profile_sent, state, outgoing_request, profile_photo_ref, profile_photo_hash, profile_photo_expires
-                    FROM conversation WHERE server_id = ?
+                    SELECT c.id, c.profile_sent, c.state, \(waits) AS waits, c.profile_photo_ref, c.profile_photo_hash, c.profile_photo_expires
+                    FROM conversation c WHERE c.server_id = ?
                     """,
                 arguments: [conversation.uuidString]
             ), (row["state"] as Int64) == StoredConversationState.active.rawValue,
-            withMessage || (row["outgoing_request"] as Int64) == 0,
+            withMessage || (row["waits"] as Int64) == 0,
             // Never to a DM whose other member this account blocked: the server drops it, and
             // nothing here relies on the server for that.
             try db.int(
@@ -99,7 +98,10 @@ extension MessagesEngine {
                 guard !name.isEmpty || sentHash != nil || removed else { return false }
                 wording = .none
             }
-            let content = OutboxContent(body: BodyEncoder.profile(name: name, photo: wording), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+            let content = OutboxContent(
+                body: BodyEncoder.profile(name: name, photo: wording), envelopeClass: EnvelopeClass.control.rawValue, audience: .members,
+                withMessage: withMessage ? true : nil
+            )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
             try db.execute(sql: "UPDATE conversation SET profile_sent = 1 WHERE id = ?", arguments: [row["id"] as Int64])
             if photo == nil {
@@ -167,12 +169,12 @@ extension MessagesEngine {
         let now = nowMs
         let ref = uploaded?.ref(w: photo.w, h: photo.h)
         let expiresAt = uploaded?.expiresAt
-        // The cut-over may have passed while the photo went up: decided again, as at the start.
-        guard await acceptSweepDone() else { return }
+        // Decided again, as at the start: the DM may wait now.
+        let waits = waitsSQL(), goesWith: Bool? = withMessage ? true : nil
         _ = try? await store.write { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
+            guard let row = try Row.fetchOne(db, sql: "SELECT c.id, c.profile_sent, c.state, \(waits) AS waits FROM conversation c WHERE c.server_id = ?", arguments: [conversation.uuidString]),
                   (row["state"] as Int64) == StoredConversationState.active.rawValue,
-                  withMessage || (row["outgoing_request"] as Int64) == 0,
+                  withMessage || (row["waits"] as Int64) == 0,
                   // Blocked while the photo went up: nothing is told (as `sendProfileIfNeeded`).
                   try db.int(
                       """
@@ -186,7 +188,9 @@ extension MessagesEngine {
             guard sent != 1 else { return }
             let rowID: Int64 = row["id"]
             if let ref, let expiresAt {
-                let content = OutboxContent(body: BodyEncoder.profile(name: name, photo: .photo(ref)), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+                let content = OutboxContent(
+                    body: BodyEncoder.profile(name: name, photo: .photo(ref)), envelopeClass: EnvelopeClass.control.rawValue, audience: .members, withMessage: goesWith
+                )
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: rowID, messageID: nil, nowMs: now, in: db)
                 try db.execute(
                     sql: "UPDATE conversation SET profile_sent = 1, profile_photo_ref = ?, profile_photo_hash = ?, profile_photo_expires = ? WHERE id = ?",
@@ -194,7 +198,9 @@ extension MessagesEngine {
                 )
             } else if sent == 0 {
                 // The name once, saying nothing of the photo: friends keep the one they show.
-                let content = OutboxContent(body: BodyEncoder.profile(name: name, photo: .unchanged), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+                let content = OutboxContent(
+                    body: BodyEncoder.profile(name: name, photo: .unchanged), envelopeClass: EnvelopeClass.control.rawValue, audience: .members, withMessage: goesWith
+                )
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: rowID, messageID: nil, nowMs: now, in: db)
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE id = ?", arguments: [rowID])
             }

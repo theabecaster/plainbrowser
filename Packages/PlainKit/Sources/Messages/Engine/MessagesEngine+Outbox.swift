@@ -105,14 +105,8 @@ extension MessagesEngine {
     }
 
     private func drainDue() async {
-        // Past the cut-over nothing leaves before its sweep is stored: it takes this account's
-        // name and photo out of the queue where the accept they were queued on was never proved
-        // (protocol §10A). Not stored (it failed): the next drain asks again.
-        guard await acceptSweepDone() else { return }
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
-            // Read before the item is: a sweep that commits from here on is seen by `deliver`.
-            let swept = acceptLatchStored
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
                 let row = try Row.fetchOne(
                     db,
@@ -159,7 +153,7 @@ extension MessagesEngine {
                 return
             }
             acceptsWhileSending.remove(item.conversation)
-            let outcome = await deliver(item, sweptBefore: swept)
+            let outcome = await deliver(item)
             await settle(item, outcome)
             if case .stop = outcome { return }
         }
@@ -184,8 +178,8 @@ extension MessagesEngine {
     }
 
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
-    /// `sweptBefore`: the cut-over's sweep was stored before the item was read from the queue.
-    private func deliver(_ item: OutboxItem, sweptBefore: Bool) async -> SendOutcome {
+    /// The only place an outbox item is posted from, and `mayPost` is asked before every post.
+    private func deliver(_ item: OutboxItem) async -> SendOutcome {
         guard let token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
@@ -206,13 +200,9 @@ extension MessagesEngine {
                 guard let bundle, let data = try? Wire.encode(bundle), await storeBundle(item, data) else { return .gone }
             }
             guard let request = bundle else { return .failed("seal") }
-            // The cut-over came after this item was read from the queue (while it was read or
-            // sealed): its sweep runs first, and an item it took out of the queue is not posted,
-            // a stored bundle included.
-            if !sweptBefore {
-                guard await acceptSweepDone() else { return .retry(after: nil) }
-                if acceptLatchStored, await !stillQueued(item) { return .gone }
-            }
+            // This account's name and photo go to a DM only once its accept counts (protocol
+            // §10A): decided here, as the last thing before the post, for a stored bundle too.
+            guard await mayPost(item) else { return .waitForAccept }
             do {
                 let answer: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: request)
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
@@ -305,16 +295,11 @@ extension MessagesEngine {
         }) ?? false
     }
 
-    private func stillQueued(_ item: OutboxItem) async -> Bool {
-        guard let store else { return false }
-        return (try? await store.read { db in try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row)", item.rowArguments()) != nil }) ?? false
-    }
-
     func settle(_ item: OutboxItem, _ outcome: SendOutcome) async {
         guard let store else { return }
         let now = nowMs
         var changed = true
-        let proofRequired = await acceptProofRequired()
+        let needsProof = acceptNeedsProof()
         switch outcome {
         case .sent(let seq, let at, let excluded):
             _ = try? await store.write { db in
@@ -394,7 +379,7 @@ extension MessagesEngine {
                 // side deleted takes this send as its new one; the next send held marks it again.)
                 // The server's word: past the cut-over a send it takes ends no wait, and the
                 // connect's recheck asks for the accept's proof instead (protocol §10A).
-                if try !proofRequired && Self.bareAcceptCounts(in: db) {
+                if !needsProof {
                     try db.execute(
                         sql: """
                             UPDATE conversation SET outgoing_request = 0 WHERE id = ?
@@ -652,13 +637,10 @@ extension MessagesEngine {
         kickTransfers()
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.
-        // First, past the cut-over: accepts never proved wait again, and the recheck asks for
-        // their statements. Then the statements this device owes for accepts made on it.
+        // Then the statements this device owes for accepts made on it (protocol §10A).
         Task {
-            _ = await self.acceptProofRequired()
             await self.recheckRequests()
             await self.sendOwedAccepts()
-            await self.autoAcceptOnce()
         }
         guard moved > 0 else { return }
         await publishAll()
@@ -863,31 +845,27 @@ extension MessagesEngine {
         var asked = theirs == .request || (fresh && asksFirst && theirs == .accepted && info?.generation == nil)
         // A DM this account made is a request it sent until the other member's device proves the
         // accept (protocol §10A): "accepted" here is the server's word. A statement that does not
-        // hold is never an accept; none at all counts only before the cut-over, unless this
-        // device already holds their message. A DM made again after the server lost it keeps
-        // what this device knew.
-        var proved = false, bare = false
+        // hold is never an accept; none at all ends the wait set above only before the cut-over.
+        var proved = false
         if !asked, judged {
             switch await judgeAccept(them?.proof, conversation: conversation, peer: peer) {
             case .proven: proved = true
             case .refused: asked = true
-            case .bare:
-                bare = true
-                if await acceptProofRequired() { asked = !(await acceptEvident(conversation)) }
+            case .bare: asked = acceptNeedsProof()
             }
         }
         // Their accept may have landed while this waited: it wins (it was judged where it came).
         let waits = asked && !acceptsWhileCreating.contains(conversation)
-        let kept = proved, word = bare, notAsked = !asked
+        let kept = proved, ends = judged && !asked
         _ = try? await store.write { db in
-            // The statement that held is kept: the cut-over asks nobody again who proved it.
+            // The statement that held is kept.
             if kept { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE server_id = ?", arguments: [conversation.uuidString]) }
             if waits {
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
-            } else if try judged && notAsked && (kept || (word && Self.bareAcceptCounts(in: db))) {
-                // Proved, or the server's word while that still counts (never once the cut-over
-                // is stored): the wait set above ends, unless something of this account's was
-                // held meanwhile (the server refused it: a request after all).
+            } else if ends {
+                // Proved, or the server's word while that still counts: the wait set above ends,
+                // unless something of this account's was held meanwhile (the server refused it:
+                // a request after all).
                 try db.execute(
                     sql: """
                         UPDATE conversation SET outgoing_request = 0 WHERE server_id = ? AND NOT EXISTS (

@@ -273,8 +273,8 @@ extension MessagesEngine {
         case .proven: return true
         case .refused: return false
         case .bare:
-            if await acceptEvident(conversation) { return true }
-            return !(await acceptProofRequired())
+            if await acceptProved(conversation) { return true }
+            return !acceptNeedsProof()
         }
     }
 
@@ -600,7 +600,7 @@ extension MessagesEngine {
             }) ?? false
             guard asked else { throw error }
             let answer = try await postAccept(conversation, token: token)
-            if let mark = answer.mark { await finishAccept(conversation, owed: (mark, answer.held)) }
+            await finishAccept(conversation, owed: answer.mark.map { ($0, answer.held) })
             return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
         }
     }

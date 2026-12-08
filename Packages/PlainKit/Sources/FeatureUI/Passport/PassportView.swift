@@ -15,6 +15,36 @@ public struct PassportView: View {
     var onDone: () -> Void
 
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Which of the Passport's screens shows, for the crossfade between them.
+    private enum Screen: Equatable { case loading, signIn, home, banned }
+
+    /// The screen the account's state asks for.
+    private var screen: Screen {
+        switch coordinator.flow.stage {
+        case .home: .home
+        case .loading: .loading
+        case .stopped where coordinator.flow.isBanned: .banned
+        default: .signIn
+        }
+    }
+
+    /// Two screens never show their words over each other (docs/ui-motion.md §4.2): the leaving
+    /// one's ink goes first, the arriving one fades in as it clears.
+    private var swap: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange.delay(Self.swapOut * 0.8)),
+            removal: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : .easeOut(duration: Self.swapOut))
+        )
+    }
+
+    /// How long the leaving screen's ink takes to go (s).
+    private static let swapOut: TimeInterval = 0.15
+
+    /// The screen on the sheet: `screen`, moved to inside an animation (`onChange`), so signing
+    /// in and out crossfades even though the change comes from the engine, not a tap.
+    @State private var shown: Screen?
 
     public init(coordinator: PassportCoordinator, onDone: @escaping () -> Void) {
         self.coordinator = coordinator
@@ -23,24 +53,46 @@ public struct PassportView: View {
 
     public var body: some View {
         NavigationStack(path: $coordinator.path) {
-            Group {
-                switch coordinator.flow.stage {
-                case .home where coordinator.root == .addFriends:
-                    AddFriendsView(coordinator: coordinator, onDone: onDone)
+            ZStack {
+                switch shown ?? screen {
                 case .home:
-                    PassportHomeView(coordinator: coordinator, onDone: onDone)
+                    Group {
+                        if coordinator.root == .addFriends {
+                            AddFriendsView(coordinator: coordinator, onDone: onDone)
+                        } else {
+                            PassportHomeView(coordinator: coordinator, onDone: onDone)
+                        }
+                    }
+                    .transition(swap)
                 case .loading:
-                    Color.clear.paperSheet().sheetTitle("Passport", onDone: onDone)
-                case .stopped where coordinator.flow.isBanned:
-                    PassportBannedView(coordinator: coordinator, onDone: onDone)
-                case .notifications:
-                    PassportNotificationsPage(flow: coordinator.flow)
-                default:
-                    PassportSignUpView(flow: coordinator.flow, onDone: onDone)
+                    Color.clear.paperSheet().sheetTitle("Passport", onDone: onDone).transition(swap)
+                case .banned:
+                    PassportBannedView(coordinator: coordinator, onDone: onDone).transition(swap)
+                case .signIn:
+                    Group {
+                        if coordinator.flow.stage == .notifications {
+                            PassportNotificationsPage(flow: coordinator.flow)
+                        } else {
+                            PassportSignUpView(flow: coordinator.flow, onDone: onDone)
+                        }
+                    }
+                    // The print hands over to the Turn On card in a crossfade.
+                    .animation(Motion.reveal, value: coordinator.flow.stage == .notifications)
+                    .transition(swap)
                 }
             }
-            // The print hands over to the Turn On card, and the card to the Passport, in a crossfade.
-            .animation(Motion.reveal, value: coordinator.flow.stage == .notifications)
+            // Signing in to the Passport and out of it is a change of the whole sheet: the screens
+            // crossfade where they stand (the card going with the signed-in one, the conversation
+            // arriving with the sign-in), never a cut (owner, 2026-12-08). `Motion.modeChange`: the
+            // whole screen at once, as a change of mode; Reduce Motion, the 0.2 s crossfade.
+            // The paper stays while the screens cross over it: only their ink fades, never the
+            // sheet to white.
+            .background { SheetGround().ignoresSafeArea() }
+            .onChange(of: screen) { _, next in
+                guard shown != nil else { return }
+                withAnimation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange) { shown = next }
+            }
+            .onAppear { if shown == nil { shown = screen } }
             .navigationDestination(for: PassportCoordinator.Route.self) { route in
                 switch route {
                 case .addFriends: AddFriendsView(coordinator: coordinator)
@@ -129,6 +181,9 @@ struct PassportHomeView: View {
     @State private var confirmsDelete = false
     @State private var confirmsSetUp = false
     @State private var cardWidth: CGFloat = 354
+    /// The last account on the card, for the moment the screen leaves after a sign-out.
+    @State private var leavingAccount: MessagesAccount?
+    @State private var leavingProfile: MessagesProfile?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -138,7 +193,9 @@ struct PassportHomeView: View {
         List {
             Section {
                 VStack(spacing: Spacing.m) {
-                    if let account = home.account {
+                    // Signed out, the account goes before the screen does: the card it had stays
+                    // while this screen crossfades away (`PassportView.shown`), never a gap.
+                    if let account = home.account ?? leavingAccount {
                         PassportCard(
                             face: PassportCardFace(account), code: home.code, environment: coordinator.environment, width: cardWidth,
                             showsBack: $showsBack, tilt: tilt
@@ -183,9 +240,9 @@ struct PassportHomeView: View {
             Section {
                 NavigationLink(value: PassportCoordinator.Route.profile) {
                     HStack(spacing: Spacing.m) {
-                        PassportAvatar(photo: coordinator.service.profile.photoJPEG, name: displayName, size: 44)
+                        PassportAvatar(photo: profile.photoJPEG, name: displayName, size: 44)
                         VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text(coordinator.service.profile.name.isEmpty ? ProfileEditView.title : coordinator.service.profile.name)
+                            Text(profile.name.isEmpty ? ProfileEditView.title : profile.name)
                             Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
                         }
                     }
@@ -302,6 +359,12 @@ struct PassportHomeView: View {
         .onChange(of: home.scan) { _, scan in
             if let scan { UIAccessibility.post(notification: .announcement, argument: "@\(scan.from.handle) scanned your code.") }
         }
+        .onChange(of: home.account, initial: true) { _, account in
+            if let account { leavingAccount = account }
+        }
+        .onChange(of: coordinator.service.profile, initial: true) { _, profile in
+            if home.account != nil { leavingProfile = profile }
+        }
         .onAppear { tilt.start() }
         .onDisappear {
             tilt.stop()
@@ -321,8 +384,14 @@ struct PassportHomeView: View {
         return PassportNotifications.rowValue(coordinator.notifications)
     }
 
+    /// The profile on the row: while the screen leaves after a sign-out, the one it had, so the
+    /// row's words never change under the fade.
+    private var profile: MessagesProfile {
+        home.account == nil ? (leavingProfile ?? coordinator.service.profile) : coordinator.service.profile
+    }
+
     private var displayName: String {
-        let name = coordinator.service.profile.name
+        let name = profile.name
         return name.isEmpty ? (home.handle ?? "") : name
     }
 

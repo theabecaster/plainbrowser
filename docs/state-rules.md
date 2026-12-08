@@ -933,6 +933,8 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 
 | Control | Shows when | Otherwise |
 |---|---|---|
+| The card (top of the sign-in page) | An account is in and something is written on it: the username as it is typed, the print, the signed-in Passport (`PassportFlow.art`). It arrives where the conversation stood (crossfade, the place growing on `Motion.reveal`) | No account (never signed in, signed out, the session ended, the email and code, an update to make, banned, loading): the intro's short conversation in its place, the heading and it centered over the buttons. Never an empty card (owner, 2026-12-08: "shouldn't show at all on the logged out views") |
+| Signed in ⇄ signed out (the Passport's screens) | Sign Out, a session the server ended, a sign-in landing on the Passport: the screens crossfade where they stand (`Motion.modeChange`; Reduce Motion, the 0.2 s crossfade) | Never a cut |
 | Continue with Apple | Signed out, or the session ended ("Sign in again to use Messages."), through the email and code parts too (one tap to change one's mind) | Gone once the account is in (the profile, the print) |
 | Continue with Email | Signed out, until tapped: it opens into the email field in place | The email field in its place |
 | Email field's arrow (Send Code) | The email part is open | Change, while the code is out; a spinner while the code is sent |

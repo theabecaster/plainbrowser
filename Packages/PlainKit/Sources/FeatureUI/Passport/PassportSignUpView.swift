@@ -122,10 +122,11 @@ private let problemInk = Color(uiColor: UIColor { traits in
 // MARK: - Sign up
 
 /// Signing in and signing up on one sheet of paper that reveals itself in place
-/// (docs/research/messages-signin-flow.md, "One page that reveals itself"): the card, the
-/// heading, then the one sign-in form the intro shows too (`PassportSignInForm`). The card is
-/// blank at the start, the username is written on it as it is typed, and it is stamped at the
-/// end. While a keyboard is up on a short screen the card steps aside for the fields.
+/// (docs/research/messages-signin-flow.md, "One page that reveals itself"): the top, the
+/// heading, then the one sign-in form the intro shows too (`PassportSignInForm`). Signed out
+/// there is no card, only what Messages is (`PassportSignUpArt`); once an account is in, the
+/// username is written on the card as it is typed, and it is stamped at the end. While a
+/// keyboard is up on a short screen the top steps aside for the fields.
 struct PassportSignUpView: View {
     @Bindable var flow: PassportFlow
     var onDone: () -> Void
@@ -138,6 +139,8 @@ struct PassportSignUpView: View {
     @State private var formHeight: CGFloat = 0
     /// The scroll view's height over the keyboard (`visibleRoom`).
     @State private var room: CGFloat = 0
+    /// The top's content once it has stayed the same for a keyboard's rise (`showsCard`).
+    @State private var settledArt: PassportFlow.Art?
 
     var body: some View {
         GeometryReader { proxy in
@@ -150,11 +153,13 @@ struct PassportSignUpView: View {
                     VStack(spacing: 0) {
                         // With no card over it (a field is open on a short screen), the heading
                         // sits with the form over the keyboard instead of alone at the top.
-                        if flow.stage == .print || !showsCard(isShort: isShort) { Spacer(minLength: 0) }
+                        // Signed out, the conversation and the heading sit centered over the
+                        // buttons, as an empty state does: no room is kept for a card.
+                        if flow.stage == .print || !showsCard(isShort: isShort) || flow.art == .conversation { Spacer(minLength: 0) }
                         if showsCard(isShort: isShort) {
-                            PassportSignUpCard(flow: flow, width: PassportCardMetrics.width(in: proxy.size.width) * (isShort ? 0.8 : 1))
+                            PassportSignUpArt(flow: flow, width: PassportCardMetrics.width(in: proxy.size.width) * (isShort ? 0.8 : 1))
                                 .padding(.top, isShort ? Spacing.m : Spacing.xl)
-                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                .transition(flow.art == .card ? .opacity.combined(with: .scale(scale: 0.96)) : .opacity)
                         }
                         if flow.stage != .print {
                             if showsHeading(isShort: isShort) {
@@ -179,13 +184,24 @@ struct PassportSignUpView: View {
                     .padding(.horizontal, Spacing.xl)
                     .passportColumn()
                     .frame(maxWidth: .infinity, minHeight: height, alignment: .top)
-                    // The account is made: the flow's one celebration (docs/ui-motion.md §3).
-                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.celebrate, value: flow.stage)
+                    // The account is made: the flow's one celebration (docs/ui-motion.md §3). Every
+                    // other stage is a part opening in place: the conversation giving its place
+                    // to the card when an account arrives, the fields, the code.
+                    .animation(reduceMotion ? IntroMotion.crossfade : flow.stage == .print ? Motion.celebrate : Motion.reveal, value: flow.stage)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: isShort)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .visibleRoom($room)
+                .task(id: flow.art) {
+                    let art = flow.art
+                    if art == .card, flow.formPhase.isEngaged {
+                        try? await Task.sleep(for: .seconds(FixedChoices.passportCardSettle))
+                        guard !Task.isCancelled else { return }
+                    }
+                    // It arrives as any part opening in place does.
+                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.reveal) { settledArt = art }
+                }
             }
         }
         .paperSheet()
@@ -202,6 +218,9 @@ struct PassportSignUpView: View {
     private func showsCard(isShort: Bool) -> Bool {
         if flow.stage == .print { return true }
         if typeSize.isAccessibilitySize { return false }
+        // A new account's card arrives with the username field and its keyboard: it waits for
+        // the keyboard to settle, so it never shows for a moment only to step aside (`artSettled`).
+        if flow.art == .card, flow.formPhase.isEngaged, settledArt != .card { return false }
         return flow.formPhase == .start || !isShort
     }
 
@@ -234,6 +253,31 @@ struct PassportSignUpView: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("passportHeading")
+    }
+}
+
+/// The top of the sign-in page, one place with two contents (`PassportFlow.art`): signed out, a
+/// short conversation that says what Messages is (the intro's Messages step shows the same one);
+/// once an account is in, the card its username is written on. The account arriving crossfades
+/// one into the other where they stand while the place grows to the card's height
+/// (`Motion.reveal`, from `PassportSignUpView`); signed out again, the card goes the same way.
+struct PassportSignUpArt: View {
+    var flow: PassportFlow
+    var width: CGFloat
+
+    var body: some View {
+        ZStack {
+            switch flow.art {
+            case .card:
+                PassportSignUpCard(flow: flow, width: width)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            case .conversation:
+                MessagesConversation()
+                    .padding(.horizontal, Spacing.s)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -284,6 +328,11 @@ struct PassportSignUpCard: View {
                 face.number = PassportCardText.number(account.memberNumber)
             }
             return face
+        case .home, .notifications:
+            // Signed in: the account's own card while this page crossfades to the Passport
+            // (`PassportView.shown`) or hands over to the Turn On card.
+            if let account = flow.account { return PassportCardFace(account) }
+            return PassportCardFace()
         default:
             return PassportCardFace()
         }

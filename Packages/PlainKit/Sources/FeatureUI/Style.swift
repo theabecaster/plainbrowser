@@ -80,7 +80,7 @@ extension EnvironmentValues {
 }
 
 /// The sheet's ground: Paper, or Night for a private sheet.
-private struct SheetGround: View {
+struct SheetGround: View {
     @Environment(\.sheetIsNight) private var isNight
 
     var body: some View {

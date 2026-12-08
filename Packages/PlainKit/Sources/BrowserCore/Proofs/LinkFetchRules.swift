@@ -19,6 +19,20 @@ public enum LinkFetchRules {
     public static let cardPixels = 1080
     /// Declared sizes past this many pixels are refused before decoding.
     public static let maxDeclaredPixels = 60_000_000
+    /// The most pixels of a picture ImageIO decodes whole to make a thumbnail (GIF, WebP and any
+    /// format not in `streamedThumbnailTypes`): its whole bitmap is in memory for a moment, 4
+    /// bytes a pixel and more. Measured 2026-12-08 (macOS 27 ImageIO, 1080 px thumbnail): a
+    /// 7000 x 7000 GIF peaked at +382 MB and a WebP at +195 MB, while JPEG, PNG, HEIC, AVIF,
+    /// TIFF and BMP of the same size stayed at +11 to +26 MB. 16 MP (a 64 MB bitmap) in the app.
+    public static let maxWholeDecodePixels = 16_000_000
+    /// The same in the Share extension, which iOS ends near 120 MB (budget: 60 MB peak,
+    /// docs/research/messages-placement.md §4): 2048 x 2048, about +40 MB for a GIF. Larger
+    /// GIF and WebP pictures leave the card without one; a card needs only 1080 px.
+    public static let shareExtensionWholeDecodePixels = 2048 * 2048
+    /// The formats ImageIO thumbnails without decoding the whole picture (measured as above).
+    public static let streamedThumbnailTypes: Set<String> = [
+        "public.jpeg", "public.png", "public.heic", "public.heif", "public.avif", "public.tiff", "com.microsoft.bmp",
+    ]
 
     public static func isAllowed(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), !host.isEmpty else { return false }

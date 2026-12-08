@@ -12818,3 +12818,45 @@ did not want.
   `nearby-cycle`, their tests and captures, and the docs that described it.
 - **Kept:** People Nearby itself (Add Friends), unchanged from before the mark. Nothing ran on the
   server for the mark, and nothing runs at launch or in the chat list now.
+
+## Share sheet: the session's end and its memory (2026-12-08, share-ext-session)
+
+The badge review deferred a P1: the Share extension did not learn that the session ended
+elsewhere or that the account was banned. It listed friends and sealed with the old session's
+keys until the server refused, and a refusal it heard was its own alone.
+
+- **Chosen: the session file says why a signed-in device cannot use Messages.**
+  `MessagesSessionFile.ended` is `sign_in_again` or `banned`, written by the app whenever its
+  account state changes (`MessagesEngine.updateSessionFileEnded`, from `emitAccount`). Only
+  `ended` changing keeps the generation: a record saved before a ban waits for the account
+  instead of being dropped, and a lifted ban clears it. The extension also treats a missing
+  session token as "Sign in again" (the app deletes it when the server ends the session).
+- **Chosen: the extension marks what it hears, and the app checks it.** A send that meets
+  `session_invalid` or `account_banned` publishes `Messages/session-ended` (generation, the
+  token's SHA-256, which end). It counts only for that generation and token, so a later sign-in
+  never reads it. The app never trusts the mark itself: at its next activation it asks the server
+  (`GET /v1/account/status` through `banRule`), takes that answer as its own, then deletes the
+  mark. No answer keeps the mark for the next activation, and so does a session file the app
+  could not write. One writer per file: the extension never writes `session`. The mark is
+  written and removed only under an `flock` on `session-ended.lock` (the kernel frees it when an
+  extension is killed), taken without blocking for 300 ms at most; the app removes only the mark
+  it read. The sheet that heard the end also keeps it in memory, so it stops even when the mark
+  could not be written, and it checks the session before every request it makes.
+- **Open (pre-existing, review round 2):** "Send Later from Plain" records of a session the
+  server ended are dropped once the person signs in again: the new enrollment bumps the
+  generation. Keeping them needs a migration of their sealed bundles to the new device; not done
+  here.
+- **What the sheet shows.** Signed out: as before. "Sign in again": "Open Plain and sign in again
+  to send this." with Save for Later (the sheet cannot open Plain; what is saved waits there).
+  Banned: "This account can't use Messages." (the Passport's words), Cancel only: nothing to
+  wait for. No list, no Send, nothing of the session is used.
+- **Memory.** ImageIO thumbnails JPEG, PNG, HEIC, AVIF, TIFF and BMP as it reads them, but
+  decodes a GIF or a WebP whole: measured on macOS 27, a 7000 x 7000 GIF peaked at +382 MB and a
+  WebP at +195 MB for a 1080 px thumbnail, against +11 to +26 MB for the others. The extension now
+  refuses such a picture past 2048 x 2048 (`LinkFetchRules.shareExtensionWholeDecodePixels`), the
+  app past 16 MP; the card goes without it. Measured peaks per format and for a whole send are in
+  `ShareMemoryTests` and `ShareSheetTests.testLargePicturesDecodeLight`.
+- **Not chosen: opening Plain from the sheet.** Share extensions have no supported way to open
+  their app (docs/research/messages-placement.md §4); a responder-chain trick may break or fail
+  review.
+||||||| 7e4c22f6

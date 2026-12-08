@@ -695,6 +695,239 @@ import Testing
         #expect(w.waiting == 0)
         await w.stop()
     }
+
+    // MARK: The session's end and a ban (the sheet and Plain agree)
+
+    /// Another phone ended this session while Plain ran: Plain's file says "Sign in again", the
+    /// sheet offers nothing, and a send already picked asks the server nothing.
+    @Test func aSessionEndedElsewhereStopsTheSheet() async throws {
+        let w = try await Self.world()
+        let generation = try #require(MessagesSessionFile.read(w.files.session)).generation
+        await w.pair.server.endSessions(of: w.pair.server.devicesOf("ana"), except: nil, reason: "device_removed")
+        try await eventually("Plain's file says so") { MessagesSessionFile.read(w.files.session)?.ended == .signInAgain }
+        #expect(MessagesSessionFile.read(w.files.session)?.generation == generation, "what the sheet saved waits")
+        #expect(w.share.state() == .ended(.signInAgain))
+        let asked = await w.pair.server.count("", by: Self.sheet)
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.isSignedOut)
+        #expect(await w.pair.server.count("", by: Self.sheet) == asked, "nothing goes out under the old session")
+        #expect(w.waiting == 0)
+        await w.stop()
+    }
+
+    /// A ban Plain hears of: the sheet says so; once it is lifted, the sheet lists again under the
+    /// same generation.
+    @Test func aBanPlainHearsOfStopsTheSheetUntilLifted() async throws {
+        let w = try await Self.world()
+        let generation = try #require(MessagesSessionFile.read(w.files.session)).generation
+        await w.pair.server.ban("ana", rule: 3)
+        await w.pair.server.endStreams(with: "revoked")
+        try await eventually("Plain's file says banned") { MessagesSessionFile.read(w.files.session)?.ended == .banned }
+        #expect(w.share.state() == .ended(.banned))
+        #expect(await w.share.send(Self.link, to: [w.ben]).failed.map(\.reason) == [.banned])
+        await w.pair.server.unban("ana")
+        await w.pair.ana.engine.setActive(false)
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("lifted") { MessagesSessionFile.read(w.files.session)?.ended == nil }
+        #expect(MessagesSessionFile.read(w.files.session)?.generation == generation)
+        _ = try await Self.targets(w.share, count: 1)
+        await w.stop()
+    }
+
+    /// Plain closed, the account banned: the sheet hears it first. It sends nothing, keeps
+    /// nothing, says so from then on, and Plain, at its next activation, asks and agrees.
+    @Test func aBanTheSheetHearsFirstReachesPlain() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.ban("ana", rule: 3)
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.banned])
+        #expect(result.isSignedOut)
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == 0)
+        #expect(w.waiting == 0)
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark)?.ended == .banned)
+        #expect(w.share.state() == .ended(.banned))
+        // A second try asks the server nothing.
+        let asked = await w.pair.server.count("", by: Self.sheet)
+        #expect(await w.share.send(Self.link, to: [w.ben]).isSignedOut)
+        #expect(await w.pair.server.count("", by: Self.sheet) == asked)
+
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("Plain agrees") { await w.pair.ana.probe.account == .banned }
+        try await eventually("its file says so, the mark is gone") {
+            MessagesSessionFile.read(w.files.session)?.ended == .banned && MessagesSessionEndMark.read(w.files.sessionEndMark) == nil
+        }
+        #expect(w.share.state() == .ended(.banned))
+        await w.stop()
+    }
+
+    /// Plain closed, the session ended on the server: the sheet's send meets `session_invalid`,
+    /// says "Sign in again", and Plain takes the same answer at its next activation.
+    @Test func aSessionEndTheSheetHearsFirstReachesPlain() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.expireSessions(of: "ana")
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.signedOut])
+        #expect(w.waiting == 0)
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark)?.ended == .signInAgain)
+        #expect(w.share.state() == .ended(.signInAgain))
+
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("Plain agrees") { await w.pair.ana.probe.account == .signInAgain }
+        try await eventually("its file says so, the mark is gone") {
+            MessagesSessionFile.read(w.files.session)?.ended == .signInAgain && MessagesSessionEndMark.read(w.files.sessionEndMark) == nil
+        }
+        #expect(w.share.state() == .ended(.signInAgain))
+        await w.stop()
+    }
+
+    /// A ban met at the card picture's upload, the first request: nothing more is asked, the
+    /// mark is written, and no bundle goes.
+    @Test func aBanMetAtThePicturesUploadStopsTheSend() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.ban("ana", rule: 3)
+        let jpeg = try CardBuilderPlatformTests.picture(width: 360, height: 640)
+        let content = HandoffRecord.Content(url: Self.post, title: "Reel", text: "look", picture: jpeg, card: Self.postCard)
+        let result = await w.share.send(content, to: [w.ben])
+        #expect(result.failed.map(\.reason) == [.banned])
+        #expect(await w.pair.server.count("/devices", by: Self.sheet) == 0, "nothing after the reserve")
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == 0)
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark)?.ended == .banned)
+        #expect(w.waiting == 0)
+        await w.stop()
+    }
+
+    /// Another sheet heard the session's end: this one asks the server nothing under it.
+    @Test func aMarkAnotherSheetWroteStopsThisOne() async throws {
+        let w = try await Self.world(activate: false)
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let token = try #require(try w.pair.ana.secrets.read(.session))
+        MessagesSessionEndMark(generation: session.generation, token: token, ended: .signInAgain).publish(in: w.files)
+        #expect(w.share.state() == .ended(.signInAgain))
+        let result = await w.share.send(Self.link, to: [w.ben])
+        #expect(result.isSignedOut)
+        #expect(await w.pair.server.count("", by: Self.sheet) == 0)
+        await w.stop()
+    }
+
+    /// Plain heard the ban but could not write its session file (a full disk): the sheet's mark
+    /// stays, so the sheet keeps refusing, until a later pass writes the file.
+    @Test func aMarkStaysUntilTheSessionFileSaysIt() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.ban("ana", rule: 3)
+        #expect(await w.share.send(Self.link, to: [w.ben]).failed.map(\.reason) == [.banned])
+        await w.pair.ana.engine.setSessionFileWriteFails(true)
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("Plain agrees") { await w.pair.ana.probe.account == .banned }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(MessagesSessionFile.read(w.files.session)?.ended == nil, "the write failed")
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark)?.ended == .banned, "so the mark stays")
+        #expect(w.share.state() == .ended(.banned))
+        await w.pair.ana.engine.setSessionFileWriteFails(false)
+        await w.pair.ana.engine.setActive(false)
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("written, the mark gone") {
+            MessagesSessionFile.read(w.files.session)?.ended == .banned && MessagesSessionEndMark.read(w.files.sessionEndMark) == nil
+        }
+        await w.stop()
+    }
+
+    /// A send under way when another sheet hears the session's end: its next request is not made.
+    @Test func aSendUnderWayNoticesAnotherSheetsMark() async throws {
+        let w = try await Self.world(activate: false)
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let token = try #require(try w.pair.ana.secrets.read(.session))
+        await w.pair.server.hold("/devices")
+        let sending = Task { await w.share.send(Self.link, to: [w.ben]) }
+        try await eventually("the first list is asked") { await w.pair.server.waitingCount("/devices") == 1 }
+        MessagesSessionEndMark(generation: session.generation, token: token, ended: .banned).publish(in: w.files)
+        await w.pair.server.release("/devices")
+        let result = await sending.value
+        #expect(result.failed.map(\.reason) == [.banned])
+        #expect(await w.pair.server.count("/devices", by: Self.sheet) == 1, "the second list is not asked")
+        #expect(await w.pair.server.count("POST /v1/bundles", by: Self.sheet) == 0)
+        #expect(w.waiting == 0)
+        await w.stop()
+    }
+
+    /// The app removes only the mark it read: one written since stays. A mark's lock held by a
+    /// process that died is free at once (the kernel releases a `flock`); one held by a live
+    /// process is waited on briefly, never for good.
+    @Test func theMarksLockNeverBlocksAndOnlyTheReadMarkGoes() async throws {
+        let files = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+        let older = MessagesSessionEndMark(generation: 3, token: Data(repeating: 1, count: 32), ended: .signInAgain)
+        let newer = MessagesSessionEndMark(generation: 3, token: Data(repeating: 2, count: 32), ended: .banned)
+        older.publish(in: files)
+        newer.publish(in: files)
+        #expect(!MessagesSessionEndMark.remove(in: files, ifStill: older))
+        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == newer)
+        #expect(MessagesSessionEndMark.remove(in: files, ifStill: newer))
+        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == nil)
+
+        #if os(macOS)
+        // Another process takes the lock and keeps it.
+        let holder = Process()
+        holder.executableURL = URL(fileURLWithPath: "/usr/bin/lockf")
+        holder.arguments = ["-k", files.sessionEndMark.path + ".lock", "/bin/sleep", "30"]
+        try holder.run()
+        defer { if holder.isRunning { holder.terminate() } }
+        try await eventually("held by the other process", seconds: 5) { MessagesSessionEndMark.withLock(files, wait: .zero, {}) == nil }
+        // Alive: the wait ends, and nothing is written, removed or blocked.
+        let start = ContinuousClock.now
+        #expect(!older.publish(in: files))
+        #expect(!MessagesSessionEndMark.remove(in: files, ifStill: newer))
+        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(MessagesSessionEndMark.read(files.sessionEndMark) == nil, "nothing written without the lock")
+        // Killed: the lock is free at once.
+        kill(holder.processIdentifier, SIGKILL)
+        holder.waitUntilExit()
+        #expect(newer.publish(in: files))
+        #expect(MessagesSessionEndMark.remove(in: files, ifStill: newer))
+        #endif
+    }
+
+    /// The mark could not be written (another process held its lock): the sheet that heard the
+    /// end still stops, for this and every later pick.
+    @Test func aSheetThatHeardTheEndStopsWithoutTheMark() async throws {
+        let w = try await Self.world(activate: false)
+        await w.pair.server.ban("ana", rule: 3)
+        // The mark's place is taken by a folder: no mark can be written there.
+        try FileManager.default.createDirectory(at: w.files.sessionEndMark.appending(path: "x"), withIntermediateDirectories: true)
+        let first = await w.share.send(Self.link, to: [w.ben])
+        #expect(first.failed.map(\.reason) == [.banned])
+        #expect(MessagesSessionEndMark.read(w.files.sessionEndMark) == nil)
+        #expect(w.share.state() == .ended(.banned))
+        let asked = await w.pair.server.count("", by: Self.sheet)
+        #expect(await w.share.send(Self.link, to: [w.ben]).isSignedOut)
+        #expect(await w.pair.server.count("", by: Self.sheet) == asked)
+        await w.stop()
+    }
+
+    /// A mark for another token (an earlier sign-in) says nothing: the sheet lists, and Plain
+    /// removes it without asking the server.
+    @Test func aMarkOfAnotherSessionIsIgnoredAndRemoved() async throws {
+        let w = try await Self.world(activate: false)
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        try MessagesSessionEndMark(generation: session.generation, token: Data(repeating: 7, count: 32), ended: .banned).write(to: w.files.sessionEndMark)
+        _ = try await Self.targets(w.share, count: 1)
+        await w.pair.ana.engine.setActive(true)
+        try await eventually("removed") { MessagesSessionEndMark.read(w.files.sessionEndMark) == nil }
+        #expect(await w.pair.server.count("GET /v1/account/status") == 0)
+        #expect(MessagesSessionFile.read(w.files.session)?.ended == nil)
+        await w.stop()
+    }
+
+    /// The file a build before `ended` wrote reads as a working session; a value this build
+    /// does not know reads as ended.
+    @Test func theSessionFileReadsOldAndUnknownEnds() throws {
+        let files = ShareSnapshotTests.folder()
+        defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: files.root, withIntermediateDirectories: true)
+        try Data(#"{"generation":4,"signed_in":true,"v":1}"#.utf8).write(to: files.session)
+        #expect(MessagesSessionFile.read(files.session) == MessagesSessionFile(signedIn: true, generation: 4, accountID: nil, deviceID: nil))
+        try Data(#"{"ended":"later","generation":4,"signed_in":true,"v":1}"#.utf8).write(to: files.session)
+        #expect(MessagesSessionFile.read(files.session)?.ended == .signInAgain)
+    }
 }
 
 /// The same send against a real server: the Go server run locally, or the dev server

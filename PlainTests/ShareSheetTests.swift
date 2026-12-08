@@ -1,7 +1,35 @@
+import ImageIO
 import Messages
 import MessagesCore
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
+
+/// The highest of a value one thread samples until another stops it.
+private final class Highest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = true
+    private var value: Int64
+
+    init(_ start: Int64, sample: @escaping @Sendable () -> Int64) {
+        value = start
+        Thread { [self] in
+            while lock.withLock({ running }) {
+                let now = sample()
+                lock.withLock { value = max(value, now) }
+                usleep(500)
+            }
+        }.start()
+    }
+
+    func stop(_ last: Int64) -> Int64 {
+        lock.withLock {
+            running = false
+            value = max(value, last)
+            return value
+        }
+    }
+}
 
 /// The Share extension's sheet (docs/state-rules.md, "Messages: notifications and sharing"), laid
 /// out in the host app: an extension cannot be loaded into a test. With
@@ -346,6 +374,54 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertTrue(sheet.notice.isHidden)
     }
 
+    /// The server ended the session: nothing to send to, "sign in again", and Save for Later
+    /// keeps what was shared for Plain.
+    func testASessionThatEndedSaysSignInAgainAndOffersSaveForLater() async throws {
+        let (sheet, source) = try await sheet(.ended(.signInAgain))
+        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
+        XCTAssertEqual(sheet.status.text, ShareViewController.signInAgain)
+        XCTAssertEqual(sheet.status.actionTitle, "Save for Later")
+        capture("share-sign-in-again")
+        sheet.saveForLater()
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.saved.count, 1)
+    }
+
+    /// A banned account: one line, nothing to tap but Cancel.
+    func testABannedAccountSaysSoAndOffersNothing() async throws {
+        let (sheet, _) = try await sheet(.ended(.banned))
+        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
+        XCTAssertEqual(sheet.status.text, ShareSession.bannedLine)
+        XCTAssertNil(sheet.status.actionTitle)
+        XCTAssertFalse(sheet.cancelButton.isHidden)
+        capture("share-banned")
+    }
+
+    /// The server refuses the session during a send: the sheet shows the end it read again, once.
+    func testASessionEndDuringSendShowsSignInAgain() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .signedOut]
+        source.result = .ended(.signInAgain)
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
+        XCTAssertEqual(sheet.status.text, ShareViewController.signInAgain)
+        XCTAssertTrue(sheet.notice.isHidden)
+    }
+
+    func testABanDuringSendShowsTheBan() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .banned]
+        source.result = .ended(.banned)
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.grid.isHidden && sheet.sendButton.isHidden)
+        XCTAssertEqual(sheet.status.text, ShareSession.bannedLine)
+        XCTAssertNil(sheet.status.actionTitle)
+    }
+
     func testAPartialSendNamesTheFailedChatAndKeepsItPicked() async throws {
         let (sheet, source) = try await sheet(.ready(Self.targets))
         source.failing = ["Leo": .notSaved, "Trip to Lisbon": .conversationGone]
@@ -559,6 +635,49 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertLessThan(grown, 24, "300 faces cost at most the face cache and a screen of cells")
     }
 
+    /// The extension's picture decodes (a page's picture, a shared photo) on whatever runs the
+    /// test, the device included: ImageIO's thumbnail, never the whole picture. Each format's
+    /// worst moment is printed; a GIF past the extension's cap is refused from its header.
+    func testLargePicturesDecodeLight() async throws {
+        let cap = CardBuilder.shareExtensionWholeDecodePixels
+        let cases: [(String, Int, Int, UTType)] = [
+            ("jpeg 8000x6000", 8000, 6000, .jpeg), ("png 4000x3000", 4000, 3000, .png), ("heic 8000x6000", 8000, 6000, .heic),
+            ("gif 2048x2048", 2048, 2048, .gif), ("gif 7000x7000", 7000, 7000, .gif),
+        ]
+        for (name, width, height, type) in cases {
+            let data = try XCTUnwrap(autoreleasepool { Self.noisyPicture(width: width, height: height, type: type) })
+            try await Task.sleep(for: .milliseconds(300))
+            let base = Self.footprint()
+            let highest = Highest(base) { Self.footprint() }
+            let made = autoreleasepool { CardBuilder.thumbnail(data, wholeDecodePixels: cap) != nil }
+            let grown = Double(highest.stop(Self.footprint()) - base) / 1_048_576
+            print("share memory: decode \(name), \(data.count / 1024) KB: peak +\(String(format: "%.1f", grown)) MB, \(made ? "made" : "refused")")
+            XCTAssertEqual(made, name != "gif 7000x7000", name)
+            XCTAssertLessThan(grown, 60, name)
+        }
+    }
+
+    /// A photo-like picture: a gradient with blocks over it, so it compresses as a photo does.
+    nonisolated private static func noisyPicture(width: Int, height: Int, type: UTType) -> Data? {
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ), let gradient = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceRGB(),
+            colors: [UIColor.systemOrange.cgColor, UIColor.systemBlue.cgColor] as CFArray, locations: [0, 1]
+        ) else { return nil }
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: width, y: height), options: [])
+        for i in 0..<4000 {
+            context.setFillColor(CGColor(red: Double(i % 7) / 7, green: 0.5, blue: Double(i % 3) / 3, alpha: 1))
+            context.fill(CGRect(x: (i * 7919) % width, y: (i * 104_729) % height, width: 37, height: 23))
+        }
+        guard let image = context.makeImage() else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
     private static func id16(_ n: Int) -> ID16 {
         var bytes = Data(repeating: 0, count: 16)
         bytes[14] = UInt8(n >> 8 & 0xFF)
@@ -566,7 +685,7 @@ final class ShareSheetTests: XCTestCase {
         return ID16(bytes)!
     }
 
-    private static func footprint() -> Int64 {
+    nonisolated private static func footprint() -> Int64 {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {

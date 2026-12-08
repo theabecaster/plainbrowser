@@ -78,7 +78,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   to the no tabs state by closing the last tab in both regular and private mode". Leaving (and
   entering) private is now one 0.35 s crossfade of the whole screen, Night to paper and back, the
   field rising inside it (`Motion.modeChange`). Closing the last tab of a list, regular or
-  private, leaves that list with no tabs whatever the other list holds: no Close Tab, "+" or New
+  private, leaves that list with no tabs whatever the other list holds, at rest with the keyboard down: no Close Tab, "+" or New
   Tab card, no card and 0 on its side of the switcher, which shows its empty state; Private stays
   Night with Leave Private and Search. Leaving Private still drops an empty private tab. See
   docs/decisions.md, "No tabs in either list; the mode changes in one crossfade".

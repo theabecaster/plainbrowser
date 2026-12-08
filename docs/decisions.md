@@ -11718,9 +11718,10 @@ Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both
 - **A New Tab of a list with no tabs takes its fallback**, also while another list is on screen
   (`offscreenLoneFallback`: New Tab, New Private Tab, the switcher's empty-list button, a link
   arriving), so an empty tab nobody opened never appears beside the new one.
-- **The search field still opens after the last close**, in both modes, as before (2026-12-01):
-  the owner named regular's last close as the state he wants. If "no tabs" should rest without
-  the keyboard, that is one line in `closeTab` for both modes.
+- **The last close rests, keyboard down** (lead, for the owner's "go to the no tabs state",
+  2026-12-07): closing a list's last tab, Close All, and the switcher's last card end on the
+  fallback's start screen with no field, in both modes. Until then the search field opened there
+  (2026-12-01, "the search field still opens after the last close"), which read as a New Tab.
 - **The mode changes as one crossfade, 0.35 s ease in and out** (`Motion.modeChangeDuration`,
   `Motion.modeChange`; docs/ui-motion.md §3). `show(_:)` lays a render-server picture of the
   page area (`snapshotView(afterScreenUpdates: false)`) over the panes and fades it out once the

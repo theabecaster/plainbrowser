@@ -602,12 +602,12 @@ extension BrowserViewController {
             show(next)
         } else {
             // A window always shows a tab (principle 1): the list's fallback takes the screen,
-            // with the search field, as the start screen after the last tab always had. The
-            // switcher opens it as it leaves (`galleryLastTabClosed`). The last private tab's is
-            // private, in a fresh private session (the old one ended with it): the window stays
-            // private until the user leaves (owner D3 = A).
+            // and it rests there: the start screen with no tabs, keyboard down, in both modes
+            // (owner, 2026-12-07: "go to the no tabs state"; until then the search field opened,
+            // which read as a new tab). The last private tab's is private, in a fresh private
+            // session (the old one ended with it): the window stays private until the user
+            // leaves (owner D3 = A).
             showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
-            if offer != .gallery { beginAddressEditing() }
         }
     }
 

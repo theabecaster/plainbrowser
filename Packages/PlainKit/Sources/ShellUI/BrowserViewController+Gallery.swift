@@ -626,11 +626,10 @@ extension BrowserViewController: GalleryHost {
         let batch = wasPrivate ? nil : tabsUI.galleryCloseBatch
         let screenTabOpen = currentTab.map { session.tabs.entry($0.id) != nil } ?? false
         let otherCount = session.tabs.userTabCount(private: !wasPrivate)
-        // The close left the list's fallback on screen (principle 1): the start screen with its
-        // search field, as the last close anywhere else.
+        // The close left the list's fallback on screen (principle 1): the start screen with no
+        // tabs, at rest, as the last close anywhere else (owner, 2026-12-07).
         if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == wasPrivate {
             dismissGalleryFading()
-            beginAddressEditing()
             if let batch { offerReopen(batch) }
             return
         }

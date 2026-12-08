@@ -179,16 +179,22 @@ final class PrivateModeTests: XCTestCase {
         // Never an empty switcher, and never out of private (owner D3, D10): the switcher leaves
         // for a fresh empty private tab, its field up, in a new private session.
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3), "the switcher leaves")
-        let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
+        expectNoField(app, "Close All rests on the private start screen")
         XCTAssertFalse(app.buttons["toastButton"].exists, "private tabs never come back")
-        close(app, .grabber)
         expectPrivateStart(app, "after Close All Private Tabs")
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
         XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)
     }
 
     // MARK: No tabs (owner, 2026-12-07)
+
+    /// The search field stays closed: the screen rests with the keyboard down.
+    private func expectNoField(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 3), "\(why): the bar", file: file, line: line)
+        Thread.sleep(forTimeInterval: 0.8)
+        let field = app.textFields["searchField"]
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "\(why): no field opens by itself", file: file, line: line)
+    }
 
     /// The tabs menu offers no Close Tab: nothing is open in this list.
     private func expectNoCloseTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
@@ -216,10 +222,10 @@ final class PrivateModeTests: XCTestCase {
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
-        let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "the field, as after the last regular close")
-        close(app, .grabber)
+        // The "no tabs" screen, at rest: no field opens by itself (owner, 2026-12-07).
+        expectNoField(app, "the last private close rests")
         expectPrivateStart(app, "the last private tab closed")
+        let field = app.textFields["searchField"]
         expectNoCloseTab(app)
 
         let gallery = openGallery(app)
@@ -265,9 +271,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
 
         tabsMenu(app, pick: "Close Tab")
-        let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus)
-        close(app, .grabber)
+        expectNoField(app, "the last regular close rests")
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "still regular")
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the start screen")
         expectNoCloseTab(app)
@@ -744,9 +748,6 @@ final class PrivateModeTests: XCTestCase {
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
-        pause(1)
-        shotScreens("nt-1-private-closed-field")
-        close(app, .grabber)
         expectPrivateStart(app, "no private tabs")
         pause(1)
         shotScreens("nt-2-private-no-tabs")

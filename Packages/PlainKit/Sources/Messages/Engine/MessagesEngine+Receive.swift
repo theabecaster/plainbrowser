@@ -359,6 +359,11 @@ extension MessagesEngine {
                     let clears = state == .deleted && moves
                     if moves {
                         try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [state.rawValue, id])
+                        // A request deleted elsewhere, or a new one: an Accept tapped here for
+                        // the earlier one is owed no statement (protocol §10A).
+                        if state == .deleted || (state == .request && current != .request) {
+                            try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE id = ?", arguments: [id])
+                        }
                     }
                     try db.execute(
                         sql: "UPDATE conversation SET muted_until = ?, request_generation = coalesce(?, request_generation) WHERE id = ?",
@@ -627,14 +632,26 @@ extension MessagesEngine {
         // member's statement decides: one that holds is the accept, one that does not never is,
         // and none counts only before the cut-over. A message of theirs that the history log
         // brings later ends the wait then (`applyBody`).
+        // Who the other member is comes from the commit, and what the server says of this
+        // account's own state there decides nothing about the wait: a list without them, or with
+        // someone else, is a DM that waits.
         var proven = false
-        if commit.commit.kind == .dm, mine == .accepted, !outgoing, commit.commit.actorAccount == account,
-           let them = info.members.first(where: { $0.accountID != account }),
-           Identifiers.dmConversationID(account, them.accountID) == conversation {
-            switch await judgeAccept(them.proof, conversation: conversation, peer: them.accountID) {
-            case .proven: proven = true
-            case .refused: outgoing = true
-            case .bare: outgoing = await acceptProofRequired()
+        let ownMade = commit.commit.kind == .dm && commit.commit.actorAccount == account
+        if ownMade {
+            let peer = chain.receiveState.members.map(\.account).first { $0 != account }
+            let them = peer.flatMap { p in info.members.first { $0.accountID == p } }
+            if let peer, Identifiers.dmConversationID(account, peer) == conversation {
+                switch await judgeAccept(them?.proof, conversation: conversation, peer: peer) {
+                case .proven:
+                    proven = true
+                    outgoing = false
+                case .refused: outgoing = true
+                case .bare:
+                    let required = await acceptProofRequired()
+                    outgoing = required || them == nil || them?.state == .request
+                }
+            } else {
+                outgoing = true
             }
         }
         let acceptProven = proven, asked = outgoing
@@ -656,7 +673,11 @@ extension MessagesEngine {
                         sql: "UPDATE conversation SET added_by_contact_id = ? WHERE id = ?", arguments: [try db.contactID(adder, nowMs: now), id]
                     )
                 }
-                if asked { try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id]) }
+                // The server's word for a DM this account made, taken above: not once the
+                // cut-over is stored.
+                if try asked || (ownMade && !acceptProven && !Self.bareAcceptCounts(in: db)) {
+                    try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id])
+                }
                 if acceptProven { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE id = ?", arguments: [id]) }
             }
             try self.commitQueue(row.q, in: db)
@@ -1230,6 +1251,7 @@ extension MessagesEngine {
             try self.commitQueue(r.q, in: db)
             guard let id = try db.conversationRowID(r.conversationID) else { return false }
             if proven { return try Self.noteProvenAccept(conversationRow: id, nowMs: now, in: db) }
+            guard try Self.bareAcceptCounts(in: db) else { return false }
             guard try db.int(
                 "SELECT 1 FROM conversation c JOIN contact p ON p.id = c.peer_contact_id WHERE c.id = ? AND c.kind = 0 AND c.outgoing_request = 1 AND p.state != ?",
                 [id, StoredContactState.deleted.rawValue]

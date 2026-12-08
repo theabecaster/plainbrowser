@@ -552,6 +552,7 @@ extension MessagesEngine {
         chains = [:]
         acceptLatched = false
         acceptLatchRead = false
+        acceptLatchStored = false
         offered = [:]
         dataKeys = nil
         lastSettings = nil
@@ -1331,6 +1332,7 @@ extension MessagesEngine {
         chains = [:]
         acceptLatched = false
         acceptLatchRead = false
+        acceptLatchStored = false
         offered = [:]
         dataKeys = nil
         lastSettings = nil

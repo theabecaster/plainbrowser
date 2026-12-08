@@ -18,6 +18,7 @@ extension MessagesEngine {
     }
 
     static let acceptLatchKey = "accept.proof-required"
+    static let acceptLatchFile = "accept-proof-required"
 
     /// A message the DM's other member wrote, held by this device: checked when it was stored
     /// (protocol §8), or brought by the account's own history log. Never a placeholder for a
@@ -28,61 +29,90 @@ extension MessagesEngine {
                 AND pw.seq IS NOT NULL AND pw.kind IN (0, 1, 2, 5, 6))
         """
 
+    /// The cut-over as the store holds it, for the transaction that would apply a bare accept:
+    /// false once the sweep (`requireProofs`) committed. Either that transaction commits first
+    /// and the sweep sees what it did, or it runs after and applies nothing.
+    nonisolated static func bareAcceptCounts(in db: Database) throws -> Bool { try db.engineValue(acceptLatchKey) == nil }
+
+    /// The cut-over outside the account's data: a file beside the store that Sign Out leaves, so
+    /// a phone that passed the date stays past it for the next account and after a clock set back.
+    private var phoneLatch: URL? { config.directory?.appending(path: Self.acceptLatchFile) }
+
     /// Whether a bare accept no longer counts. One way: a phone that passed the date once stays
     /// past it, whatever its clock says later. The first time, every DM this account created
-    /// whose accept was never proved waits again (`requireProofs`).
+    /// whose accept was never proved waits again (`requireProofs`); until that is stored, each
+    /// call tries it again, and the answer is already yes.
     func acceptProofRequired() async -> Bool {
-        if acceptLatched { return true }
-        guard let store else { return false }
+        if acceptLatchStored { return true }
+        guard let store else { return acceptLatched || nowMs >= acceptProofFrom }
+        let epoch = sessionEpoch
         if !acceptLatchRead {
             let stored = try? await store.read { db in try db.engineValue(Self.acceptLatchKey) != nil }
+            guard epoch == sessionEpoch else { return true }
             // Unread (the store failed): asked again next time, never taken as "not yet".
-            guard let stored else { return nowMs >= acceptProofFrom }
+            guard let stored else { return acceptLatched || nowMs >= acceptProofFrom }
             acceptLatchRead = true
-            if stored { acceptLatched = true }
-            if acceptLatched { return true }
+            if stored {
+                acceptLatched = true
+                acceptLatchStored = true
+                return true
+            }
+            if let phoneLatch, FileManager.default.fileExists(atPath: phoneLatch.path) { acceptLatched = true }
         }
-        guard nowMs >= acceptProofFrom else { return false }
-        acceptLatched = true
-        await requireProofs()
+        if !acceptLatched {
+            guard nowMs >= acceptProofFrom else { return false }
+            acceptLatched = true
+        }
+        if !acceptSweepRunning {
+            acceptSweepRunning = true
+            let done = await requireProofs()
+            acceptSweepRunning = false
+            if done, epoch == sessionEpoch { acceptLatchStored = true }
+        }
         return true
     }
 
     /// The cut-over, once: a DM this account created that no longer waits, with no proof that
     /// the other member accepted, waits again. An accept taken on the server's word before the
     /// date does not outlive it. The connect's recheck then asks the server for each statement.
-    private func requireProofs() async {
-        guard let store, let own else { return }
-        let candidates = (try? await store.read { db in
-            try String.fetchAll(db, sql: """
-                SELECT c.server_id FROM conversation c
-                WHERE c.kind = 0 AND c.state = 0 AND c.outgoing_request = 0 AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
-                """)
-        }) ?? []
-        var asked: [String] = []
+    /// One transaction decides and stores the mark; false when it did not commit (tried again).
+    /// A DM whose creator cannot be read waits too: the recheck ends that when it can.
+    private func requireProofs() async -> Bool {
+        guard let store, let own else { return false }
+        let unproved = """
+            SELECT c.server_id FROM conversation c
+            WHERE c.kind = 0 AND c.state = 0 AND c.outgoing_request = 0 AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
+            """
+        guard let candidates = try? await store.read({ db in try String.fetchAll(db, sql: unproved) }) else { return false }
+        // DMs the other member made: their create commit is their word, nobody waits there.
+        var theirs = Set<String>()
         for id in candidates {
-            guard let conversation = ID16(uuidString: id), let create = await chain(of: conversation)?.receive.first?.commit,
-                  create.commit.actorAccount == own.account
-            else { continue }
-            asked.append(id)
-        }
-        let waits = asked
-        _ = try? await store.write { db in
-            try db.setEngineValue(Self.acceptLatchKey, Data([1]))
-            for id in waits {
-                try db.execute(
-                    sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ? AND outgoing_request = 0 AND accept_proven = 0", arguments: [id]
-                )
+            if let conversation = ID16(uuidString: id), let create = await chain(of: conversation)?.receive.first?.commit,
+               create.commit.kind == .dm, create.commit.actorAccount != own.account {
+                theirs.insert(id)
             }
         }
-        guard !waits.isEmpty else { return }
+        let exempt = theirs
+        guard let waits = try? await store.write({ db -> [String] in
+            let asked = try String.fetchAll(db, sql: unproved).filter { !exempt.contains($0) }
+            for id in asked {
+                try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [id])
+            }
+            try db.setEngineValue(Self.acceptLatchKey, Data([1]))
+            return asked
+        }) else { return false }
+        if let phoneLatch { try? Data().write(to: phoneLatch) }
+        guard !waits.isEmpty else { return true }
         await publishAll()
         for id in waits { emit(.messagesChanged(conversationID: id)) }
+        return true
     }
 
     /// What a statement the server handed over is worth for the DM with `peer` (protocol §10A
     /// "Checking one"). The acceptor's device key comes from the lists this device accepted for
-    /// them; a device none of them names is looked up once.
+    /// them, never from a pin held for review (`bootstrapDeviceKey`). A device none of them
+    /// names is looked up: the current list once, then the account's earlier lists (a restored
+    /// phone knows only the newest, and the friend may have accepted on a phone since replaced).
     func judgeAccept(_ proof: Wire.AcceptProof?, conversation: ID16, peer: ID16) async -> AcceptVerdict {
         guard let proof else { return .bare }
         guard case .signed(let signed) = proof, let own, let create = await chain(of: conversation)?.receive.first?.commit,
@@ -91,7 +121,8 @@ extension MessagesEngine {
         let device = signed.statement.acceptorDevice
         await loadPins([peer])
         if historicalKey(peer, device) == nil, trust[peer]?.state != .changed { _ = try? await refreshDevices(peer) }
-        guard let key = historicalKey(peer, device), signed.isSigned(by: key) else { return .refused }
+        await learnEarlierDevices([(peer, device)])
+        guard let key = trust[peer]?.bootstrapDeviceKey(device), signed.isSigned(by: key) else { return .refused }
         return .proven
     }
 
@@ -177,16 +208,28 @@ extension MessagesEngine {
 
     /// At each connect: the statements the server does not hold yet go again, each signed anew.
     /// Only for accepts the person made on this device (`accept_owed`): a row that says another
-    /// device accepted is the server's word, and this device signs nothing on it.
+    /// device accepted is the server's word, and this device signs nothing on it. An Accept whose
+    /// answer never came (the request still shows here) is finished the same way; one the person
+    /// has since deleted, or whose sender they blocked, is not (`accept_owed` cleared, or skipped).
     func sendOwedAccepts() async {
         guard let store, !owedAcceptsRunning else { return }
         owedAcceptsRunning = true
         defer { owedAcceptsRunning = false }
         let owed = (try? await store.read { db in
-            try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE accept_owed = 1 AND kind = 0 AND state = 0 LIMIT ?", arguments: [FixedChoices.messagesRequestRecheckLimit])
+            try Row.fetchAll(
+                db, sql: """
+                    SELECT c.server_id, c.state FROM conversation c WHERE c.accept_owed = 1 AND c.kind = 0 AND c.state IN (0, 1)
+                      AND NOT EXISTS (SELECT 1 FROM contact p JOIN block b ON b.account_id = p.account_id WHERE p.id = c.peer_contact_id)
+                    LIMIT ?
+                    """,
+                arguments: [FixedChoices.messagesRequestRecheckLimit]
+            ).map { (id: $0["server_id"] as String, pending: ($0["state"] as Int64) == StoredConversationState.request.rawValue) }
         }) ?? []
-        for id in owed.compactMap(ID16.init(uuidString:)) {
-            _ = try? await authed { token throws(APIError) in try await self.postAccept(id, token: token) }
+        for row in owed {
+            guard let id = ID16(uuidString: row.id),
+                  (try? await authed { token throws(APIError) in try await self.postAccept(id, token: token) }) != nil
+            else { continue }
+            if row.pending { await finishAccept(id) }
         }
     }
 }

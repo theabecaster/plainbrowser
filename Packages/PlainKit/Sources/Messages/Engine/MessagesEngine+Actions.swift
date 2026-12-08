@@ -89,6 +89,12 @@ extension MessagesEngine {
             // accept from it, not from the server's word.
             try await authed { token throws(APIError) in try await self.postAccept(conversation, token: token) }
         } catch { throw surfaced(error) }
+        await finishAccept(conversation)
+    }
+
+    /// The server took the accept: the request is a conversation here, and its sender a friend.
+    func finishAccept(_ conversation: ID16) async {
+        guard let store else { return }
         _ = try? await store.write { db in
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])
             try db.execute(
@@ -99,7 +105,7 @@ extension MessagesEngine {
         await sendProfileIfNeeded(conversation)
         await recheckHeldInConversation(conversation)
         await publishAll()
-        emit(.messagesChanged(conversationID: requestID))
+        emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
     private func recheckHeldInConversation(_ conversation: ID16) async {
@@ -138,7 +144,7 @@ extension MessagesEngine {
         } catch { throw surfaced(error) }
         _ = try? await store.write { db in
             try Self.clearConversation(row.id, in: db)
-            try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row.id])
+            try db.execute(sql: "UPDATE conversation SET state = 3, accept_owed = 0 WHERE id = ?", arguments: [row.id])
         }
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()

@@ -13204,5 +13204,17 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   the statement is marked owed before it is sent). A replayed proof could send the name after a
   block (effects once; block checked where the profile is queued). Polish: wording on removed
   devices and deletion (rewritten).
+- **Code review round 1 (Codex): 10 blocking, 1 polish, all fixed.** A new phone's first read of
+  a DM trusted the server's member list (the peer now comes from the commit; a DM this account
+  made waits unless proved). A pin held for review could prove an accept (never). Sign Out
+  erased the cut-over (kept in a file beside the store too). A failed cut-over sweep counted as
+  done (one transaction with the mark, retried until it commits; bare accepts check the mark in
+  their own transaction). A name could be queued on a connection open across the date (checked
+  before any profile is queued). A statement that did not hold still released held photos before
+  the date (releases nothing). An Accept whose answer was lost stayed owed for good (finished at
+  the next connect; ended by delete, a newer request or a block). A restored phone could not
+  check a statement signed on a phone since replaced (earlier lists are fetched). A block made
+  while the profile photo went up did not stop the name (checked again when it is queued). A
+  statement verified while creating a DM was not kept (kept).
 - **Open for the owner before 2027-03-15.** Whether a phone on which the person accepted Ana in a
   group may sign for a later DM with her by itself, so that case does not show as Requested.

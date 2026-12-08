@@ -375,7 +375,7 @@ extension MessagesEngine {
                 // side deleted takes this send as its new one; the next send held marks it again.)
                 // The server's word: past the cut-over a send it takes ends no wait, and the
                 // connect's recheck asks for the accept's proof instead (protocol §10A).
-                if !proofRequired {
+                if try !proofRequired && Self.bareAcceptCounts(in: db) {
                     try db.execute(
                         sql: """
                             UPDATE conversation SET outgoing_request = 0 WHERE id = ?
@@ -836,18 +836,33 @@ extension MessagesEngine {
         // hold is never an accept; none at all counts only before the cut-over, unless this
         // device already holds their message. A DM made again after the server lost it keeps
         // what this device knew.
+        var proved = false, bare = false
         if !asked, !replacing, signed.commit.actorAccount == own.account {
             switch await judgeAccept(them?.proof, conversation: conversation, peer: peer) {
-            case .proven: break
+            case .proven: proved = true
             case .refused: asked = true
             case .bare:
+                bare = true
                 if await acceptProofRequired() { asked = !(await acceptEvident(conversation)) }
             }
         }
-        // Their accept may have landed while this waited: it wins.
-        if asked, !acceptsWhileCreating.contains(conversation) {
-            _ = try? await store.write { db in
+        // Their accept may have landed while this waited: it wins (it was judged where it came).
+        let waits = asked && !acceptsWhileCreating.contains(conversation)
+        let landed = acceptsWhileCreating.contains(conversation), kept = proved, word = bare
+        _ = try? await store.write { db in
+            // The statement that held is kept: the cut-over asks nobody again who proved it.
+            if kept { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE server_id = ?", arguments: [conversation.uuidString]) }
+            // The server's word, taken above, counts for nothing once the cut-over is stored.
+            if waits {
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
+            } else if try word && !landed && !Self.bareAcceptCounts(in: db) {
+                try db.execute(
+                    sql: """
+                        UPDATE conversation AS c SET outgoing_request = 1
+                        WHERE c.server_id = ? AND c.accept_proven = 0 AND NOT \(Self.peerWroteSQL)
+                        """,
+                    arguments: [conversation.uuidString]
+                )
             }
         }
         acceptsWhileCreating.remove(conversation)

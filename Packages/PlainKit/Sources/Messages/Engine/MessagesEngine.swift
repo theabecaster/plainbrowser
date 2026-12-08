@@ -290,6 +290,9 @@ actor MessagesEngine: MessagesBackend {
     /// from the store once, and never false again after.
     var acceptLatched = false
     var acceptLatchRead = false
+    /// The cut-over's sweep committed (`requireProofs`): nothing more to do, ever.
+    var acceptLatchStored = false
+    var acceptSweepRunning = false
     /// `FixedChoices.messagesAcceptProofRequiredFromMs`; tests move it.
     var acceptProofFrom = FixedChoices.messagesAcceptProofRequiredFromMs
     /// One pass of `sendOwedAccepts` at a time.

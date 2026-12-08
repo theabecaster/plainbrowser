@@ -60,9 +60,12 @@ extension MessagesEngine {
     }
 
     /// Ana ("Ana Lopez") has added Ben ("Ben Ortiz"): a request he has not answered.
-    private func asked(proofsFrom: UInt64 = 0) async throws -> (ana: TestDevice, ben: TestDevice, conversation: String, anaID: String, benID: String) {
+    private typealias Asked = (ana: TestDevice, ben: TestDevice, conversation: String, anaID: String, benID: String, cloud: InMemorySecretStore)
+
+    private func asked(proofsFrom: UInt64 = 0) async throws -> Asked {
         await server.setDMRequestsAtCreate(true)
-        let ana = try await signUp("ana", name: "Ana Lopez")
+        let cloud = InMemorySecretStore()
+        let ana = try await signUp("ana", name: "Ana Lopez", cloud: cloud)
         let ben = try await signUp("ben", name: "Ben Ortiz")
         await ana.engine.setAcceptProofFrom(proofsFrom)
         await ben.engine.setAcceptProofFrom(proofsFrom)
@@ -70,12 +73,12 @@ extension MessagesEngine {
         let conversation = try await ana.engine.add(check, n: nil)
         try await eventually("Ben's request") { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
         try await eventually("Ana waits") { await waits(ana, conversation) == true }
-        return (ana, ben, conversation, await ana.accountID, await ben.accountID)
+        return (ana, ben, conversation, await ana.accountID, await ben.accountID, cloud)
     }
 
     /// Nothing of an accept happened on Ana's phone: she waits, Ben has no name of hers.
     /// `name`: false where Ana wrote Ben something meanwhile, which carries her name by design.
-    private func expectStillAsked(_ t: (ana: TestDevice, ben: TestDevice, conversation: String, anaID: String, benID: String), name checksName: Bool = true) async throws {
+    private func expectStillAsked(_ t: Asked, name checksName: Bool = true) async throws {
         try await Task.sleep(for: .milliseconds(400))
         #expect(await flags(t.ana, t.conversation) == "waits=1 proven=0 owed=0")
         #expect(await waits(t.ana, t.conversation) == true)
@@ -184,11 +187,29 @@ extension MessagesEngine {
         }
         await server.forgeAccepted(t.conversation, by: t.benID, proof: proof, to: "ana")
         try await expectStillAsked(t)
+        // A held photo stays held on such an answer, though a bare accept still counts today.
+        let picks = MediaTests.Picks()
+        _ = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: t.ana, in: t.conversation)
+        let store = try #require(await t.ana.engine.store)
+        try await eventually("the photo is held") {
+            ((try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE state = 6 AND last_error = ?", [MessagesEngine.uploadHeld]) }) ?? nil) == 1
+        }
+        let reserves = await server.count("POST /v1/attachments")
         await server.pretendAccepted(id, member: benID, proof: proof)
         await server.dropStreams()
         try await eventually("connected again") { await t.ana.probe.connection == .connected }
-        try await expectStillAsked(t)
+        try await expectStillAsked(t, name: false)
+        #expect(await server.count("POST /v1/attachments") == reserves)
         #expect(await t.ana.engine.peerAccepted(accountID: t.benID) == false)
+        // A new phone of Ana's reads the same answer when it first learns of the DM: it waits.
+        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: t.cloud)
+        await new.engine.setAcceptProofFrom(.max)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the new phone is ready", seconds: 30) { await new.probe.account.isReady }
+        try await connect(new)
+        try await eventually("the DM is there", seconds: 30) { await waits(new, t.conversation) != nil }
+        #expect(await flags(new, t.conversation) == "waits=1 proven=0 owed=0")
+        await stop(new)
         if let cat { await stop(cat) }
         await stop(t.ana, t.ben)
     }
@@ -264,6 +285,53 @@ extension MessagesEngine {
         try await eventually("no longer owed", seconds: 30) { await flags(t.ben, t.conversation).hasSuffix("owed=0") }
         try await eventually("proved on Ana's phone", seconds: 30) { await flags(t.ana, t.conversation) == "waits=0 proven=1 owed=0" }
         await stop(t.ana, t.ben)
+    }
+
+    /// Past the cut-over, a new phone of Ana's that first learns of the DM takes neither "Ben
+    /// accepted" nor a member list without Ben as an accept: it waits.
+    @Test func aNewPhoneTakesNoBareAcceptPastTheCutOver() async throws {
+        let t = try await asked()
+        let id = try #require(ID16(uuidString: t.conversation)), benID = try #require(ID16(uuidString: t.benID))
+        await server.pretendAccepted(id, member: benID)
+        let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: t.cloud)
+        await new.engine.setAcceptProofFrom(0)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the new phone is ready", seconds: 30) { await new.probe.account.isReady }
+        try await connect(new)
+        try await eventually("the DM is there", seconds: 30) { await waits(new, t.conversation) != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await flags(new, t.conversation) == "waits=1 proven=0 owed=0")
+        #expect(await name(t.ben, of: t.anaID) == nil)
+        await stop(t.ana, t.ben, new)
+    }
+
+    /// The cut-over is the phone's, not the account's: Sign Out removes the account's data and
+    /// leaves the mark, so a clock set back before the next sign-in changes nothing.
+    @Test func signOutKeepsTheCutOver() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-accept-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
+        await first.engine.setAcceptProofFrom(.max)
+        try await first.signUp(name: "ana", handle: "ana")
+        #expect(await first.engine.acceptProofRequired() == false)
+        await first.engine.setAcceptProofFrom(0)
+        #expect(await first.engine.acceptProofRequired())
+        await first.engine.signOut()
+        await first.engine.leavingTask?.value
+        await first.engine.setActive(false)
+        await first.probe.stop()
+        // Plain starts again with its clock set back, and someone signs up.
+        let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory)
+        await again.engine.setAcceptProofFrom(.max)
+        try await again.signUp(name: "cat", handle: "cat")
+        #expect(await again.engine.acceptProofRequired())
+        // Another phone, never past the date: not yet.
+        let other = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        try await other.signUp(name: "dan", handle: "dan")
+        await other.engine.setAcceptProofFrom(.max)
+        #expect(await other.engine.acceptProofRequired() == false)
+        await stop(again, other)
     }
 
     // MARK: Several phones

@@ -1113,8 +1113,10 @@ at the accept a reply with a photo or file makes before its upload. Only in a DM
 commit the other account signed. A fresh one is signed for each try. The conversation is marked
 owed in the device's database before the request goes, and the mark is cleared only by the
 server's answer: that it holds the statement, or an error (the person then sees the accept fail).
-A quit, a lost answer or an older server leaves it owed, and each connect sends it again for a
-request this device shows as accepted. A reply needs none: the
+A quit, a lost answer or an older server leaves it owed, and each connect sends it again; where
+the request still shows on this device (the answer never came), that finishes the accept here
+too. Deleting the request, a newer request in its place, or a block of its sender ends the debt:
+nothing is signed for an Accept the person took back. A reply needs none: the
 message is the proof, and it cannot arrive without itself.
 
 **Checking one [requester, server].** All must hold, else the statement counts for nothing:
@@ -1125,9 +1127,11 @@ message is the proof, and it cannot arrive without itself.
 3. `requester_account` is the checker's own account (the server: the other member) and is that
    commit's actor. `acceptor_account` is the DM's other member.
 4. `acceptor_device` is a device of `acceptor_account` in a list of the chain this device accepted
-   (§5; a list of a pending identity change never counts), and `sig` verifies under its key. An
-   unknown device: fetch the list once and try again. **[server]** the device is the session's
-   own, in the current list.
+   (§5), and `sig` verifies under its key. A list of a pending identity change never counts, and
+   nothing counts from a pin held for review (§6). An unknown device: fetch the current list
+   once, then the account's earlier lists (`GET …/devices/history`, kept only where they link to
+   the accepted chain), and try again. **[server]** the device is the session's own, in the
+   current list.
 5. `issued_at` is not before the create commit's `issued_at` minus 10 minutes, and not more than
    10 minutes ahead of the checker's clock (**[server]** within 10 minutes either way).
 6. **[requester]** The acceptor's account is not one this phone knows to be deleted.
@@ -1144,12 +1148,16 @@ message is the proof, and it cannot arrive without itself.
   cut-over, `messagesAcceptProofRequiredFrom` (2027-03-15), because builds from before 2026-12-08
   sign nothing.
 - **The cut-over is one-way and reaches back.** The first time a phone finds its clock past the
-  date it stores that, and a later clock never undoes it. At that moment every DM this account
-  created that does not wait and has no proof (no statement kept, no message of theirs) waits
-  again: an accept taken on the server's word does not outlive the date. From then a DM this
-  account creates waits from its creation whatever state the server reports, a send the server
-  takes ends no wait, and held photos and files are not offered to the server again while the DM
-  waits.
+  date it stores that, and a later clock never undoes it. In one transaction with that mark,
+  every DM this account created that does not wait and has no proof (no statement kept, no
+  message of theirs) waits again: an accept taken on the server's word does not outlive the date.
+  A DM whose creator cannot be read then waits too. Until the transaction commits the answer is
+  already "proof required" and every later call tries it again; every write that would apply a
+  bare accept reads the mark in its own transaction, so none slips past it. The check runs at
+  each connect, before any name or photo is queued, and when a send settles. The mark is also
+  kept in a file beside the store that Sign Out leaves. From then a DM this account creates waits
+  from its creation whatever the server reports of either member, a send the server takes ends
+  no wait, and held photos and files are not offered to the server again while the DM waits.
 - **Legacy.** A friend who accepted on a build from before proofs and has written since is proved
   by that message, on this phone and on any phone that reads the history log. One who accepted by
   Accept on such a build and never wrote shows as waiting from the cut-over until they write: no
@@ -1182,6 +1190,9 @@ Limits, none claimed closed:
 - **Deletion and blocks** are the server's to tell. A deleted account the phone has not heard of
   still counts. A decline (a deleted request) and a block make no statement and tell the
   requester nothing, as before.
+- **A phone that never passed the date.** The mark lives on the phone. A new install whose clock
+  is set before the date takes bare accepts as an old phone did; nothing signed tells a phone
+  the true time.
 - **The window before the cut-over.** Until the date, a server can drop the statement and show the
   bare state, and a new build takes it as an old build's accept. No signed place exists to
   announce "this account signs accepts" that old builds would not refuse (device lists and prekeys

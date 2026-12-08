@@ -714,7 +714,7 @@ extension MessagesEngine {
                 try await self.api.call("GET", "/v1/conversations/\(c.id)", token: token)
             }
             guard let info else { continue }
-            var waits = c.waiting
+            var waits = c.waiting, refused = false
             let others = info.members.filter { $0.accountID != own.account }
             // The answer must be about this DM: its id, and the one other member whose DM it is
             // (a DM's id is its two members', protocol §4).
@@ -730,13 +730,16 @@ extension MessagesEngine {
                     } else if others[0].state == .accepted, !(await acceptProofRequired()) {
                         waits = !(await healAccept(conversation, by: others[0].accountID, proven: false))
                     }
-                case .refused: Self.log.error("a conversation's accept statement does not hold; ignored")
+                case .refused:
+                    refused = true
+                    Self.log.error("a conversation's accept statement does not hold; ignored")
                 }
             }
             // Held photos and files ask again once nobody there is a request. Past the cut-over,
             // in a DM that still waits for a proved accept, "nobody is a request" is the server's
-            // word, and they stay held.
-            if c.uploads, !others.contains(where: { $0.state == .request }) {
+            // word, and they stay held. An answer whose statement did not hold releases nothing,
+            // at any date.
+            if c.uploads, !refused, !others.contains(where: { $0.state == .request }) {
                 if waits, await acceptProofRequired() { continue }
                 _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: c.row, in: db) }
                 released = true
@@ -791,6 +794,7 @@ extension MessagesEngine {
         noteAccept(conversation)
         let now = nowMs
         let healed = (try? await store.write { db -> Bool in
+            guard try Self.bareAcceptCounts(in: db) else { return false }
             guard try db.int(
                 "SELECT 1 FROM conversation WHERE server_id = ? AND outgoing_request = 1 AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)",
                 [conversation.uuidString, account.uuidString]

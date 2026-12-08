@@ -59,6 +59,9 @@ extension MessagesEngine {
     /// (a request shows who wrote, protocol §9 `profile`); a bare Add, a rename or a new phone of
     /// theirs tells a stranger nothing, and the name goes when they accept (`request_accepted`).
     func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false, withMessage: Bool = false) async {
+        // Past the cut-over, accepts never proved wait again before anything is told to anyone
+        // (a connection open across the date; protocol §10A).
+        _ = await acceptProofRequired()
         guard let store, let session else { return }
         let name = session.profileName
         let photo = photoForFriends()
@@ -164,7 +167,15 @@ extension MessagesEngine {
         let expiresAt = uploaded?.expiresAt
         _ = try? await store.write { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
-                  (row["state"] as Int64) == StoredConversationState.active.rawValue
+                  (row["state"] as Int64) == StoredConversationState.active.rawValue,
+                  // Blocked while the photo went up: nothing is told (as `sendProfileIfNeeded`).
+                  try db.int(
+                      """
+                      SELECT 1 FROM conversation c JOIN contact p ON p.id = c.peer_contact_id JOIN block b ON b.account_id = p.account_id
+                      WHERE c.id = ? AND c.kind = 0
+                      """,
+                      [row["id"] as Int64]
+                  ) == nil
             else { return }
             let sent: Int64 = row["profile_sent"]
             guard sent != 1 else { return }

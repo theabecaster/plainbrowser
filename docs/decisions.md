@@ -12971,3 +12971,28 @@ keys until the server refused, and a refusal it heard was its own alone.
   their app (docs/research/messages-placement.md §4); a responder-chain trick may break or fail
   review.
 ||||||| 7e4c22f6
+
+
+## Delete for me follows the account (2026-12-08, delete-for-me-account, MS-212)
+
+Owner, 2026-12-08: a message deleted for me stays deleted on every phone of the account, a phone
+that signs in later too (user data follows the account). Before, the delete removed the row on one
+phone only: nothing was recorded, the log kept the words, and a new phone restored the message.
+
+- **Chosen: a deletion record in the history log** (protocol §9C kind 4,
+  docs/messages-account-data.md §4.3b), a forget of the message's records, and a local name list
+  (`message_deleted`) every insert path checks. No new route: the server stores a 256-byte sealed
+  record and opaque forgets, as for an unsend. Shipped builds skip an unknown kind.
+- **Not chosen: a `deleted` list in the settings record.** Tried first in this lane. The record is
+  one 64 KiB blob, so the list needed a count cap (500), and a phone that missed more deletions
+  than that kept the older messages. A larger record would be unreadable to shipped builds, which
+  then write their last copy back over it.
+- **Not chosen: a `sync delete_message` to the own devices.** A shipped build's parser refuses an
+  unknown `sync` op as malformed, and a phone away past the queue's 30 days never gets it.
+- **Forget budget no longer a dead end (server migration 0027).** Past 200,000 forgotten ids an
+  account's every forget answered 507 and deleted nothing, and the app retried the same batch
+  forever, so later unsends kept their words in the log too. Now the server prunes ids forgotten
+  more than 90 days ago at the bound, and if still full deletes the records anyway without
+  remembering the new ids (a late copy may then be stored again; phones forget it again when they
+  see it). The app drops a batch the server refuses as such, instead of retrying it forever.
+||||||| dd1eec6d

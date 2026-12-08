@@ -138,9 +138,9 @@ extension MessagesEngine {
                 db, sql: "SELECT state, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]
             ) else { return TypingGate() }
             let active = (row["state"] as Int64) == StoredConversationState.active.rawValue && (row["outgoing_request"] as Int64) == 0
-            return TypingGate(
-                allowed: active && (try Self.readReceiptsOn(db)), blocked: try String.fetchSet(db, sql: "SELECT account_id FROM block")
-            )
+            let receipts = try Self.readReceiptsOn(db)
+            let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+            return TypingGate(allowed: active && receipts, blocked: blocked)
         }) ?? TypingGate()
     }
 

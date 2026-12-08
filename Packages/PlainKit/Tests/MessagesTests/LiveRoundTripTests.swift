@@ -11,6 +11,67 @@ struct LiveRoundTripTests {
     static let url = ProcessInfo.processInfo.environment["PLAIN_MESSAGES_TEST_URL"].flatMap(URL.init(string:))
     static let secret = ProcessInfo.processInfo.environment["PLAIN_DEV_AUTH_SECRET"]
 
+    /// Typing over the real server: "typing" shows on the other phone, "stopped" ends it (after
+    /// the gap, so the server's limit never refuses it), and a message takes the bubble's place.
+    @Test(.enabled(if: url != nil && secret != nil))
+    func typingReachesTheOtherPhone() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        defer {
+            Task {
+                await ana.engine.signOut()
+                await ben.engine.signOut()
+            }
+        }
+        try await ana.signUp(name: "ty_ana_\(run)", handle: "tyana\(run)")
+        try await ben.signUp(name: "ty_ben_\(run)", handle: "tyben\(run)")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both streams", seconds: 20) {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let found = try await ana.engine.lookUp(handle: "tyben\(run)")
+        let conversation = try await ana.engine.openConversation(withAccount: found.id)
+        _ = await ana.send("Hi Ben", in: conversation)
+        try await eventually("Ben's request", seconds: 20) { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
+        // A request: nothing is sent either way.
+        await ana.engine.setTyping(true, conversationID: conversation)
+        await ben.engine.setTyping(true, conversationID: conversation)
+        try await Task.sleep(for: .seconds(2))
+        #expect(await ben.probe.typingEvents.isEmpty)
+        #expect(await ana.probe.typingEvents.isEmpty)
+        await ana.engine.setTyping(false, conversationID: conversation)
+        await ben.engine.setTyping(false, conversationID: conversation)
+
+        try await ben.engine.accept(requestID: conversation)
+        try await eventually("accepted on both phones", seconds: 30) {
+            let a = await ana.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept == false
+            let b = await ben.probe.conversations.contains { $0.id == conversation }
+            return a && b
+        }
+        for d in [ana, ben] { try await eventually("the settings record", seconds: 20) { await d.engine.readReceipts() } }
+
+        await ana.engine.setTyping(true, conversationID: conversation)
+        try await eventually("Ben sees Ana typing", seconds: 20) { await ben.probe.typing[conversation] == ["tyana\(run)"] }
+        await ana.engine.setTyping(false, conversationID: conversation)
+        try await eventually("Ben's bubble leaves", seconds: 20) { await ben.probe.typing[conversation] == nil }
+
+        await ben.engine.setTyping(true, conversationID: conversation)
+        try await eventually("Ana sees Ben typing", seconds: 20) { await ana.probe.typing[conversation] == ["tyben\(run)"] }
+        _ = await ben.send("Hi Ana", in: conversation)
+        try await eventually("Ben's message", seconds: 20) { await ana.texts(in: conversation).last == "Hi Ana" }
+        try await eventually("the bubble left with it", seconds: 5) { await ana.probe.typing[conversation] == nil }
+        // Nothing was counted or kept for the signals.
+        #expect(await ben.texts(in: conversation) == ["Hi Ben", "Hi Ana"])
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.probe.stop()
+        await ben.probe.stop()
+    }
+
     @Test(.enabled(if: url != nil && secret != nil))
     func twoAccountsTalk() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)

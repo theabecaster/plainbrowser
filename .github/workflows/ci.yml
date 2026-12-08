@@ -93,6 +93,8 @@ jobs:
           ref=$(git rev-parse HEAD)
           [ -f "$req" ] || echo '{}' > "$req"
           jq -e 'type == "object"' "$req" >/dev/null
+          # A ci/<lane> run can ask for the package tests on iOS too (scripts/ci.sh --package-ios).
+          if [ "$(jq -r '.packageIOS // false' "$req")" = true ]; then package_ios=true; fi
           test_re='^Plain(UI)?Tests(/[A-Za-z0-9_]+){0,2}$'
           for key in tests matrixTests; do
             jq -r --arg k "$key" '.[$k] // [] | .[]' "$req" | while read -r t; do
@@ -212,6 +214,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ $SLOW == true ]] && export TEST_RUNNER_PLAIN_SLOW_TESTS=1
+          # As scripts/test.sh: one test case per core at a time, at most 8 (unbounded, the
+          # WebEngine tests starved each other's page loads).
+          cores=$(sysctl -n hw.ncpu)
+          export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(( cores < 8 ? cores : 8 ))
           source scripts/lib/sim.zsh
           udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-pkg com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
           mkdir -p build/test

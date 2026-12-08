@@ -15,6 +15,13 @@ import Testing
         return ((try? await store?.read { db in try db.int("SELECT count(*) FROM outbox") }) ?? nil).map(Int.init) ?? -1
     }
 
+    /// Items the server refused for want of an accept, waiting for the next connect.
+    private func heldRows(_ d: TestDevice) async -> Int {
+        let store = await d.engine.store
+        let sql = "SELECT count(*) FROM outbox WHERE state = 0 AND last_error = 'request_pending'"
+        return ((try? await store?.read { db in try db.int(sql) }) ?? nil).map(Int.init) ?? -1
+    }
+
     /// A request to Ben, its one message sent: Ana's sends after it wait for his accept.
     private func requestWithOneMessage() async throws -> Pair {
         let pair = try await Pair.make(requests: true)
@@ -33,6 +40,10 @@ import Testing
         _ = await pair.ana.send("three", in: pair.conversation)
         try await eventually("held") { await pair.ana.item("three", in: pair.conversation)?.delivery == .waitingForAccept }
         #expect(await pair.ana.item("two", in: pair.conversation)?.delivery == .waitingForAccept)
+        // Refused by the server, not only queued: both show as waiting from the moment they are
+        // queued, and an item still on its way when Ben accepts would go at once. The head is
+        // refused and held; the rest of the conversation waits behind it, unsent.
+        try await eventually("refused and held") { await heldRows(pair.ana) >= 1 }
 
         await pair.server.loseRequestAccepted(true)
         try await pair.ben.acceptRequest(pair.conversation)

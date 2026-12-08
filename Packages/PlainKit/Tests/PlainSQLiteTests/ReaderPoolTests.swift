@@ -56,8 +56,10 @@ import Testing
         }
     }
 
-    /// Fails `withinSeconds` unless `task` completes in time.
-    func completes<T: Sendable>(_ task: Task<T, any Error>, withinSeconds seconds: Double = 1) async -> Result<T, any Error>? {
+    /// Fails `withinSeconds` unless `task` completes in time. A hang guard: a lost wakeup never
+    /// completes, so the bound only says when to give up; a pass returns as soon as the task
+    /// ends. 1 s gave up on a slow CI runner while every task still ended (2026-12-08).
+    func completes<T: Sendable>(_ task: Task<T, any Error>, withinSeconds seconds: Double = 30) async -> Result<T, any Error>? {
         let box = Mutex<Result<T, any Error>?>(nil)
         let waiter = Task { let result = await task.result; box.withLock { $0 = result } }
         let deadline = Date().addingTimeInterval(seconds)

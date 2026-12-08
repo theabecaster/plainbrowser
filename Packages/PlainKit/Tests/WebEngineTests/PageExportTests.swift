@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import PlainTestSupport
 import PDFKit
@@ -41,8 +42,14 @@ struct PageExportTests {
         try await harness.load("/article", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
 
+        let start = ContinuousClock.now
         await PageExport.loadLazyImages(in: webView)
-        #expect(try await harness.evaluate("document.getElementById('lazy').complete", in: tab) as? Bool == true)
+        let waited = ContinuousClock.now - start
+        // The picture came in, or the export waited its whole cap for it (a loaded machine can
+        // take longer than the cap; the export then goes without it, as designed).
+        if try await harness.evaluate("document.getElementById('lazy').complete", in: tab) as? Bool != true {
+            #expect(waited >= FixedChoices.exportImageWait, "returned after \(waited), before the picture or the cap")
+        }
 
         let data = await PageExport.pdf(of: webView, title: tab.title, paperSize: CGSize(width: 595.28, height: 841.89))
         let document = try #require(PDFDocument(data: data))

@@ -1538,7 +1538,14 @@ struct DarkPagesTests {
         // A new sheet gives the body a tinted background.
         _ = try await harness.evaluate("showView('\(toLight ? "#102a43" : "#dbe8ff")'); 1", in: tab)
         try await waitUntil("the ground follows the view") { !near(ground(), plain) }
-        let view = try await background("body")
+        // The ground is reported as the view is judged; the body's converted rule can land a
+        // slice later (sheets are rewritten in time slices), so read the body once it has.
+        var view = try await background("body")
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !near(ground(), view), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            view = try await background("body")
+        }
         #expect(near(ground(), view), "ground \(ground()), body \(view)")
         #expect(toLight ? view[2] > 200 && view[2] > view[0] : view[2] < 90 && view[2] > view[0], "converted, tint kept: \(view)")
         #expect(try await style("backgroundColor", of: "html", in: tab, harness: harness) == "rgba(0, 0, 0, 0)", "Plain's own background is off the root")

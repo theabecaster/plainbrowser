@@ -1132,8 +1132,12 @@ statement by itself, when all of these hold on the device:
 - this account never deleted the DM or declined its request (kept on the device; a later state
   from the server does not undo it), and has not blocked the other account;
 - a group shown as a conversation on this device has both accounts as members by its signed
-  commits, and this account acted in it: an Accept tapped on this device, a message of its own,
-  or a commit of its own.
+  commits, and this account acted in it, for it: an Accept tapped on this device, a message of
+  its own, or its own commit that made the group or added someone. A group this account ever
+  left by its own commit (declining a group request is leaving) never counts, whoever added it
+  again.
+
+DMs already deleted when a device first runs this rule count as deleted.
 
 A group this device does not hold, a membership only the server reports, or a group it was put in
 and never acted in sign nothing: the DM then waits for the person to write. The statement is the
@@ -1173,7 +1177,8 @@ same `AP`, owed and retried the same way.
   message of theirs) waits again: an accept taken on the server's word does not outlive the date.
   Whatever state the DM has here (a request, deleted): a state is the server's word. This
   account's name and photo still queued for such a DM leave the queue, and go when the accept is
-  proved; past the date nothing leaves the queue before this transaction is stored. A DM whose
+  proved; past the date nothing leaves the queue before this transaction is stored, and an
+  item being sealed when the date comes is checked once more before it is posted. A DM whose
   creator cannot be read then waits too. Every caller waits for that one transaction. Until it
   commits the answer is already "proof required", every later call tries it again, and no name
   or photo is queued for anyone; every write that would apply a bare accept reads the mark in

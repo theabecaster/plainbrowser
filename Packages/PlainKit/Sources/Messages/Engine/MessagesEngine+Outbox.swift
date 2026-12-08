@@ -189,6 +189,7 @@ extension MessagesEngine {
         // Accounts this send leaves out after the server showed a list this device refuses (a
         // server that is behind, a fork) or a key change: api §14 `devices_changed`.
         var leftOut = Set<ID16>()
+        let sweptBefore = acceptLatchStored
         for _ in 0..<4 {
             if bundle == nil {
                 do { bundle = try await seal(item, leaving: leftOut) } catch let refusal as SealRefusal {
@@ -203,6 +204,12 @@ extension MessagesEngine {
                 guard let bundle, let data = try? Wire.encode(bundle), await storeBundle(item, data) else { return .gone }
             }
             guard let request = bundle else { return .failed("seal") }
+            // The cut-over came while this item was sealed (the drain's check was before it):
+            // its sweep runs first, and an item it took out of the queue is not posted.
+            if !sweptBefore {
+                guard await acceptSweepDone() else { return .retry(after: nil) }
+                if acceptLatchStored, await !stillQueued(item) { return .gone }
+            }
             do {
                 let answer: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: request)
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
@@ -293,6 +300,11 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE \(OutboxItem.row) AND state IN (1, 2)", arguments: item.rowArguments(after: data))
             return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil
         }) ?? false
+    }
+
+    private func stillQueued(_ item: OutboxItem) async -> Bool {
+        guard let store else { return false }
+        return (try? await store.read { db in try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row)", item.rowArguments()) != nil }) ?? false
     }
 
     func settle(_ item: OutboxItem, _ outcome: SendOutcome) async {

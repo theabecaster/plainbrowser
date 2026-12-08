@@ -229,6 +229,7 @@ final class MessagesStore: Sendable {
                 ALTER TABLE conversation ADD COLUMN accept_owed INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN accepted_here INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN accept_refused INTEGER NOT NULL DEFAULT 0;
+                UPDATE conversation SET accept_refused = 1 WHERE kind = 0 AND state = 3;
                 """)
         }
         return m

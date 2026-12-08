@@ -557,6 +557,32 @@ extension MessagesEngine {
         await stop(t.ana, t.ben, cat)
     }
 
+    /// Ben declined Ana's group (his own leave). Ana adds him again and the server calls both the
+    /// group and her DM accepted: his phone still signs nothing.
+    @Test func aDeclinedGroupSignsNothing() async throws {
+        await server.setDMRequestsAtCreate(true)
+        let ana = try await signUp("ana", name: "Ana Lopez")
+        let ben = try await signUp("ben", name: "Ben Ortiz")
+        for d in [ana, ben] { await d.engine.setAcceptProofFrom(0) }
+        let anaID = try #require(ID16(uuidString: await ana.accountID)), benID = await ben.accountID
+        let group = try await ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
+        try await eventually("the group request") { await ben.probe.requests.contains { $0.id == group } }
+        try await ben.engine.delete(requestID: group)
+        let groupID = try #require(ID16(uuidString: group))
+        try await eventually("Ana sees him gone", seconds: 30) { await ana.engine.chain(of: groupID)?.receiveState.members.count == 1 }
+        await server.pretendHasAccepted(try #require(ID16(uuidString: benID)), anaID)
+        try await ana.engine.changeGroup(conversationID: group, change: .add([benID]))
+        // However his phone shows the group after that (a conversation again, or still left).
+        try? await eventually("Ben's phone has the add", seconds: 5) { await ben.engine.chain(of: groupID)?.receiveState.members.count == 2 }
+        #expect(await !ben.engine.acceptedInGroups().contains(anaID))
+        let conversation = try await ana.engine.add(try await ana.engine.check(handle: "ben", k: nil, scanned: false), n: nil)
+        try await eventually("the DM is on Ben's phone", seconds: 30) { await flags(ben, conversation) != "none" }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await server.count("/conversations/\(conversation)/accept") == 0)
+        #expect(await flags(ana, conversation) == "waits=1 proven=0 owed=0")
+        await stop(ana, ben)
+    }
+
     // MARK: Several phones
 
     /// Ana has two phones: both hear the accept and check it. A third, set up after, reads the

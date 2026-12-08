@@ -327,27 +327,33 @@ extension MessagesEngine {
         """
 
     /// The accounts this device can prove its person accepted, from groups: every member of a
-    /// group shown as a conversation here in which this account acted by itself — an Accept
-    /// tapped on this device, a message of its own, or a commit of its own. Who is in the group
-    /// comes from its signed commits. Never from a state the server reported: that is no act.
+    /// group shown as a conversation here in which this account acted by itself, for it — an
+    /// Accept tapped on this device, a message of its own, or its own commit that made the group
+    /// or added someone. Who is in the group comes from its signed commits. A group this account
+    /// ever left by its own commit (declining a group request is leaving) proves nothing, whoever
+    /// added it again. Never from a state the server reported: that is no act.
     func acceptedInGroups() async -> Set<ID16> {
         guard let store, let own else { return [] }
         let account = own.account
-        let groups = (try? await store.read { db -> [String] in
+        let groups = (try? await store.read { db -> [(id: String, acted: Bool)] in
             guard let me = try db.int("SELECT id FROM contact WHERE account_id = ?", [account.uuidString]) else { return [] }
-            return try String.fetchAll(
+            return try Row.fetchAll(
                 db, sql: """
-                    SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND (
-                        c.accepted_here = 1
-                        OR EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = c.id AND m.author_id = ? AND m.seq IS NOT NULL AND m.kind IN (0, 1, 2, 5, 6))
-                        OR EXISTS (SELECT 1 FROM membership_change mc WHERE mc.conversation_id = c.id AND mc.actor_id = ? AND mc.received = 1))
+                    SELECT c.server_id, (c.accepted_here = 1 OR EXISTS (
+                        SELECT 1 FROM message m WHERE m.conversation_id = c.id AND m.author_id = ? AND m.seq IS NOT NULL AND m.kind IN (0, 1, 2, 5, 6))) AS acted
+                    FROM conversation c WHERE c.kind = 1 AND c.state = 0
                     """,
-                arguments: [me, me]
-            )
+                arguments: [me]
+            ).map { (id: $0["server_id"] as String, acted: ($0["acted"] as Int64) == 1) }
         }) ?? []
         var out = Set<ID16>()
-        for id in groups.compactMap(ID16.init(uuidString:)) {
-            guard let members = await chain(of: id)?.receiveState.members.map(\.account), members.contains(account) else { continue }
+        for group in groups {
+            guard let id = ID16(uuidString: group.id), let chain = await chain(of: id) else { continue }
+            let mine = chain.receive.map(\.commit.commit).filter { $0.actorAccount == account }
+            let members = chain.receiveState.members.map(\.account)
+            guard members.contains(account), !mine.contains(where: { $0.op == .leave }),
+                  group.acted || mine.contains(where: { $0.op == .create || $0.op == .add })
+            else { continue }
             out.formUnion(members)
         }
         out.remove(account)

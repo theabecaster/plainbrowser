@@ -161,3 +161,15 @@ each); app plus WebKit memory 837.4, 830.6, 837.5 MB. Main-thread parse per list
 | 2026-12-08 00:31 | 4d095ef0 | device | 244.2 | 200.2 | 0 | 324.5 | 312.1 | 254.7 | 532.9 | 4.3 | 61 | 310.5 | 538 | 67.9 | 0 | iOS 27.3 (24C5058a) | pass |
 | 2026-12-08 04:53 | ba3dfd42 | sim-ab | 493.1 | 243.2 | n/a | 300.1 | 303.5 | 348.6 | 452.8 | 4.2 | 50 | 305.3 | 456.1 | 66.1 | n/a | iOS 27.2 (24B91016s) | A/B base for ee91361b (scripts/perf-ab.sh, 5 rounds on one test Mac, load 1.60-8.13) |
 | 2026-12-08 04:53 | ee91361b | sim-ab | 495.7 | 242.8 | n/a | 300 | 302.2 | 348 | 452.6 | 3.8 | 49 | 305.4 | 454.9 | 67.3 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 5 rounds on one test Mac, load 1.60-8.13) |
+
+## Device launch A/B, 2026-12-08
+
+Duo, iOS 27.3, tag `perf-baseline` against dev `32837105`, launch metrics only (the phone locked
+before the rest of the device pass). No regression; every difference is within noise.
+
+| Metric | perf-baseline | dev 32837105 |
+|---|---|---|
+| First frame (ms) | 238.1 | 228.6 |
+| Search field ready (ms) | 192.1 | 191.4 |
+| Last tab restored (ms) | 235.3 | 231.1 |
+| Memory after launch (MB) | 67.2 | 67.9 |

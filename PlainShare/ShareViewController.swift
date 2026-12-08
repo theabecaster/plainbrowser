@@ -271,7 +271,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         sendButton.configuration = send
         sendButton.accessibilityIdentifier = "share.send"
         sendButton.addAction(UIAction { [weak self] _ in self?.primaryAction() }, for: .primaryActionTriggered)
-        laterButton.configuration?.title = Self.sendLater
+        laterButton.configuration?.title = Self.sendLaterTitle
         laterButton.configuration?.titleLineBreakMode = .byTruncatingTail
         laterButton.configuration?.buttonSize = .large
         laterButton.accessibilityIdentifier = "share.later"
@@ -378,7 +378,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         if sending {
             send?.title = "Sending"
         } else if let notSent {
-            send?.title = notSent.retry ? "Try Again" : Self.sendLater
+            send?.title = notSent.retry ? "Try Again" : Self.sendLaterTitle
         } else {
             send?.title = ShareTargets.sendTitle(picked)
         }

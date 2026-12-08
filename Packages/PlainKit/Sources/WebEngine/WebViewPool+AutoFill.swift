@@ -69,10 +69,25 @@ extension Tab {
     }
 
     /// Where the page must scroll (`contentOffset.y`) so the focused field, the control after
-    /// it and the form's submit button are clear of a bar `clearance` points tall over the
-    /// keyboard: where it is when nothing needs to move, nil when the focus changed meanwhile.
-    public func autoFillRevealOffset(clearance: CGFloat) async -> CGFloat? {
-        await pool?.autoFillRevealOffset(in: self, clearance: clearance)
+    /// it and the form's submit button are clear of the bar over the keyboard (`band`, in the
+    /// page's scroll view's content coordinates): where it is when nothing needs to move, nil
+    /// when the focus changed meanwhile.
+    public func autoFillRevealOffset(band: AutoFillRevealBand) async -> CGFloat? {
+        await pool?.autoFillRevealOffset(in: self, band: band)
+    }
+}
+
+/// Where the AutoFill bar sits over the page, in the page's scroll view's content coordinates:
+/// the visible page's top, a small gap above the bar, and the keyboard's top.
+public struct AutoFillRevealBand: Sendable, Equatable {
+    public var top: CGFloat
+    public var bottom: CGFloat
+    public var keyboard: CGFloat
+
+    public init(top: CGFloat, bottom: CGFloat, keyboard: CGFloat) {
+        self.top = top
+        self.bottom = bottom
+        self.keyboard = keyboard
     }
 }
 
@@ -507,28 +522,30 @@ extension WebViewPool {
     }
 
     /// Where the page's scroll view must go (its `contentOffset.y`) so the focused field, the
-    /// control after it and the form's submit button are clear of a bar `clearance` points tall
-    /// over the keyboard: where it is when nothing needs to move; nil when the focus or the page
-    /// changed while the script measured (a newer focus measures again). Measures only; the
-    /// shell moves the page with the bar's arrival.
-    func autoFillRevealOffset(in tab: Tab, clearance: CGFloat) async -> CGFloat? {
+    /// control after it and the form's submit button are clear of the bar over the keyboard.
+    /// `band` is in the scroll view's content coordinates, as now: `top`, the visible page's
+    /// top; `bottom`, a small gap above the bar; `keyboard`, the keyboard's top. Where it is when
+    /// nothing needs to move; nil when the focus or the page changed while the script measured
+    /// (a newer focus measures again). Measures only; the shell moves the page with the bar.
+    func autoFillRevealOffset(in tab: Tab, band: AutoFillRevealBand) async -> CGFloat? {
         guard let slot = slot(for: tab), slot.autoFill.active != nil else { return nil }
         let webView = slot.webView
         let serial = slot.autoFill.serial
-        let measuredAt = webView.scrollView.contentOffset.y
+        let scrollView = webView.scrollView
+        let measuredAt = scrollView.contentOffset.y
+        // Content points to document CSS pixels.
+        let zoom = max(scrollView.zoomScale, 0.01)
         let value = try? await webView.callAsyncJavaScript(
-            "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(clearance) : 0", arguments: ["clearance": Double(clearance)],
+            "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(top, bottom, keyboard) : 0",
+            arguments: ["top": Double(band.top / zoom), "bottom": Double(band.bottom / zoom), "keyboard": Double(band.keyboard / zoom)],
             in: nil, contentWorld: AutoFillScripts.world
         )
         // Only for the field it measured: another focus or page since then asks again.
         guard slot.webView === webView, slot.autoFill.serial == serial, slot.autoFill.active != nil else { return nil }
-        let scrollView = webView.scrollView
         guard let css = (value as? NSNumber)?.doubleValue, css > 0 else { return scrollView.contentOffset.y }
-        // Scrolled natively: a script's scroll stops at the document's end, short of the room
-        // the shell adds under the page for the bar. A scroll since the measure counts toward it.
+        // Measured against the page as it was: a scroll since (WebKit's own) counts toward it.
         // Not held to the scroll range's end: the shell gives a short page the room it needs.
-        let left = CGFloat(css) * scrollView.zoomScale - (scrollView.contentOffset.y - measuredAt)
-        return max(scrollView.contentOffset.y + left, scrollView.contentOffset.y)
+        return max(measuredAt + CGFloat(css) * zoom, scrollView.contentOffset.y)
     }
 }
 #endif

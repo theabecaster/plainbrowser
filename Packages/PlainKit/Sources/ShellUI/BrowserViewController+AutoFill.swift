@@ -259,17 +259,26 @@ extension BrowserViewController {
     private func revealForAutoFillBar(_ tab: Tab, turn: Int) async {
         let bar = autoFillUI.bar
         view.layoutIfNeeded()
-        // The bar, its margin over the keyboard, and a small gap above it.
-        let clearance = bar.bounds.height + Spacing.s + Spacing.xs
         let page = session.pool.scrollView(for: tab)
         if autoFillUI.roomedPage !== page { autoFillUI.roomedPage?.autoFillBarRoom = 0 }
         // The page can scroll its end clear of the bar (`autoFillBarRoom`), set before the
         // measure so the move can use it. Never less while the bar shows: a page moved into the
         // room stays where it is.
-        if let page { page.autoFillBarRoom = max(page.autoFillBarRoom, clearance) }
+        if let page { page.autoFillBarRoom = max(page.autoFillBarRoom, bar.bounds.height + Spacing.s * 2) }
         autoFillUI.roomedPage = page
+        // Where the bar rests (its center, not its frame: an arrival's or a leave's transform is
+        // not its place) and the keyboard's top, in the page's own coordinates, a small gap left
+        // above the bar.
+        guard let page else { return }
+        let barTop = bar.center.y - bar.bounds.height / 2
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let band = AutoFillRevealBand(
+            top: page.contentOffset.y + page.adjustedContentInset.top,
+            bottom: page.convert(CGPoint(x: 0, y: barTop - Spacing.xs), from: view).y,
+            keyboard: page.convert(CGPoint(x: 0, y: keyboardTop), from: view).y
+        )
         // nil: the focus moved on while the page was measured; its own offer measures again.
-        guard let target = await tab.autoFillRevealOffset(clearance: clearance), let page, !Task.isCancelled,
+        guard let target = await tab.autoFillRevealOffset(band: band), !Task.isCancelled,
               autoFillUI.arrivalTurn == turn, autoFillUI.shown?.tab == tab.id, session.pool.scrollView(for: tab) === page
         else { return }
         let lift = max(0, target - page.contentOffset.y)

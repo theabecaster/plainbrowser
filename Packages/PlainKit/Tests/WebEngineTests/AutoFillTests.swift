@@ -212,18 +212,22 @@ struct AutoFillEngineTests {
         defer { harness.cleanUp() }
         let tab = try await open("/reveal", in: harness, trusted: true)
         #expect(try await focus("number", in: harness, tab: tab)?.group == .card)
+        // In the document's coordinates: the visible bottom, the name's and Pay's bottoms.
         let rects = try #require(try await page("""
-            const r = (id) => document.getElementById(id).getBoundingClientRect();
-            const view = window.visualViewport;
-            return [view ? view.offsetTop + view.height : innerHeight, r('name').bottom, r('pay').bottom]
+            const r = (id) => document.getElementById(id).getBoundingClientRect().bottom + scrollY;
+            return [scrollY + innerHeight, r('name'), r('pay')]
             """, in: harness, tab: tab) as? [Double])
         let (viewBottom, nameBottom, payBottom) = (rects[0], rects[1], rects[2])
-        // The bar (with its gap) from 10 px above the name's bottom.
+        // The bar (with its gap) from 10 px above the name's bottom down to the keyboard.
         let barTop = nameBottom - 10
         let scrollView = try #require(harness.pool.scrollView(for: tab))
+        let zoom = scrollView.zoomScale
         let before = scrollView.contentOffset.y
-        let target = try #require(await tab.autoFillRevealOffset(clearance: viewBottom - barTop))
-        let lift = (target - before) / scrollView.zoomScale
+        let band = AutoFillRevealBand(
+            top: before + scrollView.adjustedContentInset.top, bottom: barTop * zoom, keyboard: viewBottom * zoom
+        )
+        let target = try #require(await tab.autoFillRevealOffset(band: band))
+        let lift = (target - before) / zoom
         #expect(abs(lift - (payBottom - barTop)) < 1.5, "moved \(lift), Pay's bottom \(payBottom), bar \(barTop)")
     }
 

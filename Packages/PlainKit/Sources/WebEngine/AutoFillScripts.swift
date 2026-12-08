@@ -491,21 +491,28 @@ enum AutoFillScripts {
               if (!again) shownFrame = shown ? new WeakRef(frame) : null;
               return shown;
             },
-            // How far, in CSS pixels, the page must scroll up so the focused field, and the first
-            // control after it that the bar over the keyboard covers (the next field, or the
-            // form's Pay button), are clear of the bar: 0 when nothing needs to move. The engine scrolls natively, into the
-            // room it adds under the page while the bar shows, so a button at the page's very
-            // end comes clear too. Asked of the page's own document: its focused field, or the
-            // frame that holds the keyboard (a provider's card fields), revealed as a whole.
-            reveal(clearance) {
+            // How far, in CSS pixels, the page must scroll up so the focused field, the first
+            // control after it that the bar over the keyboard covers (the next field) and the
+            // form's submit button (a checkout's Pay) are clear of the bar: 0 when nothing needs to
+            // move. The shell says where things are, in document CSS pixels: `top`, the visible
+            // page's top; `bottom`, a small gap above the bar; `keyboard`, the keyboard's top. Not
+            // the visual viewport: it does not shrink for the keyboard everywhere (the Duo), and
+            // it knows nothing of the bar. The engine scrolls natively, into the room the shell
+            // adds under the page while the bar shows. Asked of the page's own document: its
+            // focused field, or the frame that holds the keyboard (a provider's card fields),
+            // revealed as a whole.
+            reveal(top, bottom, keyboard) {
               if (isSub) return 0;
+              if (![top, bottom, keyboard].every(Number.isFinite) || !(top < bottom && bottom < keyboard)) return 0;
               let el = focused && focused.isConnected ? focused : document.activeElement;
               while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
               if (!el || (el !== focused && el.localName !== 'iframe')) return 0;
-              const rect = el.getBoundingClientRect();
-              const view = window.visualViewport;
-              const top = view ? view.offsetTop : 0;
-              const bottom = (view ? view.offsetTop + view.height : innerHeight) - clearance;
+              // In the document's own coordinates, as the shell's numbers are.
+              const box = (x) => {
+                const r = x.getBoundingClientRect();
+                return { top: r.top + scrollY, bottom: r.bottom + scrollY, width: r.width, height: r.height };
+              };
+              const rect = box(el);
               let want = rect.bottom;
               if (el.localName !== 'iframe') {
                 // The first control after it in the form that the bar covers, when the two fit
@@ -516,26 +523,25 @@ enum AutoFillScripts {
                 const fits = (r) => r.bottom - rect.top <= bottom - top - 4;
                 // Covered by the bar once the page has moved up by `lift`: under it, not wholly
                 // under the keyboard (the keyboard's own Next reaches those).
-                const covered = (r, lift) => r.width >= 8 && r.height >= 8 && r.bottom - lift > bottom
-                  && r.top - lift < bottom + clearance;
+                const covered = (r, lift) => r.width >= 8 && r.height >= 8 && r.bottom - lift > bottom && r.top - lift < keyboard;
                 const lift = () => Math.max(0, want - bottom);
                 for (const x of after.slice(0, 20)) {
-                  const r = x.getBoundingClientRect();
+                  const r = box(x);
                   if (r.width < 8 || r.height < 8 || r.bottom <= bottom) continue;
-                  if (r.top >= bottom + clearance) break;
+                  if (r.top >= keyboard) break;
                   if (fits(r)) want = Math.max(want, r.bottom);
                   break;
                 }
-                // The form's own submit button (a checkout's Pay), also where the move above
-                // brings it under the bar: cleared too when it fits with the field.
+                // The form's own submit button, also where the move above brings it under the
+                // bar: cleared too when it fits with the field.
                 const submit = after.find((x) => (x.localName === 'button' && (x.type || 'submit') === 'submit')
                   || (x.localName === 'input' && (x.type === 'submit' || x.type === 'image')));
                 if (submit) {
-                  const r = submit.getBoundingClientRect();
+                  const r = box(submit);
                   if (covered(r, lift()) && fits(r)) want = Math.max(want, r.bottom);
                 }
               }
-              // `clearance` already keeps a small gap above the bar; the field keeps one above it.
+              // `bottom` already keeps a small gap above the bar; the field keeps one above it.
               if (want <= bottom) return 0;
               return Math.min(want - bottom, Math.max(0, rect.top - top - 4));
             },

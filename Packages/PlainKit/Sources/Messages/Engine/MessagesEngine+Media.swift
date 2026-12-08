@@ -674,9 +674,19 @@ extension MessagesEngine {
     /// `accepted` is the server's word, as the `request_accepted` row is: neither is signed by
     /// the other side's device (api §8).
     func recheckRequests() async {
-        guard let store, let own, !requestRecheckRunning else { return }
+        // A connect while a pass runs asks for one more after it, never a second at once: the
+        // running pass may have read the server before what this connect would see.
+        guard !requestRecheckRunning else { requestRecheckAgain = true; return }
         requestRecheckRunning = true
-        defer { requestRecheckRunning = false }
+        repeat {
+            requestRecheckAgain = false
+            await recheckRequestsOnce()
+        } while requestRecheckAgain
+        requestRecheckRunning = false
+    }
+
+    private func recheckRequestsOnce() async {
+        guard let store, let own else { return }
         let limit = FixedChoices.messagesRequestRecheckLimit, offset = requestRecheckOffset
         typealias Asked = (row: Int64, id: String, waiting: Bool, uploads: Bool)
         let (rows, waitingCount) = (try? await store.read { db -> ([Asked], Int) in

@@ -651,6 +651,21 @@
       "classes": [
         "StoreShotsTests"
       ]
+    },
+    "postView": {
+      "about": "Post View: a social post's official embed in place of its page, Show Website, Back (docs/research/post-viewing.md).",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+PostView.swift",
+        "Packages/PlainKit/Sources/WebEngine/PostFrame.swift",
+        "Packages/PlainKit/Sources/WebEngine/WebViewPool+Embeds.swift",
+        "Packages/PlainKit/Sources/ShellUI/Messages/PostFrameView.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PostViewer/**",
+        "Packages/PlainKit/Sources/BrowserCore/PostFrame/**",
+        "PlainUITests/Support/TestServer.swift"
+      ],
+      "classes": [
+        "PostViewTests"
+      ]
     }
   }
 }

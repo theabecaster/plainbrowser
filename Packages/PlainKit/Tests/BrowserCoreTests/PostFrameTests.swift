@@ -29,9 +29,12 @@ import Testing
         #expect(!post.isVideo)
     }
 
-    @Test func youTubeAndOtherPagesOpenAsPages() {
-        #expect(FramedPost(card("https://www.youtube.com/watch?v=dQw4w9WgXcQ")) == nil)
-        #expect(FramedPost(card("https://youtu.be/dQw4w9WgXcQ")) == nil)
+    @Test func youTubeOpensInTheFrameAndOtherPagesAsPages() throws {
+        // YouTube joined Post View on 2026-12-08: its privacy-enhanced embed.
+        let video = try #require(FramedPost(card("https://youtu.be/dQw4w9WgXcQ?si=x")))
+        #expect(video.url.absoluteString == "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        #expect(FramedPost(card("https://www.youtube.com/shorts/tPEE9ZwTmy0"))?.isVideo == true)
+        #expect(FramedPost(card("https://www.youtube.com/@NASA")) == nil)
         #expect(FramedPost(card("https://example.com/p/abc")) == nil)
         #expect(FramedPost(card("https://www.instagram.com/nasa/")) == nil)
     }

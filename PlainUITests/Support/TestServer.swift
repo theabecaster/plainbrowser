@@ -54,6 +54,9 @@ import UIKit
 ///   chain), and to `/b` (a tracker that ends on a plain page).
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
+/// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
+///   the platforms (`-PlainPostViewTestSite`): a page linking to two posts, a post's own page and
+///   its embed (`ABC123` shows, `GONE99` never measures).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
 /// - `/downloads`: links to every kind of download (`serveDownload`): an attachment, files WebKit
@@ -456,6 +459,30 @@ final class TestServer: @unchecked Sendable {
         if path.hasPrefix("/titled"), let n = Int(path.dropFirst(7)) {
             let title = "Field notes \(n): reading a long page title in the tab strip"
             return ("200 OK", html(title, "<h1>Titled \(n)</h1><p>\(title)</p>"))
+        }
+        // Post View's stand-ins for the platforms (`-PlainPostViewTestSite`, PostViewTests):
+        // `/post/<platform host>/<path>` is a post's own page, `/embed/<platform>/<id>` its
+        // embed. Post `ABC123` measures itself as Instagram's embed does and links to its own
+        // post (the embed's picture); `GONE99` never does, as Instagram's page for a post it will
+        // not show.
+        if path.hasPrefix("/post/") {
+            let id = path.split(separator: "/").last.map(String.init) ?? ""
+            return ("200 OK", html("Post Website", "<h1>Post Website \(id)</h1><p>The platform's own page.</p>"))
+        }
+        if path.hasPrefix("/embed/") {
+            let parts = path.split(separator: "/").map(String.init)
+            let platform = parts.count > 1 ? parts[1] : "", id = parts.last ?? ""
+            let measures = id != "GONE99"
+            let script = measures ? """
+            <script>addEventListener("load", () => parent.postMessage(JSON.stringify({type: "MEASURE", details: {height: 520}}), "*"));</script>
+            """ : ""
+            return ("200 OK", styled("Embed \(id)", "html,body{margin:0;background:#fff;font:17px -apple-system}a{display:block;height:360px;background:#d63;color:#fff;padding:24px}",
+                "<a id=\"picture\" href=\"/post/www.\(platform).com/p/\(id)/\" target=\"_top\">Embedded post \(id)</a><p>Caption of \(id)</p>" + script))
+        }
+        if path == "/post-links" {
+            return ("200 OK", html("Post Links", "<h1>Post Links</h1>"
+                + "<p><a href=\"/post/www.instagram.com/p/ABC123/\">Shared post</a></p>"
+                + "<p><a href=\"/post/www.instagram.com/p/GONE99/\">Removed post</a></p>"))
         }
         // `/longtitle<n>`: pages with real sites' long title shapes, for short tab titles
         // (ShortTitleCaptureTests): a store's product line, a Q&A site's tag and name, a headline

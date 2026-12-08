@@ -36,6 +36,9 @@ nonisolated public enum EngineChoices {
     /// inside Plain's host page, so the bar shows the start a page's load shows and fills when
     /// the embed is in.
     public static let postFrameStartProgress = 0.1
+    /// Post View's picture fades off the website it gave way to in the app's crossfade
+    /// (`Motion.crossfadeDuration`, 0.2 s; ui-motion §4.2: a change of content in place).
+    public static let postViewRevealFade: TimeInterval = 0.2
 
     // MARK: Session cookies
 

@@ -874,6 +874,7 @@ public final class WebViewPool {
         guard let slot = slots[tab.id], slot.container != nil else { return }
         captureThumbnail(of: slot, for: tab)
         restPostFrame(of: tab)
+        endReveal(slot)
         WebViewPool.contentModeLogger.notice("web view detach")
         cancelSwitch(slot)
         slot.webView.removeFromSuperview()
@@ -899,6 +900,7 @@ public final class WebViewPool {
         tab.appLinkHold = nil
         restPostFrame(of: tab)
         if let slot = slots.removeValue(forKey: tab.id) {
+            endReveal(slot)
             // A saved file still being read holds more than the web view does: leave it as it is.
             if keep, !tab.readsSavedState, let tabStates {
                 write(currentState(of: slot, tab: tab, sessionStorage: nil), for: tab.id, to: tabStates)
@@ -1484,7 +1486,12 @@ public final class WebViewPool {
         slots[tab.id] = slot
         tab.set(\.tier, .live)
         adoptSavedPostFrame(for: tab)
-        if tab.showsPostFrame {
+        if tab.showsPostFrame, tab.postFrame?.coversPage == true, let state = tab.restoration {
+            // Post View over the page its link was tapped on: that page comes back under it, so
+            // Back still finds it after the web view was discarded.
+            tab.restoration = nil
+            restore(state, into: slot, readingSavedFile: tab.readsSavedState ? tabStates : nil)
+        } else if tab.showsPostFrame {
             // The frame is the tab's page: nothing of an earlier page comes back under it.
             tab.restoration = nil
             tab.readsSavedState = false
@@ -2163,6 +2170,8 @@ extension WebViewPool {
         var contentMode = SlotContentMode()
         /// Real taps, the app prompt's gate and the redirect window (`WebViewPool+AppLinks`).
         var appLinks = SlotAppLinks()
+        /// Post View: the post a navigation went to, and the posts shown as the website.
+        var postView = SlotPostView()
         /// Translate Page on the current document.
         var translation = SlotTranslation()
         /// AutoFill: the focused form, the offer and what a sent form held (`WebViewPool+AutoFill`).
@@ -2509,7 +2518,11 @@ extension WebViewPool {
                     }
                 },
                 webView.observe(\.canGoBack, options: .new) { [weak self] webView, _ in
-                    MainActor.assumeIsolated { self?.tab?.set(\.canGoBack, webView.canGoBack) }
+                    // Post View over a page: Back shows that page (`leavePostView`).
+                    MainActor.assumeIsolated {
+                        guard let tab = self?.tab else { return }
+                        tab.set(\.canGoBack, webView.canGoBack || tab.postViewCoversPage)
+                    }
                 },
                 webView.observe(\.canGoForward, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated { self?.tab?.set(\.canGoForward, webView.canGoForward) }

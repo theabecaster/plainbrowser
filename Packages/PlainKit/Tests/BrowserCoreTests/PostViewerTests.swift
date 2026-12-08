@@ -18,16 +18,18 @@ import Testing
         for address in [
             "https://www.instagram.com/reel/DDmBy_zRria/?igsh=abc", "https://www.instagram.com/p/CUyGAcRJBLx/",
             "https://www.tiktok.com/@nba/video/7255379108241198378", "https://x.com/NASA/status/1383221042504638464",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/shorts/tPEE9ZwTmy0",
         ] {
             guard case .frame(let post) = PostViewerContent(card(address)) else {
                 Issue.record("\(address) did not open in the post frame")
                 continue
             }
-            // The address shared is the post's own, without tracking parameters.
-            #expect(post.url.query() == nil)
+            // The address shared is the post's own, without tracking parameters (a YouTube
+            // video's id is its query).
+            #expect(post.url.query() == nil || post.url.query() == "v=\(post.link.id)")
         }
         for address in [
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/shorts/tPEE9ZwTmy0",
+            "https://www.youtube.com/@NASA",
             "https://www.reddit.com/r/space/comments/1bq1s8a/x/", "https://www.facebook.com/NASA/", "https://www.threads.com/@zuck",
             "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8", "https://music.apple.com/us/album/x/1559885420?i=1559885421",
             "https://arstechnica.com/",

@@ -144,6 +144,11 @@ public final class Tab: Identifiable {
     public internal(set) var showsPostFrame = false
     /// The shared post this tab was opened for, while it has one (`WebViewPool.framePost`).
     @ObservationIgnored public internal(set) var postFrame: PostFrame?
+    /// The posts the user asked to see as the website in this tab (`PostViewRules.websiteKey`):
+    /// Show Website, and the real page that took the place of a post the platform would not
+    /// show. Memory only, kept with the tab (not its web view, which may be discarded): a new
+    /// tab, or another post, shows Post View again.
+    @ObservationIgnored var postViewWebsiteWanted: Set<String> = []
 
     /// Playing, in picture in picture, fullscreen, capturing or downloading. The pool never
     /// discards such a tab, and the shell must not archive or close it automatically.
@@ -218,6 +223,8 @@ public final class Tab: Identifiable {
     }
 
     public func goBack() {
+        // Post View over the page its link was tapped on: that page, as it was.
+        if postViewCoversPage { return pool?.leavePostView(in: self) ?? () }
         pool?.userNavigated(in: self)
         pool?.perform(in: self) { $0.goBack() }
     }

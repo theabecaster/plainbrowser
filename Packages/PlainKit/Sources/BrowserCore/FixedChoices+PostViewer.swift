@@ -24,4 +24,11 @@ extension FixedChoices {
     /// platform which posts the user's friends sent. The load starts at the tap and runs under
     /// the 0.3 s zoom, which is where the head start is.
     public static let postViewerLoadsBeforeTap = false
+    /// Show Website keeps Post View's picture over the page until the page has this share of its
+    /// load: by then WebKit has drawn the page's first screen, so the change is one crossfade from
+    /// Plain's view to the page, never a white page or the previous one in between.
+    public static let postViewRevealProgress: Double = 0.6
+    /// The longest Show Website waits for that before it shows the page as it is: a slow site
+    /// shows its own progress rather than a still picture of Post View.
+    public static let postViewRevealWait: Duration = .seconds(3)
 }

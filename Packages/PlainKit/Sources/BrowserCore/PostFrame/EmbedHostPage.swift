@@ -8,16 +8,22 @@ import Foundation
 /// The post frame (`WebEngine.PostFrame`) and the Debug proofs load it.
 public struct EmbedHostPage: Sendable {
     /// The base URL the host page loads under.
-    public static let baseURL = URL(string: "https://plainbrowser.com/")!
+    public static var baseURL: URL {
+        #if DEBUG
+        // The test site's embeds are its own pages: the host page shares their origin.
+        if let origin = PostViewTestSite.origin, let url = URL(string: origin + "/") { return url }
+        #endif
+        return URL(string: "https://plainbrowser.com/")!
+    }
     /// The content world and message handler the bridge talks through.
     public static let worldName = "PlainEmbed"
     public static let handlerName = "plainEmbed"
 
     public let link: SocialLink
     /// The embed's own address (the iframe's `src`).
-    public let embedURL: URL
+    public private(set) var embedURL: URL
     /// The only origin whose messages the bridge accepts.
-    public let embedOrigin: String
+    public private(set) var embedOrigin: String
     /// Width over height when no height message arrives (the fixed aspect ratio fallback).
     public let aspectRatio: Double
     /// Whether the embed sizes itself by message (Instagram's `MEASURE`).
@@ -58,8 +64,11 @@ public struct EmbedHostPage: Sendable {
         case .youtube:
             // `playsinline`: else iOS plays it full screen. `enablejsapi` + `origin`: the IFrame
             // API's messages (state, error 153) come to this page and only this page.
-            embedURL = URL(string: "https://www.youtube.com/embed/\(link.id)?playsinline=1&enablejsapi=1&origin=https%3A%2F%2Fplainbrowser.com")!
-            embedOrigin = "https://www.youtube.com"
+            // The privacy-enhanced host: no personalized ads, and the view stays out of a
+            // YouTube history (support.google.com/youtube/answer/171780). The embed's store is
+            // not persistent either way (`WebViewPool.embedWebView`).
+            embedURL = URL(string: "https://www.youtube-nocookie.com/embed/\(link.id)?playsinline=1&enablejsapi=1&origin=https%3A%2F%2Fplainbrowser.com")!
+            embedOrigin = "https://www.youtube-nocookie.com"
             aspectRatio = link.shape == .short ? 9.0 / 16.0 : 16.0 / 9.0
             measuresItself = false
             holdsMediaForTap = true
@@ -73,6 +82,12 @@ public struct EmbedHostPage: Sendable {
             measuresItself = true
             holdsMediaForTap = true
         }
+        #if DEBUG
+        if let origin = PostViewTestSite.origin {
+            embedURL = URL(string: "\(origin)/embed/\(link.platform.rawValue)/\(link.id)")!
+            embedOrigin = origin
+        }
+        #endif
     }
 
     /// The iframe's address: X's embed takes its light or dark look from the address.

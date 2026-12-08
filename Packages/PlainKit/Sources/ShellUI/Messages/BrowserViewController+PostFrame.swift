@@ -93,6 +93,13 @@ extension BrowserViewController {
     /// The post frame's place in this window: the pool gets the view a frame shows and the last
     /// launch's frames, and tells when a tab's frame changes.
     func startPostFrames() {
+        #if DEBUG
+        // UI tests: a local stand-in for the platforms (`PostViewTestSite`).
+        let arguments = ProcessInfo.processInfo.arguments
+        if TestIsolation.isActive, let index = arguments.firstIndex(of: "-PlainPostViewTestSite"), index + 1 < arguments.count {
+            PostViewTestSite.origin = arguments[index + 1]
+        }
+        #endif
         let pool = session.pool
         if pool.makePostFrameSurface == nil {
             pool.makePostFrameSurface = { PostFrameView($0) }

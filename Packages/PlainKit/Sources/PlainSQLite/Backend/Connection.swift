@@ -199,6 +199,9 @@ final class NativeConnection {
     /// `Database`'s life for this operation.
     private func endOperation() {
         resetActiveStatements()
+        // A reset can end an autocommit statement's transaction (an `INSERT … RETURNING` read
+        // only to its first row commits there). Deliver it now, not with some later statement.
+        if registry != nil { deliverIfNeeded(wasInTransaction: false, outcome: .succeeded) }
         deliverDeferred()
         resetActiveStatements()
         database.isLive = false
@@ -251,7 +254,16 @@ final class NativeConnection {
 
     /// GRDB's `readOnly` for a read-write connection: `PRAGMA query_only` around `body`.
     private func readOnly<T>(_ body: () throws -> T) throws -> T {
-        if queryOnlyDepth == 0 { try executeUncached("PRAGMA query_only = 1") }
+        if queryOnlyDepth == 0 {
+            // SQLite applies a flag pragma when it compiles it. An interrupt in its step would
+            // throw with `query_only` left on, and every later write would fail with
+            // SQLITE_READONLY. A cancel still stops the read, at its next statement.
+            if let cancellation {
+                try cancellation.suppressingInterrupts { try executeUncached("PRAGMA query_only = 1") }
+            } else {
+                try executeUncached("PRAGMA query_only = 1")
+            }
+        }
         queryOnlyDepth += 1
         var result = Result { try body() }
         queryOnlyDepth -= 1
@@ -496,8 +508,12 @@ final class NativeConnection {
         // transaction's COMMIT, which GRDB reports as a commit.
         let committed = end.completion != .rollback
         // Read-only transactions are not notified (GRDB enters query_only before its read
-        // transaction for that reason); their callbacks wait for the next transaction.
-        if queryOnlyDepth > 0 { return }
+        // transaction for that reason); their callbacks wait for the next transaction. A read
+        // changes nothing, so its `dirty` is what a failed statement left pending: keep it.
+        if queryOnlyDepth > 0 {
+            registry.dirty |= end.dirty
+            return
+        }
         // Only the callbacks registered before the transaction ended: one registered later, from
         // another callback, waits for the next transaction, as on GRDB.
         let count = registry.pending.firstIndex { $0.registration >= end.registrationLimit } ?? registry.pending.count

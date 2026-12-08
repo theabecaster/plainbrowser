@@ -73,15 +73,22 @@ final class ObservationRegistry {
         return changed
     }
 
-    /// Unregisters `box`. Returns whether the observed set changed. Runs between operations, when
-    /// `dirty` is empty, so removing tables cannot shift a pending bit.
+    /// Unregisters `box`. Returns whether the observed set changed. Runs between operations.
+    /// `dirty` may still hold changes a failed statement committed (they wait for the next
+    /// delivery), so the bits of the tables that stay move with them.
     func remove(_ box: ObserverBox) -> Bool {
         let id = ObjectIdentifier(box)
-        let before = tables.count
         for index in tables.indices { tables[index].observers[id] = nil }
-        tables.removeAll { $0.observers.isEmpty }
-        if tables.count != before { dirty = 0 }
-        return tables.count != before
+        guard tables.contains(where: { $0.observers.isEmpty }) else { return false }
+        var kept: [ObservedTable] = []
+        var keptDirty: UInt64 = 0
+        for (index, table) in tables.enumerated() where !table.observers.isEmpty {
+            if dirty & (1 << UInt64(index)) != 0 { keptDirty |= 1 << UInt64(kept.count) }
+            kept.append(table)
+        }
+        tables = kept
+        dirty = keptDirty
+        return true
     }
 
     /// Bumps every observer of a table in `dirty`.

@@ -11567,6 +11567,13 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   - **Left as they are:** the composer at the end of Info's dismissal is uncovered by the sheet,
     not swapped in (read frame by frame); the dimming is the system sheet's own. SwiftUI's pushed
     sheet screens keep both headers during a pop (SwiftUI owns that transition): for the design lead.
+  - **Reader's swipe steps aside for a press:** a finger held still at the edge for
+    `FixedChoices.readerSwipeHoldLimit` (0.3 s) lets the page's long press (text selection, a
+    link's menu) come; the reply pan takes one finger and decides by its touch-down point both
+    as it begins and as it starts (Codex round 2: three findings, all fixed).
+  - **On the Duo's inner screen** (Device Hub): the side pane's Back, the Passport's pops on its
+    centered sheet, Reader and the reply all pass. The pane's leading edge stays the divider's;
+    Back in the pane is the swipe across.
 ## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
 
 - **Why:** owner, TestFlight 2612071607: messages to a friend who had not accepted his request

@@ -84,7 +84,11 @@ run's test could not reach them); the viewer's swipe down and the
 bubble's reply passed. After: all nine pass on the iPhone 17 simulator.
 
 Frame strips: `SwipeBackCaptureTests` with a screen recording beside it (the conversation's pop,
-Info's swipe down, Add Friends' pop), every recorded frame, on the iPhone 17 and the Duo's inner
-screen. The test Mac could not drive Device Hub, so the Duo row ran in the resizable stand-in
-window, where Messages shows full screen (not the side pane) and the Add Friends drag stalled
-waiting for the app to idle: the side pane's pop and the Duo's sheets go to the device pass.
+Info's swipe down, Add Friends' pop, Reader's slide), every recorded frame, on the iPhone 17.
+
+The Duo's inner screen, folded open through Device Hub (2026-12-07, after `messages` cf6c4a38):
+the side pane's conversation goes back to its list with a swipe across, and from the list the
+same swipe closes the pane; Add Friends and Name and Photo pop on the Passport's centered sheet;
+Reader slides away, a slow swipe too; a swipe on a message replies. All six pass. The earlier
+"stall" was the stand-in window and the tests: they swiped from the window's edge, outside the
+centered sheet, and read the browser's own Back in the top bar as Add Friends' Back.

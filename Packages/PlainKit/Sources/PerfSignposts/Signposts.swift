@@ -249,6 +249,9 @@ public enum Signposts {
     public static let pageStateAction: StaticString = "page.stateAction"
     /// Event: Show Reader or Hide Reader from the page menu (or Back closing the reader).
     public static let readerToggle: StaticString = "page.reader"
+    /// Event: the leading edge swipe in Reader began, or was let go short ("began", "cancelled");
+    /// a committed one is `navBack` ("closes reader").
+    public static let readerSwipe: StaticString = "reader.swipe"
 
     // MARK: On-device AI (Browse for Me, Summarize Page)
 

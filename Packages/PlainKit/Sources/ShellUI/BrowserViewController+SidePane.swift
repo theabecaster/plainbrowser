@@ -420,7 +420,12 @@ extension BrowserViewController {
     /// swipe forward, as in every browser (`FixedChoices.forwardSwipeBeforeSidePane`).
     var sidePaneSwipeMayBegin: Bool {
         duo.layout?.sidePaneAvailable == true && !sidePaneUI.isRequested && !isEditingAddress && !isShowingGallery
-            && presentedViewController == nil && !sidePaneUI.isAnimating && !edgeSwipeGoesForward
+            && presentedViewController == nil && !sidePaneUI.isAnimating && !edgeSwipeGoesForward && !messagesUI.isSurfaceShown
+    }
+
+    /// The pane's section has a screen to go back from (a conversation over Messages' list).
+    var sidePaneCanGoBack: Bool {
+        (sidePaneUI.controller?.messages)?.canGoBack == true && sidePaneUI.controller?.section == .messages
     }
 
     /// The trailing edge swipe is the page's swipe forward now: it has a page forward and shows it
@@ -520,8 +525,10 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // The swipe toward the edge on the pane: not while the divider is moving it.
+        // A conversation in the pane goes back to its list first, as the edge swipe in any stack:
+        // only from the list does the swipe close the pane.
         if gestureRecognizer is UISwipeGestureRecognizer {
-            return browser?.sidePaneUI.divider?.isActive != true
+            return browser?.sidePaneUI.divider?.isActive != true && browser?.sidePaneCanGoBack != true
         }
         return browser?.sidePaneSwipeMayBegin ?? false
     }

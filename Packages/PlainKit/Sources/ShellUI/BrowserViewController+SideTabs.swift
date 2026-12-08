@@ -350,7 +350,7 @@ extension BrowserViewController {
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
-              !sidePaneUI.isAnimating else { return false }
+              !sidePaneUI.isAnimating, !messagesUI.isSurfaceShown else { return false }
         return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
     }
 
@@ -359,7 +359,8 @@ extension BrowserViewController {
     private func sidebarEdgeHasHistory(onRight: Bool) -> Bool {
         guard let tab = currentTab else { return false }
         if onRight { return tab.canGoForward && !isShowingReader }
-        return tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
+        // Reader first, as Back: the leading edge closes it (`OpenerEdgeSwipe`).
+        return isShowingReader || tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
     }
 
     /// The edge swipe drives the sidebar's own drag from Hidden: `widening` is the finger's travel

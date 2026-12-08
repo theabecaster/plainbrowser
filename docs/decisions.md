@@ -11546,6 +11546,64 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   changes width moves with the track during its fade. The app never takes that path (the segment
   is there from the first frame wherever Messages is offered).
 
+## Swipe back everywhere Back is (2026-12-07, swipe-back)
+
+- **Problem:** owner, 2026-12-07: "ensure gestures like swiping right going back work in the whole
+  app ... look at how iMessage does this and fix it". Measured on `messages` (36c325aa,
+  `SwipeBackTests`, iPhone 17): no swipe back on any pushed screen of Plain's sheets (Settings'
+  pages, the Passport's Add Friends and Name and Photo), none from a conversation to Messages'
+  list, none in Reader. Plain's sheets hide the navigation bar for their pinned header
+  (`sheetTitle`), and UIKit turns a stack's swipe back off with its bar. Messages set its own
+  delegate on the pop gesture, but before the navigation controller had made it, so it never
+  took. Reader is a web view over the page with no swipe of its own, and the opener swipe stood
+  down there. Audit: docs/research/gestures-audit.md.
+- **Chosen:** iMessage's rules. Every stack keeps both pops, the edge swipe and iOS 26's
+  full-width swipe (`interactiveContentPopGestureRecognizer`), through one delegate (`SwipeBack`):
+  they begin wherever there is a screen to go back to and no transition runs, both follow the
+  finger and a short release stays. In a conversation the swipe right is a reply only when it
+  starts on the message itself; elsewhere, and always from the edge, it is Back. In Reader the
+  leading edge closes Reader first, as the Back button does, with the opener swipe's motion
+  (`Motion.backToOpener` on commit, `Motion.tabSwitch` on a short release, its commit line and
+  flick speed). Under the full-screen Messages the browser's own edge swipes stand down. In the
+  Duo's side pane Back comes before the pane's swipe toward its edge (history first, as on the
+  page's edges); from the list that swipe still closes the pane.
+- **Unchanged on purpose:** sheets with no Back close with the system's swipe down; the media
+  viewer's own swipe down; full-screen steps that must finish or be cancelled (the scanner, the
+  photo crop, onboarding) have no back gesture; Info is a sheet (no member screen to push).
+- **Rejected:** a SwiftUI navigation bar kept visible for the swipe (the pinned header exists
+  because a compact sheet hides its bar while scrolling, 2026-11-27); a custom pan per screen
+  (the system's pop already tracks, cancels, mirrors in right-to-left and works with VoiceOver's
+  escape).
+- **Review (Codex, 2026-12-07):** code round, no blocking findings in the app code; two test
+  findings fixed (swipes start at the sheet's or the pane's own edge, not the window's; Reader is
+  checked back in place after a short swipe). Design round on the frame strips: no blank frame,
+  shadow break or reversed parallax. Left for the design lead, none from this change: during a
+  pop the outgoing screen's pinned header (Back) and the incoming one's (Done) both show, as each
+  screen carries its own header; the conversation's composer returns at the end of Info's
+  dismissal rather than being uncovered; the system sheet's dimming clears late.
+- **Follow-ups (lead, 2026-12-07):**
+  - **Messages' headers crossfade with a push or pop**, as the system's bar does: the leaving
+    screen's controls and title fade out as the arriving one's fade in (alongside the transition,
+    so an interactive pop drives them with the finger and a cancel plays them back), so Back and
+    Done never show side by side. Only the controls fade; each screen's paper moves with it.
+  - **Reader answers a slow swipe.** The screen-edge recognizer let a slow, deliberate swipe from
+    the edge go to the reader page (its text loupe), measured on the iPhone 17 and the Duo's inner
+    screen. Reader now has its own pan that starts within `FixedChoices.readerSwipeEdgeZone`
+    (24 pt) of the leading edge; the reader page's gestures, taps aside, wait for it there, and it
+    fails at once unless the finger goes sideways.
+  - **The reply reads where the finger came down** (`shouldReceive`), not the pan's location less
+    its translation, which could still be zero when the pan asked: a swipe beside my own message
+    became a reply, and one on theirs could miss it (seen as flaky tests).
+  - **Left as they are:** the composer at the end of Info's dismissal is uncovered by the sheet,
+    not swapped in (read frame by frame); the dimming is the system sheet's own. SwiftUI's pushed
+    sheet screens keep both headers during a pop (SwiftUI owns that transition): for the design lead.
+  - **Reader's swipe steps aside for a press:** a finger held still at the edge for
+    `FixedChoices.readerSwipeHoldLimit` (0.3 s) lets the page's long press (text selection, a
+    link's menu) come; the reply pan takes one finger and decides by its touch-down point both
+    as it begins and as it starts (Codex round 2: three findings, all fixed).
+  - **On the Duo's inner screen** (Device Hub): the side pane's Back, the Passport's pops on its
+    centered sheet, Reader and the reply all pass. The pane's leading edge stays the divider's;
+    Back in the pane is the swipe across.
 ## Messages is a button of Plain's own bar (2026-12-07, messages-bar)
 
 - **Owner:** "the side button in the duo outer screen should change when in messages also I want

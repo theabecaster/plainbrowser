@@ -1141,8 +1141,8 @@ moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length an
 `sender_device`'s key from a list of `sender_account` that verifies with that account's key, from
 the server's list history (`messages-api.md` §4; kept 90 days after an account is deleted,
 `messages-operations.md`); `recipient_account` is the reporter; `conversation_id` is the reported
-conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`
-and `media`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
+conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`,
+`media` and `file`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
 edited message carries the original envelope and each `edit` envelope applied to it, each an item
 checked the same way, so the words shown at the time of the report are proven too. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20

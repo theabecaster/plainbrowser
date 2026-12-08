@@ -4,13 +4,14 @@ import (
 	"encoding/base64"
 	"math"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"plainbrowser.com/server/internal/ids"
 )
 
 // Body validation for report items (protocol §9, §12). Only the kinds a
-// report can show are accepted: text, card, media and edit. Every other
+// report can show are accepted: text, card, media, file and edit. Every other
 // kind, and every body that breaks a rule of its kind, is "Could not be
 // verified": it is never shown as text and never supports a ban.
 
@@ -120,6 +121,67 @@ func attachmentRef(v any) bool {
 	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32)
 }
 
+// fileRef checks a file ref (protocol §9 "File ref"): an attachment ref's
+// id, key, sha256, size and expires_at; a lowercase RFC 6838 type; a name
+// a recipient can show. The rules are the app's FileRef (MessagesCore).
+func fileRef(v any) bool {
+	m, isObject := v.(map[string]any)
+	if !isObject {
+		return false
+	}
+	c := bodyCheck{m: m, ok: true}
+	c.integer("size", true)
+	c.integer("expires_at", true)
+	typ, _ := m["type"].(string)
+	name, isString := m["name"].(string)
+	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32) &&
+		mimeType(typ) && isString && fileName(name)
+}
+
+// mimeType: type/subtype, 3 to 127 bytes, one slash with something on
+// each side, RFC 6838 restricted-name characters, lowercase.
+func mimeType(s string) bool {
+	if len(s) < 3 || len(s) > 127 || strings.Count(s, "/") != 1 || s[0] == '/' || s[len(s)-1] == '/' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || strings.IndexByte("/!#$&-^_.+", b) >= 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// fileName: after the controls a recipient strips (§9 text rules), 1 to
+// 255 scalars, no '/', '\', ':' or line feed, no leading '.', and no
+// space or tab at either end.
+func fileName(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\n' || !Escaped(r) {
+			b.WriteRune(r)
+		}
+	}
+	name := []rune(b.String())
+	if len(name) < 1 || len(name) > 255 || name[0] == '.' {
+		return false
+	}
+	space := func(r rune) bool { return r == '\t' || unicode.Is(unicode.Zs, r) }
+	if space(name[0]) || space(name[len(name)-1]) {
+		return false
+	}
+	for _, r := range name {
+		if r == '/' || r == '\\' || r == ':' || r == '\n' {
+			return false
+		}
+	}
+	return true
+}
+
 // card checks a card's members (also an edit's card_data).
 func (c *bodyCheck) card() {
 	url := c.str("url", true, 1, 2048)
@@ -139,7 +201,8 @@ func (c *bodyCheck) card() {
 }
 
 // validBody reports whether body, already parsed with the strict JSON
-// rules, is a text, card, media or edit that keeps every rule of its kind.
+// rules, is a text, card, media, file or edit that keeps every rule of its
+// kind.
 func validBody(body map[string]any) bool {
 	c := bodyCheck{m: body, ok: true}
 	switch kind, _ := body["t"].(string); kind {
@@ -168,6 +231,11 @@ func validBody(body map[string]any) bool {
 			if !attachmentRef(v) {
 				return false
 			}
+		}
+		c.str("text", false, 0, 4000)
+	case "file":
+		if !fileRef(body["file"]) {
+			return false
 		}
 		c.str("text", false, 0, 4000)
 	case "edit":

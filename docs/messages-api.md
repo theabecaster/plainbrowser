@@ -732,7 +732,7 @@ Contract v1, moved here from the notifications spec §10:
 
 | Class | Allowed `notify` | Pushes | Counts |
 |---|---|---|---|
-| `message` (text, card, media) | `normal`, `ping` | per precedence | yes |
+| `message` (text, card, media, file) | `normal`, `ping` | per precedence | yes |
 | `message` (reaction) | `quiet` (to the recipient's message), `none` | per precedence | no |
 | `control` (unsend) | `retract` (to recipients alerted for it), `none` | filtered, entitlement only | recount (§7) |
 | `control` (receipts, edits, `group_meta`, `profile`, resends) | `none` | no | no |

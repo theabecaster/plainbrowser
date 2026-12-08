@@ -1161,6 +1161,417 @@ import Testing
         await stop(ana1)
     }
 
+    // MARK: Delete for me (MS-212)
+
+    /// Whether the server's copy of the log still holds `words` in any record a phone can open.
+    private func logHolds(_ words: String, of name: String, keys: AccountData.Keys) async -> Bool {
+        (await server.history[name] ?? []).contains { r in
+            switch keys.openRecord(id: r.id, blob: r.blob) {
+            case .record(.envelope(let e)):
+                guard case .text(let t, _)? = try? Body.parse(e.body) else { return false }
+                return t == words
+            case .record(.snapshot(let s)):
+                return String(decoding: s.json, as: UTF8.self).contains(words)
+            default:
+                return false
+            }
+        }
+    }
+
+    /// The deletion records (kind 4) in the server's copy of the log.
+    private func deletions(of name: String, keys: AccountData.Keys) async -> Int {
+        (await server.history[name] ?? []).filter { r in
+            if case .record(.deleted) = keys.openRecord(id: r.id, blob: r.blob) { return true }
+            return false
+        }.count
+    }
+
+    /// A message deleted for me on one phone goes from the account's other phones, stays gone on
+    /// a phone that signs in later and restores the history log, and leaves the server's copy.
+    /// The deletion record carries no words.
+    @Test func aMessageDeletedForMeStaysGoneOnEveryPhone() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep this", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep this"] }
+        let secret = await ben.send("delete this", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep this", "delete this"] }
+        try await eventually("ana2 has both") { await ana2.texts(in: chat) == ["keep this", "delete this"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        try await eventually("the log has it") { await logHolds("delete this", of: "ana", keys: keys) }
+
+        await ana1.engine.deleteLocally(messageID: secret, conversationID: chat)
+        #expect(await ana1.texts(in: chat) == ["keep this"])
+        try await eventually("gone on ana2") { await ana2.texts(in: chat) == ["keep this"] }
+        try await eventually("the log forgot it") { await logHolds("delete this", of: "ana", keys: keys) == false }
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+
+        // A phone that signs in later restores the history and never shows it.
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana3 restored") { await ana3.texts(in: chat) == ["keep this"] }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await ana3.texts(in: chat) == ["keep this"])
+        for r in await server.history["ana"] ?? [] { #expect(r.blob.range(of: Data("delete this".utf8)) == nil) }
+        // Ben keeps his copy: delete for me is this account's alone.
+        #expect(await ben.texts(in: chat) == ["keep this", "delete this"])
+        await stop(ana1, ana2, ana3, ben)
+    }
+
+    /// Deleted for me on two phones at once while the log cannot be reached (as if offline):
+    /// each phone hides its own at once, and once the log is back both deletions hold on every
+    /// phone, a new one too.
+    @Test func deletionsWhileOfflineOnTwoPhonesAtOnceBothHold() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("one", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["one"] }
+        let two = await ben.send("two", in: chat)
+        try await eventually("ana1 has two") { await ana1.texts(in: chat) == ["one", "two"] }
+        let three = await ben.send("three", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has all") { await ana2.texts(in: chat) == ["one", "two", "three"] }
+        try await eventually("ana1 has all") { await ana1.texts(in: chat) == ["one", "two", "three"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+
+        await server.hold("/v1/history", of: "ana")
+        await ana1.engine.deleteLocally(messageID: two, conversationID: chat)
+        await ana2.engine.deleteLocally(messageID: three, conversationID: chat)
+        // Both delete the same one too: one record.
+        await ana2.engine.deleteLocally(messageID: two, conversationID: chat)
+        #expect(await ana1.texts(in: chat) == ["one", "three"])
+        #expect(await ana2.texts(in: chat) == ["one"])
+        await server.release("/v1/history")
+        try await eventually("both gone on ana1") { await ana1.texts(in: chat) == ["one"] }
+        try await eventually("the log has both") { await deletions(of: "ana", keys: keys) == 2 }
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana3 restored") { await ana3.texts(in: chat) == ["one"] }
+        #expect(await ben.texts(in: chat) == ["one", "two", "three"])
+        await stop(ana1, ana2, ana3, ben)
+    }
+
+    /// The deletion comes before the message: the log lost the message's records after the
+    /// deletion was written, and a restored server brings them back behind it. A new phone reads
+    /// the deletion first, never shows the message, and forgets the returned copy again.
+    @Test func aDeletionBeforeTheMessageIsRestoredWins() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep"] }
+        let gone = await ben.send("gone", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        try await eventually("the log has it") { await logHolds("gone", of: "ana", keys: keys) }
+        let before = await server.history["ana"] ?? []
+
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("the log forgot it") { await logHolds("gone", of: "ana", keys: keys) == false }
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+        await server.restoreHistory("ana", before.map { ($0.id, $0.blob) })
+        #expect(await logHolds("gone", of: "ana", keys: keys))
+
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 restored") { await ana2.texts(in: chat) == ["keep"] }
+        try await eventually("the log forgot it again") { await logHolds("gone", of: "ana", keys: keys) == false }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await ana2.texts(in: chat) == ["keep"])
+        await stop(ana1, ana2, ben)
+    }
+
+    /// A message the log holds as a snapshot (history from before the log): deleting it forgets
+    /// the snapshot too, and a copy that returns (a server restored to before the forget) neither
+    /// shows on a new phone nor stays in the log.
+    @Test func aDeletedSnapshotStaysGoneAfterARestore() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("old", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["old"] }
+        let gone = await ben.send("old secret", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["old", "old secret"] }
+        try await eventually("uploaded") { await server.historyCount("ana") >= 2 }
+        await server.dropHistory("ana")
+        let store = try #require(await ana1.engine.store)
+        _ = try await store.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+        }
+        await ana1.engine.flushHistory()
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        try await eventually("snapshots uploaded") { await logHolds("old secret", of: "ana", keys: keys) }
+        let before = await server.history["ana"] ?? []
+
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("the log forgot the snapshot") { await logHolds("old secret", of: "ana", keys: keys) == false }
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+
+        await server.restoreHistory("ana", before.map { ($0.id, $0.blob) })
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 restored") { await ana2.texts(in: chat) == ["old"] }
+        try await eventually("the log forgot it again") { await logHolds("old secret", of: "ana", keys: keys) == false }
+        #expect(await ana2.texts(in: chat) == ["old"])
+        await stop(ana1, ana2, ben)
+    }
+
+    /// A server restored to before the deletion lost its record: the phone that holds the
+    /// deletion sees the log behind its cursor and sends it up again, so a new phone still never
+    /// shows the message, even though the restore brought its words back.
+    @Test func aRestoredLogGetsItsDeletionsBack() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep"] }
+        let gone = await ben.send("gone", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        try await eventually("the log has it") { await logHolds("gone", of: "ana", keys: keys) }
+        try await eventually("ana1 uploaded all") { await unsent(ana1) == 0 }
+        let restorePoint = await server.history["ana"] ?? []
+
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+        // A later message moves ana1's cursor past the restore point.
+        _ = await ben.send("after", in: chat)
+        try await eventually("ana1 has after") { await ana1.texts(in: chat) == ["keep", "after"] }
+        await ana1.engine.readHistory()
+
+        // A trim before the restore: this phone learned a floor.
+        await server.trimHistory("ana", through: 1)
+        await ana1.engine.readHistory()
+        await server.rollBackHistory("ana", to: restorePoint)
+        #expect(await deletions(of: "ana", keys: keys) == 0)
+        #expect(await logHolds("gone", of: "ana", keys: keys))
+        await ana1.engine.readHistory()
+        try await eventually("the deletion went up again") { await deletions(of: "ana", keys: keys) == 1 }
+        // The restored log's floor is learned again: a trim there sends it up once more.
+        let store = try #require(await ana1.engine.store)
+        let floor = try await store.read { db in try db.engineValue("history.floor") }
+        #expect(floor == nil || floor == Data("0".utf8))
+
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 restored") { await ana2.texts(in: chat).contains("keep") }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await ana2.texts(in: chat).contains("gone") == false)
+        try await eventually("the log forgot it again") { await logHolds("gone", of: "ana", keys: keys) == false }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// A server before migration 0027 whose forgotten-id budget is spent answers every forget
+    /// 507 `history_full`. The deletion still holds on every phone, a new one too (the deletion
+    /// record carries it, not the forget), and the refused batch is dropped, so it never holds
+    /// back later forgets: an unsend after it still takes its words off the log.
+    @Test func aFullForgetBudgetNeverBlocksDeletionsOrLaterForgets() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep"] }
+        let gone = await ben.send("gone", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has both") { await ana2.texts(in: chat) == ["keep", "gone"] }
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        try await eventually("the log has it") { await logHolds("gone", of: "ana", keys: keys) }
+
+        await server.setForgetFull(true)
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("gone on ana2") { await ana2.texts(in: chat) == ["keep"] }
+        try await eventually("forgets were refused") { await server.count("POST /v1/history/forget") > 0 }
+        try await eventually("nothing waits to be forgotten") {
+            let store = await ana1.engine.store
+            return ((try? await store?.read { db in try db.int("SELECT count(*) FROM history_forget") }) ?? nil) == 0
+        }
+        #expect(await logHolds("gone", of: "ana", keys: keys))
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana3 restored") { await ana3.texts(in: chat) == ["keep"] }
+
+        // The budget works again: a later unsend is not held back behind the refused batch.
+        await server.setForgetFull(false)
+        let oops = await ana1.send("oops", in: chat)
+        try await eventually("the log has oops") { await logHolds("oops", of: "ana", keys: keys) }
+        try await ana1.engine.unsend(messageID: oops, conversationID: chat)
+        try await eventually("the unsend's words left the log") { await logHolds("oops", of: "ana", keys: keys) == false }
+        await stop(ana1, ana2, ana3, ben)
+    }
+
+    /// A phone away when the delete happened (however long: the deletion is in the log, not in
+    /// the queue) follows once it is back. What it uploads before it reads the log (its old copy,
+    /// as a snapshot) is refused by the server, which does not store a forgotten id again, so a
+    /// new phone cannot get it back.
+    @Test func aPhoneAwayDuringTheDeleteFollowsAndCannotBringItBack() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep"] }
+        let gone = await ben.send("gone", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has both") { await ana2.texts(in: chat) == ["keep", "gone"] }
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+
+        await ana2.engine.setActive(false)
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("the log forgot it") { await logHolds("gone", of: "ana", keys: keys) == false }
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+        #expect(await ana2.texts(in: chat) == ["keep", "gone"])
+
+        // Its old copy goes up again before it reads the log: refused while the server remembers
+        // the forgotten id.
+        let store = try #require(await ana2.engine.store)
+        @Sendable func seed() async throws {
+            _ = try await store.write { db in
+                try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+            }
+        }
+        try await seed()
+        await ana2.engine.flushHistory()
+        #expect(await logHolds("gone", of: "ana", keys: keys) == false)
+        // Past the server's memory of it (90 days, or not kept at the bound): stored again, and
+        // the phone that sent it forgets it once it reads the deletion.
+        await server.expireForgotten("ana")
+        try await seed()
+        await ana2.engine.flushHistory()
+        #expect(await logHolds("gone", of: "ana", keys: keys))
+        try await online(ana2)
+        try await eventually("ana2 follows") { await ana2.texts(in: chat) == ["keep"] }
+        try await eventually("the late copy is forgotten") { await logHolds("gone", of: "ana", keys: keys) == false }
+
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana3 restored") { await ana3.texts(in: chat) == ["keep"] }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await ana3.texts(in: chat) == ["keep"])
+        await stop(ana1, ana2, ana3, ben)
+    }
+
+    /// A phone that read the log with a build before deletion records skipped them as an unknown
+    /// kind and marked them seen. After the upgrade (`m10.deleted-for-me` sets the rescan) it
+    /// reads the log once more for them and deletes the message.
+    @Test func anUpgradedPhoneAppliesDeletionsItSkippedBefore() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep"] }
+        let gone = await ben.send("gone", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has both") { await ana2.texts(in: chat) == ["keep", "gone"] }
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        let conversation = try #require(ID16(uuidString: chat))
+        let author = try #require(ID16(uuidString: await ben.accountID))
+        let client = try #require(ID16(uuidString: gone))
+
+        // As the older build did: the deletion record seen, never applied.
+        await ana2.engine.setActive(false)
+        let store = try #require(await ana2.engine.store)
+        _ = try await store.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)",
+                           arguments: [keys.deletedRecordID(conversation: conversation, author: author, client: client)])
+        }
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+        try await online(ana2)
+        await ana2.engine.readHistory()
+        #expect(await ana2.texts(in: chat) == ["keep", "gone"])
+
+        // The upgrade.
+        _ = try await store.write { db in try db.setEngineValue("history.rescan-deletions", Data([1])) }
+        await ana2.engine.readHistory()
+        try await eventually("ana2 applied it") { await ana2.texts(in: chat) == ["keep"] }
+        let left = try await store.read { db in try db.engineValue("history.rescan-deletions") }
+        #expect(left == nil)
+        await stop(ana1, ana2, ben)
+    }
+
+    /// The log's trim drops a deletion record while a phone that still holds the message is away.
+    /// A phone of the account that keeps the deletion sees the trim (`floor`) and sends it up
+    /// again, so the away phone still deletes the message when it is back.
+    @Test func aTrimmedDeletionGoesUpAgain() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep"] }
+        let gone = await ben.send("gone", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has both") { await ana2.texts(in: chat) == ["keep", "gone"] }
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+
+        await ana2.engine.setActive(false)
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+        let head = try #require(await server.history["ana"]?.last?.pos)
+        await server.trimHistory("ana", through: head)
+        #expect(await deletions(of: "ana", keys: keys) == 0)
+        _ = await ben.send("later", in: chat)
+        try await eventually("ana1 has later") { await ana1.texts(in: chat) == ["keep", "later"] }
+        await ana1.engine.readHistory()
+        try await eventually("the deletion went up again") { await deletions(of: "ana", keys: keys) == 1 }
+
+        try await online(ana2)
+        try await eventually("ana2 follows") { await ana2.texts(in: chat).contains("gone") == false }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// A server restored to before a deletion loses its record, and every phone signs in again
+    /// under a new device id (its history cursor starts over, so it cannot see the log behind it).
+    /// Each phone sends the deletions it keeps up again on its first read, so the message's words
+    /// that the restore brought back never show on a new phone.
+    @Test func aServerRestoreGetsDeletionsBackFromReturningPhones() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("keep", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["keep"] }
+        let gone = await ben.send("gone", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
+        let keys = try #require(await ana1.engine.accountDataKeys())
+        try await eventually("the log has it") { await logHolds("gone", of: "ana", keys: keys) }
+        try await eventually("ana1 uploaded all") { await unsent(ana1) == 0 }
+        let before = await server.history["ana"] ?? []
+
+        await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
+        try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
+        // The restore: the log as it was before the deletion, words and all.
+        await server.restore("ana", keepHistory: 0)
+        await server.restoreHistory("ana", before.map { ($0.id, $0.blob) })
+        #expect(await deletions(of: "ana", keys: keys) == 0)
+        try await eventually("ana1 asks to sign in again") { await ana1.probe.account == .signInAgain }
+        try await ana1.engine.signInForDevelopment(name: "ana")
+        try await eventually("ana1 is back") { await ana1.probe.account.isReady }
+        try await online(ana1)
+        try await eventually("the deletion went up again") { await deletions(of: "ana", keys: keys) == 1 }
+
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 restored") { await ana2.texts(in: chat).contains("keep") }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await ana2.texts(in: chat).contains("gone") == false)
+        await stop(ana1, ana2, ben)
+    }
+
+    /// Older Plain skips a record kind it does not know (protocol §9C; every shipped reader:
+    /// `HistoryRecord.parse` answers nil, the reader marks the id seen and reads on), so the
+    /// deletion record is invisible to it. A deletion record round-trips, carries no words, fits
+    /// the smallest bucket, and an unknown kind parses to nothing.
+    @Test func theDeletionRecordIsSmallAndUnknownKindsAreSkipped() throws {
+        let entry = HistoryRecord.deleted(.init(conversation: .random(), seq: 42, at: 1_796_000_000_000, author: .random(), client: .random()))
+        let plain = try entry.plaintext()
+        #expect(plain.count == 256)
+        #expect(HistoryRecord.parse(plain) == entry)
+        var unknown = plain
+        unknown[1] = 9
+        #expect(HistoryRecord.parse(unknown) == nil)
+        // Kind 4 and kind 3 for the same message have different ids: neither forgets the other.
+        let keys = AccountData.Keys(AccountKey(), account: .random())
+        guard case .deleted(let d) = entry else { return }
+        #expect(keys.recordID(of: entry) != keys.recordID(of: .unsent(d)))
+    }
+
     /// Waits until every phone shows the same `count` lines of `conversation`, receipts included.
     private func agree(_ phones: [(String, TestDevice)], _ conversation: String, count: Int, _ what: String) async throws {
         do {

@@ -7,9 +7,11 @@
 ///
 /// - the window's cut edge rolls back. A roll of radius R travels outward from the window's
 ///   edge: paper inside the fold line wraps up and round it, and past `phiMax` it leaves the roll
-///   as a straight tail lying back over the sheet, underside up. Under the icon's own fold the
-///   edge stays down (the fold already holds it); on either side the roll grows from nothing
-///   to its full size over thirty-four degrees, a smaller roll nearer the edge, never a torn one.
+///   as a straight tail lying back over the sheet, underside up. The roll is the same all the
+///   way round, so the counter keeps its shape (a circle with the fold's bite) as its edge turns
+///   back. Under the icon's own fold the edge stays down (the fold already holds it), and beside
+///   it the fold line stops short of the fold's edge: a smaller roll there, never a torn one.
+///   How much of the roll each angle takes is in the mesh (`SplashMesh.shares`), worked out once.
 /// - the camera goes through: everything scales about the opening's pivot, and the lifted rim,
 ///   being nearer, grows a little faster (perspective about the screen's centre).
 ///
@@ -71,14 +73,13 @@ struct SheetOut {
     float lifted;   // how much this angle lifts (0 under the icon's fold)
 };
 
-vertex SheetOut sheet_vertex(uint vid [[vertex_id]], const device float2 *mesh [[buffer(1)]],
+vertex SheetOut sheet_vertex(uint vid [[vertex_id]], const device float4 *mesh [[buffer(1)]],
                              constant Uniforms &u [[buffer(0)]]) {
     float rho = mesh[vid].x, theta = mesh[vid].y;
     float2 dir = float2(cos(theta), sin(theta));
     float2 c = u.hole.xy;
     float2 at = c + dir * rho;
-    // Flat within 56 degrees of the crease's normal, where the icon's fold lies; fully lifted from 90.
-    float lifted = (1.0 - smoothstep(0.0, 0.559, dot(dir, u.flap.xy))) * u.curl.w;
+    float lifted = mesh[vid].z * u.curl.w;
     // Where the edge lifts less, the same roll is smaller: its fold line stays nearer the
     // window's edge and its radius shrinks with it, down to nothing under the icon's fold.
     float r0 = u.hole.z, phiMax = u.curl.z;
@@ -139,9 +140,9 @@ fragment float4 sheet_fragment(SheetOut in [[stage_in]], bool front [[front_faci
             // from the light.
             float2 dir = q / max(rho, 1e-3);
             float away = 0.5 + 0.5 * dot(dir, normalize(float2(0.35, 0.6)));
-            float lift = 1.0 - smoothstep(0.0, 0.559, dot(dir, u.flap.xy));
-            float reach = r0 + (u.lip.x - r0) * lift;     // the rim's outer edge at this angle
-            float shadow = u.lip.y * lift * exp(-max(rho - reach, 0.0) / (1.0 + 2.6 * away));
+            float k = in.lifted / max(u.curl.w, 1e-3);    // this angle's share of the roll
+            float reach = r0 + (u.lip.x - r0) * k;        // the rim's outer edge at this angle
+            float shadow = u.lip.y * k * exp(-max(rho - reach, 0.0) / (1.0 + 2.6 * away));
             c = mix(c, u.shadeColor.rgb, shadow);
         }
         return float4(c * cover, cover);

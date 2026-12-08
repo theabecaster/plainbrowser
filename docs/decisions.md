@@ -2787,9 +2787,15 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
      a small roll (1.8 pt, flattening as the camera closes in) and lies back over the ring,
      showing the paper's underside in the fold's own color (coral; Lagoon blue for Coral). It
      is kept narrow, a third of the ring's band, so the icon's own fold stays the one strong
-     accent (design review: a thicker roll read as an inflated tube). Under the fold that is
-     already there the edge stays down, and the roll tapers to nothing over thirty-four degrees
-     on either side. This is Plain's
+     accent (design review: a thicker roll read as an inflated tube). The roll is the same all
+     along the edge that shows, so the counter keeps its shape as the dawn clears: a circle with
+     the fold's bite (owner, 2026-12-08: a roll that tapered over thirty-four degrees on either
+     side of the fold turned the counter lopsided, a flat shelf at the top and a point at the
+     right). Under the fold that is already there the edge stays down; beside it the fold line
+     stops short of the fold's edge, a transition of about seven degrees (three mesh cells) at each
+     end. Each angle's share of the roll is worked out once, into the mesh
+     (`SplashMesh.shares`), the least of its own and its neighbours', so no cell bends the
+     fold's paper. This is Plain's
      own touch: the brand's one gesture (Brand/identity.md: "its edge folds once as the first
      page loads"), it says the sheet is paper with a back, and the rolled rim is a real lit edge
      that marks the opening against any page, a cream page under the Paper icon included.
@@ -12970,4 +12976,55 @@ keys until the server refused, and a refusal it heard was its own alone.
 - **Not chosen: opening Plain from the sheet.** Share extensions have no supported way to open
   their app (docs/research/messages-placement.md §4); a responder-chain trick may break or fail
   review.
-||||||| 7e4c22f6
+
+
+## Delete for me follows the account (2026-12-08, delete-for-me-account, MS-212)
+
+Owner, 2026-12-08: a message deleted for me stays deleted on every phone of the account, a phone
+that signs in later too (user data follows the account). Before, the delete removed the row on one
+phone only: nothing was recorded, the log kept the words, and a new phone restored the message.
+
+- **Chosen: a deletion record in the history log** (protocol §9C kind 4,
+  docs/messages-account-data.md §4.3b), a forget of the message's records, and a local name list
+  (`message_deleted`) every insert path checks. No new route: the server stores a 256-byte sealed
+  record and opaque forgets, as for an unsend. Shipped builds skip an unknown kind.
+- **Not chosen: a `deleted` list in the settings record.** Tried first in this lane. The record is
+  one 64 KiB blob, so the list needed a count cap (500), and a phone that missed more deletions
+  than that kept the older messages. A larger record would be unreadable to shipped builds, which
+  then write their last copy back over it.
+- **Not chosen: a `sync delete_message` to the own devices.** A shipped build's parser refuses an
+  unknown `sync` op as malformed, and a phone away past the queue's 30 days never gets it.
+- **Forget budget no longer a dead end (server migration 0027).** Past 200,000 forgotten ids an
+  account's every forget answered 507 and deleted nothing, and the app retried the same batch
+  forever, so later unsends kept their words in the log too. Now the server prunes ids forgotten
+  more than 90 days ago at the bound, and if still full deletes the records anyway without
+  remembering the new ids (a late copy may then be stored again; phones forget it again when they
+  see it). The app drops a batch the server refuses as such, instead of retrying it forever.
+## Reporting a summary (2026-12-08, summary-report)
+
+Owner-approved 2026-12-08. App Store 1.2 (and Play's AI-content rule) asks apps that generate
+content for a way to flag it without leaving the app. Summarize Page and Browse for Me write on
+the phone, so the summary sheet gets one quiet Report row (docs/state-rules.md, "Summary →
+Report").
+
+- **Its own route, anonymous.** `POST /v1/ai-reports` (docs/messages-api.md §12a), not
+  `/v1/reports`, which needs reported accounts and signed evidence. No session is read and no
+  account or device id is sent: a report never ties a page or a search to a person, and it works
+  signed out, as summaries do. The design is the Android plan's (06-delivery-roadmap 5.8, SRV-24)
+  so both platforms send one body; Android follows iOS.
+- **What is sent is what the sheet shows.** The answer's text (the owner needs it to judge the
+  report: the model's output is not kept anywhere else), the reason, and the page's address or
+  the search's copy with the cited addresses, after the URL rule (no query, fragment or user
+  info). The page's text is never sent. Reasons are four, no note: a note invites personal data,
+  and a summary has no person to describe.
+- **Differences from the Android plan's wording, chosen for iOS.** A row at the end of the
+  summary, not a sheet menu (the sheet has no menu, and a menu for one item hides it). The
+  failure is the sheet's footer line, not a toast (a toast would sit under the sheet), worded as
+  Site Comments' report: "Couldn't send the report." `page_url` may be `""` when the page's
+  address is not http or https, so such a summary can still be reported. A host that is not ASCII
+  is dropped by the URL rule on both sides. The answer is cut by the query rule at 8,192 bytes.
+- **Abuse.** 10 a day per source address (keyed hash, deleted within two days by the limits' sweep) and 500 a day overall, with the
+  `ai_reports_cap` health code; the same report id twice is stored once. Kept 90 days.
+- **Deploy order.** The server first: a build with the row against a server without the route
+  answers 404, which the sheet shows as "Couldn't send the report." Older builds never call it.
+

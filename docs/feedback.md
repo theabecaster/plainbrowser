@@ -4,6 +4,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
+  `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled
+  back unevenly: fully on the left and bottom, tapering to nothing over thirty-four degrees on
+  either side of the coral fold, so the counter turned lopsided (a flat shelf at the top, a
+  point at the right). Now the edge rolls back the same all along the part that shows and stops short of the
+  fold's edge, so the counter stays a circle with the fold's bite. The roll's size, the corner
+  fold and the dive's timing are unchanged (docs/decisions.md, "The dive").
+
 - **Nearby mark in chats dropped (2026-12-08, branch `drop-nearby-mark`):** owner: it rarely
   shows on an iPhone, drop it. Removed from chats, Info and the code that fed it, not merged yet.
   People Nearby in Add Friends is unchanged (docs/decisions.md, "The Nearby mark in chats is

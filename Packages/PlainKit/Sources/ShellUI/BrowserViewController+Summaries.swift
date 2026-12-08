@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import FeatureUI
 import Intelligence
+import Messages
 import PerfSignposts
 import Reader
 import SwiftUI
@@ -22,6 +23,12 @@ final class SummaryUIState {
     /// page brings the summary back.
     var keepsRun = false
     weak var returnTab: WebEngine.Tab?
+    /// Sends summary reports (`POST /v1/ai-reports`), made on the first Send.
+    var reports: AIReportClient?
+    #if DEBUG
+    /// `-PlainAIReportFails` failed its one Send.
+    var failedTestReport = false
+    #endif
     /// The page Browse for Me started over from the fresh search after time away: Search Instead
     /// opens a new tab over it, as a search from that field would (the one exception to typing in
     /// place). Nil from the pill or a new tab: Search Instead loads in the tab on screen.
@@ -163,11 +170,35 @@ extension BrowserViewController {
                 show(tab)
             }
         }
+        screen.onSendReport = { [weak self] report, id, reason in
+            guard let self else { return false }
+            return await sendSummaryReport(report, id: id, reason: reason)
+        }
         summaryUI.freshSearchPage = nil
         summaryUI.screen = screen
         summaryUI.isPrivate = isPrivate
         showSummarySheet(screen, signpost: Signposts.summaryShow)
         return screen
+    }
+
+    /// One report, sent anonymously (`AIReportClient`): signed in or not, private tab or not.
+    private func sendSummaryReport(_ report: AIReport, id: UUID, reason: AIReportReason) async -> Bool {
+        #if DEBUG
+        // UI tests and screenshots: no network. `-PlainAIReportFails`: the first Send fails, so
+        // the sheet's error line and the second try can be seen.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-PlainTestSummaries") {
+            try? await Task.sleep(for: .milliseconds(300))
+            if arguments.contains("-PlainAIReportFails"), !summaryUI.failedTestReport {
+                summaryUI.failedTestReport = true
+                return false
+            }
+            return true
+        }
+        #endif
+        let client = summaryUI.reports ?? AIReportClient.live()
+        summaryUI.reports = client
+        return await client.send(report, id: id, reason: reason)
     }
 
     /// The summary sheet is up (not closing to show a source, not behind another sheet).

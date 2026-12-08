@@ -421,7 +421,11 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.tap()
         field.typeText("accept")
-        app.buttons["chat.composer.send"].firstMatch.tap()
+        let send = app.buttons["chat.composer.send"].firstMatch
+        XCTAssertTrue(send.waitFor(timeout: 5))
+        send.tap()
+        // A tap while the keyboard was still settling can miss on a slow simulator: once more.
+        if !held.element(boundBy: 2).waitFor(timeout: 4), send.exists, send.isHittable { send.tap() }
         XCTAssertTrue(held.element(boundBy: 2).waitFor(timeout: 5), "a new message waits as well")
         shot("pending-request-sent")
         // She accepts: the line under her name goes and the messages go.

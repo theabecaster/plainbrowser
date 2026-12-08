@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A crash when a window closes while a link waits on the app check (2026-12-08):** fixed on
+  branch `nav-decision-crash`. Found by a test run: WebKit raised "Completion handler passed to
+  -[WebEngine.TabWebViewHandler webView:decidePolicyForNavigationAction:preferences:
+  decisionHandler:] was not called" and took 19 tests with it. The cause was in the app, not
+  the tests: a redirect hop of a link from another app waits on the "does an app take this?"
+  check, and if the window (and with it the pool) went meanwhile, the late answer found no pool
+  and dropped WebKit's handler unanswered, which crashes. A held decision is now always
+  answered: the pool cancels it as it goes, and one dropped unanswered cancels itself.
+
 - **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
   on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
   gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which

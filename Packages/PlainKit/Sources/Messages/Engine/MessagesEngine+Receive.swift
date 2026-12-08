@@ -413,6 +413,8 @@ extension MessagesEngine {
                 }
                 try self.commitQueue(r.q, in: db)
             }
+            // Blocked on another of the account's devices: their bubble leaves here too.
+            if r.blocked { await typingEnded(byBlocked: r.accountID) }
             return own.account
         case .void(let r):
             try await store.write { db in try self.commitQueue(r.q, in: db) }

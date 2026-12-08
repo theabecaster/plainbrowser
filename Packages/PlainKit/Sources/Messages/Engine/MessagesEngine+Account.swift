@@ -544,6 +544,7 @@ extension MessagesEngine {
         deviceKey = key
         own = OwnIdentity(account: account, device: device, handle: session.handle)
         trust = [:]
+        resetTyping()
         chains = [:]
         offered = [:]
         dataKeys = nil
@@ -717,9 +718,10 @@ extension MessagesEngine {
             for account in missing {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
             }
-            for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
+                for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }
+        for account in missing.compactMap(ID16.init(uuidString:)) { await typingEnded(byBlocked: account) }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
         return false
     }
@@ -1319,6 +1321,7 @@ extension MessagesEngine {
         deviceKey = nil
         own = nil
         trust = [:]
+        resetTyping()
         chains = [:]
         offered = [:]
         dataKeys = nil

@@ -20,6 +20,12 @@ import Testing
         let pair = try await Pair.make(requests: requests)
         await pair.server.useClock(pair.clock)
         try await ready(pair.ana, pair.ben)
+        // Ben can type only once the conversation has reached him; a signal before that is
+        // refused, and the next one waits for the gap.
+        if !requests {
+            let c = pair.conversation
+            try await eventually("the conversation reached Ben") { await pair.ben.probe.conversations.contains { $0.id == c } }
+        }
         return pair
     }
 

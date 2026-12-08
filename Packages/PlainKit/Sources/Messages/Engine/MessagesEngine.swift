@@ -284,6 +284,8 @@ actor MessagesEngine: MessagesBackend {
     /// is dropped (typing has no replay record).
     var typingSeen: [TypingSource: UInt64] = [:]
     var typingExpiry: Task<Void, Never>?
+    /// Which expiry task is the current one: one that was cancelled never clears its successor.
+    var typingExpiryRun = 0
     /// When a sender's device list was last read for a typing signal from a device not known.
     var typingListReads: [ID16: UInt64] = [:]
     /// Senders whose message landed in the batch being processed: their bubbles leave when the

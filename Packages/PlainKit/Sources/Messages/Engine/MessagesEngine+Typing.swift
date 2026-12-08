@@ -210,6 +210,12 @@ extension MessagesEngine {
             ))
         }
         guard !envelopes.isEmpty else { return false }
+        // The reads above suspend: Read Receipts, a block, a request or the session may have
+        // changed meanwhile, and what was allowed then is asked once more before anything goes.
+        let latest = await typingGate(conversation)
+        guard connection == .connected, self.token == token, latest.allowed,
+              audience.targets.allSatisfy({ !latest.blocked.contains($0.account.uuidString) })
+        else { return false }
         do {
             try await api.run(
                 "POST", "/v1/conversations/\(conversation.uuidString)/typing", token: token,
@@ -243,9 +249,21 @@ extension MessagesEngine {
               h.senderDevice == event.senderDevice
         else { return }
         let conversation = h.conversationID, sender = h.senderAccount
-        await loadPins([sender])
+        // Not allowed here (a request, a blocked person, Read Receipts off): dropped before
+        // anything is read for it.
+        let first = await typingGate(conversation)
+        guard first.allowed, !first.blocked.contains(sender.uuidString) else { return }
+        var now = nowMs
+        // Every read of a sender's devices for typing goes through one limit: once an hour per
+        // person, never once per signal.
+        func mayReadList() -> Bool { typingListReads[sender].map { now - min(now, $0) >= MessagesRules.hourMs } ?? true }
+        if await pin(of: sender) == nil {
+            guard mayReadList() else { return }
+            typingListReads[sender] = now
+            _ = try? await refreshDevices(sender)
+        }
         let chain = await chain(of: conversation)
-        let now = nowMs
+        now = nowMs
         // The full opening (protocol §8, steps 4 to 10) against the current list and the receive
         // state: a device not in the accepted list, a key change that waits, a wrong version or
         // a signal older than 30 s is not shown.
@@ -258,9 +276,10 @@ extension MessagesEngine {
         var outcome = check()
         // A group member this device never heard from, or a device added since: the list is read
         // once (step 5), at most once an hour per person, never once per signal.
-        if outcome == .unverified, typingListReads[sender].map({ now - min(now, $0) >= MessagesRules.hourMs }) ?? true {
+        if outcome == .unverified, mayReadList() {
             typingListReads[sender] = now
             _ = try? await refreshDevices(sender)
+            now = nowMs
             outcome = check()
         }
         guard case .accepted(let opened) = outcome, case .typing(let on) = opened.body else { return }
@@ -268,8 +287,12 @@ extension MessagesEngine {
         // that device is dropped: a replayed "typing" never brings a bubble back.
         let source = TypingSource(conversation: conversation, device: h.senderDevice)
         guard h.senderTs > (typingSeen[source] ?? 0) else { return }
+        // Asked again after the reads above, with the stream: a bubble never comes back after
+        // the stream went down or the person was blocked meanwhile.
         let gate = await typingGate(conversation)
-        guard gate.allowed, !gate.blocked.contains(sender.uuidString) else { return }
+        guard connection == .connected, gate.allowed, !gate.blocked.contains(sender.uuidString) else { return }
+        now = nowMs
+        forgetOldTyping(now)
         typingSeen[source] = h.senderTs
         Signposts.signposter.emitEvent(Signposts.messagesTypingReceive)
 
@@ -302,6 +325,25 @@ extension MessagesEngine {
         for conversation in shown { emit(.typing(conversationID: conversation.uuidString, people: [])) }
     }
 
+    /// The account on this device changed or left: nothing about typing outlives it.
+    func resetTyping() {
+        clearTypingIn()
+        typingExpiryRun += 1
+        typingOut = [:]
+        typingSeen = [:]
+        typingListReads = [:]
+        typingEndedInBatch = []
+    }
+
+    /// Keeps the two records of typing small. A signal older than the opening's 30 s is refused
+    /// by its time alone, so its replay record can go after a minute; a list read's limit is an
+    /// hour long.
+    private func forgetOldTyping(_ now: UInt64) {
+        guard typingSeen.count > 256 || typingListReads.count > 256 else { return }
+        typingSeen = typingSeen.filter { now - min(now, $0.value) < 60_000 }
+        typingListReads = typingListReads.filter { now - min(now, $0.value) < MessagesRules.hourMs }
+    }
+
     /// A person was blocked: their bubble leaves everywhere.
     func typingEnded(byBlocked account: ID16) async {
         for conversation in typingIn.keys where typingIn[conversation]?[account] != nil {
@@ -327,17 +369,22 @@ extension MessagesEngine {
     /// earliest end is always the next to pass.
     private func scheduleTypingExpiry() {
         guard typingExpiry == nil else { return }
+        typingExpiryRun += 1
+        let run = typingExpiryRun
         typingExpiry = Task { [weak self] in
             while !Task.isCancelled {
                 guard let wait = await self?.nextTypingExpiry() else { break }
                 if wait > 0 { await self?.config.typingWait(wait) }
+                guard !Task.isCancelled else { break }
                 await self?.expireTyping()
             }
-            await self?.typingExpiryEnded()
+            await self?.typingExpiryEnded(run)
         }
     }
 
-    private func typingExpiryEnded() {
+    private func typingExpiryEnded(_ run: Int) {
+        // A cancelled task that ends late is not the current one: it leaves its successor alone.
+        guard run == typingExpiryRun else { return }
         typingExpiry = nil
         // One that came between the last look and the task's end.
         if !typingIn.isEmpty { scheduleTypingExpiry() }

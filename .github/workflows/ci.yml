@@ -93,6 +93,8 @@ jobs:
           ref=$(git rev-parse HEAD)
           [ -f "$req" ] || echo '{}' > "$req"
           jq -e 'type == "object"' "$req" >/dev/null
+          # A ci/<lane> run can ask for the package tests on iOS too (scripts/ci.sh --package-ios).
+          if [ "$(jq -r '.packageIOS // false' "$req")" = true ]; then package_ios=true; fi
           test_re='^Plain(UI)?Tests(/[A-Za-z0-9_]+){0,2}$'
           for key in tests matrixTests; do
             jq -r --arg k "$key" '.[$k] // [] | .[]' "$req" | while read -r t; do

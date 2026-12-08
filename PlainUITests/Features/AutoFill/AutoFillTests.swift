@@ -106,19 +106,25 @@ final class AutoFillTests: XCTestCase {
     }
 
     /// Samples the capsule's place for `seconds`: never on `focused`; never on a control of
-    /// `next` that is above the keyboard's top (the capsule's bottom plus its margin), the ones
-    /// the keyboard's own Next reaches aside.
+    /// `next` that is above the keyboard's top (the capsule's bottom plus its margin) and fits on
+    /// screen with the focused field (docs/decisions.md: past that the focused field wins and the
+    /// keyboard's own Next reaches the rest).
     private func assertClear(
         _ bar: XCUIElement, of focused: XCUIElement, and next: [XCUIElement], for seconds: TimeInterval, _ when: String
     ) {
+        let app = XCUIApplication()
+        let window = app.windows.firstMatch.frame
+        // A wide window has the bar on top (docs/state-rules.md): the page starts under it.
+        let pageTop = app.webViews.firstMatch.frame.minY + (window.width > window.height ? 70 : 0)
         let end = Date().addingTimeInterval(seconds)
         repeat {
             let capsule = bar.frame
             XCTAssertFalse(capsule.isEmpty, "the capsule has no place \(when)")
-            XCTAssertFalse(capsule.intersects(focused.frame), "the capsule covers the focused field \(when): \(capsule) \(focused.frame)")
+            let field = focused.frame
+            XCTAssertFalse(capsule.intersects(field), "the capsule covers the focused field \(when): \(capsule) \(field)")
             for control in next {
                 let frame = control.frame
-                guard frame.minY < capsule.maxY + 8 else { continue }
+                guard frame.minY < capsule.maxY + 8, frame.maxY - field.minY <= capsule.minY - 4 - pageTop else { continue }
                 XCTAssertFalse(capsule.intersects(frame), "the capsule covers \(control.label) \(when): \(capsule) \(frame)")
             }
         } while Date() < end

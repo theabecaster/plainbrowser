@@ -520,7 +520,8 @@ enum AutoFillScripts {
                 const scope = el.form || el.closest('form') || el.getRootNode();
                 const after = [...scope.querySelectorAll('input,select,textarea,button')].filter((x) =>
                   x !== el && x.type !== 'hidden' && !x.disabled && (el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING));
-                const fits = (r) => r.bottom - rect.top <= bottom - top - 4;
+                // Fits when the field's top can stay on screen, at the visible top if need be.
+                const fits = (r) => r.bottom - rect.top <= bottom - top;
                 // Covered by the bar once the page has moved up by `lift`: under it, not wholly
                 // under the keyboard (the keyboard's own Next reaches those).
                 const covered = (r, lift) => r.width >= 8 && r.height >= 8 && r.bottom - lift > bottom && r.top - lift < keyboard;
@@ -541,9 +542,9 @@ enum AutoFillScripts {
                   if (covered(r, lift()) && fits(r)) want = Math.max(want, r.bottom);
                 }
               }
-              // `bottom` already keeps a small gap above the bar; the field keeps one above it.
+              // `bottom` already keeps a small gap above the bar. The field's top stays on screen.
               if (want <= bottom) return 0;
-              return Math.min(want - bottom, Math.max(0, rect.top - top - 4));
+              return Math.min(want - bottom, Math.max(0, rect.top - top));
             },
           };
           Object.defineProperty(globalThis, '__plainAutoFill', { value: Object.freeze(api) });

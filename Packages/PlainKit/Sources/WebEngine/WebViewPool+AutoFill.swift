@@ -535,6 +535,10 @@ extension WebViewPool {
         let measuredAt = scrollView.contentOffset.y
         // Content points to document CSS pixels.
         let zoom = max(scrollView.zoomScale, 0.01)
+        // The visible page's top is under a top bar too (`obscuredContentInsets`), not only
+        // under the scroll view's own inset.
+        var band = band
+        band.top = max(band.top, scrollView.contentOffset.y + webView.obscuredContentInsets.top)
         let value = try? await webView.callAsyncJavaScript(
             "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(top, bottom, keyboard) : 0",
             arguments: ["top": Double(band.top / zoom), "bottom": Double(band.bottom / zoom), "keyboard": Double(band.keyboard / zoom)],

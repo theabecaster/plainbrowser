@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
 /// never opens. What could not go says why in one line, with Try Again and Send Later from
 /// Plain (the app's outbox). It holds no database and no web view.
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
-    private enum Phase { case loading, signedOut, ready, done }
+    private enum Phase: Equatable { case loading, signedOut, ended(MessagesSessionFile.Ended), ready, done }
 
     /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
     /// shows as signed out. A test sets it, with `input`, before the view loads.
@@ -352,6 +352,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         switch state {
         case .signedOut:
             phase = .signedOut
+        case .ended(let ended):
+            phase = .ended(ended)
         case .ready(let all):
             targets = all
             shown = all
@@ -413,7 +415,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         switch phase {
         case .loading:
             status.show(nil)
-        case .signedOut where saveFailed:
+        case .signedOut where saveFailed, .ended(.signInAgain) where saveFailed:
             status.show(.init(
                 symbol: "exclamationmark.circle", text: "Couldn't save this. Free up space on your iPhone, then try again.",
                 action: ("Save for Later", { [weak self] in self?.saveForLater() })
@@ -423,6 +425,16 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
                 symbol: "person.crop.circle", text: "Open Plain and sign in to Messages to send this.",
                 action: empty ? nil : ("Save for Later", { [weak self] in self?.saveForLater() })
             ))
+        case .ended(.signInAgain):
+            // The session ended on the server: Plain's Passport has Sign In Again. What was
+            // shared can wait there for it (the sheet cannot open Plain).
+            status.show(.init(
+                symbol: "person.crop.circle.badge.exclamationmark", text: Self.signInAgain,
+                action: empty ? nil : ("Save for Later", { [weak self] in self?.saveForLater() })
+            ))
+        case .ended(.banned):
+            // Nothing to wait for: no Save for Later, Cancel only.
+            status.show(.init(symbol: "nosign", text: ShareSession.bannedLine, action: nil))
         case .ready where empty:
             status.show(.init(symbol: "link", text: "Plain can send links and text.", action: nil))
         case .ready where targets.isEmpty && !notice.isHidden:
@@ -481,10 +493,15 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let targets = self.picked
         let outgoing = message
         sendTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { await source.send(outgoing, to: targets) }.value
+            // A send the session's end stopped: which end (signed out, "Sign in again", banned)
+            // is read here too, off the main thread, so the sheet shows it once.
+            let (result, state) = await Task.detached(priority: .userInitiated) { () -> (ShareResult, ShareSession.State?) in
+                let result = await source.send(outgoing, to: targets)
+                return (result, result.isSignedOut ? source.state() : nil)
+            }.value
             Signposts.signposter.endInterval(Signposts.messagesShareSend, interval)
             self?.sending = false
-            self?.show(result)
+            self?.show(result, state: state)
         }
     }
 
@@ -492,13 +509,17 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// session ended: the signed-out state. Otherwise the sheet names what failed and why. A pick
     /// whose record is kept can be tried again or handed to Plain; one that could not be saved
     /// stays picked for Send; a gone chat leaves the list; the sent ones are never sent again.
-    private func show(_ result: ShareResult) {
+    private func show(_ result: ShareResult, state: ShareSession.State? = nil) {
         if result.failed.isEmpty { return sent() }
         if result.isSignedOut {
             picks = SharePicks()
             notSent = nil
-            phase = .signedOut
             notice.show(nil)
+            if case .ended(let ended) = state {
+                phase = .ended(ended)
+            } else {
+                phase = result.failed.contains { $0.reason == .banned } ? .ended(.banned) : .signedOut
+            }
             return render()
         }
         let text = ShareTargets.outcome(result)
@@ -784,6 +805,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     static let sendLaterTitle = "Send Later from Plain"
     /// The search field while the picks are fixed: there, and plainly not in use.
     static let fixedAlpha: CGFloat = 0.4
+    /// The session ended on the server.
+    static let signInAgain = "Open Plain and sign in again to send this."
     /// The sheet with nobody to list.
     static let noOneYet = "Open Plain to load your friends, then share this again."
     /// The note was cut once: the line under it stays while the note shows.

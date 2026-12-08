@@ -102,6 +102,9 @@ actor MessagesEngine: MessagesBackend {
 
     var session: StoredSession?
     var token: String?
+    /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
+    var sessionFileWriteFails = false
+    func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
     var store: MessagesStore?
     var deviceKey: DeviceKey?
     var own: OwnIdentity?
@@ -358,6 +361,8 @@ actor MessagesEngine: MessagesBackend {
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         emit(.bannedRule(session?.bannedRule))
+        // The extensions learn of a session that ended or a ban (and its lifting) as Plain does.
+        updateSessionFileEnded()
     }
 
     func setConnection(_ value: MessagesConnection) {
@@ -477,6 +482,8 @@ actor MessagesEngine: MessagesBackend {
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
             // "Sign in again": was the account deleted since (review N15)?
             if session?.invalid == true { Task { await self.checkEndedAccount() } }
+            // The Share extension heard the server refuse the session: Plain asks it too.
+            Task { await self.checkSessionEndMark() }
             // The extensions' copy, written again at each return to Plain: the Share sheet lists
             // from it while Plain is in the background, so it is never older than this run.
             Task { await self.writeTrustSnapshotIfNeeded(force: true) }

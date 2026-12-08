@@ -165,6 +165,67 @@ struct HostDisplayTests {
         }
     }
 
+    /// The pill's host for a URL (`HostDisplay.host(of:)`), then its split: always ASCII, never
+    /// decoded to Unicode, so a look-alike name ("аpple.com" in Cyrillic) reads as its `xn--` form.
+    /// Old-style labels (valid only under the server's NFKC rule of before 2026-12-08), labels that
+    /// are not Punycode at all, and names mixing them with valid labels show exactly as they are;
+    /// a URL Foundation made from Unicode text shows the ASCII form WebKit loads, never its escapes
+    /// decoded by hand. Columns: the URL's text, the host shown, its subdomain and site.
+    @Test(arguments: [
+        // Valid international names, in their ASCII form.
+        ("https://xn--bcher-kva.de/", "xn--bcher-kva.de", "", "xn--bcher-kva.de"),
+        ("https://shop.xn--bcher-kva.de/", "shop.xn--bcher-kva.de", "shop.", "xn--bcher-kva.de"),
+        // Whole-script and mixed-script look-alikes of apple.com: never shown in Cyrillic.
+        ("https://xn--80ak6aa92e.com/", "xn--80ak6aa92e.com", "", "xn--80ak6aa92e.com"),
+        ("https://xn--pple-43d.com/", "xn--pple-43d.com", "", "xn--pple-43d.com"),
+        ("https://apple.com.xn--pple-43d.com/", "apple.com.xn--pple-43d.com", "apple.com.", "xn--pple-43d.com"),
+        // Old-style labels: Cherokee small a (UTS 46 maps it to the capital), a leading combining
+        // mark, a bidi mix. Shown as they are.
+        ("https://xn--kz9a.com/", "xn--kz9a.com", "", "xn--kz9a.com"),
+        ("https://xn--a-wbb.com/", "xn--a-wbb.com", "", "xn--a-wbb.com"),
+        ("https://www.xn--a-0hc.com/", "www.xn--a-0hc.com", "", "xn--a-0hc.com"),
+        // Not Punycode at all: still the name's own ASCII.
+        ("https://xn--a.com/", "xn--a.com", "", "xn--a.com"),
+        ("https://xn--zzzzzzzzzzzzzz.com/", "xn--zzzzzzzzzzzzzz.com", "", "xn--zzzzzzzzzzzzzz.com"),
+        // Mixed: a valid label, an old-style one and an invalid one in one name.
+        ("https://xn--bcher-kva.xn--kz9a.com/", "xn--bcher-kva.xn--kz9a.com", "xn--bcher-kva.", "xn--kz9a.com"),
+        ("https://xn--kz9a.xn--a.co.uk/", "xn--kz9a.xn--a.co.uk", "xn--kz9a.", "xn--a.co.uk"),
+        // Upper case, as a link may spell it.
+        ("https://XN--BCHER-KVA.DE/", "XN--BCHER-KVA.DE", "", "xn--bcher-kva.de"),
+        // Made from Unicode text: the ASCII form, as WebKit will load it.
+        ("https://bücher.de/", "xn--bcher-kva.de", "", "xn--bcher-kva.de"),
+        ("https://аpple.com/", "xn--pple-43d.com", "", "xn--pple-43d.com"),
+        ("https://www.Bücher.de/", "www.xn--bcher-kva.de", "", "xn--bcher-kva.de"),
+        ("https://ꭰ.com/", "xn--58d.com", "", "xn--58d.com"),
+    ])
+    func internationalHostsShowInASCII(url: String, host: String, subdomain: String, site: String) throws {
+        let address = try #require(URL(string: url))
+        let shown = try #require(HostDisplay.host(of: address))
+        #expect(shown == host, "\(url)")
+        #expect(shown.utf8.allSatisfy { $0 < 0x80 }, "\(url)")
+        #expect(parts(shown) == (subdomain, site, true), "\(url)")
+    }
+
+    /// Escapes the pill never decodes: an escaped ASCII character names another host ("exa%2Emple"
+    /// unescaped is "exa.mple"), and escapes typed by hand decode to raw Unicode. Both are shown
+    /// whole, as escapes, and never split (no site is vouched for).
+    @Test(arguments: [
+        ("https://exa%2Emple.com/", "exa%2Emple.com"),
+        ("https://b%C3%BCcher.de/", "b%C3%BCcher.de"),
+        ("https://%D0%B0pple.com/", "%D0%B0pple.com"),
+    ])
+    func escapesStayEscaped(url: String, host: String) throws {
+        let address = try #require(URL(string: url))
+        let shown = try #require(HostDisplay.host(of: address))
+        #expect(shown == host, "\(url)")
+        #expect(parts(shown) == ("", host, false), "\(url)")
+    }
+
+    @Test func noHostShowsNone() {
+        #expect(HostDisplay.host(of: URL(string: "about:blank")!) == nil)
+        #expect(HostDisplay.host(of: URL(string: "file:///tmp/a.html")!) == nil)
+    }
+
     @Test func answersAreKept() {
         #expect(HostDisplay.parts(of: "developer.apple.com") == HostDisplay.parts(of: "developer.apple.com"))
         #expect(HostDisplay.parts(of: "developer.apple.com").whole == "developer.apple.com")

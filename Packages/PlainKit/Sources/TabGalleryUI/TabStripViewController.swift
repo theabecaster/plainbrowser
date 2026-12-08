@@ -138,6 +138,38 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         super.init(nibName: nil, bundle: nil)
     }
 
+    /// Short forms for the titles the tabs cut, the gallery's and the sidebar's own (one
+    /// `ShortTitles` per window; docs/decisions.md, "Short tab titles"); nil shows every title
+    /// cut. Set by the shell.
+    public var shortTitles: ShortTitles? {
+        didSet {
+            if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+            shortTitleObserver = shortTitles.map { titles in
+                NotificationCenter.default.addObserver(forName: ShortTitles.didChange, object: titles, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.shortTitleRefresh.changed() }
+                }
+            }
+        }
+    }
+    private var shortTitleObserver: (any NSObjectProtocol)?
+    /// Refits the tabs' titles when a short title arrives, never under a finger (a scroll, a
+    /// drag to reorder or combine, a separate pinch).
+    private lazy var shortTitleRefresh = ShortTitleRefresh(isTouching: { [weak self] in
+        guard let self, isViewLoaded else { return false }
+        return collectionView.isTracking || collectionView.isDecelerating || collectionView.hasActiveDrag
+            || combineTarget != nil || separatePinch != nil
+    }) { [weak self] in
+        guard let self, isViewLoaded else { return }
+        for cell in collectionView.visibleCells {
+            (cell as? TabStripCell)?.refitTitle()
+            (cell as? SplitStripCell)?.refitTitle()
+        }
+    }
+
+    isolated deinit {
+        if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -223,7 +255,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             if let self, case .split(let split, let left, let right) = items[id] {
                 let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SplitStripCell.reuseID, for: indexPath)
                 if let cell = cell as? SplitStripCell {
-                    cell.configure(split: split, left: left, right: right, icons: dataSource)
+                    cell.configure(split: split, left: left, right: right, icons: dataSource, shortTitles: shortTitles)
                     cell.actions = splitActions(split)
                 }
                 return cell
@@ -231,7 +263,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TabStripCell.reuseID, for: indexPath)
             if let self, let cell = cell as? TabStripCell, case .tab(let item) = items[id] {
                 cell.configure(
-                    item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID && id != focusedTabID, icons: dataSource
+                    item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID && id != focusedTabID, icons: dataSource,
+                    shortTitles: shortTitles
                 )
                 cell.onClose = { [weak self] in self?.closeHolding(id) }
             }
@@ -1085,6 +1118,9 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     private let highlight = UIView()
     private let tile = SiteIconView(side: TabStripCell.tileSize, iconSide: TabStripCell.iconSize)
     private let titleLabel = UILabel()
+    /// The title's text when it doesn't fit the tab: the gallery's and the sidebar's short form,
+    /// from the same `ShortTitles` (`ShortTitleBinding`).
+    private lazy var titleBinding = ShortTitleBinding(label: titleLabel)
     private let closeButton = UIButton(type: .system)
     private let divider = StripLook.makeDivider()
     var closeControls: [UIView] { [closeButton] }
@@ -1178,12 +1214,17 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
 
     private var flatPressPlate: UIColor { isPrivate ? Palette.privateTabPlate : Palette.tabPlate }
 
-    func configure(item: TabGalleryItem, isFocused: Bool, isInOtherPane: Bool, icons: any SideTabsDataSource) {
+    func configure(
+        item: TabGalleryItem, isFocused: Bool, isInOtherPane: Bool, icons: any SideTabsDataSource, shortTitles: ShortTitles? = nil
+    ) {
         let sameTab = shownID == item.id
         shownID = item.id
         isPrivate = item.isPrivate
-        titleLabel.text = item.compactTitle
+        // The font first: the binding measures with it (the tab on screen is semibold).
         titleLabel.font = Self.titleFont(focused: isFocused)
+        titleBinding.show(
+            full: item.compactTitle, title: item.title, url: item.url, isPrivate: item.isPrivate, shortTitles: shortTitles
+        )
         tile.show(item, from: icons)
         let changes = {
             self.applyPlate(focused: isFocused, otherPane: isInOtherPane)
@@ -1274,10 +1315,17 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         closeButton.frame = CGRect(x: bounds.width - closeWidth, y: 0, width: closeWidth, height: bounds.height)
         // Armed, the joined icons stand for the tile, as in the split's entry.
         let joinedWidth = SplitStripCell.tileSize * 2 + SplitIcons.joint
+        let tileWidth = isCombineArmed ? joinedWidth : Self.tileSize
+        // The title's text for the room it has once the group starts at the leading edge, then
+        // the group is centered around what it shows.
+        titleBinding.fit(
+            animated: false,
+            room: StripTabContent.titleRoom(in: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height), closeWidth: closeWidth, tile: tileWidth)
+        )
         let frames = StripTabContent.frames(
             in: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height), closeWidth: closeWidth,
             titleWidth: titleLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height)).width,
-            tile: isCombineArmed ? joinedWidth : Self.tileSize
+            tile: tileWidth
         )
         // Bounds and center, so the tile's scale (armed) never bends its frame.
         tile.bounds = CGRect(x: 0, y: 0, width: Self.tileSize, height: Self.tileSize)
@@ -1298,6 +1346,16 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         joinSlot.path = UIBezierPath(roundedRect: joined.right, cornerRadius: slotRadius).cgPath
         CATransaction.commit()
         titleLabel.frame = frames.title
+    }
+
+    /// A short title changed somewhere: the tab refits, crossfading its text, and its tile and
+    /// title center again around the new text.
+    func refitTitle() {
+        guard titleBinding.fit(animated: true) else { return }
+        setNeedsLayout()
+        if window != nil {
+            Motion.animate(Motion.quick) { self.layoutIfNeeded() }
+        }
     }
 }
 
@@ -1324,6 +1382,14 @@ enum StripTabContent {
             CGRect(x: start, y: area.midY - tile / 2, width: tile, height: tile),
             CGRect(x: titleX, y: area.minY, width: titleW, height: area.height)
         )
+    }
+
+    /// The widest a title can be in a tab of `area`: the title's frame when the group starts at
+    /// the leading edge (`frames` for a title too long to center). A title that fits this shows
+    /// whole, centered or not; the short title is chosen against it.
+    static func titleRoom(in area: CGRect, closeWidth: CGFloat, tile: CGFloat) -> CGFloat {
+        let pad = Spacing.s
+        return max(0, area.width - pad - tile - pad - max(closeWidth, pad))
     }
 }
 #endif

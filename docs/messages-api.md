@@ -928,7 +928,8 @@ milliseconds; ids are lowercase UUID strings.
   process memory. `replies`, `get` and `one` answer `403 comments_off` when the thread is off,
   opted out or globally off; `read` alone names the mode.
 - **The host** is the thread key (`research/site-comments.md` §4), always in the body. A value
-  the key steps would change or refuse is `400 bad_host`. Vectors: `comment-hosts.json`.
+  the key steps would change or refuse is `400 bad_host`, and so is any host with a `%` (an
+  escape is refused, never decoded; 2026-12-08). Vectors: `comment-hosts.json`.
 - **Host mapping (pinned 2026-12-08).** A key is always ASCII; the mapping below runs only when a
   host has a character outside ASCII (a link typed in a comment, a host handed over as Unicode).
   It is the URL Standard's *domain to ASCII* with `beStrict` false: UTS #46 ToASCII,
@@ -944,7 +945,8 @@ milliseconds; ids are lowercase UUID strings.
   ZWJ/ZWNJ (refused outside their context, kept after a virama), full-width letters and dots,
   ignored characters (soft hyphen, zero width space, byte order mark), combining marks, mixed case,
   trailing dots and bidi labels. The server accepts every `xn--` label it accepted before as well
-  (the set of accepted keys never shrinks).
+  (the set of accepted keys never shrinks), and since 2026-12-08 the app's key steps do too, so
+  both key the same names; `ascii` stays the browser's mapping (`null` for such a label).
 - **The cursor** is opaque: the app sends back the `next` it was given.
 - **The author tag** is the first 4 bytes of SHA-256(`"plain-comment-author-v1"` ‖ the host ‖
   the account id's 16 bytes). Vectors: `comment-index.json`.

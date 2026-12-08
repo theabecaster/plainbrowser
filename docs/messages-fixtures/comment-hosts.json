@@ -198,5 +198,25 @@
  {
   "url": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com/",
   "key": null
+ },
+ {
+  "url": "https://exa%2emple.com/",
+  "key": null
+ },
+ {
+  "url": "https://example.com%00.evil.com/",
+  "key": null
+ },
+ {
+  "url": "https://%/",
+  "key": null
+ },
+ {
+  "url": "https://b%C3%BCcher.de/",
+  "key": null
+ },
+ {
+  "url": "https://[fe80::1%25en0]/",
+  "key": null
  }
 ]

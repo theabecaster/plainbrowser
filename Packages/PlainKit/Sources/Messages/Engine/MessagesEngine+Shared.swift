@@ -7,13 +7,27 @@ import PlainSQLite
 extension MessagesEngine: HandoffOutbox {
     /// `Messages/session`: signed in or out, with a generation that grows at each change, so an
     /// extension never acts on a snapshot or a record of another sign-in.
+    ///
+    /// A session the server ended or an account it banned stays signed in here (the Passport says
+    /// "Sign in again" or why), but the file says so (`ended`), so the Share extension stops
+    /// offering to send. Only `ended` changing keeps the generation: what the extension saved
+    /// waits for the account (a ban can be lifted) rather than being dropped.
     func writeSessionFile(signedIn: Bool) {
         guard let files = config.shared else { return }
         let previous = MessagesSessionFile.read(files.session)
         let account = signedIn ? own?.account : nil, device = signedIn ? own?.device : nil
-        if let previous, previous.signedIn == signedIn, previous.accountID == account, previous.deviceID == device { return }
-        let file = MessagesSessionFile(signedIn: signedIn, generation: (previous?.generation ?? 0) + 1, accountID: account, deviceID: device)
-        do { try file.write(to: files.session) } catch {
+        let ended = signedIn ? sharedEnded : nil
+        let same = previous.map { $0.signedIn == signedIn && $0.accountID == account && $0.deviceID == device } ?? false
+        if same, previous?.ended == ended { return }
+        let generation = same ? previous?.generation ?? 0 : (previous?.generation ?? 0) + 1
+        let file = MessagesSessionFile(signedIn: signedIn, generation: generation, accountID: account, deviceID: device, ended: ended)
+        do {
+            if sessionFileWriteFails { throw DurableFile.Failure.io(EIO) }
+            try file.write(to: files.session)
+            // A new sign-in, a sign-out, or this session's end now in the file: the extension's
+            // mark has said what it had to. Kept when the file could not say it.
+            if !same || ended != nil { MessagesSessionEndMark.remove(in: files, ifStill: nil) }
+        } catch {
             Self.log.error("session file write failed: \(String(describing: error), privacy: .public)")
         }
         if !signedIn {
@@ -22,6 +36,69 @@ extension MessagesEngine: HandoffOutbox {
             try? FileManager.default.removeItem(at: files.avatars)
             snapshotInputs = nil
             snapshotForced = false
+        }
+    }
+
+    /// What the session file says of a signed-in device that cannot use Messages. A device
+    /// signed in again but not enrolled under the new session yet is still "Sign in again" to
+    /// the extensions: the file's device and the snapshot are the old session's.
+    var sharedEnded: MessagesSessionFile.Ended? {
+        guard let session else { return nil }
+        if session.banned { return .banned }
+        if session.invalid || token == nil || !session.enrolled { return .signInAgain }
+        return nil
+    }
+
+    /// After an account state change: the file follows a session that ended or a ban (and its
+    /// lifting). Only for a device whose file says signed in to this device; a sign-in, an
+    /// enrollment and a sign-out write it themselves.
+    func updateSessionFileEnded() {
+        guard let files = config.shared, let own, session != nil, let previous = MessagesSessionFile.read(files.session), previous.signedIn,
+              previous.accountID == own.account, previous.deviceID == own.device, previous.ended != sharedEnded
+        else { return }
+        writeSessionFile(signedIn: true)
+    }
+
+    /// The Share extension's mark (`MessagesSessionEndMark`): the server refused its send. Plain
+    /// asks the server itself, once, and takes the answer as its own (a ban, or the session's
+    /// end through `handleSessionError`); then the mark goes. A mark for another session or
+    /// token goes unread. No answer (offline): it stays for the next activation, and the
+    /// extension keeps saying what it heard.
+    func checkSessionEndMark() async {
+        guard let files = config.shared, let mark = MessagesSessionEndMark.read(files.sessionEndMark) else { return }
+        // Only the mark that was read, under the mark's lock: one the extension wrote since is
+        // left for the next pass.
+        func remove() { MessagesSessionEndMark.remove(in: files, ifStill: mark) }
+        guard let token, let session = MessagesSessionFile.read(files.session), mark.applies(to: session, token: Base64URL.decode(token)) else {
+            return remove()
+        }
+        let epoch = sessionEpoch
+        do {
+            let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
+            // Another sign-in or a sign-out while this asked: the answer is about a session that
+            // is gone, and the mark with it (the next pass removes it).
+            guard sessionEpoch == epoch, self.token == token else { return }
+            let banned = status.state == "banned"
+            if self.session?.banned != banned || self.session?.bannedRule != (banned ? status.rule : nil) {
+                self.session?.banned = banned
+                self.session?.bannedRule = banned ? status.rule : nil
+                saveSession()
+                if banned { stopLoops() }
+                emitAccount()
+                if !banned { await resume() }
+            }
+            // A write an earlier pass could not make is tried again here.
+            updateSessionFileEnded()
+            // Gone only once the session file says what the server said (a write that failed
+            // keeps it, and the extension keeps refusing).
+            if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }
+        } catch {
+            guard sessionEpoch == epoch, self.token == token else { return }
+            // The session's end, through the same path as any call's (it checks the token too).
+            handleSessionError(error, token: token)
+            // No answer, or not now: asked again at the next activation.
+            if error.isUnknownOutcome || error.status == 429 { return }
+            if MessagesSessionFile.read(files.session)?.ended == sharedEnded { remove() }
         }
     }
 

@@ -151,25 +151,44 @@ final class AddressPill: UIView {
     static let groupIdentifier = "addressPillGroup"
     private var url: URL?
     private var notSecure = false
+    /// What the pill can say for one form of the host (`HostTexts`): the whole host
+    /// ("developer.apple.com", its subdomain dimmed), and the site alone ("apple.com") when the
+    /// host has a subdomain. `usesSiteAlone` picks between them by the room (`chooseHostForm`).
+    private var wholeHostTexts = HostTexts()
+    private var siteTexts: HostTexts?
+    private var usesSiteAlone = false
+    private var texts: HostTexts { usesSiteAlone ? siteTexts ?? wholeHostTexts : wholeHostTexts }
+    /// The page's host, split into its site and what stands before it (`HostDisplay`); nil for a
+    /// search, a page without a host and the placeholder.
+    private var hostParts: HostParts?
+    /// The host the pill shows is exactly the site (the registrable domain): everything else
+    /// gives way before it is cut (`fitPrivateHost`, `shortestKept`).
+    private var showsSiteExactly: Bool {
+        guard let parts = hostParts, parts.isRegistrable else { return false }
+        return usesSiteAlone || parts.subdomain.isEmpty
+    }
+    /// The last form chosen: for which text, room and font (`chooseHostForm`).
+    private var formChoice: (text: NSAttributedString, room: CGFloat, font: UIFont?)?
     /// What the resting pill says, and its short form for a pill too narrow for it.
-    private var restingText: NSAttributedString?
-    private var compactText: NSAttributedString?
+    private var restingText: NSAttributedString? { texts.resting }
+    private var compactText: NSAttributedString? { texts.compact }
     /// A private page's text without the private mark, for the phone bar's narrow pill: see
     /// `fitPrivateHost`.
-    private var privateUnmarked: NSAttributedString?
+    private var privateUnmarked: NSAttributedString? { texts.privateUnmarked }
     /// A private page that is not secure: its short form ("⚠ host") without the private mark,
     /// for the same fit (`fitPrivateHost`).
-    private var privateCompactUnmarked: NSAttributedString?
+    private var privateCompactUnmarked: NSAttributedString? { texts.privateCompactUnmarked }
     /// A private page that is not secure: the host alone, the last the narrow pill falls back to
     /// (`fitPrivateHost`). Nil otherwise.
-    private var privateHostOnly: NSAttributedString?
+    private var privateHostOnly: NSAttributedString? { texts.privateHostOnly }
     /// The private page's lead word is Not Secure (not Reader or Translated, whose symbols stay).
     private var privateLeadIsNotSecure: Bool { lead == .notSecure && privateHostOnly != nil }
     /// The least of the text the phone bar's narrow pill keeps beside the Page Appearance glyph:
-    /// the host cut at its head down to its last `FixedChoices.privatePillKeepsHostCharacters`
-    /// characters ("…apple.com"), with a private page's mark. The glyph yields only when not even
-    /// that fits (`appearanceShouldYield`). Nil for a page that is not secure, whose warning
-    /// shortens to its symbol instead.
+    /// the site whole ("apple.com": a registrable domain is never cut while a glyph can give way),
+    /// or, for a host with no known site (an IP address, localhost), the host cut at its head down
+    /// to its last `FixedChoices.privatePillKeepsHostCharacters` characters; with a private
+    /// page's mark and a lead's symbol. The glyphs yield only when not even that fits
+    /// (`appearanceShouldYield`, `leadingYields`).
     private var shortestKept: NSAttributedString?
     /// The pill sits between the phone bar's capsules (`BrowserViewController.usesSingleRow`),
     /// where a long host may not fit: the Page Appearance glyph gives the host its room
@@ -344,10 +363,36 @@ final class AddressPill: UIView {
         addressElement.accessibilityFrameInContainerSpace = bounds
     }
 
+    /// The whole host while it fits, else the site alone: "developer.apple.com" becomes
+    /// "apple.com" before anything is cut (owner, 2026-12-07: "the url gets truncated weird").
+    /// The whole host counts as fitting with its lead at its shortest (a lead word as its symbol),
+    /// so a subdomain goes only when not even the symbol makes room for it; the fits below then
+    /// start again with the site ("Reader — apple.com"). Measured once per text, room and font.
+    /// The collapsed bar keeps the form the resting one chose, so a scroll never changes the host.
+    private func chooseHostForm() {
+        guard let site = siteTexts, let whole = wholeHostTexts.mustFit, yieldWidth > 0 else { return }
+        let room = hostRoom
+        if let last = formChoice, last.text === whole, last.font == hostLabel.font, last.room == room || isCompact { return }
+        formChoice = (whole, room, hostLabel.font)
+        let alone = Self.width(of: whole, font: hostLabel.font) > room
+        guard alone != usesSiteAlone else { return }
+        usesSiteAlone = alone
+        hostLabel.attributedText = alone ? site.resting : wholeHostTexts.resting
+        if hostLabel.lineBreakMode != restingTruncation { hostLabel.lineBreakMode = restingTruncation }
+    }
+
+    /// How the label cuts the resting text when it must (`fitHostText` changes it for a lead's
+    /// short form). The placeholder reads from its start: cut at its head it read "…rch or enter
+    /// address" on the SE at the largest text sizes (design review, 2026-12-07).
+    private var restingTruncation: NSLineBreakMode {
+        url == nil ? .byTruncatingTail : isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
+    }
+
     /// A narrow pill (the inner screen's portrait with the side pane open) has no room for
     /// "Not Secure — host": cut at the head it read "…ure — localhost". There the warning
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
+        chooseHostForm()
         if fitsNarrowRow, let plain = privateUnmarked, yieldWidth > 0 {
             return fitPrivateHost(plain, compact: privateCompactUnmarked)
         }
@@ -450,7 +495,9 @@ final class AddressPill: UIView {
         }
         // The host's characters as people count them (composed: an emoji, a letter with its accent).
         let hostCharacters = (plain.string as NSString).substring(from: keep).count
-        let enough = min(FixedChoices.privatePillKeepsHostCharacters, hostCharacters)
+        let floor = min(FixedChoices.privatePillKeepsHostCharacters, hostCharacters)
+        // A site's own name is never cut for the word: "Private" goes first (`showsSiteExactly`).
+        let enough = showsSiteExactly ? hostCharacters : floor
         var result = fitted(plain, keep: keep, word: true)
         if !result.fits || result.kept < enough {
             result = fitted(plain, keep: keep, word: false)
@@ -460,7 +507,7 @@ final class AddressPill: UIView {
         // symbol gives its room to the host, which says where the user is. Not Secure stays in
         // the page sheet's address row; a pill that is not private
         // never drops it (docs/decisions.md, "The SE's phone bar"; the lead's call, 2026-12-07).
-        if result.kept < enough, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
+        if result.kept < floor, keep > 0, privateLeadIsNotSecure, let host = privateHostOnly {
             let bare = fitted(host, keep: 0, word: false)
             if bare.kept > result.kept { result = bare }
         }
@@ -941,44 +988,41 @@ final class AddressPill: UIView {
     func display(url: URL?, notSecure: Bool = false) {
         self.url = url
         self.notSecure = notSecure
-        let text = Self.hostText(
-            for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address",
-            isPrivate: isPrivateTint, style: hostStyle
-        )
-        restingText = text
-        privateUnmarked = isPrivateTint && url != nil
-            ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address")
-            : nil
-        compactText = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
-            .map { isPrivateTint ? Self.privateMarked($0, onPage: true, style: hostStyle) : $0 }
-        privateCompactUnmarked = privateUnmarked != nil
-            ? Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
-            : nil
-        privateHostOnly = privateUnmarked != nil && lead == .notSecure
-            ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: nil, placeholder: "Search or enter address")
-            : nil
-        if let compact = privateCompactUnmarked {
+        let query = url.flatMap(searchQuery)
+        let parts = Self.hostParts(of: url, query: query, lead: lead)
+        hostParts = parts
+        wholeHostTexts = hostTexts(url: url, query: query, siteAlone: false)
+        siteTexts = parts.map { $0.subdomain.isEmpty ? nil : hostTexts(url: url, query: query, siteAlone: true) } ?? nil
+        usesSiteAlone = false
+        formChoice = nil
+        // The glyphs measure their room against the shortest the host may be: the site alone, and
+        // whole when it is a registrable domain (a glyph gives way before a site's name is cut).
+        let shortest = siteTexts ?? wholeHostTexts
+        let keepsWhole = parts?.isRegistrable == true
+        func cut(_ text: NSAttributedString, keeping keep: Int = 0) -> NSAttributedString {
+            keepsWhole ? text : Self.headCut(text, keeping: keep)
+        }
+        if let compact = shortest.privateCompactUnmarked {
             // A private page with a lead word: its short form, the host cut behind the symbol.
-            shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
-        } else if let compact = compactText, privateUnmarked == nil {
+            shortestKept = Self.privateMarked(cut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
+        } else if let compact = shortest.compact, shortest.privateUnmarked == nil {
             // A lead word's short form, the host cut behind its symbol: what the Messages glyph and
             // Page Appearance measure their room against, as a plain host's head cut is.
-            shortestKept = Self.headCut(compact, keeping: Self.warningPrefixLength(compact))
+            shortestKept = cut(compact, keeping: Self.warningPrefixLength(compact))
         } else {
-            shortestKept = privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
-                ?? Self.headCut(text)
+            shortestKept = shortest.privateUnmarked.map { Self.privateMarked(cut($0), onPage: false, style: hostStyle) }
+                ?? shortest.resting.map { cut($0) }
         }
+        let text = wholeHostTexts.resting ?? NSAttributedString()
         hostLabel.attributedText = text
         updateAppearanceYield()
         // The full text's truncation (`fitHostText` changes it for the short form).
-        // The placeholder reads from its start: cut at its head it read "…rch or enter address" on
-        // the SE at the largest text sizes (design review, 2026-12-07).
-        let truncation: NSLineBreakMode = url == nil ? .byTruncatingTail : isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
-        if hostLabel.lineBreakMode != truncation { hostLabel.lineBreakMode = truncation }
+        if hostLabel.lineBreakMode != restingTruncation { hostLabel.lineBreakMode = restingTruncation }
         fitHostText()
         // VoiceOver hears a mode as the pill shows it ("Reader, https://…"), without the private
         // mark's attachment character: the label already says Private.
         let mode = lead == .reader || lead == .translated ? lead?.word : nil
+        // The whole host, whichever form the room chose.
         let shown = text.string.replacingOccurrences(of: "\u{FFFC} ", with: "")
         accessibilityValue = [mode, url?.absoluteString ?? shown].compactMap { $0 }.joined(separator: ", ")
         onDisplay(url, lead, isPrivateTint)
@@ -1013,9 +1057,10 @@ final class AddressPill: UIView {
     /// its host without `www.`, after the lead word ("Not Secure —", "Reader —") when there is
     /// one; the placeholder without a page. Private, the private mark and word lead, whatever follows.
     private static func hostText(
-        for url: URL?, query: String? = nil, lead: PillLead?, placeholder: String, isPrivate: Bool, style: UIFont.TextStyle
+        for url: URL?, query: String? = nil, lead: PillLead?, placeholder: String, isPrivate: Bool, style: UIFont.TextStyle,
+        siteAlone: Bool = false
     ) -> NSAttributedString {
-        let text = hostText(for: url, query: query, lead: lead, placeholder: placeholder)
+        let text = hostText(for: url, query: query, lead: lead, placeholder: placeholder, siteAlone: siteAlone)
         guard isPrivate else { return text }
         return privateMarked(text, onPage: url != nil, style: style)
     }
@@ -1073,24 +1118,77 @@ final class AddressPill: UIView {
         return attachment
     }
 
-    private static func hostText(for url: URL?, query: String? = nil, lead: PillLead?, placeholder: String) -> NSAttributedString {
+    private static func hostText(
+        for url: URL?, query: String? = nil, lead: PillLead?, placeholder: String, siteAlone: Bool = false
+    ) -> NSAttributedString {
         if let query, lead == nil {
             return NSAttributedString(string: query, attributes: [.foregroundColor: Palette.textPrimary])
         }
         if let url, let host = url.host(), !host.isEmpty {
-            let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-            guard let lead else {
-                return NSAttributedString(string: name, attributes: [.foregroundColor: Palette.textPrimary])
-            }
+            let name = hostName(HostDisplay.parts(of: host), siteAlone: siteAlone)
+            guard let lead else { return name }
             let text = NSMutableAttributedString(
                 string: String(localized: "\(lead.word) — "), attributes: [.foregroundColor: Palette.textSecondary]
             )
-            text.append(NSAttributedString(string: name, attributes: [.foregroundColor: Palette.textPrimary]))
+            text.append(name)
             return text
         } else if let url {
             return NSAttributedString(string: url.absoluteString, attributes: [.foregroundColor: Palette.textPrimary])
         }
         return NSAttributedString(string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk])
+    }
+
+    /// The host as the pill draws it: the site ("apple.com") in the ink, and before it, unless
+    /// `siteAlone`, its subdomain ("developer.") in the quiet colour. The site is the part that
+    /// says whose page this is, so it is the part that stands out: "apple.com.evil.example" reads
+    /// evil.example (docs/decisions.md, "The pill shows the site").
+    static func hostName(_ parts: HostParts, siteAlone: Bool) -> NSAttributedString {
+        let site = NSAttributedString(string: parts.site, attributes: [.foregroundColor: Palette.textPrimary])
+        guard !siteAlone, !parts.subdomain.isEmpty else { return site }
+        let name = NSMutableAttributedString(string: parts.subdomain, attributes: [.foregroundColor: Palette.textSecondary])
+        name.append(site)
+        return name
+    }
+
+    /// The host's parts where the pill shows a host: nil for a search (its text is the query), a
+    /// page without a host and the placeholder.
+    private static func hostParts(of url: URL?, query: String?, lead: PillLead?) -> HostParts? {
+        guard query == nil || lead != nil, let host = url?.host(), !host.isEmpty else { return nil }
+        return HostDisplay.parts(of: host)
+    }
+
+    /// Every text the fits choose between, for one form of the host.
+    private struct HostTexts {
+        /// What the resting pill says, and its short form (the lead as its symbol).
+        var resting: NSAttributedString?
+        var compact: NSAttributedString?
+        /// A private page's text, and its short form, without the private mark (`fitPrivateHost`).
+        var privateUnmarked: NSAttributedString?
+        var privateCompactUnmarked: NSAttributedString?
+        /// A private page that is not secure: the host alone (`fitPrivateHost`).
+        var privateHostOnly: NSAttributedString?
+        /// The form's shortest text that still shows this host whole, with the word Private: while
+        /// it fits, the host needs no shorter form (`chooseHostForm`).
+        var mustFit: NSAttributedString?
+    }
+
+    private func hostTexts(url: URL?, query: String?, siteAlone: Bool) -> HostTexts {
+        let placeholder = "Search or enter address"
+        var texts = HostTexts()
+        texts.resting = Self.hostText(
+            for: url, query: query, lead: lead, placeholder: placeholder, isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
+        )
+        let compact = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint, siteAlone: siteAlone)
+        if isPrivateTint, url != nil {
+            texts.privateUnmarked = Self.hostText(for: url, query: query, lead: lead, placeholder: placeholder, siteAlone: siteAlone)
+            texts.privateCompactUnmarked = compact
+            if lead == .notSecure {
+                texts.privateHostOnly = Self.hostText(for: url, query: query, lead: nil, placeholder: placeholder, siteAlone: siteAlone)
+            }
+        }
+        texts.compact = compact.map { isPrivateTint ? Self.privateMarked($0, onPage: true, style: hostStyle) : $0 }
+        texts.mustFit = texts.compact ?? texts.resting
+        return texts
     }
 
     /// "Reader — host", "Translated — host" or "Not Secure — host" for a pill too narrow for the
@@ -1100,7 +1198,9 @@ final class AddressPill: UIView {
     /// its menu item shows it. Nil without a lead word. `onNight`: the symbol in the night's
     /// secondary colour, as `privateMarked` gives the text (an image keeps the colour it was
     /// drawn in, so the light one read dark on the private glass).
-    static func compactLeadText(for url: URL?, lead: PillLead?, font: UIFont, onNight: Bool = false) -> NSAttributedString? {
+    static func compactLeadText(
+        for url: URL?, lead: PillLead?, font: UIFont, onNight: Bool = false, siteAlone: Bool = false
+    ) -> NSAttributedString? {
         let glyph: Glyph
         switch lead {
         case .reader: glyph = .reader
@@ -1109,7 +1209,7 @@ final class AddressPill: UIView {
         case .private, nil: return nil
         }
         guard let host = url?.host(), !host.isEmpty else { return nil }
-        let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let name = hostName(HostDisplay.parts(of: host), siteAlone: siteAlone)
         let symbol = UIImage(
             systemName: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
         )?.withTintColor(
@@ -1118,7 +1218,8 @@ final class AddressPill: UIView {
         )
         let text = NSMutableAttributedString()
         if let symbol { text.append(NSAttributedString(attachment: NSTextAttachment(image: symbol))) }
-        text.append(NSAttributedString(string: " " + name, attributes: [.foregroundColor: Palette.textPrimary]))
+        text.append(NSAttributedString(string: " ", attributes: [.foregroundColor: Palette.textPrimary]))
+        text.append(name)
         return text
     }
 
@@ -1229,9 +1330,13 @@ final class AddressPill: UIView {
         label.maximumContentSizeCategory = hostLabel.maximumContentSizeCategory
         label.textAlignment = .center
         label.lineBreakMode = hostLabel.lineBreakMode
-        label.attributedText = Self.hostText(
-            for: url, query: url.flatMap(searchQuery), lead: nil, placeholder: "New Tab", isPrivate: isPrivateTint, style: hostStyle
-        )
+        let query = url.flatMap(searchQuery)
+        func text(siteAlone: Bool) -> NSAttributedString {
+            Self.hostText(
+                for: url, query: query, lead: nil, placeholder: "New Tab", isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
+            )
+        }
+        label.attributedText = text(siteAlone: false)
         label.alpha = 0
         label.isAccessibilityElement = false
         let height = max(hostLabel.bounds.height, label.font.lineHeight)
@@ -1239,6 +1344,11 @@ final class AddressPill: UIView {
         // in right-to-left, where Reload's room is the left. `restingHostSpan` takes left and right.
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let glyphsEdge = max(hostLeading.constant, hostClearsGlyphs.isActive ? hostClearsGlyphs.constant : 0)
+        // The form the resting host will take there: the site alone where the whole host has no room.
+        if let parts = Self.hostParts(of: url, query: query, lead: nil), !parts.subdomain.isEmpty,
+           label.intrinsicContentSize.width > bounds.width - glyphsEdge + hostTrailing.constant {
+            label.attributedText = text(siteAlone: true)
+        }
         // Laid out as the resting host will be once the swipe lands (`display(url:)`), so it
         // arrives there with no sideways step: a long host beside Reload sits off center, cut
         // to the room between the ends.

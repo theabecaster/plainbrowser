@@ -1,0 +1,176 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+@testable import ShellUI
+import Testing
+import UIKit
+
+/// The pill shows the site (owner, 2026-12-07: "the url gets truncated weird"): the whole host
+/// while it fits, its subdomain dimmed; else the site alone ("developer.apple.com" becomes
+/// "apple.com"), never a cut subdomain ("…loper.apple.com"). A site's own name is cut only when
+/// nothing else can give way, and nothing in a subdomain can make the pill read as another site.
+@MainActor
+struct AddressPillSiteFitTests {
+    private func pill(
+        width: CGFloat, host: String, scheme: String = "https", reader: Bool = false, notSecure: Bool = false,
+        isPrivate: Bool = false, glyphs: Bool = true
+    ) throws -> AddressPill {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 200))
+        let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: width, height: ChromeGeometry.pillHeight))
+        window.addSubview(pill)
+        if isPrivate {
+            pill.isPrivateTint = true
+            pill.setPrivate(true)
+        }
+        pill.fitsNarrowRow = true
+        pill.display(url: try #require(URL(string: "\(scheme)://\(host)/a/path?q=1")), notSecure: notSecure)
+        pill.setMode(reader: reader, translated: false)
+        pill.setReload(.reload)
+        if glyphs {
+            pill.setMessages(.shown, unread: .none)
+            pill.setComments(true)
+        }
+        pill.setNeedsLayout()
+        pill.layoutIfNeeded()
+        return pill
+    }
+
+    /// The host the pill draws: its text after the lead (the private mark and word, a lead word or
+    /// its symbol), and whether the label shows all of it.
+    private func shownHost(_ pill: AddressPill) throws -> String {
+        var text = try #require(pill.restingHostText).string
+        for lead in ["Private  ", "Reader — ", "Not Secure — "] {
+            if let range = text.range(of: lead) { text = String(text[range.upperBound...]) }
+        }
+        if let symbol = text.range(of: "\u{FFFC} ", options: .backwards) { text = String(text[symbol.upperBound...]) }
+        return text
+    }
+
+    private static let widths = Array(stride(from: CGFloat(110), through: 430, by: 8))
+
+    nonisolated private static let hosts: [(host: String, site: String)] = [
+        ("developer.apple.com", "apple.com"),
+        ("www.developer.apple.com", "apple.com"),
+        ("en.m.wikipedia.org", "wikipedia.org"),
+        ("news.bbc.co.uk", "bbc.co.uk"),
+        ("a-very-long-subdomain.of-an-even-longer-host-name.example.com", "example.com"),
+        // Attack hosts: a trusted name in the subdomain.
+        ("apple.com.evil-site.co.uk", "evil-site.co.uk"),
+        ("accounts.google.com.signin.attacker.net", "attacker.net"),
+        ("www.paypal.com.secure-login.badsite.org", "badsite.org"),
+        ("apple.com.alice.github.io", "alice.github.io"),
+    ]
+
+    @Test func theWholeHostWhileItFitsWithTheSubdomainDimmed() throws {
+        let pill = try pill(width: 420, host: "developer.apple.com", glyphs: false)
+        let text = try #require(pill.restingHostText)
+        #expect(text.string == "developer.apple.com")
+        #expect(text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor == Palette.textSecondary)
+        var range = NSRange()
+        #expect(text.attribute(.foregroundColor, at: text.length - 1, effectiveRange: &range) as? UIColor == Palette.textPrimary)
+        #expect((text.string as NSString).substring(with: range) == "apple.com", "the site stands out, all of it")
+    }
+
+    @Test func theSiteAloneWhereTheHostHasNoRoom() throws {
+        let pill = try pill(width: 215, host: "developer.apple.com", glyphs: false)
+        #expect(try #require(pill.restingHostText).string == "apple.com")
+        #expect(pill.restingHostFits)
+    }
+
+    /// At every width and in every state the pill draws the whole host, the site alone, or (with
+    /// no room even for that) the site cut at its head. Never part of a subdomain, so never a
+    /// trusted name from one beside a cut ("…apple.com.evil-site.co.uk" cut to "apple.com…").
+    @Test(arguments: [
+        (false, false, false), (true, false, false), (false, true, false),
+        (false, false, true), (true, false, true), (false, true, true),
+    ])
+    func neverPartOfASubdomain(reader: Bool, notSecure: Bool, isPrivate: Bool) throws {
+        for (host, site) in Self.hosts {
+            let whole = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            var sawSiteAlone = false
+            for width in Self.widths {
+                let pill = try pill(width: width, host: host, reader: reader, notSecure: notSecure, isPrivate: isPrivate)
+                let shown = try shownHost(pill)
+                let note = "\(host) at \(width): \(try #require(pill.restingHostText).string)"
+                if shown == whole {
+                    #expect(pill.restingHostFits, "the whole host is chosen only where it fits. \(note)")
+                } else if shown == site {
+                    sawSiteAlone = true
+                } else {
+                    // Private pills cut in the text; the rest leave a site too long to the label.
+                    let kept = try #require(shown.hasPrefix("…") ? String(shown.dropFirst()) : nil, "\(note)")
+                    #expect(site.hasSuffix(kept) && kept.count < site.count, "only the site's own head is cut. \(note)")
+                }
+                // A site is cut (by the label, or in the text) only after the glyphs gave way.
+                if !pill.restingHostFits || shown.hasPrefix("…") {
+                    #expect(shown != whole || whole == site, "\(note)")
+                    #expect(pill.messagesButton?.alpha == 0 && pill.commentsButton?.alpha == 0, "the glyphs yield first. \(note)")
+                }
+            }
+            #expect(sawSiteAlone, "\(host): some width shows \(site) alone")
+        }
+    }
+
+    /// The trusted name an attacker put in a subdomain is dimmed where it shows and gone where
+    /// the room is short; the site is in the ink in both.
+    @Test func anAttackHostReadsAsItsSite() throws {
+        let host = "apple.com.evil-site.co.uk"
+        let wide = try #require(try pill(width: 430, host: host, glyphs: false).restingHostText)
+        #expect(wide.string == host)
+        var dim = NSRange()
+        #expect(wide.attribute(.foregroundColor, at: 0, effectiveRange: &dim) as? UIColor == Palette.textSecondary)
+        #expect((wide.string as NSString).substring(with: dim) == "apple.com.")
+        let tight = try pill(width: 240, host: host)
+        #expect(try #require(tight.restingHostText).string == "evil-site.co.uk")
+        #expect(tight.restingHostFits)
+    }
+
+    /// A glyph gives way before a site's name is cut: Messages, then Site Comments.
+    @Test func theGlyphsYieldBeforeTheSiteIsCut() throws {
+        // Wide enough for the site and nothing else: whole, no glyphs.
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let site = ceil(("stackoverflow.com" as NSString).size(withAttributes: [.font: font]).width)
+        let pill = try pill(width: site + 90, host: "stackoverflow.com")
+        #expect(try shownHost(pill) == "stackoverflow.com")
+        #expect(pill.restingHostFits, "the site is whole")
+        #expect(pill.commentsButton?.alpha == 0, "Site Comments gave its room")
+    }
+
+    /// Hosts with no known site keep the older rule: whole, cut at the head by the label.
+    @Test(arguments: ["192.168.1.159", "localhost", "printer.lan", "longwalk.example", "alice.github.io"])
+    func hostsWithoutASubdomainAreUnchanged(host: String) throws {
+        for width in [CGFloat(150), 260, 420] {
+            let pill = try pill(width: width, host: host, scheme: "http")
+            #expect(try #require(pill.restingHostText).string == host)
+        }
+    }
+
+    /// The private pill keeps the word Private only while the site's whole name fits beside it.
+    @Test func privateGivesWayBeforeTheSiteIsCut() throws {
+        var dropped = false
+        for width in Self.widths {
+            let pill = try pill(width: width, host: "developer.apple.com", isPrivate: true)
+            let text = try #require(pill.restingHostText).string
+            guard !text.contains("Private") else {
+                #expect(text.hasSuffix("apple.com") && !text.contains("…"), "\(width): \(text)")
+                continue
+            }
+            dropped = true
+            // Narrower than the site itself, its head is cut: never a subdomain in its place.
+            #expect(!text.contains("developer"), "\(width): \(text)")
+        }
+        #expect(dropped)
+    }
+
+    /// The host sliding in on a bar swipe is the form it will rest in.
+    @Test func theIncomingHostTakesTheRestingForm() throws {
+        let pill = try pill(width: 215, host: "example.com", glyphs: false)
+        pill.beginHostSlide(to: URL(string: "https://developer.apple.com/design"))
+        #expect(pill.incomingHost?.attributedText?.string == "apple.com")
+        pill.endHostSlide()
+        let wide = try self.pill(width: 420, host: "example.com", glyphs: false)
+        wide.beginHostSlide(to: URL(string: "https://developer.apple.com/design"))
+        #expect(wide.incomingHost?.attributedText?.string == "developer.apple.com")
+    }
+}
+#endif

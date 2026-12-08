@@ -66,6 +66,7 @@
         "ShellTests/testSuggestionTap",
         "PillReloadTests",
         "PillFitCaptureTests",
+        "UrlFitCaptureTests",
         "PillCommentsCaptureTests"
       ]
     },

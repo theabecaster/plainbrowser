@@ -1367,12 +1367,21 @@ final class AddressPill: UIView {
         // in right-to-left, where Reload's room is the left. `restingHostSpan` takes left and right.
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let glyphsEdge = max(hostLeading.constant, hostClearsGlyphs.isActive ? hostClearsGlyphs.constant : 0)
+        let parts = Self.hostParts(of: url, query: query, lead: nil)
+        // Reload's room as the incoming page will rest: kept only where its name fits whole beside
+        // it (`nameFitsBesideReload`), measured once per swipe, on the site alone where it has one.
+        var trailingInset = hostTrailing.constant
+        if reloadFace != .hidden, !isCompact {
+            let name = parts.map { $0.subdomain.isEmpty ? label.attributedText : text(siteAlone: true) } ?? label.attributedText
+            let fits = name.map { fitsBesideReload(Self.width(of: $0, font: label.font)) } ?? true
+            trailingInset = fits ? -Self.reloadReserve : -(isSkinny ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l)
+        }
         // The form the resting host will take there: the site alone where the whole host has no room.
-        if let parts = Self.hostParts(of: url, query: query, lead: nil), !parts.subdomain.isEmpty,
-           label.intrinsicContentSize.width > bounds.width - glyphsEdge + hostTrailing.constant {
+        if let parts, !parts.subdomain.isEmpty,
+           label.intrinsicContentSize.width > bounds.width - glyphsEdge + trailingInset {
             label.attributedText = text(siteAlone: true)
             label.hostLength = (parts.site as NSString).length
-        } else if let parts = Self.hostParts(of: url, query: query, lead: nil) {
+        } else if let parts {
             label.hostLength = (parts.whole as NSString).length
         }
         // Laid out as the resting host will be once the swipe lands (`display(url:)`), so it
@@ -1380,8 +1389,8 @@ final class AddressPill: UIView {
         // to the room between the ends.
         let x = Self.restingHostSpan(
             textWidth: label.intrinsicContentSize.width, width: bounds.width,
-            leading: rtl ? -hostTrailing.constant : glyphsEdge,
-            trailing: rtl ? glyphsEdge : -hostTrailing.constant, scale: traitCollection.displayScale
+            leading: rtl ? -trailingInset : glyphsEdge,
+            trailing: rtl ? glyphsEdge : -trailingInset, scale: traitCollection.displayScale
         )
         label.frame = CGRect(x: x.lowerBound, y: (hostLabel.center.y - height / 2).rounded(), width: x.upperBound - x.lowerBound, height: height)
         glass.contentView.addSubview(label)
@@ -1540,6 +1549,11 @@ final class AddressPill: UIView {
             width = Self.width(of: text, font: hostLabel.font)
             wholeMeasured = (text, hostLabel.font, width)
         }
+        return fitsBesideReload(width)
+    }
+
+    /// A name `width` wide fits between the leading glyphs the page wants and Reload's slot.
+    private func fitsBesideReload(_ width: CGFloat) -> Bool {
         let glyphs = (messagesFace != .hidden ? 1 : 0) + (commentsWanted ? 1 : 0) + (darkPagesIndicator != .hidden ? 1 : 0)
         let leading = glyphs > 0 ? Spacing.xxs + CGFloat(glyphs) * Metrics.tapTarget : hostLeading.constant
         return width <= yieldWidth - leading - Self.reloadReserve

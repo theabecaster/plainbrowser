@@ -39,6 +39,24 @@ struct AddressPillHostSlideTests {
         #expect(resting.midX < pill.bounds.midX - 1)
     }
 
+    /// From a short name beside Reload to one that takes Reload's room: the incoming host waits
+    /// where it will rest without Reload, so it does not widen or shift as the swipe lands.
+    @Test func aHostThatTakesReloadsRoomLandsOnTheRestingFrame() throws {
+        let short = try #require(URL(string: "https://x.com/home"))
+        let long = try #require(URL(string: "https://stackoverflow.com/questions"))
+        let pill = pill(width: 190, url: short, reload: true)
+        #expect(!pill.reloadYields)
+        pill.beginHostSlide(to: long)
+        let incoming = try #require(pill.incomingHost).frame
+        pill.endHostSlide()
+        pill.display(url: long)
+        pill.layoutIfNeeded()
+        #expect(pill.reloadYields)
+        let resting = pill.restingHostFrame
+        #expect(abs(incoming.minX - resting.minX) <= 0.5, "incoming \(incoming) resting \(resting)")
+        #expect(abs(incoming.maxX - resting.maxX) <= 0.5, "incoming \(incoming) resting \(resting)")
+    }
+
     @Test func aShortHostLandsCentered() throws {
         let url = try #require(URL(string: "https://example.com"))
         let pill = pill(width: 362, url: url, reload: true)

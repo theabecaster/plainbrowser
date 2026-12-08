@@ -79,9 +79,20 @@ struct EdgeCaseTests {
         let opener = harness.pool.makeTab()
         harness.pool.attach(opener, to: harness.container)
         try await harness.load("/opener", in: opener)
+        // Each window.open asks the engine at once (WebKit waits for its answer), so every ask has
+        // been answered when the script's result is back.
+        let start = ContinuousClock.now
         _ = try await harness.evaluate("for (let i = 0; i < 5; i++) window.open('/child?' + i); 0", in: opener)
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(harness.host.opened.count == EngineChoices.popupLimit)
+        let took = ContinuousClock.now - start
+        if took < EngineChoices.popupWindow {
+            #expect(harness.host.opened.count == EngineChoices.popupLimit)
+        } else {
+            // A main thread so loaded that the five asks spread past the window: each window
+            // still lets only its limit through.
+            let windows = Int((took / EngineChoices.popupWindow).rounded(.up))
+            #expect(harness.host.opened.count <= EngineChoices.popupLimit * windows)
+            #expect(harness.host.opened.count >= EngineChoices.popupLimit)
+        }
     }
 
     // MARK: Downloads

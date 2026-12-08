@@ -52,7 +52,8 @@ public struct PostCard: Hashable, Sendable, Codable {
             .map(HTMLEntities.decode)
         switch link.map({ CardSite($0.platform).key }) ?? CardSite(url)?.key {
         case .instagram:
-            if let title, let range = title.range(of: " on Instagram") {
+            if let title, let range = title.range(of: " on Instagram: ") ?? title.range(of: " on Instagram | ")
+                ?? (title.hasSuffix(" on Instagram") ? title.range(of: " on Instagram", options: .backwards) : nil) {
                 // "Author on Instagram: "caption"" (or "… | Instagram").
                 self.authorName = CardText.clean(String(title[..<range.lowerBound]), limit: 80)
                 let rest = title[range.upperBound...].drop(while: { $0 == ":" || $0 == " " })

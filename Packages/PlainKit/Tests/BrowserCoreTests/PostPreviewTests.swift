@@ -45,6 +45,10 @@ import Testing
         #expect(card.url.absoluteString == "https://www.instagram.com/reel/DDmBy_zRria/")
         #expect(card.isVideo && card.authorName == "SunshineNate")
         #expect(card.imageAspect == 9.0 / 16.0)
+        // The share link's own code is never taken for a post's.
+        #expect(SocialLink(URL(string: "https://www.instagram.com/share/reel/BAJfQmVdTz")!) == nil)
+        #expect(SocialLink(URL(string: "https://www.instagram.com/share/p/BAJfQmVdTz")!) == nil)
+        #expect(SocialLink(URL(string: "https://www.instagram.com/nasa/reel/DDmBy_zRria/")!)?.id == "DDmBy_zRria")
     }
 
     /// A page of another site that says its address is an Instagram post gets no Instagram mark.

@@ -114,7 +114,20 @@ public enum CardRead {
     /// it goes on the card.
     public static func isWall(original: URL, final: URL?) -> Bool {
         guard let final else { return false }
-        return isWallAddress(final, for: original)
+        // A front page in a post's place is a wall on the link's own site; a shortener may well
+        // lead to another site's front page.
+        return isWallAddress(final, for: original, frontPageCounts: sameSite(original, final))
+    }
+
+    /// The same known site, or the same host but for `www.`, `m.` and `mobile.`.
+    static func sameSite(_ a: URL, _ b: URL) -> Bool {
+        if let site = CardSite(a) { return CardSite(b) == site }
+        func bare(_ url: URL) -> String {
+            var host = url.host()?.lowercased() ?? ""
+            for prefix in ["www.", "m.", "mobile."] where host.hasPrefix(prefix) { host.removeFirst(prefix.count) }
+            return host
+        }
+        return !bare(a).isEmpty && bare(a) == bare(b)
     }
 
     /// The same, and a wall served at the post's own address: the page says it is a sign-in page

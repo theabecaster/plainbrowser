@@ -126,4 +126,19 @@ final class PostViewTests: XCTestCase {
         app.webViews.links["Removed post"].tap()
         strip("5-unavailable", frames: 20)
     }
+
+    /// Post View's screens for the device matrix (`scripts/matrix.sh -only-testing:` this test):
+    /// Post View over a page, and the website after Show Website. Runs on request.
+    func testCaptureScreens() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10))
+        pause(1.5)
+        shot("post-view")
+        app.buttons["postFrame.open"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 10))
+        pause(1.5)
+        shot("post-view-website")
+    }
 }

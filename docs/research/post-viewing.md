@@ -14,7 +14,88 @@ Owner (2026-12-07), in order:
    it performant maybe even caching things properly if you think is worth it and it can be done
    elegantly".
 
-## Bottom line
+## Post View (2026-12-08, branch `post-view`)
+
+Owner (2026-12-08), correcting an earlier direction: "if a link opens to an app go to the app,
+don't disrupt that intended iOS feature. I just wanted when we do stay on our app for it to show
+properly and allow me to play it and watch them, so I can send it to my friends that don't have
+the social media app. Do allow users to see the actual website by showing our view as an obvious
+sort of read mode that we provide, but have an obvious way to close it and go to the actual
+page." Decisions: `docs/decisions.md`, "Post View". Controls: `docs/state-rules.md`, "Post View".
+
+### Bottom line
+
+- **Apps first, untouched.** A card's tap asks iOS (`universalLinksOnly`); a tapped page link is
+  WebKit's as before. Post View only ever replaces a page whose answer already came back to
+  Plain, so it never stands in an app's way.
+- **Post View = the post frame, everywhere a post stays in Plain:** the chat viewer (after the
+  app check) and, new, any tab that goes to an Instagram, TikTok, X or YouTube post from outside
+  that platform's site. The platform's official embed, Plain's header, **Show Website** always
+  on screen, "Post View" in the pill.
+- **Leaving is one crossfade:** Show Website holds Post View's picture until the real page has
+  drawn; Back over a page shows that page; a post the platform refuses becomes its real page by
+  itself.
+- **A tap on the post inside the embed stays** (the Instagram "See this post in the app" wall
+  the test iPhone hit): Show Website pulses instead.
+- **YouTube now plays in its privacy-enhanced embed**, not its mobile page.
+- **Not yet:** Reddit, Threads, Facebook (their embeds work signed out; they need a recognizer
+  outside the card's decoded type), Spotify and Apple Music (previews only, as their pages).
+
+### Embeds, checked 2026-12-08
+
+From the platforms' docs and live fetches with an iPhone Safari user agent and Referer
+`https://plainbrowser.com/` (no cookies). "Plays" is from the simulator and phone passes below.
+
+| Platform | Official embed | Login wall | Media | Leaks (beyond the platform) | Terms |
+|---|---|---|---|---|---|
+| Instagram post, reel | `instagram.com/{p,reel}/<code>/embed/captioned/` ([docs](https://developers.facebook.com/docs/instagram-platform/oembed)) | None for public posts; private, age-restricted, Stories and embed-off posts refuse | Reel plays inline after a tap, with sound; a carousel swipes inside the embed | Meta logging, Instagram CDN | A front-end view of the post only |
+| TikTok | `tiktok.com/player/v1/<id>` ([docs](https://developers.tiktok.com/doc/embed-player/)) | None | Tap to play with sound, full screen button, captions on by default | Heavy: TikTok's privacy framework, webmssdk, slardar, tea | Developer ToS |
+| YouTube video, Short, live | `youtube-nocookie.com/embed/<id>?playsinline=1&enablejsapi=1&origin=...` ([API](https://developers.google.com/youtube/iframe_api_reference)) | None; age-restricted videos refuse | Inline, tap to play with sound, full screen, captions | Google ads and logging (non-personalized on the nocookie host, [Google](https://support.google.com/youtube/answer/171780)) | Needs a Referer (Plain's host page); no overlay on the player ([RMF](https://developers.google.com/youtube/terms/required-minimum-functionality)) |
+| X | `platform.twitter.com/embed/Tweet.html?id=<id>&dnt=true` (undocumented; what widgets.js makes) | None for public posts | Video inline | `cdn.syndication.twimg.com`, `syndication.x.com`, `pbs.twimg.com` | Keep content intact ([display](https://docs.x.com/developer-terms/display-requirements)) |
+| Reddit | `embed.reddit.com/r/<sub>/comments/<id>/...` | None with a phone user agent; a bot check is the risk | Native media | Not measured | Not fetched |
+| Threads | `threads.com/@<user>/post/<code>/embed` | None | Not tested | Meta logging | Meta Platform Terms |
+| Facebook | `facebook.com/plugins/{post,video}.php?href=...` | None for public posts; people's posts mostly refuse | Video plugin plays with sound | Heavy Meta logging | Meta Platform Terms |
+| Spotify | `open.spotify.com/embed/<kind>/<id>` | 30 s previews signed out | Tap to play | Spotify CDNs | Do not modify the iframe |
+| Apple Music | `embed.music.apple.com/...` | 30 s previews signed out | Tap to play | Per-domain identifier | — |
+
+**Plain's own player over a media file (og:video): no.** Instagram's `video_url` and Meta's
+`fbcdn` files are signed and expire in days; TikTok's need signed links and cookies; YouTube's
+terms bar direct play; X's MP4s work but using them outside X for Websites conflicts with its
+terms; Reddit's HLS works but is the only one. Post View shows the platform's own embed.
+
+### When Post View applies in a tab
+
+| The tab goes to a post | Post View? | Why |
+|---|---|---|
+| A link from another app, a chat link, a typed or pasted address | Yes | The person landed on a shared post; the site's own page walls a signed-out visitor |
+| A tapped link on another site, a share link (`t.co`, `vm.tiktok.com`) that redirects to a post | Yes, when no app took it | WebKit offered it to the app first |
+| A tap inside the platform's own site | No | The user is using the site (probably signed in) |
+| Back, Forward, Reload, a form, a restore | No | The user returns to what they saw |
+| The same post after Show Website, in that tab | No | The user chose the page |
+| The platform's answer is another site | No | That site's page |
+
+An offer in the pill, as Reader's, was the other candidate. It would leave the owner's friend
+(no app, first visit) under the sign-in wall with one more thing to find; automatic with Show
+Website always on screen is the calm version of the same thing.
+
+### How it is built
+
+- **Decided at the answer.** `TabWebViewHandler` notes a main-frame navigation's first post
+  address (`WebViewPool.notePostViewAction`; a redirect hop keeps it, so Instagram's own
+  redirect to its sign-in page is still the post), and at `decidePolicyFor response`
+  (`postViewAnswer`, `PostViewRules.post`) cancels the page and shows the frame
+  (`showPostView`). The cancel ends the navigation with WebKit's silent "interrupted" error; the
+  page the link was on stays in the web view under Post View.
+- **Back over that page** (`Tab.goBack` → `leavePostView`) drops the frame and crossfades to the
+  page, which never left. **Show Website** (`Tab.showWebsite` → `showWebsite`) loads the post's
+  page through the normal navigation, remembers the post for the tab, and keeps a picture of Post
+  View over the page until it has committed and reached 60 % of its load (at most 3 s).
+- **Fallback.** `PostFrame` hands an unavailable post to `showWebsite(why: .unavailable)`.
+- **Same post.** `PostFrame.leave(to:)` checks `PostViewRules.isSamePost` before leaving.
+- **Card.** `messagesOpenPost` awaits `AppLinkCenter.check(source: "card")`, then opens the
+  viewer.
+
+## Bottom line (the post viewer, 2026-12-07)
 
 - **A card's tap opens the post in a viewer over the chat.** No tab is made. Close, or a swipe
   down, puts it back in its card.

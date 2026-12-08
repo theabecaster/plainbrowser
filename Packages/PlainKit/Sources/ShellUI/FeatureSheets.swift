@@ -29,8 +29,10 @@ public final class FeatureSheets {
     /// read back) before anything the next visit does.
     private var settingsModel: SettingsModel?
     private var favoritesModel: FavoritesModel?
+    #if os(iOS)
     /// Settings > AutoFill, over the app's one store; the shell sets it.
     var autoFillModel: AutoFillSettingsModel?
+    #endif
     /// The window's import, kept so leaving its screen never stops it (docs/research/import.md).
     private var importModel: ImportModel?
     /// The database the running (or last) import writes into, fixed as Import is tapped.

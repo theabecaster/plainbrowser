@@ -680,6 +680,9 @@ actor FakeServer: MessagesTransport {
             }
             accounts[session.name] = nil
             byID[me.id] = nil
+            // Its memberships read `accepted` from now on, its requests included (the server's
+            // deletion, devices.go).
+            for id in conversations.keys { conversations[id]?.requests[me.id] = nil }
             // The account's data goes with it (api §4B, §4C).
             settings[session.name] = nil
             settingsHistory[session.name] = nil

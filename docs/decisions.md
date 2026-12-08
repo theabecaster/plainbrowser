@@ -11933,6 +11933,13 @@ the bar, a 393 pt phone's pill read "…loper.apple.com". The survey is
     than a subdomain. The narrow-phone rule (`phoneBarForwardMinWidth`) is unchanged. Open to
     the owner's veto.
   - *The title instead of the address* (Arc): the title is the page's to write.
+- **Known rough, for a follow-up (captures, 2026-12-08):** the SE's pill holds a site of up to
+  13 characters whole ("wikipedia.org", drawn smaller); longer ones fade at the head
+  ("overflow.com"), and in a private tab the mark costs room, so the fade starts at about ten
+  ("ample.com"). On a 393 pt phone a 17-character site fades by a letter or two. The
+  owner-approved list of well-known site names (keyed by the exact registrable domain) is not
+  built: the lane was handed back under "ship fast", and several of the names are no shorter
+  than the room ("Stack Overflow"). Reload giving its room on the SE is the other lever.
 - **Tests:** `HostDisplayTests` (multi-part and wildcard suffixes, exceptions, private suffixes,
   international names, IPs, localhost, attack hosts, percent-encoded and over-long names, the
   list's order), `AddressPillSiteFitTests` (every width from 110 to 430 pt in six states: only

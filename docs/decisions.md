@@ -11943,7 +11943,7 @@ extension writes records and never sends"). This replaces that part.
   | Anything else only the app can settle (membership moved, a limit) | "Couldn't send to Ana from here." | Try Again, Send Later from Plain |
   Try Again sends the same record (same id, the stored bytes if there are any). Send Later from
   Plain lets the records go to the app's outbox, which holds, asks or retries as it does for its
-  own sends, and the sheet says "It sends when you open Plain." Cancel deletes what was kept:
+  own sends, and the sheet says "Saved. Open Plain to send it." Cancel deletes what was kept:
   Cancel never sends later. If the sheet is swiped away or killed instead, the kept records go
   to the app (the person tapped Send; nothing is lost without a word).
 - **The sheet.** The people grid is unchanged. Send shows the wait in place ("Sending", the
@@ -11966,3 +11966,10 @@ extension writes records and never sends"). This replaces that part.
   snapshot was treated as "conversation gone" and dropped the record (now kept for the app); and
   Cancel after a failure could race the app's import (the sheet now waits for the discard, which
   renames the record away before it removes it). Each has a test in `ShareSendTests`.
+- **Design review (Codex, one round).** Five findings, all taken: "It sends when you open Plain."
+  promised a send a pending request cannot keep, so the line is "Saved. Open Plain to send it.";
+  the note stays on screen (read-only) after a send that did not go, instead of looking lost; the
+  faces say "dimmed" to VoiceOver while the picks are fixed; "Send Later from Plain" wraps at
+  large text sizes and is never cut; and that line holds 2.2 s (one sentence), not the 4 s of a
+  two-sentence outcome. The captures also showed the notice above the link losing its last line
+  when it took more than one (on dev too, `share-partial`): the label now gives the height.

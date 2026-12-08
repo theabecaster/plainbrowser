@@ -251,7 +251,7 @@ final class ShareSheetTests: XCTestCase {
         sheet.laterButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
         XCTAssertEqual(source.later, 1)
-        XCTAssertEqual(sheet.status.text, "It sends when you open Plain.")
+        XCTAssertEqual(sheet.status.text, "Saved. Open Plain to send it.")
         XCTAssertTrue(sheet.grid.isHidden && sheet.cancelButton.isHidden)
         window?.layoutIfNeeded()
         capture("share-send-later")

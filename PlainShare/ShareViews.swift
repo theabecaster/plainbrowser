@@ -280,7 +280,25 @@ final class TargetCell: UICollectionViewCell {
 
     func setPicked(_ picked: Bool, animated: Bool) {
         avatar.setPicked(picked, animated: animated)
-        accessibilityTraits = picked ? [.button, .selected] : .button
+        self.picked = picked
+        traits()
+    }
+
+    /// While a send is in flight or waits for a choice the picks are fixed: VoiceOver says the
+    /// face is dimmed, and still says who it is and whether it was picked.
+    func setLocked(_ locked: Bool) {
+        self.locked = locked
+        traits()
+    }
+
+    private var picked = false
+    private var locked = false
+
+    private func traits() {
+        var traits: UIAccessibilityTraits = .button
+        if picked { traits.insert(.selected) }
+        if locked { traits.insert(.notEnabled) }
+        accessibilityTraits = traits
     }
 
     /// A press gives `Motion.pressScale` on `quick` and comes back on it (docs/ui-motion.md).

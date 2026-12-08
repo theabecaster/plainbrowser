@@ -262,7 +262,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         send.buttonSize = .large
         send.baseBackgroundColor = Palette.accentFill
         send.baseForegroundColor = .white
-        send.titleLineBreakMode = .byTruncatingTail
+        // The longest title, "Send Later from Plain", wraps at large text sizes; it is never cut.
+        send.titleLineBreakMode = .byWordWrapping
+        send.titleAlignment = .center
         send.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = UIFont.preferredFont(forTextStyle: .headline)
@@ -272,7 +274,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         sendButton.accessibilityIdentifier = "share.send"
         sendButton.addAction(UIAction { [weak self] _ in self?.primaryAction() }, for: .primaryActionTriggered)
         laterButton.configuration?.title = Self.sendLaterTitle
-        laterButton.configuration?.titleLineBreakMode = .byTruncatingTail
+        laterButton.configuration?.titleLineBreakMode = .byWordWrapping
+        laterButton.configuration?.titleAlignment = .center
         laterButton.configuration?.buttonSize = .large
         laterButton.accessibilityIdentifier = "share.later"
         laterButton.isHidden = true
@@ -394,8 +397,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         search.isUserInteractionEnabled = !fixed
         search.alpha = fixed ? Self.fixedAlpha : 1
         note.isEnabled = !fixed
-        noteRow.isHidden = notSent != nil || search.searchTextField.isFirstResponder
+        // After a send that did not go the note stays, read-only: it is part of what waits.
+        noteRow.isHidden = search.searchTextField.isFirstResponder
         if notSent != nil { noteLine.isHidden = true }
+        for case let cell as TargetCell in grid.visibleCells { cell.setLocked(fixed) }
         // The full names, which the button's short title may cut.
         sendButton.accessibilityLabel = sending || notSent != nil ? nil : ShareTargets.sendLabel(picked.map(\.title))
         showComposer(!grid.isHidden && !picked.isEmpty)
@@ -563,7 +568,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             guard let self else { return }
             self.sending = false
             self.notSent = nil
-            self.finish(symbol: Glyph.waiting.rawValue, text: "It sends when you open Plain.", tinted: false, quiet: true)
+            self.finish(symbol: Glyph.waiting.rawValue, text: "Saved. Open Plain to send it.", tinted: false, quiet: true)
         }
     }
 
@@ -604,9 +609,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         if !quiet { (tinted ? Haptic.success : Haptic.failed).playOutcome(in: view) }
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
+            // One sentence (saved, or handed to Plain) or the two of a send that reached only some.
+            let short = tinted || quiet
             let hold = UIAccessibility.isVoiceOverRunning
-                ? tinted ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs
-                : tinted ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs
+                ? short ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs
+                : short ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs
             try? await Task.sleep(for: .milliseconds(hold))
             self?.close(true)
         }
@@ -672,6 +679,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "target", for: indexPath) as! TargetCell
         let target = shown[indexPath.item]
         cell.show(target, picked: picks.contains(target.id), images: image(named:))
+        cell.setLocked(sending || notSent != nil)
         for name in ShareAvatarView.files(of: target) where image(named: name) == nil { loadAvatar(name) }
         return cell
     }
@@ -759,7 +767,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { setNoteShown(true) }
 
     private func setNoteShown(_ shown: Bool) {
-        noteRow.isHidden = !shown || notSent != nil
+        noteRow.isHidden = !shown
         noteLine.isHidden = !shown || !noteWasCut
         view.setNeedsLayout()
     }

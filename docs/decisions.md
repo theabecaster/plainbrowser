@@ -1520,9 +1520,9 @@ Research and sources: docs/research/print-pdf.md.
 
 Research and sources: docs/research/cookie-banners.md.
 
-- **Chosen:** DuckDuckGo's autoconsent 18.12.0 (MPL-2.0), unmodified, bundled by
+- **Chosen:** DuckDuckGo's autoconsent 18.20.0 (MPL-2.0, bumped 2026-12-08), unmodified, bundled by
   `tools/autoconsent` (npm + esbuild, pinned) into `ContentBlocking/Resources/CookieBanners`: a
-  129 KB script (engine and Plain's 40-line bridge) and 736 KB of rules. It finds the consent
+  131 KB script (engine and Plain's 40-line bridge) and 845 KB of rules. It finds the consent
   manager (OneTrust, Cookiebot, Didomi, Sourcepoint, TrustArc, Usercentrics and about 1,600
   rules for the long tail), clicks through to "reject all" including second-layer settings
   screens, and checks the result. Default on (`FixedChoices.cookieBannersHandled`); "Turn Off

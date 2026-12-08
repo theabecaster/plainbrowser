@@ -89,6 +89,21 @@ import Testing
         #expect(CommentHost.key(forHost: label + ".example.com") == label + ".example.com")
     }
 
+    /// A `%` anywhere in a host: no key, never decoded (audit, 2026-12-08), as the server's
+    /// `TestPercentHostRefused`.
+    @Test(arguments: [
+        "exa%2emple.com", "exa%2Emple.com", "%65xample.com", "example.com%00.evil.com", "example.com%00", "%",
+        "exa%mple.com", "example.com%", "b%C3%BCcher.de", "[fe80::1%25en0]", "fe80::1%en0", "exa\u{FF05}mple.com",
+    ])
+    func aHostWithAPercentHasNoKey(_ host: String) {
+        #expect(CommentHost.key(forHost: host) == nil)
+        #expect(!CommentHost.isKey(host))
+        if host.contains("%") { #expect(CommentHost.ascii(forHost: host) == nil) }
+        for scheme in ["https", "http"] {
+            if let url = URL(string: "\(scheme)://\(host)/x") { #expect(CommentHost.key(for: url) == nil, "\(url)") }
+        }
+    }
+
     /// The Swift list is generated from the file the server reads: they never drift apart.
     @Test func theTopLevelDomainListIsTheServers() throws {
         let file = Self.repo.appendingPathComponent("server/internal/handles/tlds-alpha-by-domain.txt")

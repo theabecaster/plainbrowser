@@ -57,21 +57,12 @@ public enum HostDisplay {
     /// name) or a host with no ASCII form stays escaped and is shown whole. Nil without a host.
     public static func host(of url: URL) -> String? {
         guard let encoded = url.host(), !encoded.isEmpty else { return nil }
-        guard encoded.utf8.contains(UInt8(ascii: "%")), !hasEscapedASCII(encoded),
-              let plain = url.host(percentEncoded: false), !plain.isEmpty,
-              plain.utf8.allSatisfy({ $0 < 0x80 && $0 != UInt8(ascii: "%") }) else { return encoded }
-        return plain.lowercased()
-    }
-
-    /// `host` (percent-encoded) holds an escaped ASCII character: `%0x` to `%7x`. `%8x` and up are
-    /// bytes of a character outside ASCII.
-    static func hasEscapedASCII(_ host: String) -> Bool {
-        let bytes = Array(host.utf8)
-        for (index, byte) in bytes.enumerated() where byte == UInt8(ascii: "%") {
-            guard index + 1 < bytes.count else { return true }
-            if bytes[index + 1] < UInt8(ascii: "8") { return true }
-        }
-        return false
+        guard encoded.utf8.contains(UInt8(ascii: "%")) else { return encoded }
+        // The host as the address has it: `xn--…` for one Foundation made from Unicode text, the
+        // escapes themselves for one written with escapes (the same reading `CommentHost.key`
+        // takes). Never unescaped.
+        guard let written = URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost, !written.isEmpty else { return encoded }
+        return written
     }
 
     static func split(_ host: String) -> HostParts {

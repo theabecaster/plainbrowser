@@ -49,3 +49,11 @@ pass"). Never block a lane on the device.
 - Small, mechanical changes (copy, one-line fixes) skip the review step and go through the gates only.
 - Polish findings that remain after round 3 go to `docs/polish-backlog.md`, not into more rounds.
 - Briefs, findings and fixes stay short: a list, not an essay.
+
+## The `Parity:` trailer
+
+Every commit says whether Android needs the same change, in one trailer line at the end of its message:
+
+- `Parity: Android needs this` when the commit changes what the app does (behavior, wording, a rule, a server contract the app uses).
+- `Parity: iOS only` when it changes behavior that is iOS's own (a UIKit or WebKit fix, an iOS API).
+- `Parity: none` when nothing the user sees or the server answers changes (docs, tests, scripts, refactors).

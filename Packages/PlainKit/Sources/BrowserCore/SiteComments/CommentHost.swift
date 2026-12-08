@@ -24,9 +24,13 @@ public enum CommentHost {
               // WebKit hands the page's host over in ASCII (`xn--…`); a URL made from typed text
               // may keep it in Unicode: `key(forHost:)` maps both the same way.
               let host = url.host(percentEncoded: false),
-              // An escaped ASCII character in the host (`exa%2Emple.com`) is not a name anyone
-              // typed: the server would read it differently, so it has no key.
-              url.host(percentEncoded: true).map({ !HostDisplay.hasEscapedASCII($0) }) == true else { return nil }
+              // A `%` in the host as written is an escape: decoded, it could name another host
+              // (`exa%2Emple.com`) or cut one short (`%00`), so it has no key, never decoded. The
+              // server refuses it too (`bad_host`). `encodedHost` is the host as the address has
+              // it (`xn--…` for one typed in Unicode); `host(percentEncoded: true)` would escape a
+              // Unicode host itself (`b%C3%BCcher.de`) and refuse a real site.
+              URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost.map({ !$0.contains("%") }) == true,
+              !host.contains("%") else { return nil }
         return key(forHost: host)
     }
 
@@ -49,6 +53,8 @@ public enum CommentHost {
     /// server's do, so the set of keys is the same on both sides (messages-api.md §16a: "the set
     /// of accepted keys never shrinks"). The domain-to-ASCII result itself stays the browser's.
     static func ascii(forHost name: String, keepsLegacyLabels: Bool) -> String? {
+        // A `%` is refused, never decoded (`key(for:)` says why).
+        guard !name.contains("%") else { return nil }
         let mapped: String
         if name.utf8.allSatisfy({ $0 < 0x80 }) {
             mapped = name.lowercased()

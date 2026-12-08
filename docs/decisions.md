@@ -11903,3 +11903,23 @@ plan 05 §2.10) found five server gaps on `dev`. Each was checked against the co
 - **The app's side is another lane** (not changed here): `CommentHost.key(forHost:)` maps a
   Unicode host (NFC, then Foundation's `URL` host) and applies the server's ASCII label rules;
   the app reads `GET /v1/comments/liked`; `MessagesPreview`'s sample invite URL uses `/join#`.
+
+## Site Comment hearts follow the account (2026-12-08, messages-audit; FE-136)
+
+The server's `GET /v1/comments/liked` (api §16a, server-audit lane) gives the account's liked
+ids. The app's side:
+
+- **`CommentLikes` is a cache of it.** `refresh` fetches the pages (1,000 each, newest like
+  first, up to the cache's 5,000) and replaces the stored list. A tap answered while the pages
+  came is kept as answered (each answer carries a generation newer than the refresh's start), so
+  no like is lost to a refresh that began before it. A failed refresh changes nothing. A sign-out
+  or Clear History and Data while it ran keeps nothing. The old per-phone file is the cache's
+  first contents and is replaced at the first refresh: every id in it was a server answer, so the
+  server's list already holds the ones still visible.
+- **When.** 5 s after launch (`commentsLikesLaunchDelay`), at every sign-in, and when Plain comes
+  to the front if the last refresh is an hour old (`commentsLikesRefresh`). Never when a sheet
+  opens, so the call's timing says nothing about which site is read; the reads stay without an
+  account. Off the main thread (actors).
+- The open sheet keeps the hearts it drew; the next page or opening reads the refreshed cache.
+- Tests: `SiteCommentsClientTests` (`theLikedListGoesSignedInAndPages`,
+  `aRefreshReplacesThePhonesHeartsWithTheAccounts`, `aRefreshNeverLosesATapAnsweredMeanwhile`).

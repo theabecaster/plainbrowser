@@ -50,6 +50,13 @@ import WebEngine
     /// The open sheet's model, to follow the account while it is open.
     weak var model: SiteCommentsModel?
     var openInterval: OSSignpostIntervalState?
+    /// The calls that fetch the account's liked comments (`refreshSiteCommentLikes`): signed in,
+    /// never a read of a thread.
+    var likesClient: CommentsClient?
+    var likesRefreshing = false
+    /// The account the hearts were last fetched for at a sign-in.
+    var likesAccount: String?
+    var foregroundObserver: (any NSObjectProtocol)?
 }
 
 extension BrowserViewController {
@@ -60,11 +67,41 @@ extension BrowserViewController {
             siteCommentsUI.hooks = newValue
             if let directory = newValue.dataDirectory { Task { await CommentLikes.shared.use(directory: directory) } }
             eraseSiteCommentLikesOnSignOut()
+            // The hearts follow the account (FE-136): fetched after launch, at each sign-in and,
+            // at most hourly, when Plain comes to the front. Never when a sheet opens, so the
+            // fetch says nothing about which site is read.
+            refreshSiteCommentLikes(after: FixedChoices.commentsLikesLaunchDelay)
+            if siteCommentsUI.foregroundObserver == nil {
+                siteCommentsUI.foregroundObserver = NotificationCenter.default.addObserver(
+                    forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refreshSiteCommentLikes() }
+                }
+            }
         }
     }
 
-    /// Sign Out erases the hearts this phone filled, whether or not Site Comments is open.
-    /// Observation only: nothing is read or sent until the account changes.
+    /// Fetches the account's liked comments into the hearts' cache (`CommentLikes.refresh`), off
+    /// the main thread. `force`: a sign-in, whatever the last fetch's age.
+    func refreshSiteCommentLikes(force: Bool = false, after delay: Duration? = nil) {
+        guard let messages = siteCommentsUI.hooks.messages, !siteCommentsUI.likesRefreshing,
+              messages.account.isReady, let account = messages.account.account?.id else { return }
+        let client = siteCommentsUI.likesClient ?? CommentsClient(session: messages)
+        siteCommentsUI.likesClient = client
+        siteCommentsUI.likesRefreshing = true
+        Task { [weak self] in
+            if let delay { try? await Task.sleep(for: delay) }
+            let likes = CommentLikes.shared
+            if force || (await likes.isStale(for: account, interval: FixedChoices.commentsLikesRefresh)) {
+                await likes.refresh(account: account) { cursor in try await client.liked(cursor: cursor) }
+            }
+            self?.siteCommentsUI.likesRefreshing = false
+        }
+    }
+
+    /// Sign Out erases the hearts this phone filled, whether or not Site Comments is open; a
+    /// sign-in fetches the account's. Observation only: nothing is read or sent until the
+    /// account changes.
     private func eraseSiteCommentLikesOnSignOut() {
         guard let messages = siteCommentsUI.hooks.messages else { return }
         withObservationTracking {
@@ -73,6 +110,12 @@ extension BrowserViewController {
             Task { @MainActor in
                 guard let self, let messages, self.siteCommentsUI.hooks.messages === messages else { return }
                 if messages.account == .signedOut { await CommentLikes.shared.erase() }
+                // A sign-in (this account newly ready), not every change while signed in.
+                let ready = messages.account.isReady ? messages.account.account?.id : nil
+                if ready != self.siteCommentsUI.likesAccount {
+                    self.siteCommentsUI.likesAccount = ready
+                    if ready != nil { self.refreshSiteCommentLikes(force: true) }
+                }
                 self.eraseSiteCommentLikesOnSignOut()
             }
         }

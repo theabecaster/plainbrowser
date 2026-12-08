@@ -445,7 +445,7 @@ actor PreviewBackend: MessagesBackend {
         guard minted.count < 3 else { throw MessagesError.server(code: "invite_limit") }
         let code = String((0..<12).map { _ in "0123456789ABCDEFGHJKMNPQRSTVWXYZ".randomElement()! })
         let invite = Invite(
-            id: UUID().uuidString, code: code, url: URL(string: "https://dev.plainbrowser.com/join/\(code)"),
+            id: UUID().uuidString, code: code, url: URL(string: "https://dev.plainbrowser.com/join#\(code)"),
             expiresAt: Date().addingTimeInterval(7 * 86400)
         )
         minted.append(invite)

@@ -143,6 +143,12 @@ enum CommentsWire {
         let liked: Bool
     }
 
+    /// `GET /v1/comments/liked`.
+    struct Liked: Decodable {
+        let liked: [String]
+        let next: String?
+    }
+
     struct Failure: Decodable {
         let error: String
         let retry_after_s: Int?

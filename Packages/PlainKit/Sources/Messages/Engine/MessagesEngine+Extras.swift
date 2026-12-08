@@ -654,12 +654,25 @@ extension MessagesEngine {
                     """
             ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
         }) ?? []
-        for (message, conversation) in waiting { fetchCardImage(messageID: message, conversation: conversation) }
+        // One at a time, behind whatever this run receives: a backlog never fetches all at once.
+        Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
     }
 
     private func downloadCardImage(messageID: Int64, conversation: ID16) async {
-        guard let store, let token, cardImageLoads.insert(messageID).inserted else { return }
-        defer { cardImageLoads.remove(messageID) }
+        guard cardImageLoads.insert(messageID).inserted else { return }
+        let fetched = await downloadCardImageOnce(messageID: messageID, conversation: conversation)
+        cardImageLoads.remove(messageID)
+        // A card edit gave the message another picture while this one was on its way: it goes now.
+        guard let fetched, let store else { return }
+        let newer = (try? await store.read { db in
+            try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
+        }) ?? nil
+        if newer != nil { await downloadCardImage(messageID: messageID, conversation: conversation) }
+    }
+
+    /// One fetch of the waiting picture; returns the server id it fetched (nil: none waited).
+    private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> String? {
+        guard let store, let token else { return nil }
         struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
         let read = try? await store.read { db -> Pending? in
             try Row.fetchOne(
@@ -670,7 +683,7 @@ extension MessagesEngine {
                 return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
             }
         }
-        guard let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return }
+        guard let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
         let now = nowMs
         func record(state: Int64, file: String?) async {
             _ = try? await store.write { db in
@@ -678,8 +691,9 @@ extension MessagesEngine {
                 // row is gone or no longer waiting.
                 guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }
                 try db.execute(
-                    sql: "UPDATE attachment SET state = ?, file_name = ?, updated_at = ? WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
-                    arguments: [state, file, Int64(now), messageID]
+                    // This picture's row only: an edit may have put another in its place.
+                    sql: "UPDATE attachment SET state = ?, file_name = ?, updated_at = ? WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id = ?",
+                    arguments: [state, file, Int64(now), messageID, pending.id]
                 )
             }
         }
@@ -687,7 +701,7 @@ extension MessagesEngine {
         guard pending.size > 0, pending.size <= 25 << 20, pending.expiresAt > Int64(now) else {
             await record(state: 4, file: nil)
             emit(.messagesChanged(conversationID: conversation.uuidString))
-            return
+            return pending.id
         }
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
@@ -711,5 +725,6 @@ extension MessagesEngine {
             await record(state: 3, file: nil)
         }
         emit(.messagesChanged(conversationID: conversation.uuidString))
+        return pending.id
     }
 }

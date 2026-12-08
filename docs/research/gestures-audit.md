@@ -89,6 +89,8 @@ Info's swipe down, Add Friends' pop, Reader's slide), every recorded frame, on t
 The Duo's inner screen, folded open through Device Hub (2026-12-07, after `messages` cf6c4a38):
 the side pane's conversation goes back to its list with a swipe across, and from the list the
 same swipe closes the pane; Add Friends and Name and Photo pop on the Passport's centered sheet;
-Reader slides away, a slow swipe too; a swipe on a message replies. All six pass. The earlier
+Reader slides away, a slow swipe too; a swipe on a message replies. All six pass. A swipe that
+starts on a message within the edge's own reach (about 40 pt) is Back, as in Messages: the edge
+wins there, and the tests start the reply a third of the way into the row. The earlier
 "stall" was the stand-in window and the tests: they swiped from the window's edge, outside the
 centered sheet, and read the browser's own Back in the top bar as Add Friends' Back.

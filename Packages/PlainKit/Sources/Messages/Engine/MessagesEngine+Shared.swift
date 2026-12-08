@@ -154,7 +154,8 @@ extension MessagesEngine: HandoffOutbox {
             else { return nil }
             return request
         }
-        guard await store(message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed) else { return false }
+        let answered = bundle != nil && (sent?.seq ?? 0) > 0
+        guard await store(message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered) else { return false }
         guard let bundle, let sent, sent.seq > 0, let store else { return true }
         // The extension has the server's answer: the row this import just made (and only that
         // one: a message that was already here has no sealed row of this id) is settled with it.

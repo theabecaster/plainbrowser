@@ -105,6 +105,7 @@ actor FakeServer: MessagesTransport {
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
     private(set) var requests: [String] = []
+    private var requestsBy: [String: [String]] = [:]
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
     private(set) var duplicateBundles = 0
@@ -161,6 +162,8 @@ actor FakeServer: MessagesTransport {
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
+    /// The same, for the requests one account's session made (its app and its Share extension).
+    func count(_ path: String, by name: String) -> Int { (requestsBy[name] ?? []).filter { $0.contains(path) }.count }
     /// Requests that are exactly "METHOD /path".
     func exact(_ request: String) -> Int { requests.filter { $0 == request }.count }
 
@@ -357,6 +360,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let name = session(request)?.name { requestsBy[name, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
         }

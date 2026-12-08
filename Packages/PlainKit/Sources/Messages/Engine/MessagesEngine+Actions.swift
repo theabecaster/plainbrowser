@@ -204,8 +204,11 @@ extension MessagesEngine {
     ///   posted it (storage S6.21): the outbox row starts `sealed` with those bytes, in the same
     ///   transaction, so the first post from here is the identical bundle and the server's
     ///   dedup key answers with the first `seq`.
+    /// - Parameter answered: the caller holds the server's answer for that bundle and settles
+    ///   the row right after this returns: the row waits `messagesHandoffSettleWait` before the
+    ///   outbox may post it, so the two never race into a post nobody needs.
     @discardableResult
-    func store(_ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil) async -> Bool {
+    func store(_ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
         guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
@@ -299,7 +302,10 @@ extension MessagesEngine {
             let replyTarget = reply.map { ($0.client, $0.author) }
             try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
             if let sealed {
-                try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE client_id = ? AND state = 1", arguments: [sealed, client.bytes])
+                try db.execute(
+                    sql: "UPDATE outbox SET bundle = ?, state = 2, next_attempt_at = ? WHERE client_id = ? AND state = 1",
+                    arguments: [sealed, Int64(now + (answered ? UInt64(FixedChoices.messagesHandoffSettleWait * 1000) : 0)), client.bytes]
+                )
             }
             if hasPicture {
                 // The picture goes up first; if the app dies meanwhile, the card goes without it

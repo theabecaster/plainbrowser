@@ -35,11 +35,15 @@ final class PostViewTests: XCTestCase {
         app.descendants(matching: .any)["postFrame"].firstMatch
     }
 
+    /// Every screen: on the Duo the one in use may not be `main`; the matrix keeps the largest
+    /// that shows something (docs/device-matrix.md).
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        for screen in XCUIScreen.screens {
+            let attachment = XCTAttachment(screenshot: screen.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     /// A tapped post link: Post View in the tab, with the embed, Show Website and the pill's

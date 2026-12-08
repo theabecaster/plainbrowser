@@ -867,9 +867,11 @@ extension MessagesFixtureModel {
             ChatMessage(id: Self.id(9240), sender: people[2], isOwn: false, text: "Wall at 6?", date: date),
         ], pinned: true)
         conversations.sort { $0.date > $1.date }
-        let near: Set<UUID> = [Self.id(1), Self.id(5), Self.id(7)] // Ana; Sam and Noor of Run club
-            // One of Saturday football (the crowd's first four), five of Climbing (its first eight).
-            .union(people[3...8].map(\.id)).union(ben.map { [$0.id] } ?? [])
+        // Ana; Sam and Noor of Run club; one of Saturday football (the crowd's first four) and five
+        // of Climbing (its first eight); and Ben.
+        var near: Set<UUID> = [Self.id(1), Self.id(5), Self.id(7)]
+        near.formUnion(people[3...8].map(\.id))
+        if let ben { near.insert(ben.id) }
         guard cycles else {
             nearbyPeople = near
             return

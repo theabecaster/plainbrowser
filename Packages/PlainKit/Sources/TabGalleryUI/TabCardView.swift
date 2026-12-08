@@ -68,6 +68,8 @@ final class TabCardView: UIView {
     /// The one outline of a split card (`updateSplitShape`).
     private let splitRing = CAShapeLayer()
     private var marksSelection = true
+    /// A zoom's moving page is over this card and draws its edge (`setEdgeHidden`).
+    private(set) var isEdgeHidden = false
     /// The tab has no page yet (a new tab).
     private var isBlankTab = false
     private var isPrivateTab = false
@@ -409,23 +411,40 @@ final class TabCardView: UIView {
             : UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.07) }
         closeGlyph.tintColor = Palette.textPrimary.withAlphaComponent(0.7)
         let layer = thumbnailContainer.layer
+        let edge = restingEdge
         if splitSide != nil {
             // One outline around both halves (`updateSplitShape`), not a ring per half.
             layer.borderWidth = 0
-            let selected = isSelectedTab && marksSelection
-            splitRing.lineWidth = selected ? Self.selectionWidth : 1
-            splitRing.strokeColor = selected
-                ? Palette.accent.cgColor : (dark ? Palette.cardEdge.resolvedColor(with: traitCollection).cgColor : nil)
+            splitRing.lineWidth = edge.width
+            splitRing.strokeColor = edge.color
             updateSplitShape()
-        } else if isSelectedTab, marksSelection {
-            // Lagoon (the accent) marks the active tab, and only in the grid: in the cascade
-            // the tab on screen is the one in the middle, as in the app switcher.
-            layer.borderWidth = Self.selectionWidth
-            layer.borderColor = Palette.accent.cgColor
         } else {
-            layer.borderWidth = dark ? 1 : 0
-            layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
+            layer.borderWidth = isEdgeHidden ? 0 : edge.width
+            layer.borderColor = edge.color
         }
+    }
+
+    /// The edge the preview draws at rest, whether or not a zoom hides it now: Lagoon (the
+    /// accent) marks the active tab, and only in the grid (in the cascade the tab on screen is
+    /// the one in the middle, as in the app switcher); otherwise dark mode's hairline, none in
+    /// light. A split card draws it once around both halves.
+    var restingEdge: (width: CGFloat, color: CGColor?) {
+        if isSelectedTab, marksSelection { return (Self.selectionWidth, Palette.accent.cgColor) }
+        guard traitCollection.userInterfaceStyle == .dark else { return (0, nil) }
+        return (1, Palette.cardEdge.resolvedColor(with: traitCollection).cgColor)
+    }
+
+    /// A zoom's moving page covers this card and draws the edge itself (`TabGalleryTransition`),
+    /// so the edge has one owner for the run. Left on, the card's own edge lay exactly under the
+    /// page's edge and showed through it by a changing sliver as the finger moved it: a border
+    /// flickering in and out. Set at the run's ends only, never in an animation.
+    func setEdgeHidden(_ hidden: Bool) {
+        guard hidden != isEdgeHidden else { return }
+        isEdgeHidden = hidden
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation { applyColors() }
+        CATransaction.commit()
     }
 
     // MARK: Layout
@@ -496,7 +515,7 @@ final class TabCardView: UIView {
             path.addLine(to: CGPoint(x: rect.minX - reach, y: rect.maxY))
         }
         splitRing.path = path.cgPath
-        splitRing.isHidden = splitRing.strokeColor == nil
+        splitRing.isHidden = splitRing.strokeColor == nil || splitRing.lineWidth == 0 || isEdgeHidden
     }
 
     /// The site card: the icon, then the title and the host under it, from the top leading

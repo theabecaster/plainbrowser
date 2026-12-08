@@ -49,6 +49,8 @@ public final class TabGalleryViewController: UIViewController {
     private var selectedID: UUID?
     /// The card whose preview the transition stands in for.
     private var hiddenThumbnailID: UUID?
+    /// The card whose edge a run's moving page draws (`setTransitionEdgeHidden`).
+    private var edgeHiddenID: UUID?
     private let pipeline = ThumbnailPipeline()
     /// How each site icon the pipeline holds sits on its ground (`SiteIconStyle`), by its key: a
     /// few bytes a site, kept for the gallery's life as the pipeline's own cache is.
@@ -801,6 +803,7 @@ public final class TabGalleryViewController: UIViewController {
             card.onSwipeAway = { [weak self] in self?.closeTab(id) }
             card.setSplitHalf(isLeft: nil, partnerTitle: "")
         }
+        card.setEdgeHidden(edgeHiddenID.map { $0 == id || pairs[$0]?.partner == id } ?? false)
 
         let thumbKey = thumbnailKey(for: item)
         if card.thumbnailKey != thumbKey {
@@ -1342,11 +1345,20 @@ public final class TabGalleryViewController: UIViewController {
         if let partner = pairs[id]?.partner { cards[partner]?.endShadowFade() }
     }
 
-    /// The edge the tab's card preview draws (the selection ring, or the dark appearance's hairline),
-    /// so the moving page lands with the same edge.
+    /// The edge the tab's card preview draws at rest (the selection ring, or the dark appearance's
+    /// hairline; a split card's one outline), so the moving page lands with the same edge.
     public func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) {
-        guard let layer = cards[id]?.thumbnailContainer.layer else { return (0, nil) }
-        return (layer.borderWidth, layer.borderColor)
+        cards[id]?.restingEdge ?? (0, nil)
+    }
+
+    /// The card a run's moving page covers: its edge (both halves' of a split) is left to the
+    /// page for the run (`TabCardView.setEdgeHidden`). nil gives every card its own edge back.
+    public func setTransitionEdgeHidden(for id: UUID?) {
+        edgeHiddenID = id
+        let partner = id.flatMap { pairs[$0]?.partner }
+        for (cardID, card) in cards {
+            card.setEdgeHidden(cardID == id || cardID == partner)
+        }
     }
 
     // MARK: Reorder support

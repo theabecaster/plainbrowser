@@ -114,11 +114,13 @@ public struct AIReport: Sendable, Equatable {
 
     /// The URL rule: http or https only (else nil); user info, query and fragment removed;
     /// scheme and host lowercased; longer than `aiReportURLBytes` after that, cut to the scheme
-    /// and host (with its port). A host that is not ASCII (not punycode) is nil too.
+    /// and host (with its port). A host with anything but letters, digits, "." and "-" (and an
+    /// address literal's ":" "[" "]") is nil too: no percent escape, zone or non-ASCII byte, so
+    /// the phone and the server write every address alike.
     public static func sanitizedURL(_ string: String) -> String? {
         guard var parts = URLComponents(string: string), let scheme = parts.scheme?.lowercased(),
               scheme == "http" || scheme == "https", let host = parts.percentEncodedHost, !host.isEmpty,
-              host.utf8.allSatisfy({ $0 > 0x20 && $0 < 0x80 })
+              host.utf8.allSatisfy(Self.isHostByte)
         else { return nil }
         parts.scheme = scheme
         parts.percentEncodedHost = host.lowercased()
@@ -130,5 +132,13 @@ public struct AIReport: Sendable, Equatable {
         guard full.utf8.count > FixedChoices.aiReportURLBytes else { return full }
         parts.percentEncodedPath = ""
         return parts.string
+    }
+
+    private static func isHostByte(_ b: UInt8) -> Bool {
+        switch b {
+        case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"): true
+        case UInt8(ascii: "."), UInt8(ascii: "-"), UInt8(ascii: ":"), UInt8(ascii: "["), UInt8(ascii: "]"): true
+        default: false
+        }
     }
 }

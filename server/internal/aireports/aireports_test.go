@@ -324,3 +324,31 @@ func TestOwnerListShowClose(t *testing.T) {
 		t.Fatalf("closed report still listed:\n%s", out)
 	}
 }
+
+// Copies of one new report sent at once are stored once and count once.
+func TestConcurrentCopiesCountOnce(t *testing.T) {
+	e := newEnv(t)
+	b := e.body()
+	var wg sync.WaitGroup
+	codes := make([]int, 8)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _ = e.post("10.3.3.3", b, nil)
+		}()
+	}
+	wg.Wait()
+	for i, c := range codes {
+		if c != 200 {
+			t.Fatalf("copy %d: %d", i, c)
+		}
+	}
+	var n int
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT coalesce(sum(n), 0) FROM rate_limits WHERE bucket = 'ai_reports_addr'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("counted %d (%v)", n, err)
+	}
+	if e.count(`true`) != 1 {
+		t.Fatal("rows")
+	}
+}

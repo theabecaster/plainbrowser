@@ -96,6 +96,18 @@
   {
    "url": "plain-citation:1",
    "sent": null
+  },
+  {
+   "url": "https://%65xample.com/a",
+   "sent": null
+  },
+  {
+   "url": "https://[fe80::1%25en0]/a",
+   "sent": null
+  },
+  {
+   "url": "https://xn--bcher-kva.example/a",
+   "sent": "https://xn--bcher-kva.example/a"
   }
  ],
  "bodies": [
@@ -603,6 +615,20 @@
     "platform": "ios",
     "created_at": 1796745600,
     "page_url": "https://example.com/article"
+   },
+   "status": 400
+  },
+  {
+   "name": "page_url with a percent-escaped host",
+   "body": {
+    "report_id": "019af0c2-3b4a-7cde-8f01-23456789abcd",
+    "feature": "summarize",
+    "reason": 1,
+    "answer": "What to look for\n• Deep lugs grip on mud and loose rock.",
+    "model": "apple-intelligence 27.2",
+    "platform": "ios",
+    "created_at": 1796745600,
+    "page_url": "https://%65xample.com/a"
    },
    "status": 400
   }

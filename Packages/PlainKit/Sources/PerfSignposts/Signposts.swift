@@ -282,6 +282,9 @@ public enum Signposts {
     public static let summaryOpenSource: StaticString = "summary.openSource"
     /// Event: the summary's Report row opened its sheet.
     public static let summaryReportOpen: StaticString = "summary.reportOpen"
+    /// Event: a reason picked on the summary's Report sheet (message: its number), or the sheet
+    /// cancelled (message: "cancel").
+    public static let summaryReportChoice: StaticString = "summary.reportChoice"
     /// Interval: a summary report from Send until the server answered (message: "sent" or
     /// "failed").
     public static let summaryReportSend: StaticString = "summary.reportSend"

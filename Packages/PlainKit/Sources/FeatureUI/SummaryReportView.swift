@@ -38,7 +38,10 @@ struct SummaryReportView: View {
                 .paperRows()
                 Section {
                     ForEach(AIReportReason.allCases) { item in
-                        Button { reason = item } label: {
+                        Button {
+                            Signposts.signposter.emitEvent(Signposts.summaryReportChoice, "\(item.rawValue, privacy: .public)")
+                            reason = item
+                        } label: {
                             HStack {
                                 Text(item.title).foregroundStyle(Style.ink)
                                 Spacer(minLength: Spacing.s)
@@ -64,7 +67,10 @@ struct SummaryReportView: View {
             }
             .paperSheet()
             .sheetTitle(String(localized: "Report")) {
-                Button(String(localized: "Cancel")) { dismiss() }
+                Button(String(localized: "Cancel")) {
+                    Signposts.signposter.emitEvent(Signposts.summaryReportChoice, "cancel")
+                    dismiss()
+                }
                     .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
             } trailing: {
                 if isSending {

@@ -16,9 +16,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ratelimit"
@@ -128,8 +130,8 @@ func printable(s string, max int) bool {
 // SanitizeURL applies the URL rule: http or https only; user info, query
 // and fragment removed; scheme and host lowercased; over URLMax bytes it
 // is cut to the scheme and host (with its port). ok is false for any
-// other scheme, an opaque URL, a host that is not ASCII, or one that does
-// not parse.
+// other scheme, an opaque URL, a host with anything but letters, digits,
+// '.', '-' and an address literal's ':' '[' ']', or one that does not parse.
 func SanitizeURL(s string) (string, bool) {
 	u, err := url.Parse(s)
 	if err != nil || u.Opaque != "" || u.Host == "" {
@@ -139,8 +141,11 @@ func SanitizeURL(s string) (string, bool) {
 	if scheme != "http" && scheme != "https" {
 		return "", false
 	}
+	// Letters, digits, '.', '-', and for an address literal ':' '[' ']': never a percent
+	// escape, a zone or a byte outside ASCII, so the device and the server write it alike.
 	for i := 0; i < len(u.Host); i++ {
-		if u.Host[i] >= 0x80 || u.Host[i] <= 0x20 {
+		c := u.Host[i] | 0x20
+		if !(c >= 'a' && c <= 'z' || u.Host[i] >= '0' && u.Host[i] <= '9' || strings.IndexByte(".-:[]", u.Host[i]) >= 0) {
 			return "", false
 		}
 	}
@@ -202,37 +207,38 @@ func (s *Service) Handle(w http.ResponseWriter, r *http.Request) error {
 	if !ok || httpx.DecodeJSON(raw, &req) != nil || !req.Check(feature) {
 		return httpx.ErrMalformed
 	}
-	var seen bool
-	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ai_reports WHERE report_id = $1)`, req.ReportID).Scan(&seen); err != nil {
-		return err
-	}
-	if !seen {
-		now := s.Clock.Now()
-		if err := ratelimit.Hit(ctx, s.Pool, now, limAddress, ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r))); err != nil {
-			return err
-		}
-		if err := ratelimit.Reserve(ctx, s.Pool, now, limAll, allKey); err != nil {
-			s.Log.Warn("ai report", "kind", "ai_reports_cap")
-			return err
-		}
+	// One transaction: the row first, so a report id already stored (or being stored by a
+	// concurrent copy, which the unique key makes this one wait for) answers 200 and counts
+	// nothing; then the limits, whose refusal rolls the row back.
+	now := s.Clock.Now()
+	stored := false
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var sources []string
 		if feature == "browse" {
 			sources = req.Sources
 		}
-		tag, err := s.Pool.Exec(ctx, `INSERT INTO ai_reports (report_id, feature, reason, answer, page_url, query, sources, model, platform, created_at, received_at)
+		tag, err := tx.Exec(ctx, `INSERT INTO ai_reports (report_id, feature, reason, answer, page_url, query, sources, model, platform, created_at, received_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (report_id) DO NOTHING`,
 			req.ReportID, req.Feature, req.Reason, req.Answer, req.PageURL, req.Query, sources, req.Model, req.Platform, int64(req.CreatedAt), now)
-		if err != nil {
-			_ = ratelimit.Release(context.WithoutCancel(ctx), s.Pool, now, limAll, allKey)
+		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			// A concurrent copy of the same report won: it holds the place in the cap.
-			_ = ratelimit.Release(context.WithoutCancel(ctx), s.Pool, now, limAll, allKey)
-		} else if s.OwnerPush != nil {
-			if err := s.OwnerPush(context.WithoutCancel(ctx)); err != nil {
-				s.Log.Error("ai report", "kind", "owner_push")
-			}
+		if err := ratelimit.Hit(ctx, tx, now, limAddress, ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r))); err != nil {
+			return err
+		}
+		if err := ratelimit.Reserve(ctx, tx, now, limAll, allKey); err != nil {
+			s.Log.Warn("ai report", "kind", "ai_reports_cap")
+			return err
+		}
+		stored = true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if stored && s.OwnerPush != nil {
+		if err := s.OwnerPush(context.WithoutCancel(ctx)); err != nil {
+			s.Log.Error("ai report", "kind", "owner_push")
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"report_id": req.ReportID, "status": "received"})

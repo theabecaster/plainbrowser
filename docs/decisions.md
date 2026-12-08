@@ -12842,7 +12842,7 @@ Report").
   Site Comments' report: "Couldn't send the report." `page_url` may be `""` when the page's
   address is not http or https, so such a summary can still be reported. A host that is not ASCII
   is dropped by the URL rule on both sides. The answer is cut by the query rule at 8,192 bytes.
-- **Abuse.** 10 a day per source address (keyed hash, kept a day) and 500 a day overall, with the
+- **Abuse.** 10 a day per source address (keyed hash, deleted within two days by the limits' sweep) and 500 a day overall, with the
   `ai_reports_cap` health code; the same report id twice is stored once. Kept 90 days.
 - **Deploy order.** The server first: a build with the row against a server without the route
   answers 404, which the sheet shows as "Couldn't send the report." Older builds never call it.

@@ -35,7 +35,7 @@ func TestInviteMintListDelete(t *testing.T) {
 	id := r.Body["id"].(string)
 	raw, _ := enc.DecodeString(id)
 	if len(r.Body) != 4 || len(code) != 12 || strings.Trim(code, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") != "" || len(raw) != 16 ||
-		r.Body["url"] != "https://plainbrowser.com/join/"+code || r.Body["expires_at"] != float64(e.clock.Now().Add(7*24*time.Hour).UnixMilli()) {
+		r.Body["url"] != "https://plainbrowser.com/join#"+code || r.Body["expires_at"] != float64(e.clock.Now().Add(7*24*time.Hour).UnixMilli()) {
 		t.Fatalf("%v", r.Body)
 	}
 	// The same key again: the same code, minted once.

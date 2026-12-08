@@ -682,8 +682,10 @@ The gate's numbers are moderation's (§2). The mechanics here:
   identity exists before the passkey, only the address applies. Failures are counted in their own
   committed transaction (§6.6), so a rollback never erases them; passkey begin counts before any
   challenge exists.
-- **Links.** A friend's invite arrives as `https://plainbrowser.com/join/<code>` (Plain
-  recognises it when it loads it) or `plainbrowser://join/<code>` from the web page. Plain keeps
+- **Links.** A friend's invite arrives as `https://plainbrowser.com/join#<code>` (Plain
+  recognises it when it loads it) or `plainbrowser://join#<code>` from the web page (the code
+  stays in the fragment, which no log sees; `POST /v1/invites` mints this form since
+  2026-12-08). Plain keeps
   the code in memory as a pending intent (UX plan) and fills the invite field. It is never
   redeemed without the user's tap.
 - **Redeeming** follows moderation's attempt limits; a wrong code answers `invite_invalid`,

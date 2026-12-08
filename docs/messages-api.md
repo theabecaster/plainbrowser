@@ -702,7 +702,7 @@ redemption happens in sign-up (auth spec). The wire:
 
 | Method and path | Session | Answer |
 |---|---|---|
-| `POST /v1/invites` (idem) | bound | 200 `{"id", "code", "url", "expires_at"}`. `id`: 16 random bytes, base64url. `code`: 12 Crockford base32 characters, returned only here (the server keeps its hash; the app shows it as `XXXX-XXXX-XXXX`). `url`: `https://plainbrowser.com/join/<code>`. Over the mint limits: 409 `invite_limit` |
+| `POST /v1/invites` (idem) | bound | 200 `{"id", "code", "url", "expires_at"}`. `id`: 16 random bytes, base64url. `code`: 12 Crockford base32 characters, returned only here (the server keeps its hash; the app shows it as `XXXX-XXXX-XXXX`). `url`: `https://plainbrowser.com/join#<code>` (the code in the fragment, which the `/join` page and the app read and no log sees; audit 2026-12-08: it was `/join/<code>`, a path the web host never served). Over the mint limits: 409 `invite_limit` |
 | `GET /v1/invites` | bound | `{"invites": [{"id", "expires_at", "state"}]}`: this account's codes; `state` `valid`, `used` or `expired` |
 | `DELETE /v1/invites/{id}` | bound, the minter | 204 |
 | `POST /v1/invites/preview`, body `{"code"}` | no session | The code travels in the body, so it is never in a request line or a log. 200 `{"state": "valid" \| "used" \| "expired", "inviter_handle"}` (`inviter_handle` only when valid; a deleted code, or one whose inviter is held or banned, previews as `expired`); 404 `not_found`. Counts against the same per-address redeem attempt limits as a failed redemption (moderation §8), so it is no cheaper oracle than redeeming |

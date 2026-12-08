@@ -326,8 +326,15 @@ final class Harness {
 
     func waitForLoad(of url: URL, in tab: Tab) async throws {
         let webView = try #require(pool.existingWebView(for: tab))
-        try await waitUntil("load of \(url.path())") {
-            webView.url == url && !webView.isLoading && tab.url == url && !tab.isLoading
+        do {
+            try await waitUntil("load of \(url.path())") {
+                webView.url == url && !webView.isLoading && tab.url == url && !tab.isLoading
+            }
+        } catch is Timeout {
+            // What a stalled load was doing, for the failure message.
+            throw Timeout(what: "load of \(url.path()) (web view at \(webView.url?.path() ?? "nil"), loading \(webView.isLoading), "
+                + "progress \(webView.estimatedProgress); tab at \(tab.url?.path() ?? "nil"), loading \(tab.isLoading); "
+                + "served \(server.requests.map(\.path)))")
         }
     }
 

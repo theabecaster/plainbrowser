@@ -548,17 +548,23 @@ extension MessagesEngine {
 
     // MARK: Enqueue
 
-    /// Adds an item in the caller's transaction.
+    /// Adds an item in the caller's transaction. An item of a conversation that waits for an
+    /// accept carries the held mark from the start: if the accept comes while it is on its way
+    /// and its row never reaches this phone, the server takes the item, and its send must still
+    /// end the wait (`settle`), as the send of an item the server refused first does.
     nonisolated static func enqueue(
         _ content: OutboxContent, kind: StoredOutboxKind, clientID: ID16, conversationRow: Int64, messageID: Int64?, nowMs: UInt64,
         in db: Database
     ) throws {
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at, last_error)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?, (SELECT 'request_pending' FROM conversation WHERE id = ? AND outgoing_request = 1))
                 """,
-            arguments: [clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content), Int64(nowMs), Int64(nowMs)]
+            arguments: [
+                clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content), Int64(nowMs), Int64(nowMs),
+                conversationRow,
+            ]
         )
     }
 

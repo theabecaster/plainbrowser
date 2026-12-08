@@ -37,7 +37,7 @@ public struct PassportView: View {
     /// crossfade.
     private var swap: AnyTransition {
         .asymmetric(
-            insertion: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange.delay(PassportMotion.partOut * 0.8)),
+            insertion: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : Motion.modeChange.delay(PassportMotion.partOut)),
             removal: .opacity.animation(reduceMotion ? Motion.crossfadeAnimation : .easeOut(duration: PassportMotion.partOut))
         )
     }
@@ -378,7 +378,7 @@ struct PassportHomeView: View {
 
     private var displayName: String {
         let name = profile.name
-        return name.isEmpty ? (home.handle ?? "") : name
+        return name.isEmpty ? ((home.account ?? leavingAccount)?.handle ?? "") : name
     }
 
     private var deviceName: String {

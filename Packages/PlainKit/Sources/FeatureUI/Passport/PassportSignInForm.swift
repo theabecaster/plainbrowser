@@ -129,14 +129,17 @@ struct PassportSignInForm: View {
     private var phase: PassportFlow.FormPhase { pinned?.phase ?? flow.formPhase }
     private var stage: PassportFlow.Stage { pinned?.stage ?? flow.stage }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
+    /// The form's parts opening and closing. Reduce Motion: none, everything is at its place at
+    /// once and only the parts' fades run (docs/ui-motion.md §4.4).
+    private var layout: Animation? { reduceMotion ? nil : Motion.reveal }
     /// A part arriving opens its room and fades in a little below its place; leaving, it fades.
     /// Under Reduce Motion only the fade.
     /// The leaving part's ink goes first (`PassportMotion.partOut`) and the arriving one fades in
     /// as it clears, so two parts' words never show over each other (docs/ui-motion.md §4.2:
     /// the start's buttons giving way to a new account's name and username).
     private var arrival: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.animation(Motion.reveal.delay(PassportMotion.partOut * 0.8)).combined(with: .offset(y: -6)),
+        reduceMotion ? .opacity.animation(IntroMotion.crossfade) : .asymmetric(
+            insertion: .opacity.animation(Motion.reveal.delay(PassportMotion.partOut)).combined(with: .offset(y: -6)),
             removal: .opacity.animation(.easeOut(duration: PassportMotion.partOut))
         )
     }
@@ -234,10 +237,10 @@ struct PassportSignInForm: View {
             // The keyboard rising or settling changes the room: scroll again for the room it leaves.
             if focus != nil { keepInView(focus, after: 0.05) }
         }
-        .animation(reveal, value: phase)
-        .animation(reveal, value: flow.setup)
-        .animation(reveal, value: flow.stage == .print)
-        .animation(reveal, value: flow.stage == .notifications)
+        .animation(layout, value: phase)
+        .animation(layout, value: flow.setup)
+        .animation(layout, value: flow.stage == .print)
+        .animation(layout, value: flow.stage == .notifications)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
         .onChange(of: focus) { _, field in fieldFocused(field) }
         .onChange(of: flow.emailStep) { _, step in

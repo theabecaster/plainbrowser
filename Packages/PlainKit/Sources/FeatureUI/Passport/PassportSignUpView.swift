@@ -198,8 +198,8 @@ struct PassportSignUpView: View {
                     // The account is made: the flow's one celebration (docs/ui-motion.md §3). Every
                     // other stage is a part opening in place: the conversation giving its place
                     // to the card when an account arrives, the fields, the code.
-                    .animation(reduceMotion ? IntroMotion.crossfade : page.stage == .print ? Motion.celebrate : Motion.reveal, value: page.stage)
-                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: isShort)
+                    .animation(reduceMotion ? nil : page.stage == .print ? Motion.celebrate : Motion.reveal, value: page.stage)
+                    .animation(reduceMotion ? nil : Motion.reveal, value: isShort)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
@@ -303,7 +303,7 @@ enum PassportMotion {
 
     static func swap(reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? .opacity.animation(IntroMotion.crossfade) : .asymmetric(
-            insertion: .opacity.animation(Motion.reveal.delay(partOut * 0.8)),
+            insertion: .opacity.animation(Motion.reveal.delay(partOut)),
             removal: .opacity.animation(.easeOut(duration: partOut))
         )
     }

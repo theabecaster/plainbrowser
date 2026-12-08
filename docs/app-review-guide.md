@@ -66,7 +66,7 @@ Status words:
 | The backend is live during review | Deploy this branch to production. Sign-ups open, under `max_accounts`, away switch off (readiness B6) | Lead |
 | Every feature reachable, nothing hidden (2.5.19) | The notes give the path to each feature. People Nearby needs two phones on one Wi-Fi network; the notes say so and name the other two ways to add someone | Done |
 | Specific notes for new features (2.3.1(a): "generic descriptions will be rejected") | Notes in `docs/app-store-submission.md`, one block per feature | Done |
-| A demo video for setups that are hard to reproduce | Recorded 2026-12-08: sign-in, Plain Team, a link card, Site Comments. Not yet attached (Gap 3) | Lead |
+| A demo video for setups that are hard to reproduce | `build/review-video/plain-review-demo-v3.mp4` (103 s, 2026-12-08): sign-in, Plain Team, Post View and a link card, Site Comments, AutoFill. Not yet attached (Gap 3) | Lead |
 
 ### Browser and default browser (2.5.6; the default-browser requirements)
 
@@ -261,13 +261,18 @@ The codes are already generated: `scripts/review-account.sh generate` stored
 2. **Production isn't running this branch.** The review sign-in, the word filter and `/terms`
    need it. Recommendation: the lead's steps 1 to 5, the day before submitting.
 3. **The sign-in video: recorded, not attached.** One 2026 report shows a fixed code can still be
-   misread as "can't receive the code". A demo was recorded on 2026-12-08 from a Release
-   simulator build against production (main): the bar's Messages button, Continue with Email,
-   the code step, Plain Team's hello and reply, a link card sent with Send in Plain, and Site
-   Comments. The address and code are blurred. The file stays outside the repo. Recommendation:
-   the lead attaches it in App Review Information (App Store Connect, or the API's
-   `appStoreReviewAttachments`). Then run `scripts/review-account.sh reset` and `review setup`,
-   because the recording made the review account's keys.
+   misread as "can't receive the code". The demo is
+   `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac (gitignored, so
+   it stays outside the repo): 103 seconds, recorded on 2026-12-08 from a Release simulator build
+   of `dev` (5cb720ce) against the dev server, with its own throwaway review accounts
+   (`plain-server review setup` on dev, Plain Team's bot in `-review` mode), deleted afterwards. It
+   shows the bar's Messages button, Continue with Email, the code step, Plain Team's hello and
+   reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site
+   Comments on plainbrowser.com, and Settings > AutoFill. The address and code are blurred. It
+   replaces the earlier recordings (v1, 72 s; v2, 102 s, lost). The production review account was
+   not used, so it needs no reset. The UI test that drove it and its recording script are kept
+   beside it, in `driver/`, for a re-recording. Recommendation: the lead attaches it in App Review
+   Information (App Store Connect, or the API's `appStoreReviewAttachments`).
 4. **Someone must answer reports within 24 hours, during review and after.** Report pushes
    reach the owner. Recommendation: the owner checks `plain-server reports list` every day.
    Each report gets a real decision from its content, including the reviewer's test reports.

@@ -13253,3 +13253,29 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   outlives Sign Out; a statement that does not hold releases nothing; earlier device lists are
   fetched for a statement signed on a replaced phone; a malformed answer at the connect does
   nothing; an Accept finishes only while its own mark stands.
+||||||| 89b8dc70
+
+## The SQLite writer waits 5 s for the WAL write lock (2026-12-08, sqlite-writer-busy)
+
+- **Found:** on a file database, the writer's `BEGIN IMMEDIATE` failed with "database is locked"
+  twice in about 155,000 fuzz pool runs under load. A write that fails this way is lost unless
+  its caller retries.
+- **Cause:** SQLite itself, not a second writer. A READONLY reader that reads the WAL index
+  header while the writer rewrites it sees two copies that differ, takes the WAL write lock and
+  reads the header again (`walIndexReadHdr` in `wal.c`). That lock is held for microseconds, but a
+  reader preempted there holds it for milliseconds, and a writer that starts then gets
+  `SQLITE_BUSY` at once, because GRDB's writer (and so PlainSQLite's) had no busy handler. A C
+  harness on the system SQLite (3.54) with a VFS that records shm locks showed the holder: a
+  reader starting its read, slot 0 (WAL_WRITE_LOCK), plain `SQLITE_BUSY`. No other process opens
+  Plain's databases: the share and notification extensions hold no database
+  (`messages.sqlite` lives in the app's own Application Support, not the App Group).
+- **Chosen:** the writer gets `sqlite3_busy_timeout(5_000)` (`writerBusyTimeoutMilliseconds` in
+  `PlainSQLite/Backend/Connection.swift`, beside the readers' 10 s; PlainSQLite cannot import
+  BrowserCore's `FixedChoices`, as with `defaultReaderCount`). SQLite retries after 1, 2, 5, 10 ms
+  and so on, so the wait is as long as the reader's moment and costs nothing when the lock is
+  free. 5 s is far above any preemption and still surfaces a lock that never frees as an error.
+  Writes run on the writer's queue, never the main thread. Checkpoints lift the timeout while they
+  run, so a TRUNCATE a reader blocks still answers `SQLITE_BUSY` at once, as before.
+- **Rejected:** a retry loop around `BEGIN IMMEDIATE` (the busy handler is that loop, and it also
+  covers autocommit writes); changing the checkpoint mode (checkpoints are not involved).
+

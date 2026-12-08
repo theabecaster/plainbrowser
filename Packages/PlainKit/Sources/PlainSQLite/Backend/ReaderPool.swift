@@ -279,15 +279,23 @@ final class ReaderPool: @unchecked Sendable {
             for _ in detached { retiring.enter() }
             return detached
         }
+        guard !detached.isEmpty else { return }
         let retiring = retiring
-        for reader in detached {
-            beforeRetiredClose?()
-            // Leave on the reader's queue, not once this task resumes: a `close()` that blocks
-            // the cooperative pool's last free thread waits for this leave.
-            await reader.onQueue { connection in
-                try? connection.close()
-                retiring.leave()
+        // Queue every close, each leaving on its reader's queue, before this task suspends: a
+        // `close()` that blocks the cooperative pool's last free thread waits for these leaves,
+        // so none may need this task to resume first.
+        await withUnsafeContinuation { (continuation: UnsafeContinuation<Void, Never>) in
+            let closed = DispatchGroup()
+            for reader in detached {
+                beforeRetiredClose?()
+                closed.enter()
+                reader.onQueueLater { connection in
+                    try? connection.close()
+                    retiring.leave()
+                    closed.leave()
+                }
             }
+            closed.notify(queue: .global()) { continuation.resume() }
         }
     }
 

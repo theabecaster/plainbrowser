@@ -97,6 +97,11 @@ final class SerialConnection: @unchecked Sendable {
         }
     }
 
+    /// Like `onQueue`, without waiting for `body` to run.
+    func onQueueLater(_ body: @escaping @Sendable (NativeConnection) -> Void) {
+        queue.async { body(self.connection) }
+    }
+
     /// Like `onQueue`, from the queue itself (the pool's release path).
     func onQueueNow<T>(_ body: (NativeConnection) throws -> T) rethrows -> T {
         dispatchPrecondition(condition: .onQueue(queue))

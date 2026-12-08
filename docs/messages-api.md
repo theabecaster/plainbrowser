@@ -577,12 +577,14 @@ Client rules **[app]**:
   accepting device; `sig` its signature. Both base64url.
   - **[app, acceptor]** `POST …/accept` carries `{"proof": {"ap", "sig"}}` whenever the person
     accepts on this device a DM the other account created (Accept, and the accept a reply with a
-    photo or file makes first). 200 `{"proof": true}` says the server holds it; anything else
-    (204 from a server before proofs, no answer) leaves it owed, and each connect sends a fresh
+    photo or file makes first). 200 `{"proof": true}` says the server holds it. A failure, a lost
+    answer too, fails the Accept for the person, who taps again; nothing finishes it at a later
+    connect. An Accept that finished here while the server did not say it holds the statement
+    (204 from a server before proofs) leaves the statement owed, and each connect sends a fresh
     one. A reply's message needs no statement: it is the proof (protocol §10A). The same POST
-    goes with no tap for a DM made by someone this device can prove its person accepted before
-    in a group (protocol §10A "Accepted before, in a group"); the DM is `accepted` already, and
-    the server stores the proof and sends the row.
+    goes with no tap for a DM made by someone whose group this person accepted on this device
+    and never left (protocol §10A "Accepted before, in a group"); the DM is `accepted` already,
+    and the server stores the proof and sends the row.
   - **[server]** With a proof: the conversation is a DM, `ap` parses, names this conversation, the
     hash of its create commit, the caller's account and session device as acceptor and the other
     member (the create commit's actor) as requester, `issued_at` is within 10 minutes, and `sig`
@@ -600,10 +602,12 @@ Client rules **[app]**:
     does not check, or does not even read as `{"ap", "sig"}`, is never an accept, at any date.
     No `proof`: the bare row or state counts until `messagesAcceptProofRequiredFrom`
     (2027-03-15, when every TestFlight build from before proofs has expired) and for nothing
-    after; that day is one-way and reaches back (protocol §10A).
+    after. Past that day a DM with no proof waits, whatever the server said before or says
+    now: the wait is worked out when it is read, and this account's name and photo pass one
+    check just before they are posted (protocol §10A).
   - Every device of the requester gets the row; a new or restored phone reads the proof with the
     conversation, and a friend's messages from the history log prove the same.
-- **Group requests.**- **Group requests.** Adding `a` to a group by `b` without `accepted(a, b)` makes `a`'s membership
+- **Group requests.** Adding `a` to a group by `b` without `accepted(a, b)` makes `a`'s membership
   a request: `a` is a member (so the chain holds) and its rows are queued without pushes. Accept
   ends it. Deleting a group request is a signed `leave` commit by `a` (others see "Ana left").
   An account may hold at most 5 group requests from accounts it has not accepted; a further add is
@@ -1086,4 +1090,4 @@ None.
 | 1 | 2026-12-04 | 21 | 2 | Authorization matrix; one global lock order with account-row share locks for audience checks and retries on deadlock; moderation's `account_guard` serializes request and rate limits; commits deduplicated by hash before freshness; `Idempotency-Key` on creating endpoints; bootstrap from the first `commit` row (protocol §10); structural rows exempt from blocks; DM and group request lifecycles with limits; `conversation_state`, `request_accepted`, `block` and `void` rows; server-visible `retract_seq` and `unread_items` for recounting; a monotonic `account_read`; one-snapshot queue pages, `meta` events and the processed-row rule; stream generations; attachment failures never block acknowledgement; a finalize state machine; `group_meta` optional with a creation photo sequence; a `sync` kind for deletion, mark unread and preferences (protocol §9); per-endpoint size limits; the NSE's single-row fetch for unsend and fetch hints; fixtures fixed; push members per kind; delivery guarantees stated separately. Also aligned with the auth and moderation lanes: flat error body, `retry_after_s`, unbound sessions and enrollment, sign-out and deletion in auth, invites and reports in moderation's terms |
 | 2 | 2026-12-04 | 14 | 2 | Enrollment retries replay the stored answer to the newly bound session; idempotency keys hash method, path and body and commit with their effect; commit dedup binds its companion bundle; a commit and its bundle take one lock set; enrollment re-reads conversations under the identity lock; recipients' `account_guard` rows lock for group-request limits, and create runs add's checks; DM request generations; blocks serialize with sends through `account_identity` locks, push workers re-check on claim, typing dropped; one counting predicate (the notifications precedence table) per account; expiry deletes only a contiguous prefix; chain recovery after gaps (protocol §10 rule 4); `replaced` never reconnects on a timer; fenced finalize attempts; the NSE's clear-push branch (protocol §8); push fixtures and optional `relevance-score` fixed. Plan §14's delivery proof and the UX plan's "2 new" sentence corrected |
 | 3 | 2026-12-04 | 4 | 0 | Idempotency stores only 2xx and final refusals, with rules for when to use a fresh key; request deletion requires state `request` and the current generation, which state rows carry; gap recovery also runs from an envelope (protocol §10 rule 4); typing targets must be current members' current devices. The brief's three-round limit was reached; these fixes had no fourth review |
-| Accept proofs | 2026-12-08 | design 5; code 10, 6, 2, 3, 3, 4, 3 | 1; 1, 2, 3, 0, 2, 1, 1 | Lane `provable-accept` (protocol §10A; §5, §6, §8 here). `POST …/accept` takes an optional `proof` and answers 200 `{"proof": true}` when it stores one; `request_accepted` and the members of `GET /v1/conversations/{id}` carry it. One Codex design review, seven code rounds. Rounds 1 to 6 were fixed, one item declined (a profile already queued when the person blocks someone, as before). **Round 7's three blocking findings are open: not converged, not ready to merge** (`decisions.md`). Fixture `accept-proof.json` |
+| Accept proofs | 2026-12-08 | design 5; code 10, 6, 2, 3, 3, 4, 3 on the first build; 3, 1, 0 on the simplified one | 1; 1, 2, 3, 0, 2, 1, 1; 0, 0, 1 | Lane `provable-accept` (protocol §10A; §5, §6, §8 here). `POST …/accept` takes an optional `proof` and answers 200 `{"proof": true}` when it stores one; `request_accepted` and the members of `GET /v1/conversations/{id}` carry it. The first build did not converge in seven code rounds and was simplified (`decisions.md`: no sweep, one gate, one kind of evidence, no Accept finished at a connect). Rounds 8 to 10 on the simplified build: all blocking findings fixed, round 10 clean. Fixture `accept-proof.json` |

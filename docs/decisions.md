@@ -13167,17 +13167,16 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol ย
   history log.
 - **Only where the person acted.** A device signs at Accept on it. It never signs because a row
   said another device of the account accepted: that row is the server's word too.
-- **Accepted in a group signs for the DM by itself (owner, 2026-12-08).** The server shows no
-  request for a DM whose creator the account accepted before, so past the cut-over Ana would
-  wait on a tap Ben is never offered. Ben's phone signs by itself when what it holds proves his
-  own act toward Ana: a group both are in by its signed commits, in which he tapped Accept on
-  this phone, wrote, or made a commit. Never for a DM he deleted or declined (kept on the phone,
-  whatever the server says after), never for a blocked account, never on a group only the server
-  knows. A group he was put in and never acted in signs nothing: there the server decided, not
-  he. A device that only heard of his Accept from another device signs nothing either; the
-  device he tapped on does.
-- **Effects once, and never to a blocked account.** Proof ends a wait once; shown again it is
-  only kept. Ana's name does not go to someone she blocked after asking, whatever arrives.
+- **Accepted in a group signs for the DM by itself (owner, 2026-12-08), on one kind of
+  evidence.** The server shows no request for a DM whose creator the account accepted before, so
+  past the cut-over Ana would wait on a tap Ben is never offered. Ben's phone signs by itself
+  only when it holds a record, stored on that phone, that he tapped Accept there for a group Ana
+  added him to, and no mark that he ever left, declined or deleted that group there. The leave
+  mark is written the moment he leaves, before anything is sent, and is never cleared. Never for
+  a DM he deleted or declined, never for a blocked account. A group he made or only wrote in, an
+  Accept on another phone, or anything only the server knows signs nothing: the DM then gets no
+  statement, and Ana waits for his own word (a message, or Accept where a request is shown).
+- **Effects once.** Proof ends a wait once; shown again it is only kept.
 - **Compatibility, and the cut-over.** Shipped builds sign nothing and expect nothing. New builds
   always sign. A new build takes a bare accept until `messagesAcceptProofRequiredFrom`
   (2027-03-15), and from that day only proof. TestFlight builds stop running 90 days after
@@ -13186,85 +13185,71 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol ย
   date a server can drop the statement and show the bare state: there is no signed place to
   announce "this account signs accepts" that old builds would not refuse. A statement that is
   present and wrong is refused at any date.
-- **The cut-over reaches back and does not undo.** The phone stores that it passed the date, so
-  a clock set back changes nothing. At that moment, DMs Ana created whose accept was never
-  proved wait again; the next connects ask the server for their statements. Without this, an
-  accept forged the day before would have stood for good.
-- **From the cut-over, creation waits too.** A DM Ana's phone creates is a request she sent until
-  proof, whatever state the server reports; else "already accepted" at creation is the same
-  forgery by another door. Someone who accepted Ana in a group signs for the DM by itself
-  (above). Cost left: a friend who tapped Accept on an old build and never wrote shows as
-  waiting from that day until they write or their phone updates and holds such a group.
+- **Simplified after seven review rounds (lead, 2026-12-08).** The first build of this kept the
+  wait as a stored flag, so the cut-over needed a sweep that rewrote rows and cleaned the
+  outbox, ordered against every send; and it signed with no tap from several kinds of evidence
+  read out of group commits, plus a retry that finished a pending Accept at a connect. Seven
+  Codex rounds (10, 6, 2, 3, 3, 4, 3 blocking) found the statement, its checks and the server
+  clean from round 1, and kept finding new states in those two seams. Four cuts removed the
+  seams instead of patching states:
+  1. **No sweep.** Only `accept_proven` is stored. Whether a DM waits is worked out where it is
+     read: the server said pending, or, past the date, no proof. Nothing happens at the date, so
+     nothing can be missed, raced or left behind. The one-way mark is a file and nothing else.
+  2. **One gate.** Queued profiles are never deleted or rewritten. Just before any outbox item
+     is posted, one function refuses a `profile` for a DM that waits (unless it goes with a
+     message the person writes). Queue states stop mattering: ready, sealed, held, failed and
+     revived all pass the same line.
+  3. **One kind of evidence** for signing with no tap (above), read from the phone's own store
+     in the write that uses it and again just before the statement goes. Own messages, own
+     commits and the one-time pass over older DMs are gone.
+  4. **A connect finishes no Accept.** A lost answer fails the Accept and the person taps again.
+     Only the statement of an Accept that finished on the phone is sent again.
+- **Round 7's three findings, by structure.** A leave lost after a restart: the leave is a
+  stored mark, not a commit to rebuild. A stale set of groups across several DMs: no set is
+  read ahead; each statement reads the record again. A failed profile revived after the date:
+  revived or not, it is posted from the one place the gate stands.
+- **Cost of the cuts.** A friend accepted only in a group whose Accept this build did not
+  record (an older build, another phone), or who accepted by Accept on an old build and never
+  wrote, shows as waiting from the cut-over until they write. A lost answer to Accept means a
+  second tap.
 - **What trust is left.** The device list: a server that lied about Ben's keys from the first
   contact can sign as him, and could already read the chat. A removed device, with the server's
   help. An older request of the same two people after a server restore. Deletion and blocks the
-  server hides. Listed in protocol ยง10A; none is claimed closed.
+  server hides. Once proved, a DM stays proved: a friend who deletes the chat and is asked again
+  is the server's word. A leave made on another phone reaches this one only through the server.
+  A phone that never passed the date, and everything before the date. Listed in protocol ยง10A;
+  none is claimed closed.
 - **What is not gated.** A request's later texts are held by the server's refusal, for the
-  person asked, and offered again at each connect.
+  person asked, and offered again at each connect. A name already queued for a friend when the
+  person blocks them is still posted, as every queued item is.
 - **Server first.** Migration 0029 adds two nullable columns (catalog only). The server takes the
   optional body, stores and serves the proof; old apps never send or read it. A new app against
   an old server gets 204 and keeps the statement owed.
-- **Design review (Codex, one round, 2026-12-08): 5 blocking, 1 polish.** A create commit rolled
-  back after a server restore replays an old accept (stated as a limit: a phone with no earlier
-  state has no anchor). The cut-over left earlier forged accepts standing (now it reaches back,
-  with a stored one-way mark). Old builds' accepts have no proof (messages count; else a renewed
-  act, stated). A reply's proof could be lost between two requests (the message is the proof;
-  the statement is marked owed before it is sent). A replayed proof could send the name after a
-  block (effects once; block checked where the profile is queued). Polish: wording on removed
-  devices and deletion (rewritten).
-- **Code review round 1 (Codex): 10 blocking, 1 polish, all fixed.** A new phone's first read of
-  a DM trusted the server's member list (the peer now comes from the commit; a DM this account
-  made waits unless proved). A pin held for review could prove an accept (never). Sign Out
-  erased the cut-over (kept in a file beside the store too). A failed cut-over sweep counted as
-  done (one transaction with the mark, retried until it commits; bare accepts check the mark in
-  their own transaction). A name could be queued on a connection open across the date (checked
-  before any profile is queued). A statement that did not hold still released held photos before
-  the date (releases nothing). An Accept whose answer was lost stayed owed for good (finished at
-  the next connect; ended by delete, a newer request or a block). A restored phone could not
-  check a statement signed on a phone since replaced (earlier lists are fetched). A block made
-  while the profile photo went up did not stop the name (checked again when it is queued). A
-  statement verified while creating a DM was not kept (kept).
-- **Code review round 2 (Codex): 6 blocking, 2 polish.** Fixed: callers did not wait for the
-  cut-over's sweep (one shared sweep; nothing is told to anyone until it is stored). The sweep
-  skipped DMs not shown as conversations (every state now). A DM being created looked accepted
-  until the server was read (it waits from its first row). A profile photo upload begun before
-  the sweep could finish after it and send the name (decided again when it is queued). The
-  connect's release of held photos skipped the proof check on a malformed member list and used
-  an old read of the wait (a malformed answer does nothing; the wait is read in the releasing
-  transaction). A retry of an owed Accept could sign for a request since deleted or replaced
-  (the mark names the request's generation and is read again before signing; a block ends it).
-  The phone's mark file is written again when missing. Not changed: a profile already queued
-  when the person blocks someone is still delivered, as every queued item is (blocks stop
-  queueing; this was so before, and is not about accepts).
-- **Code review round 3 (Codex): 2 blocking, 3 polish.** Fixed: a retry of an owed Accept
-  answered late could finish a newer request (the retry carries the request's generation and
-  finishes and clears only that one); a name queued on a bare accept and not yet sent crossed
-  the cut-over (the sweep takes it out of the queue). The sweep task is dropped at sign-out.
-  Left: the phone's mark file is written again only at the next start if its write failed.
-- **Code review round 7 (Codex, whole diff, the last): 3 blocking, NOT fixed. The review did not
-  converge (10, 6, 2, 3, 3, 4, 3), so this branch is not ready to merge.** Open: (1) the group
-  rule misses the account's own leave after a restart when the server withheld its echo (the
-  chain is rebuilt from echoed commits only); (2) the one-time pass over older DMs signs a second
-  DM from a set of groups read before the person left one; (3) a profile queued on a bare accept
-  that failed its retries (outbox state 3) survives the sweep and is queued again at a connect.
-  Rounds 3 to 7 kept finding the same two seams: this account's name leaving the queue, and the
-  signing done with no tap. What to cut is in the lane's report.
-- **Code review round 6 (Codex, whole diff): 4 blocking, 1 polish.** Fixed: a leave the server
-  had not echoed was not seen by the group rule (commits not yet echoed count); a DM that waited
-  already kept its queued name through the cut-over (the sweep clears those too); an item read
-  from the queue just before the sweep could be posted from its stored bundle (checked before
-  every post of an item read before the sweep); the first try of an Accept finished without its
-  mark (it finishes like a retry: only while its mark stands).
-- **Code review round 5 (Codex, whole diff, with the group rule): 3 blocking, 2 polish.** Fixed:
-  a declined group (the account's own `leave`) counted as its act there (a group it ever left
-  proves nothing; only create and add commits count); a DM deleted on an older build was not
-  marked deleted for the group rule (the migration marks them); an item being sealed across the
-  cut-over was posted without the sweep (checked once more before the post). Round 4's three
-  fixes hold. Left: the one-time pass over older DMs is not tried again for a group whose chain
-  could not be read then.
-- **Code review round 4 (Codex, the last allowed): 3 blocking.** Fixed, and **these three fixes
-  were not reviewed again**: the queue could send a name before the cut-over's sweep ran at
-  start (the queue waits for the sweep past the date); a retry of an owed Accept could clear a
-  newer Accept's debt, and a server that replays an old request generation could have a
-  withdrawn Accept finished (the mark is now a number made on the device for one Accept; a retry
-  signs, finishes and clears only while that same mark stands).
+- **The restore test.** `aRestoredLogGetsItsDeletionsBack` failed more often on this branch. No
+  product race: `readHistory` returns at once when a read is running, so the test could change
+  the server while a read still held a page from before, and read the floor that read wrote
+  before the next read set it right. The test now waits for what the phone must have learned
+  and for its reads to end. The branch's extra await on the receive path (the chain, read for
+  every message) is gone too: that check is one query in the message's own write.
+- **Round 8, on the simplified build: 3 blocking, all fixed.** A reply's upload answered late
+  could sign for an account blocked meanwhile: the Accept's mark is now set only for a DM still
+  shown and not blocked, in the write just before the statement goes, for every caller. A photo
+  let go on a bare accept could go up after the date: past the date every upload in a DM
+  without proof is held before any is picked. A delete still unanswered let a late Accept
+  answer finish: the delete is stored before it is sent, as a leave is.
+- **Round 9: 1 blocking, fixed.** An upload already running, or finished, before the date left
+  its message free to post after it. The one gate now also holds a photo or file message in a
+  DM without proof past the date: the bundle carries the keys, so that is the line that counts.
+- **Round 10: no blocking finding.** One polish item left as is: a decline in the instant
+  while the statement is being signed, before its mark is set (no server can stretch that
+  instant; the person tapped Accept a moment before).
+- **Reviews (Codex).** Design: one round, 5 blocking, 1 polish, all answered in the design
+  (a create commit rolled back after a server restore, stated as a limit; forged accepts from
+  before the date, which now wait again; old builds' accepts, where messages count; a reply's
+  proof, which is the message; effects after a block). Code, first build: seven rounds, 10, 6,
+  2, 3, 3, 4, 3 blocking, not converged; files `build/reviews/code-1.md` to `code-7.md`.
+  Fixes from those rounds that the simplified build keeps: the other member comes from the
+  commit, never the server's member list; a pin held for review proves nothing; the date's mark
+  outlives Sign Out; a statement that does not hold releases nothing; earlier device lists are
+  fetched for a statement signed on a replaced phone; a malformed answer at the connect does
+  nothing; an Accept finishes only while its own mark stands.

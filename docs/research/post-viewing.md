@@ -181,15 +181,22 @@ does); the post frame's embeds never are (their store keeps nothing).
 | Apple Music | page | 2028 |
 | An article | page | 213 |
 
+  On the test iPhone (iPhone 14 Pro, Debug build, Wi-Fi, 2026-12-08, one sample each; the
+  reel strip and the per-platform pass both passed there, and "Open as Tab" read "same"):
+  Instagram post 750 ms, Instagram reel 1176, X 743, TikTok 2447, YouTube Short 1287,
+  Reddit 1707, Facebook 2477, Threads 1044, Spotify 770, Apple Music 1241, an article 984.
+  The reel played in the viewer after one tap and went on playing as a tab.
+
   The viewer itself is on screen at once: the card's picture zooms for 0.3 s while the page
   loads under it. The two short times (the Short, the article) are loads that ended before the
   zoom did.
 
 ## 6. Left to do
 
-- **The test iPhone:** tap-to-ready and playback for Instagram and TikTok on a real phone. The
-  simulator's tap does not start TikTok's player (the frame after the tap is unchanged); on the
-  Duo the same player started on a tap in the post-frame lane's device check.
+- **TikTok's play by hand:** the UI test's tap does not start TikTok's player, on the simulator
+  or on the test iPhone (the frame after the tap is unchanged, 00:00); the player and its
+  poster load. On the Duo the same player started on a finger's tap in the post-frame lane's
+  device check. One tap by hand on a phone settles it.
 - **Reddit, Facebook and Threads in the post frame** (their official embeds), to spare a public
   post their sign-in sheets and app prompts: `SocialLink` must know their post addresses and
   each needs an `EmbedHostPage` template checked on a device.

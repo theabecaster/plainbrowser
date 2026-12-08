@@ -451,15 +451,21 @@ func (s *Service) HandleConversation(w http.ResponseWriter, r *http.Request) err
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT account_id, role, state FROM conversation_members WHERE conversation_id = $1 ORDER BY account_id`, conv)
+		rows, err := tx.Query(ctx, `SELECT account_id, role, state, accept_ap, accept_sig FROM conversation_members WHERE conversation_id = $1 ORDER BY account_id`, conv)
 		if err != nil {
 			return err
 		}
 		members, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (map[string]any, error) {
 			var id ids.ID
 			var role, state string
-			err := r.Scan(&id, &role, &state)
-			return map[string]any{"account_id": id, "role": role, "state": state}, err
+			var ap, sig []byte
+			err := r.Scan(&id, &role, &state, &ap, &sig)
+			m := map[string]any{"account_id": id, "role": role, "state": state}
+			// The accepting device's statement (api §8): the reader checks it.
+			if ap != nil && sig != nil {
+				m["proof"] = map[string]any{"ap": B64(ap), "sig": B64(sig)}
+			}
+			return m, err
 		})
 		if err != nil {
 			return err

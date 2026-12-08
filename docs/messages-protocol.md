@@ -1073,6 +1073,189 @@ to it and keeps its messages. The row is the server's word, not a signed message
 be able to erase history; what the person wanted gone they unsend first (plan §9, corrected to
 say this).
 
+## 10A. Accept proofs (2026-12-08, provable-accept)
+
+Who accepted a DM request is no longer the server's word. The account that asked (the requester:
+the actor of the DM's create commit) acts on an accept only with proof that a device of the other
+member (the acceptor) made it. Three things are proof:
+
+1. **An accept statement** `AP` that checks (below).
+2. **A message of theirs.** An envelope of class `message` from the acceptor's account in this
+   DM, accepted under §8 (every step, so signed by a device in the list this phone accepted and
+   bound by `membership_hash` to this DM's create commit), from the queue or from the history log
+   (§9C). Writing in the DM is accepting (`messages-api.md` §8), and the envelope is the device's
+   signed word for it. A message of theirs this phone already stores counts the same; a
+   placeholder for a message that could not be opened never does (its sender is the server's word).
+3. **Their create commit.** In a DM the other account created, nobody waits: the commit is that
+   account's signed word.
+
+### The accept statement
+
+The device on which the person taps Accept signs `AP`, with its device key:
+
+```
+label("plain.accept.v1")
+id    conversation_id        the DM
+hash  request_hash           commit_hash (§10) of the DM's create commit: the request it answers
+id    requester_account      that commit's actor_account: who asked
+id    acceptor_account
+id    acceptor_device
+u64   issued_at
+```
+
+`AP` is 120 bytes; the wire carries `AP` and `sig` (64 bytes) as `{"ap", "sig"}`
+(`messages-api.md` §8). It is not sealed: it says only what the server already knows (who accepted
+whom, where).
+
+**Making one [acceptor].** Only on a device that holds the person's own act, never from a row
+that says another device accepted (that row is the server's word): with `POST …/accept`, at
+Accept, at the accept a reply with a photo or file makes before its upload, and by itself on the
+group record below. Only in a DM whose create commit the other account signed. A fresh one is
+signed for each try.
+
+- **At Accept.** The conversation carries a mark, a number the device makes for that one Accept,
+  while the request is on its way. Deleting the request, a newer request in its place or a block
+  of its sender removes the mark. When the server's answer comes, the Accept is finished on the
+  device (the request becomes a conversation, its sender a friend) only while that same mark
+  still stands, in one write. The mark is set, in one write just before the statement goes,
+  only for a DM still shown whose other member is not blocked; a delete stores itself (mark
+  gone, never evidence) before it is sent. Any failure, a lost answer too, removes the mark: the person sees
+  the Accept fail and taps again. Nothing finishes an Accept later: a connect never turns a
+  request into a conversation.
+- **Owed.** An Accept that finished on the device while the server did not say it holds the
+  statement (a server from before proofs answers 204) keeps its mark, and each connect sends a
+  fresh statement until the server holds it or refuses it. Only the statement goes: nothing on
+  the device changes. Just before it goes, the device reads again that the mark stands, the DM
+  is a conversation, its other member is not blocked, and the Accept finished here (or the
+  group record below still holds).
+- A reply needs none: the message is the proof, and it cannot arrive without itself.
+
+**Accepted before, in a group [acceptor] (owner 2026-12-08).** The server shows no request for a
+DM whose creator this account accepted before (api §8), so nobody taps anything there. The device
+signs the statement by itself on one kind of evidence, all of it stored on the device:
+
+- a group, shown as a conversation, for which **Accept was tapped on this device**, that the
+  DM's other member added this account to;
+- no mark that the person ever **left, declined or deleted** that group on this device. The mark
+  is written the moment they do it, before anything is sent, and is never cleared: not by the
+  server's answer, not by being added again, not by a later Accept;
+- the DM itself is shown as a conversation, was never deleted or declined on this device (the
+  same mark), and its other member is not blocked.
+
+It is read in the write that marks the statement owed, and again just before each statement
+goes, so a leave or a block in between stops it. It is looked at once, when the DM first reaches
+the device as a conversation (a DM that reaches it as a request has its Accept). A
+group the person made or only wrote in, a group this device does not hold, an Accept tapped on
+another device, or a state only the server reports sign nothing. Nothing is derived from the
+group's commits, echoed or not. Without the record the DM gets no statement from this device,
+and the one who asked waits for the person's own word: a message in the DM, or Accept where a
+request is shown.
+
+**Checking one [requester, server].** All must hold, else the statement counts for nothing:
+
+1. The bytes parse exactly (no trailing byte) and `sig` is 64 bytes.
+2. `conversation_id` is this DM, and `request_hash` is the hash of the create commit this device
+   holds for it.
+3. `requester_account` is the checker's own account (the server: the other member) and is that
+   commit's actor. `acceptor_account` is the DM's other member.
+4. `acceptor_device` is a device of `acceptor_account` in a list of the chain this device accepted
+   (§5), and `sig` verifies under its key. A list of a pending identity change never counts, and
+   nothing counts from a pin held for review (§6). An unknown device: fetch the current list
+   once, then the account's earlier lists (`GET …/devices/history`, kept only where they link to
+   the accepted chain), and try again. **[server]** the device is the session's own, in the
+   current list.
+5. `issued_at` is not before the create commit's `issued_at` minus 10 minutes, and not more than
+   10 minutes ahead of the checker's clock (**[server]** within 10 minutes either way).
+6. **[requester]** The acceptor's account is not one this phone knows to be deleted.
+
+### What the requester's phone does with proof [app]
+
+- Proof ends the wait, marks the friend and sends this account's name and photo, **once**: when
+  the wait ends. Proof that comes again, or for a DM that no longer waits, is only kept
+  (`accept_proven`). Nothing is sent to an account this phone has blocked.
+- A statement that is present and does not check is never an accept, at any date, and neither is
+  the bare state or row it came with.
+- No proof: the server's bare word (a `request_accepted` row without a statement, `accepted` in
+  `GET /v1/conversations/{id}`, a send the server takes after refusing it) counts only before the
+  cut-over, `messagesAcceptProofRequiredFrom` (2027-03-15), because builds from before 2026-12-08
+  sign nothing.
+- **Whether a DM waits is worked out, never stored.** A DM waits when the server said its
+  request is pending, or, past the cut-over, when the phone holds no proof for it: no statement
+  kept (`accept_proven`), no message of the other member, and not made by them. Nothing is
+  rewritten when the date comes, so there is no step to miss, to race or to repeat: the lists,
+  the friend mark, typing, the connect's recheck (which asks the server for each such DM's
+  statement) and the queue all read the same condition at the moment they need it. An accept
+  taken on the server's word before the date therefore waits again after it, whatever state the
+  DM has here.
+- **One gate for this account's name and photo.** Every outbox item is posted from one place,
+  and just before each post, of a stored bundle too, one check runs: a `profile` for a DM that
+  waits is not posted. It stays in the queue as held and goes when the wait ends. So it does not
+  matter how or when it was queued, sealed, held, failed or revived, or whether the date came in
+  between. The one exception is a `profile` that goes with a message the person writes (§9): a
+  request shows who wrote. Past the date the same check holds a photo or
+  file message in a DM without proof: its bundle carries the keys of what was uploaded, so
+  whatever an upload did before the date, nothing can be opened. Uploads not yet started are
+  held too, before any is picked. Both go at the proof. A send
+  the server takes ends no wait then.
+- **The cut-over is one-way.** A phone that finds its clock past the date keeps a mark in a
+  file beside the store, which Sign Out leaves: a later clock, or another account on the phone,
+  never brings the server's bare word back. Nothing else happens at the date.
+- **Legacy.** A friend who accepted on a build from before proofs and has written since is proved
+  by that message, on this phone and on any phone that reads the history log. One who accepted by
+  Accept on such a build and never wrote shows as waiting from the cut-over until they write: no
+  evidence of their accept exists, and none is made up from the server's state. The same holds
+  for someone accepted only in a group whose Accept this build did not record (tapped on an older
+  build or on another phone): their DM gets no statement until they write.
+
+### What it proves, and what it does not
+
+A device key that the requester's phone already trusts for the acceptor signed "I accept this
+request" (or a message in the DM). The server cannot make one, cannot move one to another
+conversation (the DM id and the create commit's hash are signed; a DM's id is fixed by its two
+accounts) and cannot turn it around (requester and acceptor are named; a message's sender and
+recipient are signed).
+
+Limits, none claimed closed:
+
+- **The device list** (§5, §6). For a friend nobody verified, the first list a phone sees is what
+  the server gave it. A server that swapped the acceptor's keys from the start can sign with them;
+  it could already read everything the requester sends that person, so a forged accept reaches
+  nobody new. A verified friend's list is pinned to the checked key.
+- **Past devices.** A statement checks against any list of the accepted chain, so that a friend
+  who has since changed phones still counts on a restored phone. It proves the device was enrolled
+  once, not that it still was when it signed, nor that its owner agreed: a removed (lost, stolen)
+  device can sign one for a DM its account never answered, with the server's help, and can
+  backdate it. What the requester's phone then sends goes to the devices in the list it currently
+  accepts, which a server can also keep old by withholding a removal (§5).
+- **An older request of the same two accounts.** The statement is bound to the create commit the
+  phone holds. A phone with no earlier state (new, restored) takes the create commit the server
+  serves; after a server restore re-created a DM (§10 rule 9), a server can serve the older create
+  commit with its real statement. The acceptor did accept that request from the same account.
+- **Deletion and blocks** are the server's to tell. A deleted account the phone has not heard of
+  still counts. A decline (a deleted request) and a block make no statement and tell the
+  requester nothing, as before.
+- **A phone that never passed the date.** The mark lives on the phone. A new install whose clock
+  is set before the date takes bare accepts as an old phone did; nothing signed tells a phone
+  the true time.
+- **The window before the cut-over.** Until the date, a server can drop the statement and show the
+  bare state, and a new build takes it as an old build's accept. No signed place exists to
+  announce "this account signs accepts" that old builds would not refuse (device lists and prekeys
+  are parsed to the byte).
+- **Once proved, proved.** The proof is kept for the DM, and the statement names the create
+  commit, not one request. A friend who later deletes the chat and is asked again is a new
+  request only by the server's word; so is the end of that wait.
+- **A group left on another phone.** The no-tap statement rests on this device's record of its
+  own Accept and its own leave. A leave made on another phone reaches it only through the
+  server; until then this device still holds its record. The person did accept that account
+  here.
+- **A statement already on its way.** The record is read just before the statement is posted. A
+  leave, delete or block in the instant after cannot call it back, as an Accept tapped a moment
+  before a delete cannot.
+- **What is not gated.** A request's later messages are held by the server's refusal
+  (`request_pending`), for the person asked; the phone offers them again at each connect, since a
+  deleted request must be able to start anew. A name already queued for a friend when the person
+  blocks them is still posted, as every queued item is (the server drops it).
+
 ## 11. Replay, time and failures
 
 ### Replay records [recipient]

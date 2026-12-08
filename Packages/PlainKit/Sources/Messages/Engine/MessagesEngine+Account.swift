@@ -721,6 +721,7 @@ extension MessagesEngine {
         _ = try? await store.write { db in
             for account in missing {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
+                try Self.dropOwedAccepts(of: account, in: db)
             }
                 for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
@@ -1347,6 +1348,7 @@ extension MessagesEngine {
         emit(.friends([]))
         emit(.blocked([]))
         photoUploadQueue = []
+        photoUploadsWithMessage = []
         photoCheckAt = nil
         photosPublished = [:]
         emit(.photos([:]))

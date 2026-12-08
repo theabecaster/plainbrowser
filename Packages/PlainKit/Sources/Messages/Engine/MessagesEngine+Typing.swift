@@ -152,9 +152,10 @@ extension MessagesEngine {
     /// way, with Read Receipts on. `blocked` holds every account this one blocked.
     private func typingGate(_ conversation: ID16) async -> TypingGate {
         guard let store else { return TypingGate() }
+        let waits = waitsSQL()
         return (try? await store.read { db -> TypingGate in
             guard let row = try Row.fetchOne(
-                db, sql: "SELECT state, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]
+                db, sql: "SELECT c.state, \(waits) AS outgoing_request FROM conversation c WHERE c.server_id = ?", arguments: [conversation.uuidString]
             ) else { return TypingGate() }
             let active = (row["state"] as Int64) == StoredConversationState.active.rawValue && (row["outgoing_request"] as Int64) == 0
             let receipts = try Self.readReceiptsOn(db)

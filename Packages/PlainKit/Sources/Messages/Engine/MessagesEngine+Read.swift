@@ -51,6 +51,7 @@ extension MessagesEngine {
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
         }
+        let waits = waitsSQL()
         let lists = try? await store.read { db -> Lists in
             var out = Lists()
             // Others' Read shows only while this account sends its own (plan §5, M18).
@@ -64,7 +65,7 @@ extension MessagesEngine {
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, c.outgoing_request,
+                    SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, \(waits) AS outgoing_request,
                       c.pin_order, c.marked_unread,
                       p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
                       b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
@@ -241,9 +242,10 @@ extension MessagesEngine {
         let me = own.account.uuidString
         let now = nowMs
         let attachments = attachmentsFolder()
+        let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
             guard let conversation = try Row.fetchOne(
-                db, sql: "SELECT id, kind, outgoing_request, max(ingest_seq, last_seq) AS ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT c.id, c.kind, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq FROM conversation c WHERE c.server_id = ?", arguments: [conversationID]
             ) else { return ([], false, 0) }
             let latest: Int64 = conversation["ingest_seq"]
             let receiptsOn = try Self.readReceiptsOn(db)

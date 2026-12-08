@@ -214,6 +214,25 @@ final class MessagesStore: Sendable {
                 SELECT 'history.rescan-deletions', x'01' WHERE EXISTS (SELECT 1 FROM engine_value WHERE key = 'history.cursor')
                 """)
         }
+        m.registerMigration("m11.accept-proof") { db in
+            // An accept is proved by the friend's phone (protocol §10A). `accept_proven`: this
+            // device checked the other member's signed accept statement for this DM. A message
+            // of theirs or their own create commit is proof too, read when it is needed
+            // (`MessagesEngine.unprovenSQL`): whether a DM waits is worked out, never stored.
+            // `accept_owed`: the mark of an accept made on this device whose statement the
+            // server does not hold yet. `accepted_contact_id`: the person tapped Accept for this
+            // conversation on this device, and whom that accepted (a DM's other member, or who
+            // had added them to the group); 0 for none. `accept_refused`: the person deleted, declined or
+            // left it on this device, set at that moment and never cleared: a group that has it
+            // is no evidence for signing with no tap, and a DM that has it is never signed so.
+            try db.execute(sql: """
+                ALTER TABLE conversation ADD COLUMN accept_proven INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN accept_owed INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN accepted_contact_id INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN accept_refused INTEGER NOT NULL DEFAULT 0;
+                UPDATE conversation SET accept_refused = 1 WHERE state = 3;
+                """)
+        }
         return m
     }
 
@@ -328,6 +347,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     var retractSeq: UInt64?
     /// Accounts whose handle the text mentions: they get `ping`.
     var pingAccounts: [String] = []
+    /// A `profile` that goes with a message of this account's: it may go to a DM that still
+    /// waits for its accept (`MessagesEngine.mayPost`).
+    var withMessage: Bool?
 }
 
 /// The card members a message row keeps beside its indexed text columns (`message.card_data`).

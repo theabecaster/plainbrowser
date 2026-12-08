@@ -1338,18 +1338,27 @@ import Testing
         try await eventually("ana1 has after") { await ana1.texts(in: chat) == ["keep", "after"] }
         await ana1.engine.readHistory()
 
-        // A trim before the restore: this phone learned a floor.
+        // A trim before the restore: this phone learned a floor. `readHistory` returns at once
+        // when a read is already running (that read then runs once more), so the test waits for
+        // what the phone must have learned, and for its reads to end, before the server changes
+        // again: a read that held a page from before the restore would else write its floor
+        // after the restore, and be seen here before the next read sets it right.
+        let store = try #require(await ana1.engine.store)
+        let floor: @Sendable () async -> Data? = { (try? await store.read { db in try db.engineValue("history.floor") }) ?? nil }
         await server.trimHistory("ana", through: 1)
         await ana1.engine.readHistory()
+        try await eventually("ana1 learned the floor") { await floor() == Data("1".utf8) }
+        try await eventually("ana1's reads ended") { await ana1.engine.loopsWorkEnded }
         await server.rollBackHistory("ana", to: restorePoint)
         #expect(await deletions(of: "ana", keys: keys) == 0)
         #expect(await logHolds("gone", of: "ana", keys: keys))
         await ana1.engine.readHistory()
         try await eventually("the deletion went up again") { await deletions(of: "ana", keys: keys) == 1 }
         // The restored log's floor is learned again: a trim there sends it up once more.
-        let store = try #require(await ana1.engine.store)
-        let floor = try await store.read { db in try db.engineValue("history.floor") }
-        #expect(floor == nil || floor == Data("0".utf8))
+        try await eventually("the restored log's floor is learned again") {
+            let now = await floor()
+            return now == nil || now == Data("0".utf8)
+        }
 
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 restored") { await ana2.texts(in: chat).contains("keep") }

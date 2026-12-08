@@ -408,3 +408,55 @@ func TestBundleHashFixture(t *testing.T) {
 		t.Fatal("the hash does not cover ct")
 	}
 }
+
+// Protocol §10A: the accept statement fixture, shared with the Swift tests.
+func TestAcceptProofFixture(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/messages-fixtures/accept-proof.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		NowMs  uint64            `json:"now_ms"`
+		A      map[string]string `json:"acceptor"`
+		Create map[string]any    `json:"create"`
+		Accept map[string]any    `json:"accept"`
+		Wire   struct {
+			Proof struct{ AP, Sig string }
+		} `json:"wire"`
+		Refused []struct{ Why, AP, Sig string }
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	c, csig := hx(t, f.Create["c"]), hx(t, f.Create["sig"])
+	create, err := ParseCommit(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := CommitHash(c, csig)
+	var key [32]byte
+	copy(key[:], hx(t, f.A["device_key"]))
+	device, acceptor := id16(t, f.A["device"]), id16(t, f.A["account"])
+	ok := func(ap, sig []byte) bool {
+		a, err := ParseAccept(ap)
+		return err == nil && bytes.Equal(a.Encode(), ap) && CheckAccept(a, create, hash) &&
+			a.Acceptor == acceptor && a.Device == device && a.IssuedAt <= f.NowMs+600_000 && VerifyAccept(key, ap, sig)
+	}
+	ap, sig := hx(t, f.Accept["ap"]), hx(t, f.Accept["sig"])
+	if len(ap) != 120 || !ok(ap, sig) {
+		t.Fatal("the fixture's statement does not check")
+	}
+	wap, _ := base64.RawURLEncoding.DecodeString(f.Wire.Proof.AP)
+	wsig, _ := base64.RawURLEncoding.DecodeString(f.Wire.Proof.Sig)
+	if !bytes.Equal(wap, ap) || !bytes.Equal(wsig, sig) {
+		t.Fatal("wire form differs")
+	}
+	if len(f.Refused) < 8 {
+		t.Fatalf("%d refused cases", len(f.Refused))
+	}
+	for _, r := range f.Refused {
+		if ok(hx(t, r.AP), hx(t, r.Sig)) {
+			t.Fatalf("%s: passed", r.Why)
+		}
+	}
+}

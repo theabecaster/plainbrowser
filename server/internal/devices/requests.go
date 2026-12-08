@@ -12,6 +12,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
@@ -203,7 +204,7 @@ func (s *Service) stateRow(ctx context.Context, tx pgx.Tx, conv, account ids.ID,
 // conversation: accepted(account, requester), state accepted, a
 // request_accepted row to the requester's devices in a DM, and the state
 // row to the account's devices except one. The caller holds lock 2.
-func (s *Service) acceptRequest(ctx context.Context, tx pgx.Tx, c *conversation, account ids.ID, m memberRow, except *ids.ID, now time.Time) error {
+func (s *Service) acceptRequest(ctx context.Context, tx pgx.Tx, c *conversation, account ids.ID, m memberRow, except *ids.ID, now time.Time, proof *acceptProof) error {
 	// Lock 5 once for both accounts' queues, before either row.
 	both := []ids.ID{account}
 	if m.RequestedBy != nil {
@@ -219,18 +220,30 @@ func (s *Service) acceptRequest(ctx context.Context, tx pgx.Tx, c *conversation,
 		if err := setAccepted(ctx, tx, account, *m.RequestedBy, now); err != nil {
 			return err
 		}
-		if c.Kind == "dm" && m.State == "request" {
-			to, err := devicesOf(ctx, tx, *m.RequestedBy, nil)
-			if err != nil {
-				return err
-			}
-			if err := s.Enqueue(ctx, tx, to, Row{Kind: "request_accepted", At: now, Conversation: &c.ID,
-				Body: map[string]any{"account_id": account}}); err != nil {
+		// A deleted request's sender is told only when the accept is proved:
+		// without a proof it hears nothing, as before.
+		if c.Kind == "dm" && (m.State == "request" || proof != nil) {
+			if err := s.acceptedRow(ctx, tx, c.ID, account, *m.RequestedBy, proof, now); err != nil {
 				return err
 			}
 		}
 	}
 	return s.stateRow(ctx, tx, c.ID, account, except, now)
+}
+
+// acceptedRow queues request_accepted to the requester's devices, with the
+// accepting device's statement when there is one (api §8). The caller holds
+// lock 5 on the requester's queues.
+func (s *Service) acceptedRow(ctx context.Context, tx pgx.Tx, conv, account, requester ids.ID, proof *acceptProof, now time.Time) error {
+	to, err := devicesOf(ctx, tx, requester, nil)
+	if err != nil {
+		return err
+	}
+	body := map[string]any{"account_id": account}
+	if proof != nil {
+		body["proof"] = map[string]any{"ap": proof.AP, "sig": proof.Sig}
+	}
+	return s.Enqueue(ctx, tx, to, Row{Kind: "request_accepted", At: now, Conversation: &conv, Body: body})
 }
 
 // memberTx runs fn for a current member of the conversation under lock 2
@@ -279,19 +292,126 @@ func noContent(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// acceptProof is the wire's {"ap", "sig"} (api §8).
+type acceptProof struct {
+	AP  B64 `json:"ap"`
+	Sig B64 `json:"sig"`
+}
+
 // HandleAccept is POST /v1/conversations/{id}/accept: ends this account's
-// request state. Safe to repeat.
+// request state. Safe to repeat. With {"proof": {"ap", "sig"}} (api §8,
+// "Accept proofs") the accepting device's signed statement is checked,
+// kept on the caller's membership and sent to the one who asked; the
+// answer is then 200 {"proof": true}.
 func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
-	err := s.memberTx(w, r, func(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *conversation, m memberRow, now time.Time) error {
-		if m.State != "request" {
+	var req struct {
+		Proof *acceptProof `json:"proof"`
+	}
+	// Builds from before proofs send no body.
+	b, err := httpx.ReadBody(w, r, httpx.DefaultBodyLimit)
+	if err != nil {
+		return err
+	}
+	if len(b) > 0 {
+		if err := httpx.DecodeJSON(b, &req); err != nil {
+			return err
+		}
+	}
+	var ap *protocol.Accept
+	if req.Proof != nil {
+		if ap, err = protocol.ParseAccept(req.Proof.AP); err != nil || len(req.Proof.Sig) != 64 {
+			return httpx.ErrMalformed
+		}
+	}
+	err = s.memberTx(w, r, func(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *conversation, m memberRow, now time.Time) error {
+		if ap == nil {
+			if m.State != "request" {
+				return nil
+			}
+			return s.acceptRequest(ctx, tx, c, sess.Account, m, sess.Device, now, nil)
+		}
+		if err := s.checkAcceptProof(ctx, tx, sess, c, ap, req.Proof, now); err != nil {
+			return err
+		}
+		// Sent to the one who asked once per request: a repeat stores the
+		// newer statement and queues nothing.
+		var had []byte
+		if err := tx.QueryRow(ctx, `SELECT accept_ap FROM conversation_members WHERE conversation_id = $1 AND account_id = $2`,
+			c.ID, sess.Account).Scan(&had); err != nil {
+			return err
+		}
+		fresh := true
+		if old, err := protocol.ParseAccept(had); err == nil && old.RequestHash == ap.RequestHash {
+			fresh = false
+		}
+		if _, err := tx.Exec(ctx, `UPDATE conversation_members SET accept_ap = $3, accept_sig = $4 WHERE conversation_id = $1 AND account_id = $2`,
+			c.ID, sess.Account, []byte(req.Proof.AP), []byte(req.Proof.Sig)); err != nil {
+			return err
+		}
+		if m.State != "accepted" {
+			// The statement is the person's accept: a deleted request too.
+			if m.RequestedBy == nil {
+				m.RequestedBy = &ap.Requester
+			}
+			return s.acceptRequest(ctx, tx, c, sess.Account, m, sess.Device, now, req.Proof)
+		}
+		if !fresh {
 			return nil
 		}
-		return s.acceptRequest(ctx, tx, c, sess.Account, m, sess.Device, now)
+		// Accepted before (a reply, an older build): the proof follows.
+		if err := lockQueues(ctx, tx, ap.Requester); err != nil {
+			return err
+		}
+		return s.acceptedRow(ctx, tx, c.ID, sess.Account, ap.Requester, req.Proof, now)
 	})
 	if err != nil {
 		return err
 	}
+	if ap != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"proof": true})
+		return nil
+	}
 	noContent(w)
+	return nil
+}
+
+// checkAcceptProof runs the server's checks of protocol §10A on a statement
+// the caller sent: this DM, its create commit, the caller's account and
+// bound device as acceptor, the commit's actor as requester, a time within
+// the skew, and the device's signature. The caller holds lock 2 and its own
+// lock 3.
+func (s *Service) checkAcceptProof(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *conversation, ap *protocol.Accept, p *acceptProof, now time.Time) error {
+	if c.Kind != "dm" || ap.Conversation != c.ID || sess.Device == nil || ap.Acceptor != sess.Account || ap.Device != *sess.Device {
+		return httpx.ErrMalformed
+	}
+	var commit, sig []byte
+	if err := tx.QueryRow(ctx, `SELECT commit, sig FROM commits WHERE conversation_id = $1 AND version = 1`, c.ID).Scan(&commit, &sig); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.ErrMalformed
+		}
+		return err
+	}
+	create, err := protocol.ParseCommit(commit)
+	if err != nil || !protocol.CheckAccept(ap, create, protocol.CommitHash(commit, sig)) {
+		return httpx.ErrMalformed
+	}
+	issued := time.UnixMilli(int64(ap.IssuedAt))
+	if issued.After(now.Add(clockSkew)) || issued.Before(now.Add(-clockSkew)) {
+		return errClockAhead
+	}
+	var key []byte
+	err = tx.QueryRow(ctx, `SELECT device_key FROM devices WHERE device_id = $1 AND account_id = $2 AND in_list AND signed_out_at IS NULL`,
+		*sess.Device, sess.Account).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && len(key) != 32) {
+		return errBadSignature
+	}
+	if err != nil {
+		return err
+	}
+	if !protocol.VerifyAccept([32]byte(key), p.AP, p.Sig) {
+		return errBadSignature
+	}
 	return nil
 }
 

@@ -165,6 +165,34 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
 
+    /// Short forms for the titles rows cut (docs/decisions.md, "Short tab titles"); nil shows
+    /// every title cut. Set by the shell.
+    public var shortTitles: ShortTitles? {
+        didSet {
+            if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+            shortTitleObserver = shortTitles.map { titles in
+                NotificationCenter.default.addObserver(forName: ShortTitles.didChange, object: titles, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.shortTitleRefresh.changed() }
+                }
+            }
+        }
+    }
+    private var shortTitleObserver: (any NSObjectProtocol)?
+    /// Refits the rows' titles when a short title arrives, never under a finger (a scroll, a
+    /// drag to reorder or combine, a separate pinch).
+    private lazy var shortTitleRefresh = ShortTitleRefresh(isTouching: { [weak self] in
+        guard let self, isViewLoaded else { return false }
+        return collectionView.isTracking || collectionView.isDecelerating || collectionView.hasActiveDrag
+            || combineTarget != nil || separatePinch != nil
+    }) { [weak self] in
+        guard let self, isViewLoaded else { return }
+        for case let cell as SideTabCell in collectionView.visibleCells { cell.refitTitle() }
+    }
+
+    isolated deinit {
+        if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+    }
+
     public init(dataSource: any SideTabsDataSource) {
         self.dataSource = dataSource
         super.init(nibName: nil, bundle: nil)
@@ -437,7 +465,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private func configure(_ cell: SideTabCell, id: UUID) {
         guard case .tab(let item) = items[id] else { return }
         cell.configure(
-            item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID, visibleWidth: visibleWidth, icons: dataSource
+            item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID, visibleWidth: visibleWidth, icons: dataSource,
+            shortTitles: shortTitles
         )
         cell.onClose = { [weak self] in self?.close(id) }
         cell.onSplitWith = dataSource.canOpenInOtherPane ? { [weak self] in self?.offerSplitWith(id) } : nil

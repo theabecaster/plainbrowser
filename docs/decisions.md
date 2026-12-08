@@ -2250,7 +2250,7 @@ windows. Research, the full behavior and the measurements: `docs/research/resiza
   Control-Command-S shows or hides the pane. The pointer turns into a short beam held to the seam
   and the handle grows. Keys, the pointer and VoiceOver play no haptics.
 - **Touches:** a 44 pt strip on the seam (on the pane only while it has the whole width, clear of
-  a rail's own drag). A pan there begins only sideways, after 6 pt, so a page or list scrolled near
+  a rail's own drag). A pan there begins only sideways (after UIKit's own start distance), so a page or list scrolled near
   the seam still scrolls; the page's and the pane's own pans that start there wait for it to fail.
   The pane's swipe toward the edge ignores the strip.
 - **Edge cases** (each with its test or check in the research file's table): rotation and fold
@@ -7954,7 +7954,7 @@ the choices where they were silent, or where phase 1 does less than they describ
   requests for messages that could not be opened (they show as such), the trust snapshot and
   handoff records for the extensions (the push and share lanes), typing, search on the seam (the
   FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
-  failed for lack of network.
+  failed for lack of network (built 2026-12-08: once per run, `resumeCardImages`).
 
 ## Messages: dev sign-in (2026-12-05, msg-core lane)
 
@@ -10660,8 +10660,9 @@ unsent available time frame or however iMessage does this."
   viewer would run as a page (HTML, XML, SVG, scripts) are stored as text, so a name or type can't
   make Quick Look render active content.
 - **Loading.** Photos and videos up to 25 MiB load on arrival after their batch commits; larger
-  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement (S6.4's hold
-  is not built, as for card pictures): a message is never held back by its picture.
+  videos and files on a tap (storage S12.3, built note). Not before the acknowledgement: a message
+  is never held back by its picture. Safe because the commit writes each attachment's ref as a
+  `remote` row first (storage S6.4, 2026-12-08 below).
 - **Permissions.** Photos come from the system picker, which needs no photo library access;
   `NSPhotoLibraryUsageDescription` stays out for good (WebKit's prohibited list). Save to Photos is
   add-only (`NSPhotoLibraryAddUsageDescription`, not on the list, checked against WebKit main
@@ -11614,7 +11615,9 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   only to be refused. An accept that lands while a reserve is on its way makes the refusal older
   than it (`acceptCounts`): the item asks again at once. A photo an earlier build failed this way
   (`request_pending` on a failed item, within a day) waits now, with no tap.
-- **A link's card into a request goes without its picture, and stays that way.** Its title, host
+- **A link's card into a request goes without its picture, and stays that way.** (Reversed by
+  the owner the same day for the request's one message: "A request's link card shows its
+  picture", below. What follows still holds for an old server and for a later card.) Its title, host
   and text are the request's message; the recipient sees the request with the link. The picture
   does not follow after the accept. An edit can't add one (an edit carries text only, protocol
   §9), and a second bundle would be a second message, or a new body kind that every earlier build
@@ -11649,6 +11652,42 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   the safe form is: the server takes one `card_image` reserve per request generation (the size
   class it already has), and the recipient's phone does not fetch or show it until the accept.
   That is a server rule, a client rule and a fake-server rule; nothing here blocks it.
+
+## A request's link card shows its picture (2026-12-07, request-card-picture)
+
+- **Owner's choice:** asked "should that card show its picture before you accept?", with the
+  trade-off stated (anyone who has your username can show you an image), he chose "Show the
+  picture". This reverses the pending-ux rule above (a request's card is text-only) and the
+  server rule that a request takes no attachment, for one picture only.
+- **Server (api §8, §9):** while a DM is, or would be, a request for the other side, its sender
+  may reserve one `card_image` per request generation, before the generation's one message: the
+  current generation while it is a request, else the one the next message starts. Every other
+  reserve stays 403 `request_pending`: `image` and `video`, a second card picture, any reserve
+  after the message, the recipient's own reserves, a pair with a block either way, and a request
+  deleted `dmRequestMax` times. The card_image size class (25 MiB sealed), the day quota and the
+  storage budget apply as to any reserve. Migration 0026 is additive: a nullable
+  `attachments.request_generation` and a unique index on (conversation, account, generation)
+  where it is set.
+- **What the server can't check:** the body is sealed, so it can't see that the picture is the
+  card's, or the card's at all. The bound is the count: one object beside the one message per
+  generation, and a new generation needs the recipient's delete (at most `dmRequestMax`).
+- **Sender:** unchanged code. The card's picture goes up before the message, as in any
+  conversation; a refusal (an old server, a second card in the request, no network) sends the
+  card as its title, host and text, never failed, and the sender's bubble drops the picture's
+  room so both sides match.
+- **Recipient:** the picture is fetched when the message arrives, as anywhere (the download
+  rule is membership; a request's recipient is a member). The request's row in Add Friends shows
+  the card: the words, the picture at its shape up to 220 pt tall
+  (`messagesRequestCardPictureMaxHeight`), the title and the site. It is not a link there: the
+  page opens from the conversation. A fetched picture republishes the lists, so the row fills in.
+- **Report:** a report carries the message's envelope, as before; the card's text decides it
+  (moderation §15: no image review in phase 1).
+- **Group invites stay text:** a group invite's row shows the group's latest message, which
+  any member may have sent; only a DM request's row shows a card (Codex review).
+- **The count survives cleanup:** the cleanup job deletes only `failed` rows (nothing to
+  download). A final picture's row stays, so its generation stays taken (Codex review, checked).
+- **Not chosen:** showing the picture only after the accept (the earlier recommendation). The
+  owner wants the request to look like what was sent.
 
 ## A reinstalled phone keeps the old phone's lists (2026-12-07, fix-pending-outbox, hotfix)
 
@@ -11778,6 +11817,65 @@ and didn't add it to my wallet at all."
   checked on the device.
 - **Signposts:** `wallet.read` (interval, off main), `wallet.show` (event).
 
+## Every reply accepts a DM request, whatever it carries (2026-12-08, messages-audit)
+
+Owner question OQ-55, decided by the lead: fix the media path, do not keep the quirk.
+
+- **The gap.** A text or card reply in a DM request accepted it on this phone and, through its
+  bundle, on the server (api §8). A reply with photos, a video or a file did neither. Worse, its
+  reserve was refused (`request_pending`, the server's rule for a request's own member too), so
+  the reply waited for "Ana to accept" a request Ana had sent: it never went.
+- **One path.** `MessagesEngine.replyAccepts` makes the DM active and its peer accepted in the
+  transaction that stores any reply (`store` for text and cards, `storeMedia` for photos, videos
+  and files). `reserveAttachment` is the one reserve for a reply's photos, files and card
+  picture: on `request_pending` in a DM this phone has not asked (`outgoing_request = 0`) and
+  that is now active, it calls `POST …/accept` (safe to repeat) and reserves once more. Still
+  refused: the other side has not accepted, and the item waits as before. A kill anywhere repeats
+  the accept at the next try. A profile photo is not a reply and never accepts.
+- **Groups** are unchanged: a group request is accepted with Accept, as before.
+- **Wire:** none. Tests: `ReplyAcceptsTests` (text, card with picture, photo, video, file; a
+  profile photo never accepts). The fake server now ends the sender's own request on a `message`
+  bundle, as the server does.
+
+## Attachment bytes never hold the queue acknowledgement (2026-12-08, messages-audit)
+
+MS-052/MS-058: storage S6.4 and S6.8 said photos up to 2 MB and card pictures are fetched before
+their queue row is acknowledged (`queue_hold`); the code acknowledged after the commit without
+waiting. The code's design is the right one, with one fix:
+
+- **Why no hold.** The acknowledgement deletes the queue row only. The sealed object stays on the
+  server until its own `expires_at` whatever the acknowledgement, so what a kill could lose is the
+  ref (id, key, hash), not the object. Photos, videos and files already wrote their ref as a
+  `remote` row in the message's transaction, and the next run's transfer loop fetches it.
+- **The fix.** A card's picture kept its ref in memory until the fetch ended: a kill after the
+  acknowledgement lost the picture for good. Its row (`recordCardImage`) is now written `remote`
+  in the message's transaction too, and each run fetches the card pictures still waiting
+  (`resumeCardImages`), which also retries one a network failure left (it used to wait forever).
+- `queue_hold` stays in the schema, unused. Storage S6.4, S6.7, S6.8 and S12 say so. Test:
+  `AckDurabilityTests` (kill after the acknowledgement with the fetch in flight: the card picture
+  and a photo both arrive on the next run).
+
+## The app maps Unicode hosts as the server does (2026-12-08, messages-audit)
+
+The server-audit lane pinned the Site Comments host mapping (messages-api.md §16a, "Host
+mapping": the URL Standard's domain to ASCII) and the shared vectors
+`messages-fixtures/comment-host-idna.json`. The app's side:
+
+- **`CommentHost.ascii(forHost:)`** maps a name with a character outside ASCII through
+  Foundation's `URL` host on NFC input (ICU UTS 46, as WebKit maps the page's own address), keeps
+  trailing dots as they are, and checks every `xn--` label: it must be valid Punycode
+  (`Punycode.decode`, RFC 3492; Foundation has no public decoder) of a label the mapping gives
+  back unchanged. An ASCII name is only lowercased. `key(forHost:)` now takes Unicode too (a link
+  typed in a comment) and adds the key's label rules: 1 to 63 bytes, no hyphen at either end,
+  `--` in places 3 and 4 only in an `xn--` label.
+- **Cost.** String work only. A page's address from WebKit is already ASCII, so the Foundation
+  step runs only for a Unicode name or an `xn--` label, a few microseconds, once per address.
+- **Not taken:** linking ICU's `uidna_*` directly (not public API on iOS) or a bundled UTS 46
+  table (a second source of truth to keep current). Foundation passes 63 of the 65 vectors on its
+  own; the two others (`xn--a.com`, two trailing dots) are the checks above.
+- **Known difference.** The server also accepts `xn--` labels its earlier NFKC rule accepted; the
+  app checks the browser rule only, so a link to such a host (none a browser loads) opens no thread.
+- Test: `SiteCommentsRulesTests/unicodeHostsMapAsTheServerDoes` (ascii, key, and through a URL).
 ## Reaction notifications: iMessage-style words, no quote source yet (2026-12-07, reaction-quote)
 
 Owner: "make reactions quote the message like iMessage does".
@@ -12065,3 +12163,166 @@ the rest of the app".
   and an unreadable one store nothing. `LiveRoundTripTests/typingReachesTheOtherPhone` (dev
   server). `TestTypingInRequests`, `TestTyping`, `TestBlocks` (server). Captures and strips:
   `MessagesTypingCaptureTests` on the `typing` fixture.
+
+## Site Comment hearts follow the account (2026-12-08, messages-audit; FE-136)
+
+The server's `GET /v1/comments/liked` (api §16a, server-audit lane) gives the account's liked
+ids. The app's side:
+
+- **`CommentLikes` is a cache of it.** `refresh` fetches the pages (1,000 each, newest like
+  first, up to the cache's 5,000) and replaces the stored list. A tap answered while the pages
+  came is kept as answered (each answer carries a generation newer than the refresh's start), so
+  no like is lost to a refresh that began before it. A failed refresh changes nothing. A sign-out
+  or Clear History and Data while it ran keeps nothing. The old per-phone file is the cache's
+  first contents and is replaced at the first refresh: every id in it was a server answer, so the
+  server's list already holds the ones still visible.
+- **When.** 5 s after launch (`commentsLikesLaunchDelay`), at every sign-in, and when Plain comes
+  to the front if the last refresh is an hour old (`commentsLikesRefresh`). Never when a sheet
+  opens, so the call's timing says nothing about which site is read; the reads stay without an
+  account. Off the main thread (actors).
+- The open sheet keeps the hearts it drew; the next page or opening reads the refreshed cache.
+- Tests: `SiteCommentsClientTests` (`theLikedListGoesSignedInAndPages`,
+  `aRefreshReplacesThePhonesHeartsWithTheAccounts`, `aRefreshNeverLosesATapAnsweredMeanwhile`).
+## People Nearby lives in Add Friends only; the Passport's drop-down code is gone (2026-12-08, small-fixes)
+
+- **What was there:** since Add Friends (fa807475, 2026-12-07) the Passport's home no longer showed
+  the People Nearby drop-down, but its view (`NearbySection`), its lifecycle modifier and the
+  state behind it in `PassportNearby` (`isExpanded`, `toggle()`, `setVisible`, `setActive`,
+  `adds`/`AddState`) stayed, along with a capture test that always skipped. Nothing on screen used
+  them; only the failure wording was read, by Add Friends.
+- **Removed, not rebuilt on the Passport:** the Passport's home is the account and your card; Add
+  Friends already holds every way to add someone, People Nearby included. A second live Nearby
+  section there would show the same people, ask for Local Network from two places and need two
+  owners of when the radio runs. docs/state-rules.md: a control earns its place in the current
+  state, and Add Friends is one tap away from the Passport.
+- **One owner:** `PassportNearby` keeps the shared state (the session, each person's relation,
+  live adds); it runs while a screen says `setShown(true)`. Add Friends says so while it is on
+  screen, uncovered and Plain is in front, and is the only caller. The failure line moved to
+  `AddFriendsWording.nearbyFailed`.
+## Short tab titles (2026-12-08, short-titles)
+
+- **Where.** Only rows that show a page's title and cut it: the tab gallery's cards and the sidebar's titled rows. Never the address pill: it shows the true host, for trust. The tab strip is next (same binding), not in this lane.
+- **What a row shows.** The full title when it fits. Else the longest short form that fits: "core – site" ("AirPods Pro – Amazon"), then "core" (the row's icon already shows the site). Else the shortest, cut by the label. The full title stays the truth everywhere else: history, search, share, the drag's name and VoiceOver read it.
+- **Two writers.** `TitleShortener` (BrowserCore, rules, no model): site names and separators off the ends, store and news labels, unread counts, authors, issue numbers, keyword lists and selling parentheses dropped, a front page called by its site's name, an over-long title cut to its first clause. Measured on 130 real titles: 78% exactly what a person would write (docs/research/notes.md, "Short tab titles"). Apple's on-device model (`FoundationTitleWriter`, Intelligence) only for a title the rules left cut and at 4+ words, outside Low Power Mode and heat, once per title, one request at a time. Its answer passes `ShortTitleGuard` or the rules' result stands: one line, shorter, one or two runs of the title's own words in order, cut cleanly. No invented word can pass.
+- **No setting.** Plain decides when a title is cut; every value is in `FixedChoices+ShortTitles.swift` with its reason.
+- **Privacy.** On device only (`FixedChoices.shortTitlesOnDeviceOnly`). Private pages get the rules only. Nothing is written to disk: results live in memory (512, oldest out), private pages' go when the private session ends, and all go with Clear History and Data. A disk cache was left out: the rules are instant, the model runs only for rows on screen, and stored titles would have to follow history's Clear and each profile.
+- **Threads and motion.** The rules run off the main thread when a row first shows a title; the row shows the full title (cut) until then. The model runs in a detached task. A row reads the cache on the main thread (a dictionary read under a lock) and measures with the label's font. A short form that arrives later crossfades in (`Motion.crossfade`, 0.2 s), never jumps, and waits while a finger is down (scroll, lift, swipe, reorder, combine). Signposts: `shortTitle.model` (interval), `shortTitle.shown` (event).
+- **Layers.** Rules, guard and cache in BrowserCore (Foundation only); the model in Intelligence behind `ShortTitleWriter`; the rows in TabGalleryUI; the shell makes one `ShortTitles` per window (`BrowserSession`). UI tests and captures run rules only.
+## Share sheet: Send sends (2026-12-07, share-send)
+
+Owner, 2026-12-07: "the share extension should send the message not have me open the browser to
+send it that's a silly design". Until now "Plain" in another app's share sheet wrote a record and
+said "It sends the next time you open Plain." (the entry "Messages: extensions", "The Share
+extension writes records and never sends"). This replaces that part.
+
+- **Chosen: the extension seals and posts the message itself**, the way protocol §14 "Handoff
+  records" and storage S6.20/S6.21 already describe, which phase 1 had left out. Per pick: write
+  the record (durable), seal the bundle against the trust snapshot, store the sealed bundle in the
+  record (durable), post it, store the server's answer in the record, let the record go to the
+  app. Plain never opens. Code: `ShareSender` (Messages/Notifications/ShareSend.swift), called
+  by `ShareSession.send`; the app's side is `MessagesEngine.enqueueHandoff(…sealed:sent:)`.
+- **Why this is safe with two processes.** A message here is not a ratchet step. Each envelope is
+  signed by the device key and sealed to a recipient device's prekey with a fresh HPKE context
+  (protocol §8): the sender keeps no chain, counter or session that a second sender could fork.
+  The only shared things are (1) the message's identity and (2) who may post it:
+  1. *Identity:* the client id is made once, in the record, before anything else. The server's
+     dedup key is (account, device, client id) with the bundle's hash. The sealed bundle is
+     durable in the record before its first post, and whoever posts next (the sheet's Try Again,
+     or the app's outbox after an import) posts those bytes, so the server answers with the first
+     `seq` and never sees one id with two bodies. Only an answer that proves nothing was accepted
+     (a 4xx other than `id_reused`) removes the stored bundle.
+  2. *One sender at a time:* the record's `flock`, taken while the folder still has its temporary
+     name and held until the sheet lets the record go. The app imports a record only when it can
+     take that lock. The kernel frees it if the extension dies, so a killed extension hands over
+     at once, with or without a bundle.
+- **History without duplicates.** The app learns of the message two ways, and either may come
+  first. The record: imported under its own client id, with the stored bundle as the outbox row's
+  sealed bytes; with the server's answer too (`sent.json`), the row is settled in the same pass
+  and the message is sent from the start, with nothing posted. The queue: the sending device is
+  one of the bundle's required devices, so its own `self` copy arrives like any other device's.
+  A record whose id already names a message or a replay record is consumed, not imported, and a
+  copy whose message is already here changes nothing (S6.21 step 1).
+- **Considered and rejected.**
+  - *(A, literally) the extension opens the app's database and runs the engine's outbox.* Two
+    writers on `messages.sqlite`, the engine's in-memory chains and trust in two processes, the
+    whole engine inside the extension's memory limit, and a process iOS may end mid-transaction.
+    The chosen design keeps the extension out of the database: it needs only what the snapshot
+    already gives it.
+  - *(B) a sealed-at-rest request the app sends later.* That is what shipped, and it is the
+    complaint. An extension cannot wake its app: a background URLSession's events go to the
+    process that made the session (and a session made in an extension still cannot run the app's
+    engine), and a push needs the server to already have the message.
+  - *(C) a sub-ratchet or pre-derived one-time keys reserved for the extension.* It solves a
+    forked sender chain, which this protocol does not have. It would add key material for the
+    extension to hold and a provisioning step, for no gain.
+- **What the extension reads, exactly. Nothing new.** From the shared Keychain group
+  (`AfterFirstUnlockThisDeviceOnly`, never synced, never in a backup): the snapshot key, the
+  session token and this device's signing key. All three were already in that group for the
+  notification extension (it opens envelopes with the prekeys there and fetches its queue row
+  with the token), and `.share` already had the group's entitlement. New is only that the Share
+  extension now *uses* the token (two kinds of request: `GET /v1/accounts/{id}/devices` and its
+  `history`, `POST /v1/bundles`) and the device key (to sign envelopes). The account key stays in
+  the app's own group: `KeychainSecretStore` refuses app-only items to an extension process
+  before any query, and the extension's entitlement does not include that group. So a
+  compromised Share extension can do what a compromised notification extension could already do
+  with these items (send as this device until the device is removed) and still cannot change the
+  device list, add a device or replace the identity. From the App Group: the session file, the
+  trust snapshot (public keys, names, membership; MAC'd with the snapshot key, `0600`, protected
+  until first unlock) and its own `Handoff/` records, which hold the shared link or text in the
+  clear, as before, plus now the sealed bundle (ciphertext) and the server's `seq`.
+- **It never writes trust.** The audience is the conversation's members and membership version
+  from the snapshot, and each member's devices from the server's current list, run through the
+  same pin rules as the app (`ContactTrust.offer` on the snapshot's pinned list; missing versions
+  are fetched and each checked). A newer list that passes is used for this one send and
+  forgotten. A new account key, a list that needs the person's say, a rollback, a fork, a removed
+  device back, a member the snapshot does not hold, anyone who would be left out: nothing is
+  sealed, and the record goes to the app, which can ask. The session file is read again before
+  sealing and before posting, the snapshot's generation again between the two.
+- **What it sends.** A link as a card of its address and the title the sharing app gave, text,
+  or both, to one or several friends or groups; several picks are separate sends. The body is
+  made by the same code as the app's (`HandoffRecord.Content.message`,
+  `ShareSender.body`; `ShareSendTests.theSealedBodyIsTheOnePlainStores`). A note's `@handle`
+  does not ping from the sheet. **Not yet: the card's picture and images.** Both need the
+  attachment pipeline (reserve, encrypt, upload, finalize, the outbox's upload states), which
+  lives in the engine with the database; the sheet's activation rule still takes links and text
+  only, so Plain is not offered for a photo. A follow-up lane.
+- **When it cannot send.** One line and two choices; never a silent loss, never a spinner
+  without an end (each request gives up after `ShareSendChoices.requestTimeout`, 10 s):
+  | Cause | Line | Offered |
+  |---|---|---|
+  | No answer (no network, a timeout, a 5xx) | "No connection. Not sent to Ana." | Try Again, Send Later from Plain |
+  | The request is not accepted yet (403 `request_pending`) | "Ana hasn't accepted your request yet." | Send Later from Plain |
+  | A key or device change the person must see | "Plain needs to check a new key before it sends to Ana." | Send Later from Plain |
+  | Anything else only the app can settle (membership moved, a limit) | "Couldn't send to Ana from here." | Try Again, Send Later from Plain |
+  Try Again sends the same record (same id, the stored bytes if there are any). Send Later from
+  Plain lets the records go to the app's outbox, which holds, asks or retries as it does for its
+  own sends, and the sheet says "Saved. Open Plain to send it." Cancel deletes what was kept:
+  Cancel never sends later. If the sheet is swiped away or killed instead, the kept records go
+  to the app (the person tapped Send; nothing is lost without a word).
+- **The sheet.** The people grid is unchanged. Send shows the wait in place ("Sending", the
+  system's activity indicator, the accent fill kept), then a check and "Sent" on the same button
+  (`Motion.quick`, one bounce, the `success` haptic), and the sheet goes after
+  `ShareChoices.sentHoldMs` (0.9 s; 2 s under VoiceOver). While sending, and while a failure waits
+  for a choice, the picks, the search field and the note are fixed: they are what the records
+  hold. Signposts: `messages.share.send` now covers the whole send; `messages.share.later`.
+- **Server: nothing needed.** Every call and every answer used is in docs/messages-api.md §4, §5
+  and §14 as deployed.
+- **Left.** `sent_record` / `sent_audience` (S6.21) are still not written by anyone, as for the
+  app's own sends. A send the person cancelled after a lost answer may still have been accepted;
+  the app then shows it from its own queue copy (a dormant sending device gets no copy and would
+  not show it).
+- **Security review (Codex, one round).** Five findings, all fixed before merge: the snapshot's
+  pin forgot which devices had been removed, so a removed device could come back
+  (`ContactTrust.init(snapshotHead:state:removed:)`); a fetched page of list history was not
+  checked against the head the server advertised (now the pin's head must equal the list's hash);
+  a group with a blocked member was sealed from the sheet (now the app's to send); an unreadable
+  snapshot was treated as "conversation gone" and dropped the record (now kept for the app); and
+  Cancel after a failure could race the app's import (the sheet now waits for the discard, which
+  renames the record away before it removes it). Each has a test in `ShareSendTests`.
+- **Design review (Codex, one round).** Five findings, all taken: "It sends when you open Plain."
+  promised a send a pending request cannot keep, so the line is "Saved. Open Plain to send it.";
+  the note stays on screen (read-only) after a send that did not go, instead of looking lost; the
+  faces say "dimmed" to VoiceOver while the picks are fixed; "Send Later from Plain" wraps at
+  large text sizes and is never cut; and that line holds 2.2 s (one sentence), not the 4 s of a
+  two-sentence outcome. The captures also showed the notice above the link losing its last line
+  when it took more than one (on dev too, `share-partial`): the label now gives the height.

@@ -4,6 +4,40 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Site Comment hearts were per phone (2026-12-08, audit FE-136):** fixed on branch
+  messages-audit, not on dev yet. After a reinstall or on a new phone, comments the account liked
+  showed empty hearts. The hearts now come from the account (`GET /v1/comments/liked`), fetched
+  after launch, at sign-in and hourly at most when Plain comes to the front; a tap still fills at
+  once.
+- **A photo, video or file reply to a message request never went (2026-12-08, audit):** fixed on
+  branch messages-audit, not on dev yet. Found by the Android audit (OQ-55), not by a tester. A
+  text reply in a DM request accepted it; a reply with photos, a video or a file did not, and the
+  server refused its upload while the request stood, so it waited "for Ana to accept" a request
+  Ana had sent, for good. Every reply now accepts the request through one path, as text does
+  (`ReplyAcceptsTests`).
+- **A card's picture could be lost to a kill right after it arrived (2026-12-08, audit):** fixed
+  on branch messages-audit, not on dev yet. The picture's key lived in memory until it was
+  fetched, and the queue row was already acknowledged: Plain killed in that moment kept the card
+  without its picture for good, and one the network failed never tried again. The key is now
+  stored with the message, and each run fetches what still waits (`AckDurabilityTests`).
+- **A friend request's link card shows its picture (2026-12-07):** built on branch
+  `request-card-picture` (server and app; the server deploys first). Owner, asked "should that
+  card show its picture before you accept?" with the trade-off (anyone who has your username can
+  show you an image), chose "Show the picture". A link sent as the request's one message now goes
+  with its picture: the person asked sees it in Add Friends, on the request itself, and in the
+  conversation, before accepting. Only that one picture: a photo, a file or a second card's
+  picture still waits for the accept. Report and Block work as before. Until the server is
+  deployed, the card goes as its title and text, as today. docs/decisions.md, "A request's link
+  card shows its picture".
+- **A crash when a window closes while a link waits on the app check (2026-12-08):** fixed on
+  branch `nav-decision-crash`. Found by a test run: WebKit raised "Completion handler passed to
+  -[WebEngine.TabWebViewHandler webView:decidePolicyForNavigationAction:preferences:
+  decisionHandler:] was not called" and took 19 tests with it. The cause was in the app, not
+  the tests: a redirect hop of a link from another app waits on the "does an app take this?"
+  check, and if the window (and with it the pool) went meanwhile, the late answer found no pool
+  and dropped WebKit's handler unanswered, which crashes. A held decision is now always
+  answered: the pool cancels it as it goes, and one dropped unanswered cancels itself.
+
 - **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
   on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
   gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
@@ -172,6 +206,51 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   blocked person. No new setting: it follows Read Receipts (off: you neither send nor see
   typing). Older builds show nothing and are not disturbed. A message takes the bubble's place
   without a jump. docs/decisions.md, "Messages: typing indicators".
+- **Hardware-keyboard Return in the Messages composer was never checked (2026-12-08, inventory
+  review):** checked on branch small-fixes; no fix needed. The rule (docs/ui-reference.md,
+  "Composers"): on a hardware keyboard Return sends, Shift-Return makes a new line, and text still
+  being composed keeps Return. `ComposerTextView` already does this. The UI tests
+  (`KeyboardReturnTests/testComposerReturn`, `testCommentsComposerReturn`) skip on the test Macs'
+  simulators, which give the typed key to no text view (both skipped again on macdesk, 2026-12-08).
+  `ComposerReturnKeyTests` (FeatureUITests, iOS simulator) now reads the composer's key commands
+  and performs them as UIKit does: Return sends, Shift- and Option-Return add a line, composed
+  text and a read-only chat take no Return. It always runs.
+- **People Nearby on the Passport home looked dead (2026-12-08, inventory FE-120):** removed on
+  branch small-fixes. The Passport's home already showed no People Nearby since Add Friends took it
+  over (2026-12-07); what remained was the old drop-down's code, never shown, and the state it
+  drove. It is gone, and Add Friends' Nearby section is the one live place (docs/decisions.md,
+  "People Nearby lives in Add Friends only").
+- **Gallery perf budgets were set for the old spring (2026-12-08, inventory review):** changed on
+  branch small-fixes, the device pass must confirm them. `galleryMs` and `galleryTabMs` were 610
+  target / 750 fail, set for the 0.42 s spring; the spring has been 0.3 s since 2026-11-28. The
+  Duo's 15 device rows since then read 323.9-332.8 ms (gallery) and 306.4-313.4 ms (gallery tab).
+  Now 330/410 and 315/390 (perf/budgets.json, docs/research/perf-goals.md): target the Duo's best
+  plus under a frame, fail about 25% over its median for a slower phone.
+- **Sidebar and side pane flicks disagreed (2026-12-08, inventory review):** fixed on branch
+  small-fixes. `FixedChoices.sidePaneFlickVelocity` (500 pt/s) said it was the sidebar's flick
+  speed too, but the sidebar's drag hard-coded 600 pt/s. The sidebar now reads the same constant,
+  so a flick between 500 and 600 pt/s gets the sidebar's settle bounce (0.12) as it does on the
+  side pane's edge. `sidePaneDividerSlop` (6 pt) was never read: the divider's pan is a plain
+  `UIPanGestureRecognizer`, whose own start distance is larger and can't be set, so the value
+  could not act. It is gone, and decisions.md no longer claims a 6 pt start.
+- **`scripts/shot.sh` failed on the test iPhone 14 Pro (2026-12-08):** fixed on branch
+  small-fixes. It stopped with "no active display": a single-display iPhone reports neither
+  `active` nor `uniqueId` in `devicectl device info displays`, only `backlightState`. The script
+  now reads a missing `active` from the backlight (`activeOn`) and captures a primary display
+  without a display id. The Duo's two displays still report both fields and work as before.
+  Checked on the 14 Pro through the device queue (one LCD capture).
+- **The share sheet sends by itself (2026-12-07):** built on branch `share-send`, for the next
+  TestFlight once merged. Owner: "the share extension should send the message not have me open
+  the browser to send it that's a silly design". "Plain" in another app's share sheet now sends
+  from the sheet: pick people, add a note, tap Send; the button shows "Sending", then a check and
+  "Sent", and you are back in the app you were in. Plain never opens. The message is in the
+  chat, as sent, the next time you look. With no connection (or a request not accepted yet, or a
+  new key to check) the sheet says so in one line and offers Try Again and "Send Later from
+  Plain"; Cancel then sends nothing. Links and text; photos and a link's picture from the sheet
+  are a follow-up. The account key still never leaves the app; the extension uses only what it
+  could already read. Guarded by `ShareSendTests` (with Plain's engine running beside the
+  sheet's send), `LiveShareSendTests` (dev server) and `ShareSheetTests`. docs/decisions.md,
+  "Share sheet: Send sends".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's
@@ -438,7 +517,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
   itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
   header says "Hasn't accepted yet" under her name until she does. A link sent as the request
-  goes as its title and text, without the picture, on both phones. A tap on a message that
+  goes as its title and text, without the picture, on both phones (reversed the same day: see
+  "A friend request's link card shows its picture"). A tap on a message that
   really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
   `LivePendingRequestTests` (dev server), `MessagesUITests` and
   `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an

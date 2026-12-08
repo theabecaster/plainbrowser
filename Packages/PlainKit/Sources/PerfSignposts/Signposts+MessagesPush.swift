@@ -8,6 +8,9 @@ extension Signposts {
     public static let messagesNotificationOpen: StaticString = "messages.notification.open"
     /// Interval: the Share extension appearing, until its recipients are on screen.
     public static let messagesShareOpen: StaticString = "messages.share.open"
-    /// Interval: Send in the Share extension, until every handoff record is published.
+    /// Interval: Send (or Try Again) in the Share extension, until every pick is sent or has its
+    /// reason: the records, the sealing and the server's answers.
     public static let messagesShareSend: StaticString = "messages.share.send"
+    /// Event: Send Later from Plain, after a send that did not go.
+    public static let messagesShareLater: StaticString = "messages.share.later"
 }

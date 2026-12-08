@@ -112,6 +112,11 @@ extension FixedChoices {
     /// or lost the network mid-upload): a card picture is a few hundred KB, a minute covers a
     /// slow link, and a person never waits longer to see their own message leave.
     public static let messagesCardUploadWait: TimeInterval = 60
+    /// How long a share the extension already had accepted waits in the outbox before it may
+    /// be posted again: the import settles the row with the server's answer in the next
+    /// moment, and only if the app dies in between does the post happen (the server answers
+    /// it as a duplicate). Seconds, not a minute: the bubble must never look stuck.
+    public static let messagesHandoffSettleWait: TimeInterval = 10
 }
 
 extension FixedChoices {

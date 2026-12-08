@@ -181,6 +181,93 @@ func TestAttachments(t *testing.T) {
 	e.want(e.call("POST", fin, atok, nil), 410, "gone")
 }
 
+// Wire §8, §9 (owner, 2026-12-07): a DM request's one message may carry its
+// link card's picture. One card_image per request generation, before the
+// message; every other attachment in a request stays refused, and a blocked
+// pair gets nothing.
+func TestRequestCardImage(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	c := e.dmChat(ana, ad, ben)
+	path := "/v1/conversations/" + c.id.String()
+	pictures := func() int {
+		return e.count(`SELECT count(*) FROM attachments WHERE conversation_id = $1 AND request_generation IS NOT NULL`, c.id)
+	}
+
+	// Not a card picture: refused, and counted nowhere.
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "image", 10, 1).req), 403, "request_pending")
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "video", 10, 1).req), 403, "request_pending")
+	// Over the card_image size class: malformed, as anywhere.
+	over := newBlob(c.id, "card_image", 10, 1)
+	over.req["size"] = 25<<20 + 1
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), over.req), 400, "malformed")
+	if n := e.count(`SELECT count(*) FROM upload_counters WHERE account_id = $1`, ana.account); n != 0 {
+		t.Fatalf("a refusal counted: %d", n)
+	}
+
+	// The card's picture: once, for generation 1, within the day quota.
+	pic := newBlob(c.id, "card_image", 2048, 3)
+	r, url, hs := e.reserve(atok, pic)
+	e.want(r, 200, "")
+	id := r.Body["attachment_id"].(string)
+	if g := e.count(`SELECT request_generation FROM attachments WHERE id = $1`, id); g != 1 {
+		t.Fatalf("generation %d", g)
+	}
+	if n := e.count(`SELECT n FROM upload_counters WHERE account_id = $1`, ana.account); n != 1 {
+		t.Fatalf("quota counted %d", n)
+	}
+	if err := e.bucket.Upload(e.secret(url), hs, pic.body); err != nil {
+		t.Fatal(err)
+	}
+	e.want(e.call("POST", "/v1/attachments/"+id+"/finalize", atok, nil), 200, "")
+	// A second card picture for the same request: refused.
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "card_image", 10, 2).req), 403, "request_pending")
+	// The recipient fetches it before accepting; it can't attach anything itself.
+	e.secret(e.want(e.call("GET", "/v1/attachments/"+id, btok, nil), 200, "").Body["url"].(string))
+	e.want(e.idem("POST", "/v1/attachments", btok, ids.NewV7(e.clock.Now()), newBlob(c.id, "card_image", 10, 1).req), 403, "request_pending")
+
+	// The message goes; after it, nothing more.
+	c.say(ana, atok, protocol.NotifyNormal)
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "card_image", 10, 4).req), 403, "request_pending")
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "image", 10, 4).req), 403, "request_pending")
+
+	// Deleted: the next message is a new request, generation 2, with its own one picture.
+	e.want(e.call("DELETE", path+"/request", btok, map[string]any{"generation": 1}), 204, "")
+	r = e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "card_image", 10, 5).req), 200, "")
+	if g := e.count(`SELECT request_generation FROM attachments WHERE id = $1`, r.Body["attachment_id"]); g != 2 {
+		t.Fatalf("generation %d", g)
+	}
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "card_image", 10, 6).req), 403, "request_pending")
+	if pictures() != 2 {
+		t.Fatalf("%d request pictures", pictures())
+	}
+
+	// Accepted: attachments as anywhere, and none of them is a request's.
+	c.say(ana, atok, protocol.NotifyNormal)
+	e.want(e.call("POST", path+"/accept", btok, nil), 204, "")
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "card_image", 10, 7).req), 200, "")
+	e.want(e.idem("POST", "/v1/attachments", atok, ids.NewV7(e.clock.Now()), newBlob(c.id, "image", 10, 7).req), 200, "")
+	if pictures() != 2 {
+		t.Fatalf("%d request pictures", pictures())
+	}
+
+	// A blocked pair: no picture either way, as before.
+	cat, _, ctok := e.signUp("cat")
+	cd := cat.first(ctok)
+	dan, _, dtok := e.signUp("dan")
+	dan.first(dtok)
+	d := e.dmChat(cat, cd, dan)
+	e.want(e.call("PUT", "/v1/blocks/"+cat.account.String(), dtok, nil), 204, "")
+	e.want(e.idem("POST", "/v1/attachments", ctok, ids.NewV7(e.clock.Now()), newBlob(d.id, "card_image", 10, 1).req), 403, "request_pending")
+	e.want(e.call("DELETE", "/v1/blocks/"+cat.account.String(), dtok, nil), 204, "")
+	e.want(e.call("PUT", "/v1/blocks/"+dan.account.String(), ctok, nil), 204, "")
+	e.want(e.idem("POST", "/v1/attachments", ctok, ids.NewV7(e.clock.Now()), newBlob(d.id, "card_image", 10, 1).req), 403, "request_pending")
+}
+
 // Wire §9: reserve's checks, the request rule and the day quota.
 func TestAttachmentReserveRefusals(t *testing.T) {
 	e := newDeviceEnv(t)

@@ -40,6 +40,12 @@ actor FakeServer: MessagesTransport {
     /// The one `message` bundle a DM request's sender may have in it (api §8), as conversation id
     /// and sender.
     private var requestMessages: Set<String> = []
+    /// The one card picture a DM request's sender may reserve for that message, by the same key.
+    private var requestCardImages: Set<String> = []
+    /// A server from before 2026-12-07: a request takes no attachment at all, a card's picture
+    /// included.
+    var refusesRequestCardImages = false
+    func setRefusesRequestCardImages(_ on: Bool) { refusesRequestCardImages = on }
     /// True when `me` may not reserve attachments in `c` (api §8, §9): its own membership is a
     /// request, or the DM is one for the other member, asked by `me`.
     private func inRequest(_ c: Conversation, _ me: ID16) -> Bool {
@@ -105,6 +111,7 @@ actor FakeServer: MessagesTransport {
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
     private(set) var requests: [String] = []
+    private var requestsBy: [String: [String]] = [:]
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
     private(set) var duplicateBundles = 0
@@ -112,6 +119,9 @@ actor FakeServer: MessagesTransport {
     /// without one, such as receipts, are left out): what the server would push on
     /// (notifications spec §5).
     private(set) var messageNotifies: [[String]] = []
+    /// Bundles that came again under an id already taken, with other bytes (`id_reused`).
+    private(set) var reusedIDs = 0
+    private var dedupHashes: [String: Data] = [:]
     /// Every sealed envelope's bytes, to show no plaintext leaves a device.
     private(set) var ciphertexts: [Data] = []
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
@@ -159,9 +169,16 @@ actor FakeServer: MessagesTransport {
         for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
     }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
+    /// Envelope rows still queued for an account's devices: none once its devices acknowledged them.
+    func queuedEnvelopes(_ account: String) -> Int {
+        (accounts[account]?.devices.keys).map { $0.reduce(0) { n, d in n + (queues[d] ?? []).filter { $0["kind"] as? String == "envelope" }.count } } ?? 0
+    }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
+    /// The same, for the requests one client made (its `Plain-Client` header): the Share
+    /// extension's alone, apart from what the app's engine sends meanwhile.
+    func count(_ path: String, by client: String) -> Int { (requestsBy[client] ?? []).filter { $0.contains(path) }.count }
     /// Requests that are exactly "METHOD /path".
     func exact(_ request: String) -> Int { requests.filter { $0 == request }.count }
 
@@ -229,6 +246,11 @@ actor FakeServer: MessagesTransport {
 
     /// A hostile server: the account's list history comes back in reverse order.
     func reverseListHistory(_ name: String) { reversedHistory.insert(name) }
+    /// A server that shows an account's current list and none of the lists before it.
+    func withholdListHistory(_ name: String) {
+        lists[name] = []
+        listLog[name] = []
+    }
     private var reversedHistory: Set<String> = []
 
     private func logList(_ name: String, _ list: [String: Any]?) {
@@ -273,10 +295,14 @@ actor FakeServer: MessagesTransport {
     func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
 
     /// The server goes back to the list `rememberList` kept for that account.
-    func restoreList(of name: String) {
+    /// - Parameter shown: `GET .../devices` shows the older list too (the Share extension reads
+    ///   lists only there).
+    func restoreList(of name: String, shown: Bool = false) {
         guard let id = accounts[name]?.id else { return }
         behind[id] = remembered[name]
+        if shown { shownBehind.insert(id) }
     }
+    private var shownBehind: Set<ID16> = []
 
     // Typing (api §10).
     private var typingMarks: [String: UInt64] = [:]
@@ -383,6 +409,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
         }
@@ -468,6 +495,28 @@ actor FakeServer: MessagesTransport {
     private func session(_ request: URLRequest) -> (name: String, device: ID16?)? {
         guard let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ") else { return nil }
         return sessions[String(header.dropFirst(7))]
+    }
+
+    /// Ends `me`'s request in `id`, if it has one (api §8): it accepts the account that asked,
+    /// which hears of it in a DM; `me`'s other devices hear of it either way. `POST …/accept`
+    /// and a reply's `message` bundle both do it.
+    private func acceptRequest(_ id: ID16, me: Account, except: ID16?) {
+        guard let conversation = conversations[id], let by = conversation.requests[me.id] else { return }
+        accept(me.id, by)
+        conversations[id]?.requests[me.id] = nil
+        if !conversation.isGroup, !losesRequestAccepted, let name = byID[by], let a = accounts[name] {
+            for device in a.devices.keys.sorted() {
+                enqueue([
+                    "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
+                ], to: device)
+            }
+        }
+        for device in me.devices.keys.sorted() where device != except {
+            enqueue([
+                "kind": "conversation_state", "at": nowMs(), "conversation_id": id.uuidString, "state": "accepted",
+                "generation": conversation.isGroup ? NSNull() : 1 as Any, "muted_until": NSNull(),
+            ], to: device)
+        }
     }
 
     private func enqueue(_ row: [String: Any], to device: ID16) {
@@ -685,7 +734,8 @@ actor FakeServer: MessagesTransport {
             guard let id = ID16(uuidString: parts[2]), let name = byID[id], let a = accounts[name] else { return error(404, "not_found") }
             let now = nowMs()
             return (200, [
-                "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false, "list": a.list as Any? ?? NSNull(),
+                "account_id": a.id.uuidString, "handle": a.handle as Any? ?? NSNull(), "deleted": false,
+                "list": (shownBehind.contains(a.id) ? behind[a.id] : nil) ?? a.list as Any? ?? NSNull(),
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
                     // The current window's prekey and the next (api §4); the fake sends the first two.
                     _ = now
@@ -747,7 +797,14 @@ actor FakeServer: MessagesTransport {
             guard ["image", "video", "card_image"].contains(kind), (1...(kind == "video" ? 100 << 20 : 25 << 20)).contains(size)
             else { return error(400, "malformed") }
             guard let c = conversations[conversation], c.members.contains(me.id) else { return error(403, "not_member") }
-            if inRequest(c, me.id) { return error(403, "request_pending") }
+            if inRequest(c, me.id) {
+                // The one exception (api §8, §9; owner 2026-12-07): the asker's card picture for
+                // the request's one message, once, before that message. An old deploy refuses it.
+                let asked = c.requests[me.id] == nil, key = conversation.uuidString + me.id.uuidString
+                guard asked, kind == "card_image", !refusesRequestCardImages, !requestMessages.contains(key),
+                      requestCardImages.insert(key).inserted
+                else { return error(403, "request_pending") }
+            }
             let id = ID16.random()
             reservedKinds.append(kind)
             attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)
@@ -791,6 +848,9 @@ actor FakeServer: MessagesTransport {
             }
             let key = device.uuidString + bundle.clientID.uuidString
             if var first = dedup[key] {
+                // The same id with other bytes (api §5 check 4, `id_reused`): a second seal of a
+                // bundle that was already in. Counted, so a test can say it never happened.
+                if dedupHashes[key] != bundle.hash.data { reusedIDs += 1 }
                 duplicateBundles += 1
                 first["duplicate"] = true
                 return (200, first)
@@ -799,6 +859,11 @@ actor FakeServer: MessagesTransport {
             if !conversation.isGroup, conversation.requests.contains(where: { $0.key != me.id && $0.value == me.id }),
                bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
                 guard requestMessages.insert(bundle.conversationID.uuidString + me.id.uuidString).inserted else { return error(403, "request_pending") }
+            }
+            // A reply accepts: the sender's own request ends (api §8).
+            if conversation.requests[me.id] != nil, bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
+                acceptRequest(bundle.conversationID, me: me, except: device)
+                conversation.requests[me.id] = nil
             }
             conversation.seq += 1
             conversations[bundle.conversationID] = conversation
@@ -817,6 +882,7 @@ actor FakeServer: MessagesTransport {
             }
             let answer: [String: Any] = ["seq": conversation.seq, "accepted_at": at, "duplicate": false]
             dedup[key] = answer
+            dedupHashes[key] = bundle.hash.data
             return (200, answer)
         case (_, "conversations") where parts.count >= 3:
             guard let id = ID16(uuidString: parts[2]) else { return error(404, "not_found") }
@@ -944,23 +1010,7 @@ actor FakeServer: MessagesTransport {
                 // Ends this account's request: it accepts the account that asked, which hears of it
                 // in a DM; its own other devices hear of it either way (api §8).
                 guard conversation.members.contains(me.id) else { return error(404, "not_found") }
-                if let by = conversation.requests[me.id] {
-                    accept(me.id, by)
-                    conversations[id]?.requests[me.id] = nil
-                    if !conversation.isGroup, !losesRequestAccepted, let name = byID[by], let a = accounts[name] {
-                        for device in a.devices.keys.sorted() {
-                            enqueue([
-                                "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
-                            ], to: device)
-                        }
-                    }
-                    for device in me.devices.keys.sorted() where device != session.device {
-                        enqueue([
-                            "kind": "conversation_state", "at": nowMs(), "conversation_id": id.uuidString, "state": "accepted",
-                            "generation": conversation.isGroup ? NSNull() : 1 as Any, "muted_until": NSNull(),
-                        ], to: device)
-                    }
-                }
+                acceptRequest(id, me: me, except: session.device)
                 return (204, nil)
             }
             if method == "POST", tail == "read" {

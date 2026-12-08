@@ -12836,6 +12836,14 @@ and the top of Pay, and the page never moved).
 - **The form's submit button counts too.** Besides the first control after the field that the
   capsule covers, the reveal clears the form's submit button when the move would leave it under
   the capsule, when it fits on screen with the focused field (`__plainAutoFill.reveal`).
+- **Gaps that let the field and Pay fit on the SE.** The reveal keeps 4 pt between what it
+  clears and the capsule, and 4 pt above the focused field (16 and 8 before): on the SE the card
+  number and Pay are 284 pt apart in a 292 pt space, and the old gaps made Pay "not fit".
+- **A short page gets the room to move.** A checkout's last step can be shorter than the screen:
+  the move is no longer held to the scroll range's end, and the shell adds what is missing to
+  the room under the page while the capsule shows (never less while it shows, none after).
+- **Only this window's keyboard counts** (the key window, a keyboard over this view), and a
+  keyboard that starts moving again drops a measure in flight.
 - **The engine measures, the shell moves** (`Tab.autoFillRevealOffset`): one owner for the
   motion, and a measure taken for a field that has lost the focus since returns nil, so a stale
   measure never shows or moves anything.

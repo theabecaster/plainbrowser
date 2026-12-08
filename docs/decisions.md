@@ -11762,7 +11762,8 @@ elegantly". Research and the per-platform table: `docs/research/post-viewing.md`
   owns its web view as any tab's, and the post frame is tab state already, so the viewer needed
   no second kind of web view and no second frame. The store never hears of the page: no card in
   the switcher, no row, no saved state, no iCloud tab, no relaunch restore, no `PostFrames`
-  entry. Considered: a hidden entry in `TabStore` (every list, count and sync path would need to
+  entry. The pool writes nothing of it to disk either (`Tab.isDetached`: no state file, no
+  thumbnail), so a crash leaves no trace of a post that was only looked at. Considered: a hidden entry in `TabStore` (every list, count and sync path would need to
   skip it), and a separate web view outside the pool (the pool owns every web view; and a
   promotion would then have to reload).
 - **"Open as Tab" moves the same web view.** `EngineTabs.adoptDetached` puts the page's id in
@@ -11803,7 +11804,8 @@ elegantly". Research and the per-platform table: `docs/research/post-viewing.md`
   A swipe down on the header drives the closing zoom under the finger, by the opener swipe's
   commit share and flick speed.
 - **A window the page opens** (`window.open`, `target=_blank`) promotes the viewer first, so the
-  new tab has an opener in the list. `window.close()` closes the viewer.
+  new tab has an opener in the list; while the viewer is still opening or closing, the window
+  is refused. `window.close()` closes the viewer.
 - **Signposts:** `postViewer.open` and its first frame, `postViewer.ready` (the tap until the
   post can be watched: the page's load ended, or the embed shows), `postViewer.close`,
   `postViewer.promote`, `postViewer.warmDrop`, `postViewer.menu`.

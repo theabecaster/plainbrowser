@@ -456,7 +456,8 @@ A card's tap in a conversation opens its post in a viewer over the chat
   Messages, or the page area beside the side pane), `PostViewerState` (phases, the post shown,
   the one kept warm and until when), `PostViewerSwipe` (the swipe down).
 - **The page is a detached tab**: `EngineTabs.makeDetachedTab()` asks the pool for a `Tab` that
-  the `TabStore` never lists. The pool owns its web view and its post frame as any tab's.
+  the `TabStore` never lists (`Tab.isDetached`: the pool saves no state file or thumbnail for
+  it). The pool owns its web view and its post frame as any tab's.
   `adoptDetached` (Open as Tab) adds its id to the store; `show(tab)` then re-parents the same
   web view (`WebViewPool.attach`). `closeDetached` releases it.
 - **ShellUI**: `PostViewerView` (the header and the page's place) and

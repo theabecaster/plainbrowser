@@ -158,8 +158,12 @@ public struct EmbedHostPage: Sendable {
     /// whole player and its controls are on screen without a scroll (`fillsFrame`).
     public func html(dark: Bool, framed: Bool = false) -> String {
         let ground = framed ? "transparent" : dark ? "#000000" : "#FFF6E6"
-        let size = framed && fillsFrame
-            ? "height:100vh;" : "aspect-ratio:\(String(format: "%.4f", aspectRatio));"
+        let ratio = String(format: "%.4f", aspectRatio)
+        // A player that keeps its shape in the frame fits both ways: full width, or as tall as
+        // the frame (a short landscape stage) with its controls on screen, centered.
+        let size = framed && fillsFrame ? "height:100vh;"
+            : framed && !measuresItself ? "aspect-ratio:\(ratio);width:min(100vw,calc(100vh * \(ratio)));margin:0 auto;"
+            : "aspect-ratio:\(ratio);"
         // The iframe may use autoplay (after the user's tap), encrypted media, picture in picture
         // and full screen; never the camera, microphone or location.
         return """

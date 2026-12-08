@@ -42,6 +42,20 @@ import Testing
         #expect(!EmbedDocumentCheck.showsPost(threadsRefusedSpanish, on: .threads))
     }
 
+    /// The read follows redirects on the platform's own site over https, nowhere else.
+    @Test func theReadStaysOnThePlatformsSite() {
+        let follows = { (address: String, platform: SocialLink.Platform) in
+            EmbedDocumentCheck.mayFollow(URL(string: address), on: platform)
+        }
+        #expect(follows("https://m.facebook.com/plugins/video.php?href=x", .facebook))
+        #expect(follows("https://www.threads.net/@a/post/b/embed/", .threads))
+        #expect(!follows("http://m.facebook.com/plugins/video.php", .facebook))
+        #expect(!follows("https://facebook.com.evil.example/x", .facebook))
+        #expect(!follows("https://evilfacebook.com/x", .facebook))
+        #expect(!follows("https://www.threads.com/x", .facebook))
+        #expect(!follows("https://www.reddit.com/x", .reddit))
+    }
+
     /// A document of another shape (the platform changed it, a consent page) shows the post:
     /// the embed's own signs decide, never a wall for a playable post.
     @Test func anUnknownDocumentShowsThePost() {
@@ -82,7 +96,8 @@ import Testing
         let video = EmbedHostPage(try link("https://www.facebook.com/watch/?v=10153231379946729"))
         #expect(!video.fillsFrame)
         let html = video.html(dark: true, framed: true)
-        #expect(html.contains("aspect-ratio:1.7778") && !html.contains("100vh") && html.contains("background:transparent"))
+        #expect(html.contains("aspect-ratio:1.7778;width:min(100vw,calc(100vh * 1.7778))") && !html.contains("height:100vh"))
+        #expect(html.contains("background:transparent"))
         let reel = EmbedHostPage(try link("https://www.facebook.com/reel/1234567890123456/"))
         #expect(reel.fillsFrame && reel.html(dark: true, framed: true).contains("height:100vh"))
     }

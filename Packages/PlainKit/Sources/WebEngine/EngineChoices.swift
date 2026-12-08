@@ -200,9 +200,10 @@ nonisolated public enum EngineChoices {
         return "Mozilla/5.0 (iPhone; CPU iPhone OS \(version.majorVersion)_\(version.minorVersion) like Mac OS X) "
             + "AppleWebKit/605.1.15 (KHTML, like Gecko) " + applicationNameForUserAgent
     }
-    /// An embed document's read gives up after this: the embed's own signs decide then. Well
-    /// inside `postFrameLoadWait`, so a slow read never turns a shown post into a fallback.
-    static let embedDocumentTimeout: TimeInterval = 8
+    /// An embed document's read gives up after this in all (a deadline, not an idle timeout):
+    /// the embed's own signs decide then. Well inside `postFrameLoadWait`, so a slow read never
+    /// turns a shown post into a fallback.
+    static let embedDocumentTimeout: TimeInterval = 6
     /// The documents read are 40 to 65 KB (Facebook's video embed, Threads' post, 2026-12-08).
     /// A far larger one is not the page the rules know.
     static let embedDocumentMaxBytes = 2_000_000

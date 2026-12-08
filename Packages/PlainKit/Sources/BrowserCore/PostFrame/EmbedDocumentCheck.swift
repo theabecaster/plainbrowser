@@ -17,6 +17,19 @@ public enum EmbedDocumentCheck {
         return link.platform == .facebook || link.platform == .threads
     }
 
+    /// Whether the read may follow a redirect to `url`: https, on the platform's own site only
+    /// (Facebook's video embed redirects `www.` to `m.facebook.com`). Anything else ends the
+    /// read, which then shows the post.
+    public static func mayFollow(_ url: URL?, on platform: SocialLink.Platform) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host()?.lowercased() else { return false }
+        let sites: [String] = switch platform {
+        case .facebook: ["facebook.com"]
+        case .threads: ["threads.com", "threads.net"]
+        default: []
+        }
+        return sites.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     /// Whether the embed's document shows the post. The signs are the document's structure, not
     /// its words, which follow the visitor's language ("Video no disponible"):
     /// - Facebook: a video it plays names it (`videoID`) and its file (`.mp4`); the refusal has

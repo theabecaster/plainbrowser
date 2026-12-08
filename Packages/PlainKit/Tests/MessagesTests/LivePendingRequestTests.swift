@@ -44,7 +44,7 @@ struct LivePendingRequestTests {
             let texts = await ben.texts(in: conversation)
             return asked && texts == ["card:https://example.com/trail:this one"]
         }
-        func shown(_ device: TestDevice) async -> MessageCard? {
+        @Sendable func shown(_ device: TestDevice) async -> MessageCard? {
             if case .card(let card, _)? = await media.item(link, on: device, in: conversation)?.content { card } else { nil }
         }
         try await eventually("Ben's card has its picture", seconds: 30) { await shown(ben)?.imageFile != nil }

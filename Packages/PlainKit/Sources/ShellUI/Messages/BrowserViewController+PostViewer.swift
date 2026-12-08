@@ -211,6 +211,11 @@ extension BrowserViewController {
         let viewerView = PostViewerView()
         viewerView.onClose = { [weak self] in self?.closePostViewer() }
         viewerView.onOpenAsTab = { [weak self] in self?.promotePostViewer() }
+        viewerView.onBack = { [weak self] in
+            // The full site's first page goes back to the post frame it came from.
+            guard let tab = self?.messagesUI.viewer.tab, !tab.returnToPostFrame() else { return }
+            tab.goBack()
+        }
         viewerView.onShare = { [weak self] source in self?.sharePostViewer(from: source) }
         viewerView.onCopyLink = { [weak self] in self?.copyPostViewerLink() }
         viewerView.dismissPan.addTarget(self, action: #selector(postViewerPanned(_:)))
@@ -251,6 +256,7 @@ extension BrowserViewController {
             // A framed post's own header says who posted it: the viewer's says where it is from.
             viewerView.setTitle(tab.showsPostFrame ? nil : new.title, url: new.shownAddress ?? self.viewerUI.content?.url)
             viewerView.setProgress(tab.progress, isLoading: new.isLoading)
+            viewerView.setCanGoBack(new.canGoBack || tab.returnsToPostFrame)
         }
         viewer.readyWatch?.cancel()
         if reused {

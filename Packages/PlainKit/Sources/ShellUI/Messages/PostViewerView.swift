@@ -14,6 +14,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     let dismissPan = UIPanGestureRecognizer()
 
     var onClose: (() -> Void)?
+    var onBack: (() -> Void)?
     var onOpenAsTab: (() -> Void)?
     var onShare: ((UIView) -> Void)?
     var onCopyLink: (() -> Void)?
@@ -21,6 +22,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     private let header = UIView()
     private let hairline = UIView()
     private let closeButton = UIButton(configuration: .plain())
+    private let backButton = UIButton(configuration: .plain())
     private let tabButton = UIButton(configuration: .plain())
     private let moreButton = UIButton(configuration: .plain())
     private let titleLabel = UILabel()
@@ -48,6 +50,13 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         closeButton.accessibilityLabel = String(localized: "Close")
         closeButton.accessibilityIdentifier = "postViewer.close"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
+
+        backButton.configuration?.image = UIImage(glyph: .back, size: .header)
+        backButton.tintColor = Palette.ink
+        backButton.accessibilityLabel = String(localized: "Back")
+        backButton.accessibilityIdentifier = "postViewer.back"
+        backButton.isHidden = true
+        backButton.addAction(UIAction { [weak self] _ in self?.onBack?() }, for: .primaryActionTriggered)
 
         var tab = UIButton.Configuration.plain()
         tab.image = UIImage(glyph: .open, size: .row)
@@ -97,7 +106,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         progressBar.isUserInteractionEnabled = false
 
         header.accessibilityIdentifier = "postViewer.header"
-        for view in [closeButton, titleLabel, hostLabel, tabButton, moreButton, hairline, progressBar] { header.addSubview(view) }
+        for view in [closeButton, backButton, titleLabel, hostLabel, tabButton, moreButton, hairline, progressBar] { header.addSubview(view) }
         pageContainer.backgroundColor = Palette.background
         pageContainer.clipsToBounds = true
         addSubview(pageContainer)
@@ -120,6 +129,13 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         hostLabel.text = title.isEmpty ? nil : host
         hostLabel.isHidden = hostLabel.text == nil
         header.accessibilityLabel = [titleLabel.text, hostLabel.text].compactMap { $0 }.joined(separator: ", ")
+        setNeedsLayout()
+    }
+
+    /// Back shows only with a page to go back to (the viewer's page went on from the post).
+    func setCanGoBack(_ canGoBack: Bool) {
+        guard backButton.isHidden == canGoBack else { return }
+        backButton.isHidden = !canGoBack
         setNeedsLayout()
     }
 
@@ -205,7 +221,8 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         closeButton.frame = placed(CGRect(x: left, y: buttonY, width: target, height: target))
         moreButton.frame = placed(CGRect(x: right - target, y: buttonY, width: target, height: target))
         // The words keep at least a third of the row; "Open as Tab" shrinks to its symbol past that.
-        let textLeft = left + target + Spacing.xs
+        backButton.frame = placed(CGRect(x: left + target, y: buttonY, width: target, height: target))
+        let textLeft = left + target * (backButton.isHidden ? 1 : 2) + Spacing.xs
         let room = moreButton.frame.minX - textLeft
         let wanted = ceil(tabButton.sizeThatFits(CGSize(width: room, height: target)).width)
         let tabWidth = min(wanted, max(target, room * 2 / 3))

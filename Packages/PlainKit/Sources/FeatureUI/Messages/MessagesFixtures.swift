@@ -882,11 +882,23 @@ extension MessagesFixtureModel {
             handle: "cityrunners", caption: "Sunday long run moves to the river path while the bridge is closed. Same time, same coffee."
         ),
         PostCard(url: URL(string: "https://www.instagram.com/p/CPrivate000/")!, platform: .instagram),
-        PostCard(
-            url: URL(string: "https://www.instagram.com/p/DSquare4567/")!, platform: .instagram, authorName: "Ivy Tran", handle: "ivy.tran",
-            caption: "Found this little guy on the trail.", imageAspect: 1
-        ),
+        squareCard,
     ]
+
+    /// The square photo's card. `-PlainFixturePost <address>` (captures and UI tests of the post
+    /// viewer) gives it a real post's address, so its tap opens something that plays.
+    private nonisolated static let squareCard: PostCard = {
+        let arguments = ProcessInfo.processInfo.arguments
+        var url = URL(string: "https://www.instagram.com/p/DSquare4567/")!
+        if let index = arguments.firstIndex(of: "-PlainFixturePost"), index + 1 < arguments.count,
+           let asked = URL(string: arguments[index + 1]), asked.scheme == "https" {
+            url = asked
+        }
+        return PostCard(
+            url: url, platform: SocialLink(url)?.platform, authorName: "Ivy Tran", handle: "ivy.tran",
+            caption: "Found this little guy on the trail.", imageAspect: 1
+        )
+    }()
 }
 
 /// The made-up cards' pictures: soft two-color washes with a sun, drawn once.

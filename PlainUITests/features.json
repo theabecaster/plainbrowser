@@ -594,6 +594,7 @@
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessagesMediaCaptureTests",
+        "PostViewerCaptureTests",
         "MessagesMediaPerfTests"
       ]
     },

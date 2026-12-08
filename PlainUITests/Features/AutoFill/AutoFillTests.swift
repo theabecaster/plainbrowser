@@ -79,6 +79,47 @@ final class AutoFillTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 
+    /// From the moment the capsule first shows (the keyboard still rising, the page still moving)
+    /// it never sits on the focused field, on the field after it or on the form's Pay button,
+    /// and it is clear again after a turn to landscape and back (docs/decisions.md, "AutoFill's
+    /// capsule at its first show"). On the SE the card number's capsule used to land on the name
+    /// on card and on Pay.
+    func testTheCapsuleLeavesTheFieldAndPayClearFromItsFirstShow() throws {
+        let app = try launch(seed: "card")
+        open("/checkout-card", in: app)
+        let number = field("Card number", in: app)
+        let next = [field("Name on card", in: app), app.webViews.buttons["Pay $42.00"]]
+        let bar = app.otherElements["autoFill.bar"]
+        number.tap()
+        XCTAssertTrue(bar.waitFor(timeout: 5), "the suggestion did not show")
+        assertClear(bar, of: number, and: next, for: 1.5, "at its first show")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(1.5)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width })
+        pause(1)
+        if bar.exists { assertClear(bar, of: number, and: next, for: 0.5, "after a turn") }
+    }
+
+    /// Samples the capsule's place for `seconds`: never on `focused`; never on a control of
+    /// `next` that is above the keyboard's top (the capsule's bottom plus its margin), the ones
+    /// the keyboard's own Next reaches aside.
+    private func assertClear(
+        _ bar: XCUIElement, of focused: XCUIElement, and next: [XCUIElement], for seconds: TimeInterval, _ when: String
+    ) {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            let capsule = bar.frame
+            guard !capsule.isEmpty else { continue }
+            XCTAssertFalse(capsule.intersects(focused.frame), "the capsule covers the focused field \(when): \(capsule) \(focused.frame)")
+            for control in next {
+                let frame = control.frame
+                guard frame.minY < capsule.maxY + 8 else { continue }
+                XCTAssertFalse(capsule.intersects(frame), "the capsule covers \(control.label) \(when): \(capsule) \(frame)")
+            }
+        } while Date() < end
+    }
+
     func testACancelledAskFillsNothingAndKeepsTheSuggestion() throws {
         let app = try launch(auth: "cancel")
         open("/checkout-card", in: app)

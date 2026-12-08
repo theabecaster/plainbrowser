@@ -81,6 +81,15 @@ struct AutoFillEngineTests {
         let path = request.path.split(separator: "?").first.map(String.init) ?? request.path
         switch path {
         case "/checkout": return .html(checkout)
+        case "/reveal":
+            // The card number, the name on card and Pay close under it, then a long page.
+            return .html(Pages.page(title: "Reveal", body: """
+                <div style="height:100px"></div>
+                <form style="margin:0"><input id=number autocomplete=cc-number style="display:block;height:30px;margin:0 0 10px">
+                <input id=name autocomplete=cc-name style="display:block;height:30px;margin:0 0 10px">
+                <button id=pay style="display:block;height:40px;margin:0">Pay</button></form>
+                <div style="height:3000px"></div>
+                """))
         case "/trap": return .html(trap)
         case "/card-frame": return .html(cardFrame)
         case "/number-frame": return .html(Pages.page(title: "N", body: "<input id=number autocomplete=cc-number>"))
@@ -194,6 +203,28 @@ struct AutoFillEngineTests {
         try await page("document.activeElement.blur()", in: harness, tab: tab)
         try await waitUntil("blur") { tab.autoFillOffer == nil }
         #expect(harness.host.autoFillOffers.last == .some(nil))
+    }
+
+    /// The bar over the keyboard covers the name on card, and moving the page that clears it
+    /// would leave Pay under the bar: the reveal clears Pay too (it fits with the focused field).
+    @Test func theRevealClearsTheNextFieldAndTheFormsPayButton() async throws {
+        let harness = try await Harness(route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = try await open("/reveal", in: harness, trusted: true)
+        #expect(try await focus("number", in: harness, tab: tab)?.group == .card)
+        let rects = try #require(try await page("""
+            const r = (id) => document.getElementById(id).getBoundingClientRect();
+            const view = window.visualViewport;
+            return [view ? view.offsetTop + view.height : innerHeight, r('name').bottom, r('pay').bottom]
+            """, in: harness, tab: tab) as? [Double])
+        let (viewBottom, nameBottom, payBottom) = (rects[0], rects[1], rects[2])
+        // The bar's top 10 px above the name's bottom.
+        let barTop = nameBottom - 10
+        let scrollView = try #require(harness.pool.scrollView(for: tab))
+        let before = scrollView.contentOffset.y
+        let target = try #require(await tab.autoFillRevealOffset(clearance: viewBottom - barTop))
+        let lift = (target - before) / scrollView.zoomScale
+        #expect(abs(lift - (payBottom - barTop + 8)) < 1.5, "moved \(lift), Pay's bottom \(payBottom), bar \(barTop)")
     }
 
     @Test func typingPutsTheOfferAwayAndAnEmptyFieldBringsItBack() async throws {

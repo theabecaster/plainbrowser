@@ -513,13 +513,26 @@ enum AutoFillScripts {
                 const scope = el.form || el.closest('form') || el.getRootNode();
                 const after = [...scope.querySelectorAll('input,select,textarea,button')].filter((x) =>
                   x !== el && x.type !== 'hidden' && !x.disabled && (el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING));
+                const fits = (r) => r.bottom - rect.top <= bottom - top - 16;
+                // Covered by the bar once the page has moved up by `lift`: under it, not wholly
+                // under the keyboard (the keyboard's own Next reaches those).
+                const covered = (r, lift) => r.width >= 8 && r.height >= 8 && r.bottom - lift > bottom
+                  && r.top - lift < bottom + clearance;
+                const lift = () => Math.max(0, want - bottom + 8);
                 for (const x of after.slice(0, 20)) {
                   const r = x.getBoundingClientRect();
                   if (r.width < 8 || r.height < 8 || r.bottom <= bottom) continue;
-                  // Under the keyboard, not the bar: the keyboard's own Next reaches it.
                   if (r.top >= bottom + clearance) break;
-                  if (r.bottom - rect.top <= bottom - top - 16) want = Math.max(want, r.bottom);
+                  if (fits(r)) want = Math.max(want, r.bottom);
                   break;
+                }
+                // The form's own submit button (a checkout's Pay), also where the move above
+                // brings it under the bar: cleared too when it fits with the field.
+                const submit = after.find((x) => (x.localName === 'button' && (x.type || 'submit') === 'submit')
+                  || (x.localName === 'input' && (x.type === 'submit' || x.type === 'image')));
+                if (submit) {
+                  const r = submit.getBoundingClientRect();
+                  if (covered(r, lift()) && fits(r)) want = Math.max(want, r.bottom);
                 }
               }
               if (want <= bottom) return 0;

@@ -68,9 +68,11 @@ extension Tab {
         pool?.holdAutoFill(offer, in: self) ?? false
     }
 
-    /// Scrolls the focused field clear of a bar `clearance` points tall over the keyboard.
-    public func revealAutoFillField(clearance: CGFloat) {
-        pool?.revealAutoFillField(in: self, clearance: clearance)
+    /// Where the page must scroll (`contentOffset.y`) so the focused field, the control after
+    /// it and the form's submit button are clear of a bar `clearance` points tall over the
+    /// keyboard: where it is when nothing needs to move, nil when the focus changed meanwhile.
+    public func autoFillRevealOffset(clearance: CGFloat) async -> CGFloat? {
+        await pool?.autoFillRevealOffset(in: self, clearance: clearance)
     }
 }
 
@@ -504,28 +506,30 @@ extension WebViewPool {
         )
     }
 
-    func revealAutoFillField(in tab: Tab, clearance: CGFloat) {
-        guard let slot = slot(for: tab), slot.autoFill.active != nil else { return }
+    /// Where the page's scroll view must go (its `contentOffset.y`) so the focused field, the
+    /// control after it and the form's submit button are clear of a bar `clearance` points tall
+    /// over the keyboard: where it is when nothing needs to move; nil when the focus or the page
+    /// changed while the script measured (a newer focus measures again). Measures only; the
+    /// shell moves the page with the bar's arrival.
+    func autoFillRevealOffset(in tab: Tab, clearance: CGFloat) async -> CGFloat? {
+        guard let slot = slot(for: tab), slot.autoFill.active != nil else { return nil }
         let webView = slot.webView
         let serial = slot.autoFill.serial
         let measuredAt = webView.scrollView.contentOffset.y
-        webView.callAsyncJavaScript(
+        let value = try? await webView.callAsyncJavaScript(
             "return globalThis.__plainAutoFill ? __plainAutoFill.reveal(clearance) : 0", arguments: ["clearance": Double(clearance)],
-            in: nil, in: AutoFillScripts.world
-        ) { [weak webView, weak slot] result in
-            // Scrolled natively: a script's scroll stops at the document's end, short of the room
-            // the shell adds under the page for the bar. Only for the field it measured: another
-            // focus or page since then asks again.
-            guard let webView, let slot, slot.autoFill.serial == serial, slot.autoFill.active != nil, case .success(let value) = result,
-                  let css = (value as? NSNumber)?.doubleValue, css > 0 else { return }
-            let scrollView = webView.scrollView
-            // A scroll since the measure (WebKit's own, for the keyboard) counts toward it.
-            let left = CGFloat(css) * scrollView.zoomScale - (scrollView.contentOffset.y - measuredAt)
-            let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
-            let y = min(scrollView.contentOffset.y + left, end)
-            guard y > scrollView.contentOffset.y + 0.5 else { return }
-            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: true)
-        }
+            in: nil, contentWorld: AutoFillScripts.world
+        )
+        // Only for the field it measured: another focus or page since then asks again.
+        guard slot.webView === webView, slot.autoFill.serial == serial, slot.autoFill.active != nil else { return nil }
+        let scrollView = webView.scrollView
+        guard let css = (value as? NSNumber)?.doubleValue, css > 0 else { return scrollView.contentOffset.y }
+        // Scrolled natively: a script's scroll stops at the document's end, short of the room
+        // the shell adds under the page for the bar. A scroll since the measure counts toward it.
+        let left = CGFloat(css) * scrollView.zoomScale - (scrollView.contentOffset.y - measuredAt)
+        let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
+        let y = min(scrollView.contentOffset.y + left, end)
+        return max(y, scrollView.contentOffset.y)
     }
 }
 #endif

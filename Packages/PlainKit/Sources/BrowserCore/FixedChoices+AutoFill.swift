@@ -64,4 +64,10 @@ extension FixedChoices {
     /// type a passcode twice, short enough that a fill never lands on a page the user has
     /// stopped thinking about. A new page drops it at once.
     public static let autoFillHold = Duration.seconds(90)
+    /// The longest the suggestion bar waits for the keyboard to come to rest before it measures
+    /// the page and arrives. Until then WebKit's own scroll to the field and the page's visible
+    /// area are still moving, and a bar placed then sat on the next field or the Pay button. The
+    /// keyboard's rest ends the wait at once (about 0.35 s after the tap); this bound is for a
+    /// hardware keyboard, which may show none.
+    public static let autoFillKeyboardWait = Duration.milliseconds(600)
 }

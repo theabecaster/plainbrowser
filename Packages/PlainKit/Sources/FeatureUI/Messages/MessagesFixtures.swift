@@ -872,15 +872,16 @@ extension MessagesFixtureModel {
         var near: Set<UUID> = [Self.id(1), Self.id(5), Self.id(7)]
         near.formUnion(people[3...8].map(\.id))
         if let ben { near.insert(ben.id) }
+        let everyone = near
         guard cycles else {
-            nearbyPeople = near
+            nearbyPeople = everyone
             return
         }
         nearbyTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(6))
                 guard let self else { return }
-                self.nearbyPeople = self.nearbyPeople.isEmpty ? near : []
+                self.nearbyPeople = self.nearbyPeople.isEmpty ? everyone : []
             }
         }
     }

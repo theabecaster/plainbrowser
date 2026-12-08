@@ -97,6 +97,10 @@ final class AutoFillCaptureTests: XCTestCase {
         let expiry = app.webViews.textFields["Expiry"].firstMatch
         expiry.tap()
         expiry.typeText("0329")
+        // On a short screen the keyboard covers the button.
+        let done = app.buttons["Done"].firstMatch
+        if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }
+        _ = app.keyboards.firstMatch.waitForAbsence(timeout: 5)
         app.webViews.buttons["Pay $42.00"].tap()
         XCTAssertTrue(app.staticTexts["Save Visa •••• 4242?"].waitFor(timeout: 20))
         pause(0.6)
@@ -114,7 +118,9 @@ final class AutoFillCaptureTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
         app.buttons["menu.settings"].tap()
         let row = app.buttons["settings.autoFill"]
-        XCTAssertTrue(row.waitFor(timeout: 5))
+        // Further down the list than a short screen shows.
+        for _ in 0..<4 where !row.waitFor(timeout: 2) { app.swipeUp() }
+        XCTAssertTrue(row.waitFor(timeout: 2))
         pause(0.6)
         attachEveryScreen("autofill-settings-row")
         row.tap()
@@ -137,6 +143,7 @@ final class AutoFillCaptureTests: XCTestCase {
         let app = try launch()
         open("/checkout", in: app)
         let tabs = app.buttons["tabs"]
+        XCTAssertTrue(tabs.waitFor(timeout: 5))
         tabs.press(forDuration: 1.0)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3))

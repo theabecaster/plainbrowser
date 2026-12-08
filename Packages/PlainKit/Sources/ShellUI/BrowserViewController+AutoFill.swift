@@ -145,8 +145,9 @@ extension BrowserViewController {
             let rides = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
             rides.priority = .defaultHigh
             NSLayoutConstraint.activate([
-                bar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                bar.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -Spacing.l * 2),
+                // Over the pages, not the whole window: clear of the Duo's bar down the side.
+                bar.centerXAnchor.constraint(equalTo: panes.view.centerXAnchor),
+                bar.widthAnchor.constraint(lessThanOrEqualTo: panes.view.widthAnchor, constant: -Spacing.l * 2),
                 bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
                 bar.bottomAnchor.constraint(lessThanOrEqualTo: tabsUI.toast.bottomAnchor),
                 rides,

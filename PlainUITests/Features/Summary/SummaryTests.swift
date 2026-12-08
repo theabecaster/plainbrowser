@@ -143,7 +143,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertTrue(app.buttons["summarySource.1"].waitFor(timeout: 15))
         app.swipeUp()
         XCTAssertTrue(report.waitFor(timeout: 3), "the row ends a finished summary")
-        attachMainScreen("r1-row")
+        attachEveryScreen("r1-row")
 
         report.tap()
         let query = app.descendants(matching: .any)["summaryReport.query"].firstMatch
@@ -154,7 +154,7 @@ final class SummaryTests: XCTestCase {
         let send = app.buttons["summaryReport.send"]
         XCTAssertFalse(send.isEnabled, "Send waits for a reason")
         pause(0.4)
-        attachMainScreen("r2-sheet")
+        attachEveryScreen("r2-sheet")
 
         let reason = app.buttons["summaryReport.reason.1"]
         // The reasons sit under the preview: scroll the sheet's list (not the summary behind a
@@ -170,7 +170,7 @@ final class SummaryTests: XCTestCase {
         reason.swipeUp()
         let failed = app.staticTexts.matching(NSPredicate(format: "label == %@", "Couldn't send the report.")).firstMatch
         XCTAssertTrue(failed.waitFor(timeout: 3), "a failed send says so and the sheet stays")
-        attachMainScreen("r3-failed")
+        attachEveryScreen("r3-failed")
 
         XCTAssertTrue(send.waitFor(timeout: 2))
         send.tap()
@@ -179,7 +179,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertTrue(reported.waitFor(timeout: 3), "the row says Reported")
         XCTAssertFalse(reported.isEnabled, "one report per summary")
         pause(0.5)
-        attachMainScreen("r4-reported")
+        attachEveryScreen("r4-reported")
     }
 
     /// The pinch tip in the sheet of a summary chosen from the menu (forced here: its time is

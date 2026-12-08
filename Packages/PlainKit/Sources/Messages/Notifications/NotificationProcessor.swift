@@ -149,9 +149,11 @@ extension NotificationProcessor {
     /// fresh from the shared files, as `decide` read them.
     public func stillShows(_ plan: NotificationPlan, session before: MessagesSessionFile?) -> Bool {
         guard let conversation = plan.conversation, let sender = plan.sender, let session = MessagesSessionFile.read(files.session),
-              session.signedIn, let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session), snapshot.conversation(conversation) != nil,
-              let contact = snapshot.contact(sender.accountID), !contact.blocked
+              session.signedIn, let before, session == before, let snapshot = files.snapshot(secrets: secrets, session: session),
+              let chat = snapshot.conversation(conversation), let contact = snapshot.contact(sender.accountID), !contact.blocked
         else { return false }
+        // Hide Media turned on while the picture was fetched: the row falls back to "New message".
+        if chat.hidesMedia, plan.picture != nil { return false }
         return true
     }
 }

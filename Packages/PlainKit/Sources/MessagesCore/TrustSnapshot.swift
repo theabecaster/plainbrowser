@@ -53,10 +53,16 @@ public struct TrustSnapshot: Equatable, Sendable {
         public var members: [Member]
         public var state: ConversationState
         public var mutedUntil: UInt64?
+        /// Hide Media is on: notifications say the kind only and attach no picture.
+        public var hidesMedia = false
+        /// A message here is marked hidden: an unsend's row is removed, never rebuilt from the
+        /// sender's previous message (which may be the hidden one).
+        public var hasHidden = false
 
         public init(
             id: ID16, kind: ConversationKind, name: String?, avatar: String?, membershipVersion: UInt64,
-            membershipHash: Bytes32, members: [Member], state: ConversationState, mutedUntil: UInt64?
+            membershipHash: Bytes32, members: [Member], state: ConversationState, mutedUntil: UInt64?,
+            hidesMedia: Bool = false, hasHidden: Bool = false
         ) {
             self.id = id
             self.kind = kind
@@ -67,6 +73,8 @@ public struct TrustSnapshot: Equatable, Sendable {
             self.members = members
             self.state = state
             self.mutedUntil = mutedUntil
+            self.hidesMedia = hidesMedia
+            self.hasHidden = hasHidden
         }
     }
 
@@ -135,6 +143,8 @@ public struct TrustSnapshot: Equatable, Sendable {
                         })),
                         .init("state", .string(c.state.rawValue)),
                     ] + (c.mutedUntil.map { [.init("muted_until", .int($0))] } ?? [])
+                    + (c.hidesMedia ? [.init("hides_media", .bool(true))] : [])
+                    + (c.hasHidden ? [.init("has_hidden", .bool(true))] : [])
             )
         }
         return .object([
@@ -223,7 +233,9 @@ public struct TrustSnapshot: Equatable, Sendable {
                 id: try c.id("id"), kind: kind, name: try c.optional("name", nullIsAbsent: true, c.string),
                 avatar: try c.optional("avatar", nullIsAbsent: true, c.string), membershipVersion: try c.int("membership_version"),
                 membershipHash: try c.bytes32("membership_hash"), members: members, state: state,
-                mutedUntil: try c.optional("muted_until", nullIsAbsent: true, c.int)
+                mutedUntil: try c.optional("muted_until", nullIsAbsent: true, c.int),
+                hidesMedia: try c.optional("hides_media", nullIsAbsent: true, c.bool) ?? false,
+                hasHidden: try c.optional("has_hidden", nullIsAbsent: true, c.bool) ?? false
             )
         }
         let selfList = try list(o, "self_list")

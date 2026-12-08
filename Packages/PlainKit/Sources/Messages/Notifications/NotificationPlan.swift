@@ -122,7 +122,8 @@ public enum NotificationComposer {
         info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
     ) -> NotificationPlan {
         guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID),
-              let text = bodyText(opened.body, me: snapshot.accountID)
+              let text = conversation.hidesMedia ? (hiddenText(opened.body) ?? bodyText(opened.body, me: snapshot.accountID))
+                  : bodyText(opened.body, me: snapshot.accountID)
         else { return .generic }
         let h = opened.header
         let contact = snapshot.contact(h.senderAccount)
@@ -150,7 +151,8 @@ public enum NotificationComposer {
         )
         plan.conversation = h.conversationID
         plan.sender = sender
-        plan.picture = NotificationPicture(opened.body)
+        // Hide Media: the kind only, and no picture (docs/decisions.md, "Hidden messages").
+        plan.picture = conversation.hidesMedia ? nil : NotificationPicture(opened.body)
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,
@@ -172,6 +174,8 @@ public enum NotificationComposer {
     /// unsend"): "Ana: <previous message>", passive and silent.
     public static func rebuilt(previous: Body.UnsendPrevious, conversation id: ID16, snapshot: TrustSnapshot) -> NotificationPlan? {
         guard let contact = snapshot.contact(previous.sender), let conversation = snapshot.conversation(id) else { return nil }
+        // The previous message may be a hidden one: the row is removed, never rebuilt.
+        if conversation.hidesMedia || conversation.hasHidden { return nil }
         let sender = person(contact)
         var plan = NotificationPlan(
             title: conversation.kind == .group ? (conversation.name ?? sender.name) : sender.name,
@@ -185,6 +189,17 @@ public enum NotificationComposer {
 
     static func person(_ c: TrustSnapshot.Contact) -> NotificationPlan.Person {
         .init(accountID: c.accountID, handle: c.handle, name: ShownName.of(name: c.name, handle: c.handle), avatar: c.avatar)
+    }
+
+    /// What a Hide Media chat's row says for a photo, a video, a file or a link: the kind, never a
+    /// caption, a count, a file's name or a card's title. Nil for any other body (its own words).
+    static func hiddenText(_ body: Body) -> String? {
+        switch body {
+        case .card: HiddenLines.link
+        case .file: HiddenLines.file
+        case .media(let items, _): !items.isEmpty && items.allSatisfy { $0.type == .mp4 } ? HiddenLines.video : HiddenLines.photo
+        default: nil
+        }
     }
 
     /// §8 Wording. Nil: a kind that is never shown. `me`: this account, for a reaction's target.

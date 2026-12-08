@@ -455,6 +455,16 @@ public final class MessagesService {
         Task { await backend.setPinned(pinned, conversationID: conversationID) }
     }
 
+    /// Hide Media: the chat's photos, videos, files and links stay covered until shown.
+    public func setHidesMedia(_ on: Bool, conversationID: String) {
+        Task { await backend.setHidesMedia(on, conversationID: conversationID) }
+    }
+
+    /// Marks a message hidden on every device of the account, or takes the mark away.
+    public func setHidden(_ hidden: Bool, messageID: String, conversationID: String) {
+        Task { await backend.setHidden(hidden, messageID: messageID, conversationID: conversationID) }
+    }
+
     /// Marks the conversation unread (or not) on every device of the account.
     public func setMarkedUnread(_ unread: Bool, conversationID: String) {
         Task { await backend.setMarkedUnread(unread, conversationID: conversationID) }

@@ -1,6 +1,7 @@
 import BrowserCore
 import ContentBlocking
 import Foundation
+import PerfSignposts
 import Storage
 import WebEngine
 
@@ -53,7 +54,7 @@ final class StorageSiteContentModeStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.clearSiteSettings([.contentModes])
+            do { try await database()?.clearSiteSettings([.contentModes]) } catch { WriteFailures.note("siteChoices.clearContentModes", error) }
         }
     }
 
@@ -79,7 +80,7 @@ final class StorageSiteContentModeStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.setSiteContentMode(mode?.rawValue, forSite: site)
+            do { try await database()?.setSiteContentMode(mode?.rawValue, forSite: site) } catch { WriteFailures.note("siteChoices.contentMode", error) }
         }
     }
 }
@@ -112,7 +113,7 @@ final class StorageSitePageZoomStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.clearSiteSettings([.pageZooms])
+            do { try await database()?.clearSiteSettings([.pageZooms]) } catch { WriteFailures.note("siteChoices.clearZooms", error) }
         }
     }
 
@@ -138,7 +139,7 @@ final class StorageSitePageZoomStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.setSitePageZoom(zoom, forSite: site)
+            do { try await database()?.setSitePageZoom(zoom, forSite: site) } catch { WriteFailures.note("siteChoices.zoom", error) }
         }
     }
 }
@@ -185,7 +186,7 @@ final class StoragePageAppearanceStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.clearSiteSettings([.pageAppearances])
+            do { try await database()?.clearSiteSettings([.pageAppearances]) } catch { WriteFailures.note("siteChoices.clearAppearances", error) }
         }
     }
 
@@ -219,7 +220,7 @@ final class StoragePageAppearanceStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.setPageAppearance(appearance, forSite: site)
+            do { try await database()?.setPageAppearance(appearance, forSite: site) } catch { WriteFailures.note("siteChoices.appearance", error) }
         }
     }
 
@@ -298,7 +299,7 @@ final class StorageHiddenItemsStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.clearSiteSettings([.hiddenItems])
+            do { try await database()?.clearSiteSettings([.hiddenItems]) } catch { WriteFailures.note("siteChoices.clearHiddenItems", error) }
         }
     }
 
@@ -327,9 +328,11 @@ final class StorageHiddenItemsStore {
         let now = Date().timeIntervalSince1970
         lastWrite = Task {
             await previous?.value
-            try? await database()?.setSiteHiddenItems(kept, forSite: site, changed: now)
+            do { try await database()?.setSiteHiddenItems(kept, forSite: site, changed: now) } catch { WriteFailures.note("siteChoices.hiddenItems", error) }
             // Sites the total cap let go of (`FixedChoices.hiddenItemsTotalLimit`).
-            for gone in evicted { try? await database()?.setSiteHiddenItems([], forSite: gone, changed: now) }
+            for gone in evicted {
+                do { try await database()?.setSiteHiddenItems([], forSite: gone, changed: now) } catch { WriteFailures.note("siteChoices.evictHiddenItems", error) }
+            }
         }
     }
 
@@ -375,7 +378,7 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.clearSiteSettings([.cookieBannersOff])
+            do { try await database()?.clearSiteSettings([.cookieBannersOff]) } catch { WriteFailures.note("siteChoices.clearCookieBanners", error) }
         }
     }
 
@@ -400,7 +403,7 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
         let database = database
         lastWrite = Task {
             await previous?.value
-            try? await database()?.setCookieBannersOff(off, forSite: site)
+            do { try await database()?.setCookieBannersOff(off, forSite: site) } catch { WriteFailures.note("siteChoices.cookieBanners", error) }
         }
     }
 }

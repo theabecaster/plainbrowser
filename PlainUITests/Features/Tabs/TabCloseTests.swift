@@ -101,10 +101,11 @@ final class TabCloseTests: XCTestCase {
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
         tabsMenu(app, pick: "Close Tab")
-        let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "the start screen's field")
-        closeSearch(app)
+        // The start screen with no tabs, at rest: no field opens by itself (owner, 2026-12-07).
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "an empty tab, not nothing")
+        let field = app.textFields["searchField"]
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the last close rests, keyboard down")
         // Alone, it is the start screen with nothing open: no Tabs, no +.
         XCTAssertFalse(app.buttons["tabs"].exists)
         let reopen = app.buttons["start.reopenClosedTab"]
@@ -121,7 +122,6 @@ final class TabCloseTests: XCTestCase {
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
         tabsMenu(app, pick: "Close Tab")
-        closeSearch(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         arrive(app, "/b", heading: "Page B")
         expectTabCount(app, 1)
@@ -221,8 +221,8 @@ final class TabCloseTests: XCTestCase {
         XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
         confirm.tap()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus)
-        closeSearch(app)
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "Close All rests on the no-tabs screen")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "Close All never leaves the mode")
         XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 3), "a fresh private start screen")
         XCTAssertTrue(app.buttons["start.regularTab"].exists, "Leave Private is on it")
@@ -262,7 +262,7 @@ final class TabCloseTests: XCTestCase {
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
         tabsMenu(app, pick: "Close Tab")
-        closeSearch(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         attachEveryScreen("tabmodel-1-last-close-start")
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
@@ -291,7 +291,7 @@ final class TabCloseTests: XCTestCase {
         pause(0.8)
         attachEveryScreen("tabmodel-4-private-close-all-question")
         confirm.tap()
-        closeSearch(app)
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 3))
         attachEveryScreen("tabmodel-5-private-after-close-all")
     }
 

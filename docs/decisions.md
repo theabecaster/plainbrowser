@@ -9542,6 +9542,16 @@ it doesn't break apart and make conversations incoherent."
   with the keyboard up, so the heading stayed and was cut. The form scrolls again whenever that
   room changes (the keyboard rising or settling) and whenever it grows (a line, the spam line);
   each newer scroll cancels the one waiting.
+- **The hidden bar's Messages glyph and dots change without animation** (2026-12-07,
+  fix-composer-return). On a phone Messages is a full-screen surface over the bar (alpha 0).
+  Reading a conversation there changed the unread count, and the pill's glyph fade and More's dot
+  (`AddressPill.updateLeadingGlyphs`, `UnreadBadge.setShown`) animated out of sight: UIKit never
+  closed their animation states, so XCUITest waited 60 s before each later step and
+  `KeyboardReturnTests.testComposerReturn` ran past its 2 minutes on the iPhone 17 (the Duo shows
+  Messages beside the bar and was fine). Found with `-PlainIdleProbe`; the same on `perf-baseline`,
+  so not from the send fix. `applyMessagesEntry` now runs under `performWithoutAnimation` while
+  the surface is shown, and both fades honor `UIView.areAnimationsEnabled`. Nothing a user could
+  see changed.
 - **Hardware Return is a key command** (`ComposerTextView.keyCommands`, priority over the text
   system, refused while text is being composed) and, in SwiftUI, `onKeyPress` with the first
   responder asked about marked text (`KeyboardComposition`). Known gap: the test Macs' simulator
@@ -11536,6 +11546,64 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   changes width moves with the track during its fade. The app never takes that path (the segment
   is there from the first frame wherever Messages is offered).
 
+## Swipe back everywhere Back is (2026-12-07, swipe-back)
+
+- **Problem:** owner, 2026-12-07: "ensure gestures like swiping right going back work in the whole
+  app ... look at how iMessage does this and fix it". Measured on `messages` (36c325aa,
+  `SwipeBackTests`, iPhone 17): no swipe back on any pushed screen of Plain's sheets (Settings'
+  pages, the Passport's Add Friends and Name and Photo), none from a conversation to Messages'
+  list, none in Reader. Plain's sheets hide the navigation bar for their pinned header
+  (`sheetTitle`), and UIKit turns a stack's swipe back off with its bar. Messages set its own
+  delegate on the pop gesture, but before the navigation controller had made it, so it never
+  took. Reader is a web view over the page with no swipe of its own, and the opener swipe stood
+  down there. Audit: docs/research/gestures-audit.md.
+- **Chosen:** iMessage's rules. Every stack keeps both pops, the edge swipe and iOS 26's
+  full-width swipe (`interactiveContentPopGestureRecognizer`), through one delegate (`SwipeBack`):
+  they begin wherever there is a screen to go back to and no transition runs, both follow the
+  finger and a short release stays. In a conversation the swipe right is a reply only when it
+  starts on the message itself; elsewhere, and always from the edge, it is Back. In Reader the
+  leading edge closes Reader first, as the Back button does, with the opener swipe's motion
+  (`Motion.backToOpener` on commit, `Motion.tabSwitch` on a short release, its commit line and
+  flick speed). Under the full-screen Messages the browser's own edge swipes stand down. In the
+  Duo's side pane Back comes before the pane's swipe toward its edge (history first, as on the
+  page's edges); from the list that swipe still closes the pane.
+- **Unchanged on purpose:** sheets with no Back close with the system's swipe down; the media
+  viewer's own swipe down; full-screen steps that must finish or be cancelled (the scanner, the
+  photo crop, onboarding) have no back gesture; Info is a sheet (no member screen to push).
+- **Rejected:** a SwiftUI navigation bar kept visible for the swipe (the pinned header exists
+  because a compact sheet hides its bar while scrolling, 2026-11-27); a custom pan per screen
+  (the system's pop already tracks, cancels, mirrors in right-to-left and works with VoiceOver's
+  escape).
+- **Review (Codex, 2026-12-07):** code round, no blocking findings in the app code; two test
+  findings fixed (swipes start at the sheet's or the pane's own edge, not the window's; Reader is
+  checked back in place after a short swipe). Design round on the frame strips: no blank frame,
+  shadow break or reversed parallax. Left for the design lead, none from this change: during a
+  pop the outgoing screen's pinned header (Back) and the incoming one's (Done) both show, as each
+  screen carries its own header; the conversation's composer returns at the end of Info's
+  dismissal rather than being uncovered; the system sheet's dimming clears late.
+- **Follow-ups (lead, 2026-12-07):**
+  - **Messages' headers crossfade with a push or pop**, as the system's bar does: the leaving
+    screen's controls and title fade out as the arriving one's fade in (alongside the transition,
+    so an interactive pop drives them with the finger and a cancel plays them back), so Back and
+    Done never show side by side. Only the controls fade; each screen's paper moves with it.
+  - **Reader answers a slow swipe.** The screen-edge recognizer let a slow, deliberate swipe from
+    the edge go to the reader page (its text loupe), measured on the iPhone 17 and the Duo's inner
+    screen. Reader now has its own pan that starts within `FixedChoices.readerSwipeEdgeZone`
+    (24 pt) of the leading edge; the reader page's gestures, taps aside, wait for it there, and it
+    fails at once unless the finger goes sideways.
+  - **The reply reads where the finger came down** (`shouldReceive`), not the pan's location less
+    its translation, which could still be zero when the pan asked: a swipe beside my own message
+    became a reply, and one on theirs could miss it (seen as flaky tests).
+  - **Left as they are:** the composer at the end of Info's dismissal is uncovered by the sheet,
+    not swapped in (read frame by frame); the dimming is the system sheet's own. SwiftUI's pushed
+    sheet screens keep both headers during a pop (SwiftUI owns that transition): for the design lead.
+  - **Reader's swipe steps aside for a press:** a finger held still at the edge for
+    `FixedChoices.readerSwipeHoldLimit` (0.3 s) lets the page's long press (text selection, a
+    link's menu) come; the reply pan takes one finger and decides by its touch-down point both
+    as it begins and as it starts (Codex round 2: three findings, all fixed).
+  - **On the Duo's inner screen** (Device Hub): the side pane's Back, the Passport's pops on its
+    centered sheet, Reader and the reply all pass. The pane's leading edge stays the divider's;
+    Back in the pane is the swipe across.
 ## Messages is a button of Plain's own bar (2026-12-07, messages-bar)
 
 - **Owner:** "the side button in the duo outer screen should change when in messages also I want
@@ -11578,7 +11646,6 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   Secure is still in the page sheet's address row (VoiceOver hears the address itself, http://),
   and the private glass and mark stay. A pill that is not private never drops it: there the symbol stays
   and the host is cut, as before.
-||||||| 8888776c
 
 ## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
 
@@ -11697,6 +11764,51 @@ The lead's call, open to the owner's veto. With the bar's Messages button the SE
   stays in the log. "Sending…" shows on the retried message wherever it is in the conversation,
   not only the last one.
 
+## No tabs in either list; the mode changes in one crossfade (2026-12-07, private-polish)
+
+Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both kept small.
+
+- **A list holding only its fallback has no tabs, whatever the other list holds.** Closing the
+  last tab of a list, regular or private, still ends on that list's fallback (a window always
+  shows a tab, "Always a tab", 2026-12-01; D3 = A: private stays private), and the model keeps
+  that tab, so nothing assumes a list can be empty with a window on screen. What changed is how
+  it counts: `TabStore.loneFallback` and `userTabCount` name the case, and the bar
+  (`ControlRules.standsForNoTab` now asks "alone in its list", not "alone in the window"), the
+  switcher (no card, 0 on its side, its empty state with New Tab / New Private Tab), the
+  sidebar (no row), the strip (gone) and `others` all read it. Before, a tab in the other list
+  made the fallback a tab like any other: closing the last private tab with regular tabs open
+  showed Close Tab, a "+", a New Tab card and "Private 1 tab", which read as a New Private Tab
+  ("it just opens a new one"). The Tabs slot stays while the other list has tabs, and the
+  switcher still opens on the mode on screen (owner, 2026-11-29), here on its empty list, with the
+  other side one tap away. Rejected: hiding Tabs there too (the other list's tabs, locked private
+  ones included, would be reachable only through More); opening on the other list (it would
+  change what the switcher shows by mode, against the 2026-11-29 rule).
+- **A New Tab of a list with no tabs takes its fallback**, also while another list is on screen
+  (`offscreenLoneFallback`: New Tab, New Private Tab, the switcher's empty-list button, a link
+  arriving), so an empty tab nobody opened never appears beside the new one. Content arriving
+  ends the fallback it fills at once, not when the load commits: until then its list counted no
+  tabs (TabCloseTests caught it as a flake).
+- **The last close rests, keyboard down** (lead, for the owner's "go to the no tabs state",
+  2026-12-07): closing a list's last tab, Close All, and the switcher's last card end on the
+  fallback's start screen with no field, in both modes. Until then the search field opened there
+  (2026-12-01, "the search field still opens after the last close"), which read as a New Tab.
+- **The mode changes as one crossfade, 0.35 s ease in and out** (`Motion.modeChangeDuration`,
+  `Motion.modeChange`; docs/ui-motion.md §3). `show(_:)` lays a render-server picture of the
+  page area (`snapshotView(afterScreenUpdates: false)`) over the panes and fades it out once the
+  new tab is on screen; the chrome's material and the ground ease on the same curve
+  (`setPrivateChrome`, until now `quick`), and the strip's and sidebar's rows swap in the same
+  crossfade (until now 0.18 s). Only the page area is a picture: the pill and the field rising from
+  it stay live, so nothing shows twice. The search sheet takes the new mode at once (it is closed
+  at the change) and the pill turns in `quick`, as before: on the long ease their glass and blur
+  held the old mode's dark through the change and switched in one frame, and the pill's glass set
+  at once vanished while it rose (frame strips). The clock's color turns once, halfway, with a
+  fade (Codex design round: it flipped three times). Never under the private shield (its panes are private; Codex round 1),
+  and dropped before the app switcher's snapshot and on a size change. Entering private is the same motion, so the pair is
+  symmetric. Skipped under the switcher (its zoom owns the screen; a crossfade still running ends
+  when it opens) and before the launch is done. Reduce Motion keeps it: nothing moves. Rejected:
+  a slide of the tab sets (on a phone there is no tab set on screen to slide, and a mode change
+  keeps its place, docs/ui-motion.md §4.2); a window-wide `transitionCrossDissolve` (the pill
+  rising into the field would show twice). Signpost `tab.privateModeSwitch`.
 ## Wallet passes from pages (2026-12-07, wallet-passes)
 
 Owner (TestFlight): "I pressed the add to wallet button on a page and it just downloaded the file

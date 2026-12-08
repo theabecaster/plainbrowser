@@ -17,7 +17,7 @@ nonisolated public struct MessagesPost: Hashable, Sendable {
 /// shell shows it as a full-screen paper surface on phones and as the side pane's section on
 /// wide screens (`messages-placement.md`), and runs the post zoom through the `post…` methods.
 public final class MessagesViewController: UIViewController, ConversationHost, ConversationListHost,
-    UIGestureRecognizerDelegate, UINavigationControllerDelegate {
+    UINavigationControllerDelegate {
     public enum Style: Sendable {
         /// Over the browser on a phone: the list has Done.
         case fullScreen
@@ -72,14 +72,17 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         navigation.setNavigationBarHidden(true, animated: false)
         navigation.setViewControllers([list], animated: false)
         navigation.delegate = self
-        // The bar is hidden (the screens pin their own headers); the edge swipe back stays.
-        navigation.interactivePopGestureRecognizer?.delegate = self
         addChild(navigation)
         navigation.view.frame = view.bounds
         navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         navigation.view.backgroundColor = .clear
         view.addSubview(navigation.view)
         navigation.didMove(toParent: self)
+        // The bar is hidden (the screens pin their own headers); the edge swipe back and the
+        // full-width one (iOS 26) stay, as in Messages (`SwipeBack`). The navigation makes its
+        // pop gestures with its view: before that there were none to keep (the edge swipe was
+        // the hidden bar's, off).
+        SwipeBack.keep(navigation)
 
         notice.font = MessagesDesign.font(.footnote, weight: .medium)
         notice.adjustsFontForContentSizeCategory = true
@@ -148,10 +151,6 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
     }
 
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        navigation.viewControllers.count > 1
-    }
-
     public func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         if viewController === list { Signposts.signposter.emitEvent(Signposts.messagesLeaveConversation) }
     }
@@ -160,6 +159,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// The conversation on screen, if one is.
     public var openConversation: UUID? { conversation?.conversationID }
+
+    /// A screen is over the list: the swipe toward the trailing edge goes back to it.
+    public var canGoBack: Bool { isViewLoaded && navigation.viewControllers.count > 1 }
 
     private var conversation: ConversationViewController? {
         navigation.topViewController as? ConversationViewController

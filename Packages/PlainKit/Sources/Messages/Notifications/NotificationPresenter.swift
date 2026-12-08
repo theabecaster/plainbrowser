@@ -65,7 +65,10 @@ public enum NotificationPresenter {
             return original
         case .show(let plan):
             guard let photo = plan.picture, let picture, await previewsShow() else {
-                return await content(for: plan, original: original, files: files)
+                let shown = await content(for: plan, original: original, files: files)
+                // Judged again just before it shows (hidden messages, review round 1).
+                guard recheck?(plan) ?? true else { return await content(for: .generic, original: original, files: files) }
+                return shown
             }
             // The photo as the row's picture; on any failure the row is the same, as text.
             let file = await picture(photo)
@@ -94,10 +97,15 @@ public enum NotificationPresenter {
             let center = UNUserNotificationCenter.current()
             let ids = NotificationRows.showing(await rows(center), thread: thread, seq: seq)
             if let rebuild, let id = ids.first {
-                // The same identifier replaces the row in place, passive and silent.
+                // The same identifier replaces the row in place, passive and silent, unless the
+                // message it would show may be hidden by now (judged just before).
                 let rebuilt = await content(for: rebuild, original: original, files: files)
-                center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
-                try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
+                if recheck?(rebuild) ?? true {
+                    center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
+                    try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
+                } else {
+                    center.removeDeliveredNotifications(withIdentifiers: ids)
+                }
             } else {
                 center.removeDeliveredNotifications(withIdentifiers: ids)
             }

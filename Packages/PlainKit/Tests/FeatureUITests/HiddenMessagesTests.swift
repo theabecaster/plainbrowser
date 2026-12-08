@@ -138,7 +138,7 @@ import UIKit
     }
 
     #if os(iOS)
-    @Test func theCoverIsOneSizeAtEveryTextSize() {
+    @Test @MainActor func theCoverIsOneSizeAtEveryTextSize() {
         for category in [UIContentSizeCategory.small, .large, .accessibilityExtraExtraExtraLarge] {
             let size = ChatRowLayout.coverSize(ChatFonts(category: category))
             #expect(abs(size.width - size.height * CGFloat(FixedChoices.messagesHiddenCoverAspect)) < 1.01)

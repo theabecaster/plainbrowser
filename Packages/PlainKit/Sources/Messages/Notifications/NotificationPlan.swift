@@ -110,6 +110,11 @@ public struct NotificationPlan: Equatable, Sendable {
     /// (`NotificationChoices.pictureMaxBytes`). Videos and files stay text: a frame of a video
     /// needs the whole file.
     public var picture: NotificationPicture?
+    /// The message is a photo, a video, a file or a link, and whether its row was made for a Hide
+    /// Media chat (the kind only): a row made before Hide Media went on never shows after
+    /// (`NotificationProcessor.stillShows`).
+    public var carriesMedia = false
+    public var madeHidingMedia = false
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -153,6 +158,8 @@ public enum NotificationComposer {
         plan.sender = sender
         // Hide Media: the kind only, and no picture (docs/decisions.md, "Hidden messages").
         plan.picture = conversation.hidesMedia ? nil : NotificationPicture(opened.body)
+        plan.carriesMedia = hiddenText(opened.body) != nil
+        plan.madeHidingMedia = conversation.hidesMedia
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,

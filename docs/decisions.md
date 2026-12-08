@@ -13213,9 +13213,12 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   message" or the kind with no count ("Photo", "Video", "File", "Link"). A covered message has no
   tapback, reply swipe, Copy, Save, Edit or Report; a cover's tap always means show, whatever the
   message's state (a failed one's Retry is in its menu). Notifications of a Hide Media chat say
-  the kind only and attach no picture, rechecked after the picture's fetch; an unsend there, or in
-  a chat with any marked message, removes its row without rebuilding it from the sender's
-  previous message. New messages carry no mark, and reaction rows never quote ("your message").
+  the kind only and attach no picture; every row is judged again just before it shows, so one made
+  before Hide Media went on falls back to "New message" (Codex code round 1); an unsend there, or
+  in a chat with any marked message, removes its row without rebuilding it from the sender's
+  previous message. Report leaves hidden messages out, as choices and as nearby context: the
+  sheet would show what the cover hides, and a report is a deliberate act that can wait for an
+  Unhide (round 1). New messages carry no mark, and reaction rows never quote ("your message").
   Rows of a message already delivered go when the chat is read, which is where Hide is reached.
   A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.
   What the user copied or saved outside Plain while it was shown stays there.
@@ -13225,7 +13228,9 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   phone on an older build leaves them alone, but it shows those messages: hiding holds on phones
   with this build. The server sees only the sealed record. At most `messagesHiddenSyncedMarks`
   (500: about 40 KB even with every mark in another chat, under the record's 64 KiB) marks go
-  into the record; past that a mark stays on this phone only and is never dropped. The sender is
+  into the record; past that a mark stays on this phone only and is never dropped, also when
+  another phone filled the record first (the written hide that the record lacks is kept as this
+  phone's own before it leaves the pending list, round 1). The sender is
   never told. Notifications read Hide Media and whether a chat has marks from the extension's
   snapshot (`hides_media`, `has_hidden`, a local file rewritten when they change). A pending
   operation list written by this build is unreadable to an older build (a downgrade loses

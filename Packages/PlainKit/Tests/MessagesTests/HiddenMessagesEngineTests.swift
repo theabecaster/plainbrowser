@@ -63,6 +63,32 @@ import Testing
         await pair.stop()
     }
 
+    @Test func aHideAgainOnAFullRecordKeepsTheMark() {
+        let chat = ID16.random().uuidString
+        let ids = (0..<FixedChoices.messagesHiddenSyncedMarks).map { _ in ID16.random().uuidString }
+        var record: [String: Any] = ["hidden": [chat: ids]]
+        MessagesEngine.apply(.hideMessage(chat, ids[0], true), to: &record)
+        let after = ((record["hidden"] as? [String: Any])?[chat] as? [String]) ?? []
+        #expect(after.count == ids.count && after.contains(ids[0]))
+        // One more does not fit; the record is unchanged (the phone keeps it, `keepOverflow`).
+        MessagesEngine.apply(.hideMessage(chat, ID16.random().uuidString, true), to: &record)
+        #expect(((record["hidden"] as? [String: Any])?[chat] as? [String])?.count == ids.count)
+    }
+
+    @Test func aHideTheRecordCouldNotTakeStaysOnThisPhone() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let first = await pair.ana.send("one", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["one"] }
+        // Another phone filled the record first: the hide that was written is not in it.
+        await pair.ben.engine.keepOverflow([.hideMessage(c, first, true)], missingFrom: ["hidden": [String: Any]()])
+        let store = try #require(await pair.ben.engine.store)
+        #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [first]) } == 1)
+        await pair.ben.engine.applySettings(["hidden": [String: Any]()])
+        #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == first }?.isHidden == true)
+        await pair.stop()
+    }
+
     @Test func pastTheRecordsLimitAMarkStaysOnThisPhone() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation

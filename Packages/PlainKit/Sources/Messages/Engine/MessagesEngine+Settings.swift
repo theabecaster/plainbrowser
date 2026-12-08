@@ -91,9 +91,14 @@ extension MessagesEngine {
         case .hideMessage(let conversation, let message, let on):
             var hidden = (record["hidden"] as? [String: Any]) ?? [:]
             var marks = (hidden[conversation] as? [String]) ?? []
-            marks.removeAll { $0 == message }
-            // Past the record's limit a mark stays on the phone that made it (`local_only`).
-            if on, Self.hiddenMarkCount(hidden) < FixedChoices.messagesHiddenSyncedMarks { marks.append(message) }
+            if on {
+                // Once is enough; past the record's limit a mark stays on the phone that made it
+                // (`local_only`, `keepOverflow`).
+                guard !marks.contains(message), Self.hiddenMarkCount(hidden) < FixedChoices.messagesHiddenSyncedMarks else { break }
+                marks.append(message)
+            } else {
+                marks.removeAll { $0 == message }
+            }
             hidden[conversation] = marks.isEmpty ? nil : marks
             record["hidden"] = hidden
         }
@@ -278,6 +283,9 @@ extension MessagesEngine {
                 await adoptSettings(record, revision: revision)
                 return
             case .wrote(let record, let revision):
+                // A hide the full record could not take stays on this phone before it leaves the
+                // pending list (review round 1: the mirror would drop it).
+                await keepOverflow(persisted, missingFrom: record)
                 // Only operations that were stored count; one added for an older device's switch
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
@@ -390,7 +398,9 @@ extension MessagesEngine {
         guard let store else { return }
         if Self.generation(record) < (await knownGeneration()) { return }
         var shown = record
-        for op in await pendingSettings() { Self.apply(op, to: &shown) }
+        let pending = await pendingSettings()
+        for op in pending { Self.apply(op, to: &shown) }
+        await keepOverflow(pending, missingFrom: shown)
         lastSettings = shown
         let data = Self.settingsData(shown)
         _ = try? await store.write { db in
@@ -454,6 +464,26 @@ extension MessagesEngine {
     /// Makes this phone's Hide Media and hidden marks the record's (with what is pending on top,
     /// as the caller applied it). Marks kept on this phone only stay. Returns the chats whose
     /// hidden state changed, for their threads to read again.
+    /// Hides among `ops` (the last word on each message) that `record` does not hold, because it
+    /// was full: kept on this phone only (`local_only`), so mirroring the record never shows a
+    /// message the user hid.
+    func keepOverflow(_ ops: [SettingsOp], missingFrom record: [String: Any]) async {
+        var last: [String: (conversation: String, message: String, on: Bool)] = [:]
+        for op in ops {
+            if case .hideMessage(let c, let m, let on) = op { last[c + "/" + m] = (c, m, on) }
+        }
+        let hidden = (record["hidden"] as? [String: Any]) ?? [:]
+        let missing = last.values.filter { $0.on && !((hidden[$0.conversation] as? [String])?.contains($0.message) ?? false) }
+        guard let store, !missing.isEmpty else { return }
+        _ = try? await store.write { db in
+            for mark in missing {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
+                )
+            }
+        }
+    }
+
     nonisolated static func applyHidden(hidesMedia: Set<String>, marks: [String: [String]], in db: Database) throws -> Set<String> {
         var changed = Set<String>()
         let before = try String.fetchSet(db, sql: "SELECT server_id FROM conversation WHERE hides_media = 1")

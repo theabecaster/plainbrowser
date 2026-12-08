@@ -48,6 +48,37 @@ import Testing
         #expect(!processor.stillShows(p, session: opened))
     }
 
+    @Test func aRowMadeBeforeHideMediaWentOnIsJudgedAgainOnEveryPath() async throws {
+        let w = try World()
+        var ref = Pictures.ref(type: "application/pdf")
+        ref["name"] = "Packing list.pdf"
+        ref["w"] = nil
+        ref["h"] = nil
+        let file = try await plan(w, BodyEncoder.file(ref, text: "for you"))
+        let text = try await plan(w, Data(NotificationsTests.text("hello").utf8))
+        let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
+        let opened = MessagesSessionFile.read(w.files.session)
+        #expect(file.picture == nil && processor.stillShows(file, session: opened))
+        try w.change(w.dm) { $0.hidesMedia = true }
+        // A file row with its caption, made before: dropped. Text stays; a row made for the
+        // Hide Media chat (the kind only) stays too.
+        #expect(!processor.stillShows(file, session: opened))
+        #expect(processor.stillShows(text, session: opened))
+        let kindOnly = try await plan(w, BodyEncoder.file(ref, text: "for you"))
+        #expect(kindOnly.body == "File" && processor.stillShows(kindOnly, session: opened))
+    }
+
+    @Test func aRebuiltRowIsDroppedOnceTheChatHasHiddenMessages() async throws {
+        let w = try World()
+        var rebuilt = try await plan(w, Data(NotificationsTests.text("an older message").utf8))
+        rebuilt.shownSeq = 41
+        let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
+        let opened = MessagesSessionFile.read(w.files.session)
+        #expect(processor.stillShows(rebuilt, session: opened))
+        try w.change(w.dm) { $0.hasHidden = true }
+        #expect(!processor.stillShows(rebuilt, session: opened))
+    }
+
     @Test func anUnsendInAChatWithHiddenMessagesRebuildsNothing() async throws {
         for world in [try World(dmHidesMedia: true), try World(dmHasHidden: true)] {
             let ref = PushRef.ref(pushSecret: world.pushSecret, conversation: world.dm)

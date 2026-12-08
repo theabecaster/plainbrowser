@@ -52,6 +52,10 @@ struct ChatInfoView: View {
     @FocusState private var nameFocused: Bool
     /// Hide Media as the user just set it, until the model says so (or the ask said no).
     @State private var hidesMediaSet: Bool?
+    /// Bumped when the sheet goes or the app goes to the background: an ask to turn Hide Media
+    /// off that answers after is dropped.
+    @State private var hidesMediaAsk = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     private var summary: ChatSummary? { model.summary(conversation) }
 
@@ -262,6 +266,9 @@ struct ChatInfoView: View {
         }
         .tint(Style.accent)
         .onChange(of: summary.hidesMedia) { _, _ in hidesMediaSet = nil }
+        // Inactive is the ask itself (Face ID's sheet); only the background ends it.
+        .onChange(of: scenePhase) { _, phase in if phase == .background { hidesMediaAsk += 1 } }
+        .onDisappear { hidesMediaAsk += 1 }
         .accessibilityIdentifier("chat.info.hideMedia")
     }
 
@@ -272,8 +279,9 @@ struct ChatInfoView: View {
             model.setHidesMedia(true, for: conversation)
             return
         }
+        let ask = hidesMediaAsk
         Task { @MainActor in
-            guard await HiddenMessages.confirmOwner() else { return }
+            guard await HiddenMessages.confirmOwner(), ask == hidesMediaAsk else { return }
             Signposts.signposter.emitEvent(Signposts.messagesHiddenMedia, "off")
             hidesMediaSet = false
             model.setHidesMedia(false, for: conversation)

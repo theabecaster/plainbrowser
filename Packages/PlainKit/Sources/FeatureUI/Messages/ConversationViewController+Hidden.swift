@@ -22,11 +22,40 @@ extension ConversationViewController {
     func hiddenModelChanged() -> [ChatMessage] {
         let raw = model.messages(in: conversationID)
         hiddenVisit.settle(raw)
-        // The user's own sends here show here: they just chose them (a Hide Media chat).
-        hiddenVisit.sent(sendsInFlight)
         hiddenVisit.endIfNothingHidden(raw, hidesMedia: hidesMedia)
         updateHideAgain(raw)
-        return hiddenVisit.apply(raw, hidesMedia: hidesMedia)
+        let shown = hiddenVisit.apply(raw, hidesMedia: hidesMedia)
+        // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
+        // nothing of them stays on screen or open.
+        let covered = Set(shown.lazy.filter(\.isCovered).map(\.id))
+        let newly = covered.subtracting(lastCovered)
+        lastCovered = covered
+        if !newly.isEmpty { revoke(newly, animated: true) }
+        return shown
+    }
+
+    /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,
+    /// their menu, a viewer, Quick Look or a post opened from them, and their rows (covered
+    /// before their covered layout is measured, which can take a moment in a long chat).
+    func revoke(_ ids: Set<UUID>, animated: Bool) {
+        guard !ids.isEmpty else { return }
+        if let id = replyingTo?.id ?? editingMessage?.id, ids.contains(id) { cancelContext() }
+        if let menuMessage, ids.contains(menuMessage) { collectionView.contextMenuInteraction?.dismissMenu() }
+        let closing = openedHidden.intersection(ids)
+        if !closing.isEmpty {
+            if presentedViewController is MediaViewerController || presentedViewController is QLPreviewController {
+                dismiss(animated: false)
+            }
+            host?.conversation(self, coveredAgain: closing)
+            openedHidden.subtract(closing)
+        }
+        guard isViewLoaded else { return }
+        for case let cell as ChatMessageCell in collectionView.visibleCells {
+            guard let id = cell.message?.id, ids.contains(id), cell.layout?.cover == nil else { continue }
+            cell.beginCover()
+            if animated { coverMoves[id] = true }
+        }
+        if animated { animateNextLayout = true }
     }
 
     func updateHideAgain(_ raw: [ChatMessage]? = nil) {
@@ -43,14 +72,12 @@ extension ConversationViewController {
         withOwner(always: false) { [weak self] in self?.reveal([id]) }
     }
 
-    /// Show All: every hidden message here now. What arrives later comes covered.
+    /// Show All: every hidden message here at the tap. What arrives later, even during the ask,
+    /// comes covered.
     func showAllHidden() {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll)
-        withOwner(always: false) { [weak self] in
-            guard let self else { return }
-            let raw = self.model.messages(in: self.conversationID)
-            self.reveal(raw.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
-        }
+        let ids = model.messages(in: conversationID).filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
+        withOwner(always: false) { [weak self] in self?.reveal(ids) }
     }
 
     /// Hide: covered at once, here and on the account's other devices. No ask: covering never
@@ -59,7 +86,8 @@ extension ConversationViewController {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenHide)
         let id = message.id
         hiddenVisit.hide(id)
-        if replyingTo?.id == id || editingMessage?.id == id { cancelContext() }
+        lastCovered.insert(id)
+        revoke([id], animated: true)
         coverMoves[id] = true
         animateNextLayout = true
         measure(shownMessages(), width: columnWidth)
@@ -76,6 +104,7 @@ extension ConversationViewController {
             Signposts.signposter.emitEvent(Signposts.messagesHiddenUnhide)
             let covered = self.hiddenVisit.isCovered(message, hidesMedia: self.hidesMedia)
             self.hiddenVisit.unhide(id)
+            self.lastCovered.remove(id)
             if covered {
                 self.coverMoves[id] = false
                 self.animateNextLayout = true
@@ -91,6 +120,7 @@ extension ConversationViewController {
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(ids)
         guard !covered.isEmpty else { return }
         hiddenVisit.show(covered)
+        lastCovered.subtract(covered)
         for id in covered { coverMoves[id] = false }
         animateNextLayout = true
         measure(shownMessages(), width: columnWidth)
@@ -139,28 +169,19 @@ extension ConversationViewController {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenCover, "\(why)")
         hiddenVisit.end()
         let raw = model.messages(in: conversationID)
-        let hidden = { (id: UUID) in raw.first { $0.id == id }.map { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) } ?? false }
-        if let id = replyingTo?.id ?? editingMessage?.id, hidden(id) { cancelContext() }
-        if !openedHidden.isEmpty {
-            if presentedViewController is MediaViewerController || presentedViewController is QLPreviewController {
-                dismiss(animated: false)
-            }
-            host?.conversation(self, coveredAgain: openedHidden)
-            openedHidden = []
-        }
-        // On screen (Hide Again): the covers close over their messages. Off it: at once.
+        // Every hidden message covers: what is open of them closes, and their rows cover now. On
+        // screen (Hide Again) the covers then close over their messages; off it, at once.
+        let hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
+        lastCovered.formUnion(hidden)
         let animated = isShowing && view.window != nil
-        if animated {
-            for id in shown { coverMoves[id] = true }
-            animateNextLayout = true
-        }
+        revoke(hidden, animated: animated)
         measure(shownMessages(), width: columnWidth)
         updateHideAgain(raw)
     }
 
-    /// Something of a hidden message opened over the conversation (the viewer, Quick Look, a post).
+    /// A message's content opened over the conversation (Quick Look, a post): it closes if the
+    /// message covers while it is open, whether it was hidden then or not.
     func noteOpened(_ message: ChatMessage) {
-        guard message.isHidden || HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia) else { return }
         openedHidden.insert(message.id)
     }
 
@@ -190,13 +211,15 @@ extension ConversationViewController {
     /// switcher's picture.
     func raiseSwitcherCover() {
         guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing,
-              hiddenVisit.mayShow || hiddenVisit.showsAny else { return }
-        let cover = UIView(frame: view.bounds)
+              hiddenVisit.mayShow || hiddenVisit.showsAny, let window = view.window else { return }
+        // Over the whole window, above anything presented (the viewer, Quick Look, a share sheet,
+        // a post): the switcher's picture shows none of it.
+        let cover = UIView(frame: window.bounds)
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         Paper.apply(to: cover)
         cover.isAccessibilityElement = false
         cover.accessibilityElementsHidden = true
-        view.addSubview(cover)
+        window.addSubview(cover)
         switcherCover = cover
     }
 

@@ -146,9 +146,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var hiddenAsking = false
     /// Over the window while the app is not active and the visit may show (the app switcher).
     var switcherCover: UIView?
-    /// Hidden messages a viewer, Quick Look or a post was opened from in this visit: they close
-    /// when it ends.
+    /// Messages whose content is open over the conversation (the viewer's items, Quick Look, a
+    /// post): it closes when one of them covers.
     var openedHidden: Set<UUID> = []
+    /// The messages covered at the last look: one covered since is revoked (`revoke`).
+    var lastCovered: Set<UUID> = []
+    /// The message whose menu is open: it closes if the message covers.
+    var menuMessage: UUID?
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
     /// off it (false).
     var coverMoves: [UUID: Bool] = [:]
@@ -565,13 +569,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 for (cell, covering) in moving {
                     if covering { cell.beginCover() } else { cell.beginReveal() }
                 }
-                reconfigureVisible()
+                reconfigureVisible(settlingCovers: false)
                 Motion.animate(Motion.content, crossfading: collectionView) {
                     self.collectionView.layoutIfNeeded()
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                     for (cell, _) in moving { cell.settleCover() }
                 } completion: {
-                    for (cell, _) in moving { cell.endCoverTransition() }
+                    let moved = Set(moving.map { ObjectIdentifier($0.0) })
+                    for case let cell as ChatMessageCell in self.collectionView.visibleCells {
+                        if moved.contains(ObjectIdentifier(cell)) { cell.endCoverTransition() } else { cell.endCoverNow() }
+                    }
                 }
             } else {
                 collectionView.layoutIfNeeded()
@@ -812,7 +819,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private func reconfigureVisible() {
+    /// - Parameter settlingCovers: a cover held by Hide or Show takes its place at once (false:
+    ///   the caller animates it).
+    private func reconfigureVisible(settlingCovers: Bool = true) {
         for cell in collectionView.visibleCells {
             guard let indexPath = collectionView.indexPath(for: cell), rows.indices.contains(indexPath.item) else { continue }
             if let cell = cell as? ChatKeyChangeCell {
@@ -821,6 +830,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             guard let cell = cell as? ChatMessageCell else { continue }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
+            if settlingCovers { cell.endCoverNow() }
         }
     }
 
@@ -1408,6 +1418,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         default: break
         }
         focusedAtPress = composer.textView.isFirstResponder
+        menuMessage = message.id
         return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
@@ -1435,6 +1446,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         hideMenuBackdrop(animator)
+        menuMessage = nil
         guard keyboardBeforeMenu else { return }
         keyboardBeforeMenu = false
         let restore = { [weak self] in
@@ -1664,8 +1676,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let items = viewerItems()
         guard let start = items.firstIndex(where: { $0.message == message.id && $0.media.index == index }) else { return }
         view.endEditing(true)
-        // Every hidden message the viewer can page to closes with the visit.
-        for item in items where item.isHidden { openedHidden.insert(item.message) }
+        // The viewer closes when any message it can page to covers.
+        openedHidden.formUnion(items.map(\.message))
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: mediaPictures)
         present(viewer, animated: false)
     }

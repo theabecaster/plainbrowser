@@ -89,7 +89,11 @@ public final class ReportModel {
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.
         seenThroughSeq = thread.latestSeq
-        candidates = thread.messages.filter { $0.isReportable(now: date) }
+        // A hidden message never shows here, nor around a chosen one: the report's sheet and its
+        // nearby messages would show what its cover hides (docs/state-rules.md, "Messages: hidden
+        // messages"). Unhide it first to report it.
+        let hidesMedia = engine.conversations.first { $0.id == conversationID }?.hidesMedia ?? false
+        candidates = thread.messages.filter { $0.isReportable(now: date) && !$0.isHiddenHere(hidesMedia: hidesMedia) }
         let first: String? = switch target {
         case .message(let m): candidates.contains { $0.id == m.id } ? m.id : nil
         case .conversation: candidates.last?.id

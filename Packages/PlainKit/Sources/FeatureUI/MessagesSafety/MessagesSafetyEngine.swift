@@ -73,6 +73,16 @@ extension MessageItem {
     func isReportable(now: Date) -> Bool {
         !sender.isMe && reportText != nil && now.timeIntervalSince(sentAt) < 30 * 24 * 3600
     }
+
+    /// Hidden on this account: marked, or a photo, video, file or link in a Hide Media chat.
+    func isHiddenHere(hidesMedia: Bool) -> Bool {
+        if isHidden { return true }
+        guard hidesMedia else { return false }
+        switch content {
+        case .card, .media, .file: return true
+        default: return false
+        }
+    }
 }
 
 extension Friend {

@@ -149,6 +149,8 @@ final class AutoFillTests: XCTestCase {
         field("Expiry", in: app).typeText("0329")
         field("Security code", in: app).tap()
         field("Security code", in: app).typeText("123")
+        // On a short screen the keyboard covers the button.
+        if !app.webViews.buttons["Pay $42.00"].isHittable { putKeyboardAway(app) }
         app.webViews.buttons["Pay $42.00"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Thanks, your order is placed."].waitFor(timeout: 15))
         XCTAssertTrue(app.staticTexts["Save Visa •••• 4242?"].waitFor(timeout: 8), "no offer to save")

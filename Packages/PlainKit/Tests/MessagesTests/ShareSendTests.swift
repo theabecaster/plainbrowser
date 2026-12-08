@@ -59,6 +59,11 @@ import Testing
     static func world(activate: Bool = true, requests: Bool = false) async throws -> World {
         let files = ShareSnapshotTests.folder()
         let pair = try await Pair.make(activate: activate, shared: files, requests: requests)
+        if !activate {
+            // Plain closed means closed: no stream, no outbox, no snapshot written under the test.
+            try await pair.ana.engine.closeForTest()
+            try await pair.ben.engine.closeForTest()
+        }
         // The extension's view of the Keychain: it refuses the app-only items (the account key).
         // The phone's one clock: the engines run on the test's (waits pass on it), so the sheet does too.
         let clock = pair.clock

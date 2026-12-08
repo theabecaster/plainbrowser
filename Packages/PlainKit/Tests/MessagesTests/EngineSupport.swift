@@ -81,6 +81,33 @@ func eventually(_ what: String, seconds: Double = 30, _ condition: @Sendable () 
     throw TimedOut(what: what)
 }
 
+extension MessagesEngine {
+    /// Plain closed, for a test that needs it so: sign-up starts the loops by itself
+    /// (`setHandle`), so `Pair.make(activate: false)` alone leaves both phones connected, sending,
+    /// answering with receipts and writing the extensions' snapshot whenever the stream brings
+    /// something. Stops the loops and waits until the stream and the outbox have ended, so
+    /// nothing they started can land after this returns. `setActive(true)` opens Plain again.
+    func closeForTest() async throws {
+        let running = [streamTask, outboxTask].compactMap { $0 }
+        active = false
+        stopLoops()
+        let done = Flag()
+        Task {
+            for task in running { await task.value }
+            done.set()
+        }
+        try await eventually("the loops to end") { done.isSet }
+    }
+}
+
+/// A thread-safe one-way switch.
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
+}
+
 /// One person on one device: an engine with its own Keychain, store and probe.
 struct TestDevice: Sendable {
     let engine: MessagesEngine

@@ -767,7 +767,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     // MARK: The note's length (review M7)
 
     static let noteCut = "Your note was shortened to fit."
-    static let sendLater = "Send Later from Plain"
+    static let sendLaterTitle = "Send Later from Plain"
     /// The search field while the picks are fixed: there, and plainly not in use.
     static let fixedAlpha: CGFloat = 0.4
     /// The sheet with nobody to list.

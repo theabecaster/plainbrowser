@@ -86,6 +86,13 @@ public final class Soundtrack {
 
     public nonisolated static func launchMode(arguments: [String]) -> Mode {
         guard FixedChoices.soundtrackEnabled else { return .off }
+        #if DEBUG
+        // Debug builds: `-PlainSoundtrack off` keeps a launch that is not isolated silent (a
+        // device test that needs the real app, such as real pushes, at night).
+        if let index = arguments.firstIndex(of: "-PlainSoundtrack"), index + 1 < arguments.count, arguments[index + 1] == "off" {
+            return .off
+        }
+        #endif
         guard TestIsolation.mode(for: arguments) != .off else { return .on }
         if let index = arguments.firstIndex(of: "-PlainSoundtrack"), index + 1 < arguments.count, arguments[index + 1] == "silent" {
             return .silent

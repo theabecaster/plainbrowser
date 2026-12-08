@@ -282,8 +282,8 @@ Every text field's Return says what it does and does it, as iOS users expect:
   last tab, the switcher's "+" and ⌘T. The pill searches in the tab on screen (2026-11-30). A host too long for the pill
   becomes its site alone ("developer.apple.com" reads "apple.com"; where the whole host fits, the
   subdomain is dimmed): never an ellipsis, never part of a subdomain. "Not Secure" becomes its
-  triangle first. A site's own name is not cut while a glyph or the word Private (never the
-  mark) can give it room (2026-12-07; docs/decisions.md, "The pill shows the site").
+  triangle first. A site's own name gets the room of the glyphs and of the word Private (never
+  the mark) before it is drawn smaller (to 90% at most) and, last, fades at its head (2026-12-07; docs/decisions.md, "The pill shows the site").
   While reading the capsules drop away and the small pill takes the row's centre, the host whole.
   docs/state-rules.md §3, "The phone bar"; docs/research/phone-bar.md.
 - **The bar's buttons** (the Duo's vertical bar and top bar): Back, Forward, Tabs, New Tab ("+") and

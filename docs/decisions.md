@@ -11763,12 +11763,23 @@ the bar, a 393 pt phone's pill read "…loper.apple.com". The survey is
   does not. The pill never shows part of a subdomain, so a trusted name can never sit beside a
   cut. A site's own name is never cut while anything else can give way: Messages, Site Comments
   and Page Appearance yield first (they measured against the host's last ten characters before;
-  now against the whole site), and a private page's word "Private" goes first (its mark stays).
-  Only a site longer than the whole pill is cut, at its head, with the ellipsis.
+  now against the whole site), and a private page's word "Private" goes first (its mark stays),
+  on every pill, not only the phone bar's.
+- **A site still too long is drawn smaller, then fades; never an ellipsis** (the lead, after the
+  SE's captures: its pill held about eight characters at full size). Once the glyphs have given
+  way the host is drawn down to 90% of its size (`FixedChoices.pillHostMinimumScale`: enough for
+  "wikipedia.org" on a 375 pt phone, and still the same text to the eye). If it is still wider,
+  the text stays whole in the label, keeps its end, and its head fades over 18 pt
+  (`pillHostFadeWidth`) behind the lead, which stays whole (`HostLabel`: the private mark and
+  word, a lead's symbol). The fade says the name goes on; nothing is cut silently, and no "…"
+  stands where letters were. Chrome on Android, Firefox and Brave mark the cut the same way. The
+  same label draws hosts with no known site (an IP address), so the pill has one cut mark.
+  The scale is the last step before the fade, never used to keep a glyph or a subdomain.
 - **The ladder, in order:** lead in words and the whole host; the lead as its symbol and the
   whole host (pill-fit's rule: a word gives way before anything is cut); the site alone, the lead
-  in words again if they fit ("Reader — apple.com"), else its symbol; the glyphs yield; the site
-  cut at its head. The collapsed bar keeps the form the resting bar chose, so a scroll never
+  in words again if they fit ("Reader — apple.com"), else its symbol; the glyphs yield
+  (Messages, Site Comments, Page Appearance); a private page's word goes; the site is drawn
+  smaller, to 90%; its head fades. The collapsed bar keeps the form the resting bar chose, so a scroll never
   changes the host. A host sliding in on a bar swipe is in the form it will rest in.
 - **`www.` still goes, but never when it is the site itself.** "www.co.uk" and "www.github.io"
   are registrable names; the old rule showed them as "co.uk" and "github.io", a suffix anyone can
@@ -11795,19 +11806,24 @@ the bar, a 393 pt phone's pill read "…loper.apple.com". The survey is
   as compatible with the AGPL 3. The source is named in the file's header. Update: run the
   script and commit; do it with each release, like the cookie banner rules.
 - **International names** show in their ASCII form (xn--…), as before: no lookalike letters.
+  Only a name in plain ASCII is split at all: a percent-encoded label ("alice.%67ithub.io") or
+  raw Unicode would miss its rule, so such a host is shown whole (Codex's security round).
 - **Not done, and why:**
-  - *Shrinking the font:* no browser does; a host whose size changes from site to site reads as
-    a fault, and 10% buys two characters.
-  - *A fade instead of the ellipsis* (Chrome Android, Firefox, Brave): the cut is now rare, and on
-    glass over a page a fade is easy to miss; the mark must say something is missing. Open to
-    the owner's veto.
+  - *Shrinking the font before anything else gives way:* no browser does, and a host whose size
+    changes from site to site reads as a fault. It is only the step before the fade.
+  - *Reload giving its room on the SE:* it would free 34 pt (four characters), but a control
+    that comes and goes by the site's length is worse than a faded head. Open to the lead.
+  - *A private page that is not secure dropping its warning triangle for the site* (Codex's
+    security round asked for it): the triangle stays while ten characters of the host show, as
+    before. A warning is worth more than the faded head of a name, and the fade is not silent.
   - *One history button on 390 to 430 pt phones:* not needed. With the site alone every common
     host fits beside Forward on a 393 pt phone (captures), and Forward in the row is worth more
     than a subdomain. The narrow-phone rule (`phoneBarForwardMinWidth`) is unchanged. Open to
     the owner's veto.
   - *The title instead of the address* (Arc): the title is the page's to write.
 - **Tests:** `HostDisplayTests` (multi-part and wildcard suffixes, exceptions, private suffixes,
-  international names, IPs, localhost, attack hosts, the list's order), `AddressPillSiteFitTests`
-  (every width from 110 to 430 pt in six states: only the whole host, the site, or the site's own
-  cut head ever shows; the glyphs yield first). Captures: `UrlFitCaptureTests`.
+  international names, IPs, localhost, attack hosts, percent-encoded and over-long names, the
+  list's order), `AddressPillSiteFitTests` (every width from 110 to 430 pt in six states: only
+  the whole host or the site ever shows, never an ellipsis; the glyphs yield before the scale;
+  the scale never goes under 90%; the lead is whole). Captures: `UrlFitCaptureTests`.
 

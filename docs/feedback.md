@@ -10,8 +10,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the whole host while it fits (the subdomain dimmed) and the site alone where it does not:
   "developer.apple.com" reads "apple.com", not "…loper.apple.com". A site's name is never cut
   while a glyph can give it room, and a trusted name in a subdomain can never stand beside a
-  cut. What other browsers do: `docs/research/url-display.md`. Open to your veto: the ellipsis
-  stays for the rare cut left (no fade), and regular phones keep both history buttons.
+  cut. On the narrowest phones a name still too long is drawn a little smaller, then fades at
+  its head; there is no ellipsis any more. What other browsers do:
+  `docs/research/url-display.md`. Open to your veto: regular phones keep both history buttons.
   docs/decisions.md, "The pill shows the site".
 - **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
   `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't

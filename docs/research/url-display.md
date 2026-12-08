@@ -18,11 +18,11 @@ for something like a url string in a browser". This is the survey behind the ans
   subdomain.
 - **`www.` goes, unless it is the registrable domain itself** (Chromium's `StripWWW`). `m.` stays a
   subdomain: Chrome's address bar keeps it on every platform, and only Firefox iOS drops it.
-- **No browser shrinks the font or cuts the middle of a host.** Plain does neither.
+- **No browser shrinks the font or cuts the middle of a host.** Plain never cuts the middle. It
+  draws a site's name down to 90% only as the last step before the fade, on the narrowest pills.
 - **The cut mark is split:** Chrome iOS uses UIKit's leading ellipsis; Chrome Android, Firefox and
-  Brave fade the edge. Plain keeps the ellipsis for the rare cut that is left (a site's own name
-  longer than the whole pill, an IP address): on glass over a page a fade is easy to miss, and the
-  mark must say that something is missing.
+  Brave fade the edge. Plain fades: the text keeps its end and its head fades, so no mark stands
+  where letters were.
 - **Private registries count** (`github.io`): Chromium is mixed here; for a display the safe
   reading is that `alice.github.io` is alice's site, not GitHub's.
 - **No study shows a shorter address stops phishing by itself.** The firm rule is only that the

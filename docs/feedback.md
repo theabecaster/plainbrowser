@@ -16,6 +16,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   could already read. Guarded by `ShareSendTests` (with Plain's engine running beside the
   sheet's send), `LiveShareSendTests` (dev server) and `ShareSheetTests`. docs/decisions.md,
   "Share sheet: Send sends".
+- **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
+  audit and ensure gestures like swiping right going back work in the whole app and all of its
+  features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
+  did nothing on Settings' pages, the Passport's Add Friends and Name and Photo, a conversation
+  (where a swipe from the edge over a message started a reply instead), and Reader. Now every
+  screen with a Back goes back with a swipe from the edge or, as in iMessage, a swipe across from
+  anywhere; it follows the finger and a short swipe let go stays. In a conversation a swipe right
+  on a message is still a reply. Reader slides away to the page under it. In the Duo's side pane
+  a conversation goes back to the list before the swipe closes the pane. Sheets close with a swipe
+  down, as before. The audit, surface by surface: docs/research/gestures-audit.md.
 - **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
   `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
   going through to Gabriela". The hotfix made held messages go; this is what the person sees
@@ -83,6 +93,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   held while a DM request waits for its accept now ask again at each connect, and an accept during
   a send lets it go at once (`HeldSendTests`). docs/decisions.md, "A reinstalled phone keeps the
   old phone's lists" and "Held sends ask again at each connect".
+- **Leave Private was abrupt; closing the last private tab opened a new one (2026-12-07):** fixed
+  on branch `private-polish`, ships in the next TestFlight. Owner: "the transition when I tap leave
+  private is too abrupt make it smoother. also if in private and I close the last tab it just
+  opens a new one, I know leaving private closes that last one if empty but I should be able to go
+  to the no tabs state by closing the last tab in both regular and private mode". Leaving (and
+  entering) private is now one 0.35 s crossfade of the whole screen, Night to paper and back, the
+  field rising inside it (`Motion.modeChange`). Closing the last tab of a list, regular or
+  private, leaves that list with no tabs whatever the other list holds, at rest with the keyboard down: no Close Tab, "+" or New
+  Tab card, no card and 0 on its side of the switcher, which shows its empty state; Private stays
+  Night with Leave Private and Search. Leaving Private still drops an empty private tab. See
+  docs/decisions.md, "No tabs in either list; the mode changes in one crossfade".
 - **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed on branch
   `wallet-passes`, a TestFlight hotfix. Owner: "I pressed the add to wallet button on a page and it
   just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,

@@ -131,7 +131,9 @@ extension EngineTabs {
 
     /// The window's tabs as the gallery and the sidebar show them.
     func galleryItems(private isPrivate: Bool, profile: ProfileID? = nil) -> [TabGalleryItem] {
-        // Every tab is a card and a row, an empty one too (docs/state-rules.md, principle 7).
+        // Every tab is a card and a row, an empty one too (docs/state-rules.md, principle 7). A
+        // list holding only its fallback has none: it has no tab of the user's (principle 1).
+        guard loneFallback(private: isPrivate, profile: profile) == nil else { return [] }
         let favicons = pool.favicons
         return entries(private: isPrivate, profile: profile).map { entry in
             let tab = existingTab(entry.id)

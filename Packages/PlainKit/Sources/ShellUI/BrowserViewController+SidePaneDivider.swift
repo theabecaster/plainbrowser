@@ -668,12 +668,16 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         return abs(velocity.x) > abs(velocity.y)
     }
 
-    /// The page's and the pane's own pans that start on the strip wait for the divider to decide.
+    /// The page's and the pane's own pans that start on the strip wait for the divider to decide:
+    /// in the pane that includes its stack's edge swipe back, whose edge is the strip (Messages'
+    /// conversation goes back from anywhere else in the pane, by its full-width swipe).
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {
-        guard let browser, other !== pan, other is UIPanGestureRecognizer, !(other is UIScreenEdgePanGestureRecognizer),
+        guard let browser, other !== pan, other is UIPanGestureRecognizer,
               let view = other.view, view.isDescendant(of: browser.view) else { return false }
+        let inPane = browser.sidePaneUI.controller.map { view.isDescendant(of: $0.view) } ?? false
+        guard inPane || !(other is UIScreenEdgePanGestureRecognizer) else { return false }
         return strip.contains(other.location(in: browser.view))
     }
 

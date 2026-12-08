@@ -392,6 +392,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             )
         }
         if let delay = value(after: "-PlainSidebarWalk").flatMap(Double.init) { browser.debugSidebarWalk(after: delay) }
+        if let delay = value(after: "-PlainPrivateWalk").flatMap(Double.init) {
+            browser.debugPrivateWalk(after: delay, page: value(after: "-PlainPrivateWalkPage").flatMap { URL(string: $0) })
+        }
         browser.debugSlowMotion()
         if let delay = value(after: "-PlainSidebarToggleAfter").flatMap(Double.init) { browser.debugSidebarToggle(after: delay) }
         if let delay = value(after: "-PlainMessagesGlyphAfter").flatMap(Double.init) { browser.debugMessagesGlyph(after: delay) }

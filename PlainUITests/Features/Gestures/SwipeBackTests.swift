@@ -60,15 +60,12 @@ final class SwipeBackTests: XCTestCase {
     /// A swipe right on someone's bubble is the reply, not Back.
     func testSwipeRightOnABubbleRepliesAndStays() throws {
         let app = launchConversation()
-        // A one-line text of theirs, wholly on screen: a tall card's middle can sit under the
-        // header or the composer.
+        // A one-line text of theirs, wholly on screen (the made-up conversation's last), not a
+        // tall card whose middle can sit under the header.
         let window = app.windows.firstMatch
-        let all = app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
-        _ = all.firstMatch.waitFor(timeout: 5)
-        let composer = app.textViews["chat.composer.field"].firstMatch.frame.minY
-        let theirs = all.allElementsBoundByIndex.last {
-            $0.isHittable && $0.frame.height < 80 && $0.frame.minY > window.frame.height * 0.15 && $0.frame.maxY < composer - 8
-        } ?? onScreen(all)
+        let theirs = onScreen(app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", "second half"
+        )))
         XCTAssertTrue(theirs.waitFor(timeout: 5), "their message is on screen")
         let y = theirs.frame.midY / window.frame.height
         // On the bubble: it starts a little in from the leading side.
@@ -96,20 +93,21 @@ final class SwipeBackTests: XCTestCase {
         let window = app.windows.firstMatch
         let origin = window.coordinate(withNormalizedOffset: .zero)
         let y = onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).frame.midY
+        // Most of the pane's narrow width, let go moving (as a flick back is).
         let across = { (from: CGFloat, to: CGFloat) in
             origin.withOffset(CGVector(dx: surface.minX + surface.width * from, dy: y)).press(
                 forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: surface.minX + surface.width * to, dy: y)),
-                withVelocity: .default, thenHoldForDuration: 0.05
+                withVelocity: .default, thenHoldForDuration: 0
             )
             pause(1)
         }
         // The pane's leading edge is the divider's strip (it resizes the pane): Back there is the
         // full-width swipe, from anywhere off a message.
-        across(0.3, 0.95)
+        across(0.12, 0.98)
         XCTAssertTrue(waitForList(app), "a swipe across the pane's conversation goes back to the list")
         XCTAssertTrue(pane.exists && pane.isHittable, "the pane stays open")
         // From the list the same swipe closes the pane.
-        across(0.3, 0.95)
+        across(0.12, 0.98)
         XCTAssertTrue(pane.waitForAbsence(timeout: 4) || !pane.isHittable, "from the list the swipe closes the pane")
     }
 
@@ -285,7 +283,8 @@ final class SwipeBackTests: XCTestCase {
         shortEdgeSwipe(app, in: sheet)
         XCTAssertTrue(waitUntil(timeout: 3) { back.exists && !back.frame.isEmpty }, "a short edge swipe stays on \(pushedTitle)")
         edgeSwipe(app, in: sheet)
-        XCTAssertTrue(back.waitForAbsence(timeout: 3), "the edge swipe goes back from \(pushedTitle)")
+        if back.exists { attachEveryScreen("after-edge-swipe") }
+        XCTAssertTrue(back.waitForAbsence(timeout: 3), "the edge swipe goes back from \(pushedTitle) (sheet \(String(describing: sheet)), Back \(back.frame))")
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.exists, "the Passport stays")
     }
 

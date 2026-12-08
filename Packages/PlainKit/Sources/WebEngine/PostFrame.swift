@@ -16,6 +16,8 @@ public protocol PostFrameSurface: UIView {
     /// A tap in the embed went to the post already on screen: the way to the website draws the
     /// eye (Post View stays; the platform's wall does not take over).
     func drawAttentionToWebsite()
+    /// The size the embed's web view shows at (the stage under the header).
+    var embedSize: CGSize { get }
 }
 
 /// A shared post's frame in its tab (docs/research/messages.md §4, "Opening a shared post", and
@@ -49,6 +51,8 @@ public final class PostFrame: EmbedObserver {
     private var watch: PostFrameWatch
     private var loadWait: Task<Void, Never>?
     private var measureWait: Task<Void, Never>?
+    /// The read of the embed's document (`EmbedDocumentCheck`), while it runs.
+    private var documentCheck: Task<Void, Never>?
     private var loadInterval: OSSignpostIntervalState?
     /// Post View decided until the post can be played (`Signposts.postViewPlayable`).
     private var playableInterval: OSSignpostIntervalState?
@@ -90,10 +94,26 @@ public final class PostFrame: EmbedObserver {
         loadInterval = signposter.beginInterval(Signposts.postFrameLoad, id: signposter.makeSignpostID(), "\(platform)")
         // X's embed takes Plain's light or dark look; the others have one look.
         let dark = surface?.traitCollection.userInterfaceStyle == .dark
-        webView = pool.embedWebView(for: page, dark: dark, in: slot, observer: self, framed: true)
+        webView = pool.embedWebView(
+            for: page, dark: dark, in: slot, observer: self, framed: true, size: surface?.embedSize ?? .zero
+        )
         tab.set(\.loadError, nil)
         tab.set(\.isLoading, true)
         tab.setProgress(EngineChoices.postFrameStartProgress)
+        if EmbedDocumentCheck.applies(to: post.link) {
+            let url = URL(string: page.source(dark: dark)) ?? page.embedURL
+            let platform = post.link.platform
+            documentCheck = Task { [weak self] in
+                let signposter = Signposts.signposter
+                let interval = signposter.beginInterval(
+                    Signposts.postViewDocument, id: signposter.makeSignpostID(), "\(platform.rawValue, privacy: .public)"
+                )
+                let shows = await EmbedDocumentFetch.showsPost(url, platform: platform)
+                signposter.endInterval(Signposts.postViewDocument, interval, "\(shows ? "shows" : "refused", privacy: .public)")
+                guard !Task.isCancelled, let self else { return }
+                self.change { $0.noteDocument(showsPost: shows) }
+            }
+        }
         loadWait = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.postFrameLoadWait)
             guard !Task.isCancelled, let self else { return }
@@ -219,6 +239,8 @@ public final class PostFrame: EmbedObserver {
         loadWait = nil
         measureWait?.cancel()
         measureWait = nil
+        documentCheck?.cancel()
+        documentCheck = nil
     }
 
     private func endLoadInterval(_ how: String) {

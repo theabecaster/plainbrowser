@@ -100,7 +100,7 @@ extension WebViewPool {
     /// probe to every frame (a look at a failing embed; never for a pass; Debug builds only).
     public func embedWebView(
         for page: EmbedHostPage, dark: Bool, in slot: EmbedSlot, observer: any EmbedObserver, framed: Bool = false,
-        diagnostics: Bool = false
+        size: CGSize = .zero, diagnostics: Bool = false
     ) -> WKWebView {
         releaseEmbedWebView(in: slot)
         while embeds.count >= EmbedChoices.maxLive {
@@ -136,7 +136,9 @@ extension WebViewPool {
         }
         #endif
         configuration.userContentController = controller
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        // At the size it will show at: an embed that lays out once, as it loads (Threads'), would
+        // otherwise take the width of a web view not yet placed and stay wider than the frame.
+        let webView = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
         #if DEBUG
         webView.isInspectable = true
         #endif

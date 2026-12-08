@@ -160,17 +160,17 @@ final class PostFrameCaptureTests: XCTestCase {
 
     /// The sites added on 2026-12-08 (post-view-2), on real posts: each shows in Post View, or
     /// falls back to its page by itself. `shown` says what must stay in Post View. Threads and
-    /// Facebook answer a post they will not show with their own note and the same signs as a
-    /// post they show, so theirs stay (docs/decisions.md, "Post View, more sites").
+    /// Facebook answer a post they will not show with the same signs as a post they show; their
+    /// document tells it, so those fall back too (`EmbedDocumentCheck`).
     func testCapture9NewSites() throws {
         executionTimeAllowance = 420
         let posts: [(name: String, address: String, shown: Bool)] = [
             ("reddit", "https://www.reddit.com/r/thespikegame/comments/1h8z1kd/enough_setters/", true),
             ("reddit-gone", "https://www.reddit.com/r/thespikegame/comments/zzzzzzz/x/", false),
             ("threads", "https://www.threads.com/@mosseri/post/C0j585AvsJq", true),
-            ("threads-gone", "https://www.threads.com/@mosseri/post/C8QWTWWxKQH", true),
+            ("threads-gone", "https://www.threads.com/@mosseri/post/C8QWTWWxKQH", false),
             ("facebook", "https://www.facebook.com/facebook/videos/10153231379946729/", true),
-            ("facebook-gone", "https://www.facebook.com/NASA/videos/10155497958441772/", true),
+            ("facebook-gone", "https://www.facebook.com/NASA/videos/10155497958441772/", false),
             ("spotify", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8", true),
         ]
         for post in posts {
@@ -181,6 +181,31 @@ final class PostFrameCaptureTests: XCTestCase {
             pause(10)
             shot("new-\(post.name)")
             XCTAssertEqual(frame.exists, post.shown, "\(post.name): \(post.shown ? "stays in Post View" : "falls back to its page")")
+            app.terminate()
+        }
+    }
+
+    /// Facebook's landscape video in dark mode: 16:9 at full width on Plain's ground, no black
+    /// below it.
+    func testCapture9FacebookDark() throws {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        let app = launch("https://www.facebook.com/facebook/videos/10153231379946729/", author: nil)
+        XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitFor(timeout: 30))
+        pause(10)
+        shot("new-facebook-dark")
+        app.terminate()
+    }
+
+    /// Threads' post, opened five times: the post fits the frame's width each time (it laid
+    /// out once at a web view not yet placed, wider than the frame, in one run of two).
+    func testCapture9ThreadsFiveTimes() throws {
+        executionTimeAllowance = 300
+        for run in 1...5 {
+            let app = launch("https://www.threads.com/@mosseri/post/C0j585AvsJq", author: nil)
+            XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitFor(timeout: 30), "run \(run)")
+            pause(8)
+            shot("threads-run-\(run)")
             app.terminate()
         }
     }

@@ -124,8 +124,8 @@ rules (apps first; decided at the answer; Show Website and Back always there). D
 | Site | Recognized address | Embed | Shows when | Falls back by itself when |
 |---|---|---|---|---|
 | Reddit | `/r/<community>/comments/<id>` (www, old, new, m) | `embed.reddit.com/r/<community>/comments/<id>/?embed=true&showmedia=true` | its `resize.embed` height message | no height 3 s after its frame loads ("Not supported post", "Page not found") |
-| Threads | `/@<user>/post/<code>` (threads.com, threads.net) | `www.threads.com/@<user>/post/<code>/embed/` | its height, a bare number from `www.threads.com` | no height 3 s after its frame loads |
-| Facebook | `/reel/<id>`, `/watch?v=<id>`, `/video.php?v=<id>`, `/<page>/videos/[<slug>/]<id>` | `www.facebook.com/plugins/video.php?href=<video>&show_text=false` | its frame loads | never: its "Video Unavailable" answer carries the same signs as a video it shows |
+| Threads | `/@<user>/post/<code>` (threads.com, threads.net) | `www.threads.com/@<user>/post/<code>/embed/` | its height, a bare number from `www.threads.com`, and its document has a post body | no height 3 s after its frame loads, or its document is the `ErrorText` refusal |
+| Facebook | `/reel/<id>`, `/watch?v=<id>`, `/video.php?v=<id>`, `/<page>/videos/[<slug>/]<id>` | `www.facebook.com/plugins/video.php?href=<video>&show_text=false` | its frame loads and its document names the video | its document is the "Video Unavailable" refusal (the embed's own signs are the same as for a video it shows) |
 | Spotify | `[/intl-xx]/{track,album,playlist,episode}/<22-char id>` | `open.spotify.com/embed/<kind>/<id>` | its frame loads | no answer in 15 s |
 
 Not in Post View, as pages: Reddit's `/comments/<id>`, `redd.it` and `/r/<x>/s/<code>` share
@@ -139,6 +139,11 @@ cookies): Reddit's embed needs the right community ("Not supported post" with a 
 "Thread not available" for one it will not show; Facebook's video embed plays a public Page's
 video signed out, answers others with "Video Unavailable", and sends the same `type=resize`
 message to Plain's page in both cases; Spotify's embed shows the track with its preview.
+The documents tell the refusals apart (2026-12-08, the same fetches, English and Spanish):
+Facebook's playable video is 64 KB with `videoID` and an `.mp4`, its refusal 41 KB with the
+`_496d` "Video Unavailable"/"Video no disponible" block and neither; Threads' post has a
+`BodyTextContainer`, its refusal an `ErrorText` "Thread not available"/"El hilo no está
+disponible" block and no body. Both answer 200.
 
 ## Bottom line (the post viewer, 2026-12-07)
 

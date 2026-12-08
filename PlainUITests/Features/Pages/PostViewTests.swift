@@ -119,6 +119,19 @@ final class PostViewTests: XCTestCase {
         XCTAssertEqual(rows(list, titled: "Post Website"), 0, "Show Website added no second visit")
     }
 
+    /// A post's address typed in the address bar: Post View too, and one visit. Every load Plain
+    /// starts (a typed address, a link from another app or a chat) took the page it replaced
+    /// for the post itself until 2026-12-08, so it loaded the website.
+    func testTypedPostShowsPostView() throws {
+        let app = try launch()
+        go(app, to: "/post/www.instagram.com/p/ABC123/")
+        XCTAssertTrue(postView(app).waitFor(timeout: 10), "Post View took the page's place")
+        XCTAssertTrue(app.webViews.links["Embedded post ABC123"].waitFor(timeout: 10), "the embed shows")
+        shot("typed")
+        let list = openHistory(app)
+        XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post typed")
+    }
+
     /// A post that falls back to its page is one visit too: the page's.
     func testFallbackRecordsOneVisit() throws {
         let app = try launch()

@@ -47,7 +47,10 @@ extension WebViewPool {
             || action.navigationType == .formResubmitted
         slot.postView.pending = (url, PostViewRules.Navigation(
             isBackForward: action.navigationType == .backForward, isReload: action.navigationType == .reload,
-            isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.url,
+            // The page on screen: its committed history item. `webView.url` is already the new
+            // address for a load Plain starts (a typed address, a link from another app or a
+            // chat), which made such a post look like a tap inside its own site.
+            isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.backForwardList.currentItem?.url,
             websiteWanted: slot.tab?.postViewWebsiteWanted ?? []
         ), action.mainFrameNavigation)
     }

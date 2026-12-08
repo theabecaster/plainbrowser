@@ -12844,11 +12844,30 @@ sites".
   its page. Spotify: `open.spotify.com/embed/<kind>/<id>` for a track, album, playlist or
   episode: the same preview the page plays, without its sign-in card. Artist and show pages
   stay pages. Apple Music stays its page: the Music app takes its links.
-- **Facebook's and Threads' refusals show in Post View.** Facebook's video embed answers a
-  video it will not show with its own "Video Unavailable" note, and Threads' embed a post it
-  will not show with "Thread not available", each with the same messages as a post it shows, so
-  Plain cannot fall back by itself there; Show Website is on screen. Reddit's refusal sends no
-  height, so it falls back to its page (checked on real posts, 2026-12-08). A wrong video address is rare: a
+- **Facebook's and Threads' refusals fall back by their document.** Facebook's video embed
+  answers a video it will not show with "Video Unavailable", and Threads' embed a post it will
+  not show with "Thread not available", each with the same messages and height as a post it
+  shows. Their documents differ in structure (Facebook's names the video, `videoID` and an
+  `.mp4`, or shows its `_496d` refusal block; Threads' has a `BodyTextContainer` or its
+  `ErrorText` block), in every language. So Post View reads the embed's document once, with its
+  own request (ephemeral: no cookies, nothing of the user's, the embed's Referer), off the main
+  thread and only for these two sites (`EmbedDocumentCheck`, `EmbedDocumentFetch`), and the post
+  shows only when both the embed and its document say so. A refusal falls back to the page with
+  the usual crossfade. A document of another shape, or a failed read, shows the post: the
+  platform changing its markup costs the fallback, never a playable post. Reddit's refusal
+  sends no height, so it falls back without a read.
+- **Facebook's landscape video keeps 16:9 on Plain's ground.** Stretched to the frame, its
+  player letterboxed in black below the video. A reel still fills the frame on black, as
+  TikTok does (`EmbedHostPage.fillsFrame`).
+- **An embed's web view starts at its shown size.** It was made 0 by 0 and placed a moment
+  later; Threads' embed, which lays out once as it loads, sometimes took the width of the web
+  view not yet placed and stayed wider than the frame (clipped on the right, an empty media
+  block; one live run of two). The frame's stage size is now the web view's from the start.
+- **Loads Plain starts get Post View too.** A typed address, a link from another app or a
+  chat: `webView.url` is already the new address when such a load is decided, so the post
+  looked like a tap inside its own site and loaded the website (on dev before this lane too).
+  The page on screen is now the committed history item. The state rules always listed these
+  (`docs/state-rules.md`, "Post View in a tab"). A wrong video address is rare: a
   shared reel or video is public in the case Post View is for.
 - **One History visit per open.** Post View's visit is recorded when the post shows
   (`PostFrame.recordsVisit`, `WebViewPool.recordPostViewVisit`), not when it is decided: a post

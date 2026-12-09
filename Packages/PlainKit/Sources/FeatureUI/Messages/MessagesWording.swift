@@ -65,6 +65,20 @@ nonisolated enum MessagesWording {
     static func typingSpoken(_ people: [ChatPerson]) -> String? {
         typing(people, isGroup: true)
     }
+    /// A group's faces under a message (group-seen): the menu's title, and what VoiceOver hears,
+    /// every name (the faces show four).
+    static let seenByTitle = String(localized: "Seen by")
+    static func seenBy(_ people: [ChatPerson]) -> String? {
+        guard !people.isEmpty else { return nil }
+        return String(localized: "Seen by \(people.map(\.name).formatted(.list(type: .and)))")
+    }
+    /// The faces' count past the pile: "+3".
+    /// VoiceOver's "Seen by" action: each name with its handle, one person after another.
+    static func seenByList(_ people: [ChatPerson]) -> String {
+        people.map { [$0.name, $0.handleLine].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ") }.joined(separator: "; ")
+    }
+
+    static func seenMore(_ count: Int) -> String { "+\(count)" }
     static let waitingToSend = String(localized: "Waiting to send")
     /// Under a message held until the other person accepts the request. It goes by itself then:
     /// nothing failed and nothing is asked (owner 2026-12-07). Without a name: a held message

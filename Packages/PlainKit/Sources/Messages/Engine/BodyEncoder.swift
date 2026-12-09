@@ -93,8 +93,11 @@ enum BodyEncoder {
         json(["t": "unsend", "target": target.uuidString, "target_seq": NSNumber(value: targetSeq)])
     }
 
-    static func receipt(_ state: Body.ReceiptState, targets: [ID16]) -> Data {
-        json(["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString)])
+    /// `seq`: a group's `read`, the reader's position (protocol §9 `receipt`, group-seen).
+    static func receipt(_ state: Body.ReceiptState, targets: [ID16], seq: UInt64? = nil) -> Data {
+        var o: [String: Any] = ["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString)]
+        if let seq { o["seq"] = NSNumber(value: seq) }
+        return json(o)
     }
 
     /// What a `profile` says about the photo (protocol §9 `profile`).

@@ -46,7 +46,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     let header = ChatHeaderView()
     private let titleButton = ConversationTitleButton()
-    private let layout = ChatCollectionLayout()
+    let layout = ChatCollectionLayout()
     private(set) lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
     let composer = ChatComposerView()
     private let jumpButton = JumpToLatestButton()
@@ -159,7 +159,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
-    private var isGroup: Bool { summary?.isGroup ?? false }
+    var isGroup: Bool { summary?.isGroup ?? false }
+    /// The faces' move under way (`ConversationViewController+Seen`).
+    var activeSeenGlide: SeenGlide?
 
     // MARK: View
 
@@ -500,6 +502,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let oldIDs = old.map(\.id)
         let newIDs = new.map(\.id)
         let wasAtEnd = isNearEnd
+        // A group's faces where they stand now, before the rows change: those that move glide
+        // from here (group-seen).
+        let facesBefore = hasShownFirstRows && isGroup ? seenFaces(old) : [:]
         // The first row on screen and how far its top is above the view's: what the eye is on
         // stays put whatever changes above it.
         var anchor: (id: ChatTimeline.RowID, offset: CGFloat)?
@@ -546,13 +551,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             layout.setHeights(heights, width: width)
             // Rows that changed shape (a cover closing or opening) in cells UIKit keeps off
             // screen take the new one before a scroll brings them back (`reconfigureKept`).
-            reconfigureKept(new.indices.lazy.filter { old[$0].height != new[$0].height || old[$0].cover != new[$0].cover })
+            reconfigureKept(new.indices.lazy.filter {
+                old[$0].height != new[$0].height || old[$0].cover != new[$0].cover || Self.seenIDs(old[$0]) != Self.seenIDs(new[$0])
+            })
+            // Someone read on: their face leaves one message for another, and the rows make and
+            // close its room in the same move.
+            let seenMoved = isGroup && zip(old, new).contains { Self.seenIDs($0) != Self.seenIDs($1) }
             // A key change accepted: its card folds into one line and what is below follows it.
             // The same for an accepted request: what waited goes, its clocks leave and the rows
             // close up.
             let settles = zip(old, new).contains {
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
-            } || animateNextLayout
+            } || animateNextLayout || seenMoved
             animateNextLayout = false
             if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
                 // Reduce Motion: Hide covers in one frame, nothing fades.
@@ -574,11 +584,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     if covering { cell.beginCover() } else { cell.beginReveal() }
                 }
                 reconfigureVisible(settlingCovers: false)
+                // The faces' copies start where the faces were, before the rows move.
+                let glide = seenMoved ? startSeenGlide(from: facesBefore, shift: 0) : nil
                 Motion.animate(Motion.content, crossfading: collectionView) {
                     self.collectionView.layoutIfNeeded()
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                     for (cell, _) in moving { cell.settleCover() }
+                    // Cells the scroll brought in are there before the faces wait in them.
+                    if glide != nil { self.collectionView.layoutIfNeeded() }
+                    glide?.land()
                 } completion: {
+                    glide?.finish()
                     let moved = Set(moving.map { ObjectIdentifier($0.0) })
                     for case let cell as ChatMessageCell in self.collectionView.visibleCells {
                         if moved.contains(ObjectIdentifier(cell)) { cell.endCoverTransition() } else { cell.endCoverNow() }
@@ -642,6 +658,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
                 let move = typingMoves
                 let interval = handoff ? Signposts.signposter.beginInterval(Signposts.messagesTypingBubble, "message") : nil
+                // A face that moved with the new rows (someone wrote, so their face left the
+                // message it stood under) leaves from where it was on screen.
+                let glide = isGroup ? startSeenGlide(from: facesBefore, shift: shift) : nil
                 // No bounce: nothing threw the new message (docs/ui-motion.md §3).
                 Motion.animate(Motion.content) {
                     for cell in cells {
@@ -652,7 +671,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                         self.typingView.alpha = 0
                         self.typingView.transform = .identity
                     }
+                    glide?.land()
                 } completion: {
+                    glide?.finish()
                     if let interval { Signposts.signposter.endInterval(Signposts.messagesTypingBubble, interval) }
                     guard handoff, move == self.typingMoves else { return }
                     self.typingView.isHidden = true
@@ -660,6 +681,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             } else {
                 restoreAnchor()
+                if isGroup, let glide = startSeenGlide(from: facesBefore, shift: 0, rebase: true) {
+                    Motion.animate(Motion.content) { glide.land() } completion: { glide.finish() }
+                }
                 newBelow += added.filter { new[$0.item].id.part == .message }.count
                 updateJump()
                 if handoff {

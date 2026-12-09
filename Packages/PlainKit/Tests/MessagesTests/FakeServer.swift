@@ -934,6 +934,12 @@ actor FakeServer: MessagesTransport {
                 staleAnswers[bundle.conversationID]?.times -= 1
                 return (409, ["error": "membership_stale", "message": "", "membership_version": stale.version, "commits": stale.commits])
             }
+            // api §5 check 6, for a group past its create: a bundle sealed at an older version
+            // gets the commits above it (group-seen: a read queued before an add).
+            if let later = extraCommits[bundle.conversationID], let head = later.last?.version, bundle.membershipVersion < head {
+                let after = later.filter { $0.version > bundle.membershipVersion }.map(\.commit)
+                return (409, ["error": "membership_stale", "message": "", "membership_version": head, "commits": after])
+            }
             for (account, list) in behind where conversation.members.contains(account) && !bundle.excluded.contains(account)
                 && bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
                 guard let name = byID[account], let a = accounts[name] else { continue }

@@ -48,7 +48,16 @@ Lead or Gap. They fall into four groups:
 5. **The privacy label doesn't match the app** (5.1.1, 5.1.2). The table in the submission doc
    matches the code and `PrivacyInfo.xcprivacy`. It is published by hand in the web UI, and a
    missed tick shows up as a mismatch.
-6. **Queue time.** Apple says 90 % of submissions are reviewed within 48 hours. Developers
+6. **Post View against the default-browser rule.** A post's link opens the platform's embed,
+   not its page. The notes say so; the owner's choice is in `docs/app-store-submission.md`,
+   "Post View and the default-browser rule".
+7. **iPad.** The app runs on iPad, so it is reviewed there. Wording and popover anchors were
+   checked on 2026-12-09; the lead's fresh-install pass on an iPad is in the submission doc,
+   "Lead-only checks".
+8. **Found by the independent risk audit of 2026-12-09** (`build/store-1-0-proof/review-risk-audit.md`,
+   with prepared answers to twelve reviewer questions): the CloudKit production schema, the
+   background-audio steps, the AI line. Each is in the notes or in "Lead-only checks".
+9. **Queue time.** Apple says 90 % of submissions are reviewed within 48 hours. Developers
    reported 10 to 15 day queues in October 2026. Plan for a week.
 
 ## Checklist
@@ -127,7 +136,7 @@ one line on it, so the reviewer knows what to expect.
 | 4.5.4 push: never required, never marketing | Asked after sign-up. Pushes carry only ciphertext | Done |
 | 2.3 accurate metadata | Screenshots from the real app. No other platforms named (2.3.10). The app itself never sends an App Store install to TestFlight ("Update Plain", fixed 2026-12-09) | Done |
 | 3.1 payments | None | Done |
-| 2.5.4 background modes used only for their purpose | `audio`: a page's sound and video (picture in picture, AirPlay, the lock screen) and Listen to Page (the system's voice reading an article, with Now Playing), both started by the user and audible. `remote-notification` and `fetch`: iCloud sync and Messages' prekeys. No silent audio keeps the app alive | Done |
+| 2.5.4 background modes used only for their purpose | `audio`: a page's sound (a video pauses on leaving the app unless it is in picture in picture or on AirPlay, as in Safari) and Listen to Page (the system's voice reading an article, with Now Playing), both started by the user and audible. `remote-notification` and `fetch`: iCloud sync and Messages' prekeys. No silent audio keeps the app alive | Done |
 | 2.5.5 works on an IPv6-only network (App Review's NAT64) | The app reaches its server and sites by host name through URLSession and WebKit. No IP address literals in the app's code | Done |
 | Built with a current Xcode (26 or later since 2026-04-28) | Xcode 26.6 on the build Macs | Done |
 

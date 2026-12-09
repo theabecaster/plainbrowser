@@ -17,8 +17,10 @@ final class ComposerMentionList: UIView {
     private let rows = UIStackView()
     private var height: NSLayoutConstraint!
     private(set) var people: [ChatPerson] = []
-    /// The row a hardware keyboard's arrows have reached (Return picks it).
+    /// The row a hardware keyboard's arrows have reached (Return picks it): the first until an
+    /// arrow moves it. Drawn only once an arrow was used, so a touch screen shows no highlight.
     private(set) var highlighted = 0
+    private var arrowsUsed = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -76,6 +78,7 @@ final class ComposerMentionList: UIView {
             }
         }
         highlighted = 0
+        arrowsUsed = false
         markHighlight()
         fit()
         scroll.contentOffset = .zero
@@ -84,7 +87,9 @@ final class ComposerMentionList: UIView {
     /// The arrows of a hardware keyboard: the highlight moves and stays in view.
     func move(by step: Int) {
         guard !people.isEmpty else { return }
-        highlighted = (highlighted + step + people.count) % people.count
+        // The first arrow shows where Return stands before it moves anything.
+        if arrowsUsed { highlighted = (highlighted + step + people.count) % people.count }
+        arrowsUsed = true
         markHighlight()
         if let row = rows.arrangedSubviews[safe: highlighted] {
             scroll.scrollRectToVisible(row.frame, animated: false)
@@ -94,7 +99,7 @@ final class ComposerMentionList: UIView {
     var highlightedPerson: ChatPerson? { people[safe: highlighted] }
 
     private func markHighlight() {
-        for (index, view) in rows.arrangedSubviews.enumerated() { (view as? MentionRow)?.isKeyHighlighted = index == highlighted }
+        for (index, view) in rows.arrangedSubviews.enumerated() { (view as? MentionRow)?.isKeyHighlighted = arrowsUsed && index == highlighted }
     }
 
     /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
@@ -155,7 +160,8 @@ private final class MentionRow: UIControl {
             line.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.s),
             heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
         ])
-        addAction(UIAction { [weak self] _ in self?.onTap() }, for: .primaryActionTriggered)
+        // A plain control sends no primary action of its own: the tap is touch-up inside.
+        addAction(UIAction { [weak self] _ in self?.onTap() }, for: .touchUpInside)
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityIdentifier = "chat.mention.row"
@@ -180,7 +186,7 @@ private final class MentionRow: UIControl {
 
     private func setHighlightLook() {
         // The press and the keyboard's place look the same: the row's own wash, no motion.
-        backgroundColor = isHighlighted || isKeyHighlighted ? Palette.paperHairline.withAlphaComponent(0.6) : .clear
+        backgroundColor = isHighlighted || isKeyHighlighted ? Palette.pressed : .clear
     }
 }
 

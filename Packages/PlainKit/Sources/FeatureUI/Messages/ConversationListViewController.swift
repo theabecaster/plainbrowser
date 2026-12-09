@@ -1056,8 +1056,9 @@ final class PinnedTile: UIControl {
         name.textColor = typing == nil ? Palette.ink : Palette.inkSecondary
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
-        // The row's two marks that ask something of the user, in the row's order: a send that
-        // failed, then a key change waiting for Accept.
+        // The marks that ask something of the user, in the row's order: a send that failed, a
+        // key change waiting for Accept, then a mention of the user not read yet.
+        let mentioned = summary.hasUnreadMention && summary.isUnread
         if summary.hasFailed {
             mark.image = UIImage(glyph: .notSent)
             mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
@@ -1066,12 +1067,17 @@ final class PinnedTile: UIControl {
             mark.image = UIImage(glyph: .keyChanged)
             mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
             mark.tintColor = Palette.accentOnPaper
+        } else if mentioned {
+            mark.image = UIImage(glyph: .mention)
+            mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
+            mark.tintColor = Palette.accentOnPaper
         }
-        mark.isHidden = !summary.hasFailed && summary.keyChanged.isEmpty
+        mark.isHidden = !summary.hasFailed && summary.keyChanged.isEmpty && !mentioned
         ringDot()
         accessibilityLabel = [
             summary.title, summary.isUnread ? MessagesWording.unread : nil, summary.hasFailed ? MessagesWording.notSent : nil,
             summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged),
+            mentioned ? MessagesWording.mentionedYou : nil,
             MessagesWording.typing(summary.typing, isGroup: summary.isGroup) ?? summary.preview,
         ].compactMap { $0 }.joined(separator: ", ")
         largeContentTitle = summary.title

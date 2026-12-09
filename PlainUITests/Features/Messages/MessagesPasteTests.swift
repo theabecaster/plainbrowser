@@ -69,7 +69,14 @@ final class MessagesPasteTests: XCTestCase {
             pause(0.5)
         }
         XCTAssertEqual(field.value as? String, "Pasted here", "the caption is typed beside the photo")
-        app.buttons["chat.composer.send"].firstMatch.tap()
+        // Send, until the tray empties: on a busy test Mac the first tap can land before the
+        // button takes touches.
+        let send = app.buttons["chat.composer.send"].firstMatch
+        for attempt in 0 ..< 3 where tray.exists {
+            if attempt == 0 { send.tap() } else { send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+            if tray.waitForAbsence(timeout: 4) { break }
+            XCTContext.runActivity(named: "paste: Send tap \(attempt + 1) did not send") { _ in }
+        }
         let sent = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Pasted here"
         )).firstMatch

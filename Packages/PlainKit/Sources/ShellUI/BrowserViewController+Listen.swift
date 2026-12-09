@@ -1,0 +1,227 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import Listen
+import Observation
+import PerfSignposts
+import Reader
+import UIKit
+import WebEngine
+
+/// Listen to Page in this window (docs/decisions.md, "Listen to Page"): the tab it reads when
+/// this window started it, watched so the voice stops when the tab closes or leaves the page, and
+/// the pill's menu, made once and filled each time it opens.
+final class ListenUIState {
+    var observer: (any NSObjectProtocol)?
+    /// The tab this window started reading; nil when nothing is read or another window reads.
+    weak var tab: WebEngine.Tab?
+    var tabID: TabID?
+    /// The page's address when Listen started (a new one, the fragment aside, stops it).
+    var url: URL?
+    /// Bumped by every Listen, so an older page's watch goes quiet.
+    var watch = 0
+    /// What the pill's glyph showed last, for its signpost.
+    var shownFace = ListenFace.off
+    /// The pill's menu: one deferred element, filled when it opens.
+    var pillMenu: UIMenu?
+
+    isolated deinit {
+        // The window went: what it was reading goes with it.
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let tabID { ListenPlayer.ifMade?.stop(tab: tabID, "closed") }
+    }
+}
+
+extension BrowserViewController {
+    /// Follows the player (any window's Listen) from launch. Makes no player.
+    func wireListen() {
+        listenUI.observer = NotificationCenter.default.addObserver(forName: ListenPlayer.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.listenDidChange() }
+        }
+    }
+
+    // MARK: The page sheet
+
+    /// The page sheet's row: Listen to Page on a page Reader can read (`ControlRules.listenToPage`),
+    /// or, while this page is read, its controls as a menu, subtitled with what the voice is doing.
+    func listenSheetRow(for tab: WebEngine.Tab, rules: ControlRules) -> PageSheetModel.Row? {
+        if let player = ListenPlayer.ifMade, player.isActive, player.page?.tabID == tab.id {
+            let menu = UIMenu(
+                title: String(localized: "Listen to Page"),
+                subtitle: player.face == .paused ? String(localized: "Paused") : String(localized: "Playing"),
+                image: UIImage(glyph: .listen), children: listenMenuElements(source: "sheet", staysOpen: false)
+            )
+            menu.accessibilityIdentifier = "menu.listenControls"
+            return .menu(menu)
+        }
+        guard rules.listenToPage else { return nil }
+        let action = UIAction(title: String(localized: "Listen to Page"), image: UIImage(glyph: .listen)) { [weak self] _ in
+            self?.startListening()
+        }
+        action.accessibilityIdentifier = "menu.listen"
+        return .action(action)
+    }
+
+    // MARK: Starting
+
+    /// Reads the page on screen aloud: its article (the reader's, or the page's), in its language.
+    /// The pill's glyph shows at once; the text is read and cut off the main thread.
+    func startListening() {
+        guard let tab = currentTab, let page = session.pool.webView(for: tab), let url = pageAddress else { return }
+        // A page Screen Time covers has no text to give.
+        guard pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
+        let title = tab.title.isEmpty ? BrowseForMe.siteName(url) : tab.title
+        // A translated page reads in the translation's language: its own is recognized from the text.
+        let language = tab.translation == .original ? tab.pageLanguage?.maximalIdentifier : nil
+        let listened = ListenPlayer.Page(
+            tabID: tab.id, url: url, title: title, site: url.host().map(Self.siteName), isPrivate: tab.isPrivate
+        )
+        ListenPlayer.shared.start(listened, pageLanguage: language) { [weak self, weak page, weak tab] in
+            // Weak: a page closed meanwhile has no text to give.
+            guard let page, let tab, self?.pageContentIsReadable(tab) == true,
+                  let text = try? await ReaderExtractor.text(in: page, limit: FixedChoices.listenMaxPageText)
+            else { return nil }
+            return ListenPlayer.Text(title: text.title, text: text.text, language: text.lang)
+        }
+        watchListenedTab(tab, url: url)
+    }
+
+    // MARK: The tab it reads
+
+    /// Stops the voice when `tab` leaves the page (a new address, the fragment aside: a link, Back,
+    /// a site's own navigation) or closes (`applyListen`).
+    private func watchListenedTab(_ tab: WebEngine.Tab, url: URL) {
+        listenUI.tab = tab
+        listenUI.tabID = tab.id
+        listenUI.url = url
+        listenUI.watch += 1
+        trackListenedAddress(listenUI.watch)
+    }
+
+    private func trackListenedAddress(_ watch: Int) {
+        guard listenUI.watch == watch, let tab = listenUI.tab else { return }
+        let address = withObservationTracking { tab.url } onChange: {
+            Task { @MainActor [weak self] in self?.trackListenedAddress(watch) }
+        }
+        guard !Self.isSamePage(address, listenUI.url) else { return }
+        forgetListenedTab()
+        ListenPlayer.ifMade?.stop(tab: tab.id, "navigated")
+    }
+
+    /// The same document, whatever its fragment: a jump within the article is not leaving it.
+    static func isSamePage(_ a: URL?, _ b: URL?) -> Bool {
+        guard let a, let b else { return a == b }
+        func withoutFragment(_ url: URL) -> String {
+            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            parts?.fragment = nil
+            return parts?.string ?? url.absoluteString
+        }
+        return withoutFragment(a) == withoutFragment(b)
+    }
+
+    private func forgetListenedTab() {
+        listenUI.watch += 1
+        listenUI.tab = nil
+        listenUI.tabID = nil
+        listenUI.url = nil
+    }
+
+    // MARK: The pill's glyph
+
+    /// The glyph's face for the state on screen (`ControlRules.pillListen`), and the tab this
+    /// window reads checked against the tab list: one that closed or went to the archive stops the
+    /// voice. Called with every `updateButtons` and every change of the player.
+    func applyListen() {
+        let player = ListenPlayer.ifMade
+        if let id = listenUI.tabID {
+            if player?.isActive != true || player?.page?.tabID != id {
+                // It ended, or another window's Listen replaced it.
+                forgetListenedTab()
+            } else if session.tabs.existingTab(id) == nil {
+                forgetListenedTab()
+                player?.stop(tab: id, "closed")
+            }
+        }
+        let face = isShowingGallery ? .off : rules.pillListen(player?.face ?? .off)
+        if face != .off, listenUI.pillMenu == nil {
+            listenUI.pillMenu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.listenMenuElements(source: "pill", staysOpen: true) ?? [])
+            }])
+        }
+        if face != listenUI.shownFace {
+            if (face == .off) != (listenUI.shownFace == .off) {
+                Signposts.signposter.emitEvent(Signposts.listenGlyph, "\(face == .off ? "out" : "in", privacy: .public)")
+            } else {
+                Signposts.signposter.emitEvent(Signposts.listenGlyph, "\(face == .paused ? "paused" : "playing", privacy: .public)")
+            }
+            listenUI.shownFace = face
+        }
+        pill.setListen(face, menu: face == .off ? nil : listenUI.pillMenu)
+    }
+
+    private func listenDidChange() {
+        applyListen()
+        // An open menu shows the new state (Pause became Play) without closing.
+        guard let interaction = pill.listenButton?.contextMenuInteraction else { return }
+        interaction.updateVisibleMenu { [weak self] menu in
+            guard let self, ListenPlayer.ifMade?.isActive == true else { return menu }
+            return menu.replacingChildren(listenMenuElements(source: "pill", staysOpen: true))
+        }
+    }
+
+    // MARK: The controls
+
+    /// The controls, one menu wherever they show: the page's title, then Back, Pause or Play and
+    /// Forward in one row (a paragraph each way), Speed, and Stop Listening. In the pill the row's
+    /// buttons keep the menu open (a skip is heard, and the next tap is near); in the page sheet
+    /// every choice closes it.
+    func listenMenuElements(source: String, staysOpen: Bool) -> [UIMenuElement] {
+        guard let player = ListenPlayer.ifMade, player.isActive else { return [] }
+        let keep: UIMenuElement.Attributes = staysOpen ? .keepsMenuPresented : []
+        let playing = player.face == .playing
+        let back = UIAction(title: String(localized: "Back"), image: UIImage(systemName: "backward.fill"), attributes: keep) { _ in
+            player.skipBack(from: source)
+        }
+        back.accessibilityLabel = String(localized: "Back a Paragraph")
+        back.accessibilityIdentifier = "listen.back"
+        let toggle = UIAction(
+            title: playing ? String(localized: "Pause") : String(localized: "Play"),
+            image: UIImage(systemName: playing ? "pause.fill" : "play.fill"), attributes: keep
+        ) { _ in
+            player.toggle(from: source)
+        }
+        toggle.accessibilityIdentifier = "listen.toggle"
+        let forward = UIAction(title: String(localized: "Forward"), image: UIImage(systemName: "forward.fill"), attributes: keep) { _ in
+            player.skipForward(from: source)
+        }
+        forward.accessibilityLabel = String(localized: "Forward a Paragraph")
+        forward.accessibilityIdentifier = "listen.forward"
+        let controls = UIMenu(
+            title: player.page?.title ?? "", options: [.displayInline, .displayAsPalette], children: [back, toggle, forward]
+        )
+        let speeds = FixedChoices.listenSpeeds.map { speed in
+            let action = UIAction(title: Self.speedLabel(speed), state: speed == player.speed ? .on : .off) { _ in
+                player.setSpeed(speed, from: source)
+            }
+            action.accessibilityIdentifier = "listen.speed.\(speed)"
+            return action
+        }
+        let speed = UIMenu(
+            title: String(localized: "Speed"), subtitle: Self.speedLabel(player.speed),
+            image: UIImage(systemName: "gauge.with.needle"), children: speeds
+        )
+        speed.accessibilityIdentifier = "listen.speed"
+        let stop = UIAction(title: String(localized: "Stop Listening"), image: UIImage(systemName: "stop.fill")) { _ in
+            Signposts.signposter.emitEvent(Signposts.listenControl, "stop \(source, privacy: .public)")
+            player.stop()
+        }
+        stop.accessibilityIdentifier = "listen.stop"
+        return [controls, UIMenu(options: .displayInline, children: [speed, stop])]
+    }
+
+    /// "1.25×": the multiple, as Podcasts writes it.
+    static func speedLabel(_ speed: Double) -> String {
+        speed.formatted(.number.precision(.fractionLength(0...2))) + "×"
+    }
+}
+#endif

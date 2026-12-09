@@ -133,6 +133,13 @@ public enum Glyph: String, CaseIterable, Sendable {
     case camera = "camera"
     case play = "play.fill"
 
+    // MARK: Listen to Page
+
+    /// Listen to Page: the page sheet's row (the action) and the pill's glyph while the voice
+    /// reads (the state, in the accent; paused, in the ink). Not `speaker.wave.2`: that is the
+    /// intro's music. Headphones read as "listen" with or without them.
+    case listen = "headphones"
+
     // MARK: AutoFill
 
     /// A saved address (contact details for forms): the suggestion over the keyboard and

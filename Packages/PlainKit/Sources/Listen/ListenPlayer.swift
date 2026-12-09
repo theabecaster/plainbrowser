@@ -14,8 +14,17 @@ import PerfSignposts
 @MainActor public final class ListenPlayer {
     public static let didChange = Notification.Name("PlainListenDidChange")
 
-    /// The app's one player. Making it makes nothing else.
-    public static let shared = ListenPlayer()
+    /// The app's one player, made on first use (the first Listen). Making it makes nothing else.
+    public static var shared: ListenPlayer {
+        if let made { return made }
+        let player = ListenPlayer()
+        made = player
+        return player
+    }
+
+    /// The player if a Listen ever started: the chrome reads it without making one.
+    public static var ifMade: ListenPlayer? { made }
+    private static var made: ListenPlayer?
 
     /// The page being read, as the chrome and the lock screen name it.
     public struct Page: Sendable, Equatable {

@@ -234,9 +234,9 @@ extension BrowserViewController {
 
     #if DEBUG
     /// `-PlainListenAfter <seconds>`: Debug builds only; once a page Listen can read is on screen,
-    /// Listen starts on it by the app itself `seconds` later, then stops 6 s after that, the window
-    /// slowed (`-PlainAnimationSpeed`), so a UI test's screenshots run through the glyph arriving
-    /// and leaving (XCUITest waits for the app to settle after its own taps).
+    /// Listen starts on it by the app itself `seconds` later, then stops 6 s after that (the window
+    /// slowed if `-PlainAnimationSpeed` asks), so a UI test's screenshots run through the glyph
+    /// arriving and leaving (XCUITest waits for the app to settle after its own taps).
     public func debugListen(after delay: Double) {
         Task { [weak self] in
             while self?.currentRules().listenToPage == false {

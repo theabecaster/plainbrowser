@@ -109,20 +109,22 @@ final class ListenUITests: XCTestCase {
         try captureShots()
     }
 
-    /// A frame strip of the glyph arriving and leaving at a tenth of its speed: Listen started by
-    /// the app itself 10 s after the article shows and stopped 6 s later (`-PlainListenAfter`,
-    /// `-PlainAnimationSpeed 0.1`). Skips itself unless `PLAIN_CAPTURE=1`.
+    /// A frame strip of the glyph arriving and leaving: Listen started by the app itself 10 s after
+    /// the article shows and stopped 6 s later (`-PlainListenAfter`). At full speed: a slowed
+    /// window keeps XCUITest waiting for it to settle, past both moves (Reduce Motion most of
+    /// all), and frames 65 ms apart already show a fade's steps. Skips itself unless
+    /// `PLAIN_CAPTURE=1`.
     func testCaptureListenFrames() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         tag = environment["PLAIN_CAPTURE_TAG"] ?? "shot"
         if server == nil { server = try startTestServer() }
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainListenAfter", "10"]
+        app.launchArguments += ["-PlainListenAfter", "10"]
         app.launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page", timeout: 60)
-        // The app can read the article up to 3 s before the test sees it (the slowed window keeps
-        // the test waiting), so the glyph arrives 7 to 10 s from here and leaves 13 to 16 s.
+        // The app can read the article up to 3 s before the test sees it, so the glyph arrives 7
+        // to 10 s from here and leaves 13 to 16 s.
         let shown = Date()
         RunLoop.current.run(until: shown.addingTimeInterval(4))
         strip("in", seconds: 8)

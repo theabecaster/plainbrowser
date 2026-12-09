@@ -14590,3 +14590,7 @@ rounds: docs/research/group-mentions-design.md.
   message is to the reader anyway).
 - **Signposts:** `messages.mention.suggest` (interval, keystroke to the list at rest),
   `messages.mention.pick`, `messages.mention.open`; `messages.send` as before.
+- **Numbers (iPhone 17 simulator, 2026-12-09):** `messages.mention.suggest` 0.48 s from the `@`
+  keystroke to the list at rest (5 runs, within 2 ms; the spring is 0.32 s). The hitch metric
+  reports nothing on a simulator: the device pass measures it (`MentionsPerfTests`).
+

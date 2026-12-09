@@ -162,6 +162,7 @@ extension MessagesEngine: HandoffOutbox {
                 sql: """
                     SELECT c.server_id, c.kind, c.state, c.title, c.muted_until, c.hides_media, a.file_name FROM conversation c
                     LEFT JOIN attachment a ON a.id = c.avatar_attachment_id AND a.state = 2 AND c.kind = 1 AND c.state = 0
+                      AND c.photo_hash IS NOT NULL AND a.file_name = 'avatar-' || lower(hex(c.photo_hash)) || '.jpg'
                     WHERE c.state IN (0, 1) ORDER BY c.last_activity_at DESC
                     """
             ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"], ($0["hides_media"] as Int64) == 1, $0["file_name"]) }

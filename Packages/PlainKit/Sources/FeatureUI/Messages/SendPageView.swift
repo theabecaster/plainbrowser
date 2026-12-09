@@ -358,7 +358,7 @@ private struct SendAvatar: View {
 
     @ViewBuilder private func faces(side: CGFloat) -> some View {
         // A group with a photo shows it; without one, its two people as before.
-        if summary.isGroup, summary.people.count >= 2, ProfilePhotos.shared.file(for: summary.id.uuidString) == nil {
+        if summary.isGroup, summary.people.count >= 2, ProfilePhotos.shared.file(forGroup: summary.id.uuidString) == nil {
             let face = side * ShareGrid.groupFaceScale
             ZStack(alignment: .topLeading) {
                 ChatAvatar(person: summary.people[1]).frame(width: face, height: face)

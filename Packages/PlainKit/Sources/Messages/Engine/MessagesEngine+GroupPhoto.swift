@@ -75,13 +75,13 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE conversation SET photo_seq = ?, photo_by = CASE WHEN ? THEN coalesce(photo_by, ?) ELSE ? END, photo_hash = ?,
-                  photo_fresh_until = CASE WHEN ? THEN photo_fresh_until ELSE 0 END,
-                  photo_asked = CASE WHEN ? THEN photo_asked ELSE 0 END
+                  photo_fresh_until = CASE WHEN ? THEN photo_fresh_until ELSE 0 END
                 WHERE id = ?
                 """,
             // A repeat of the picture held keeps who changed it; a change is by its author, also
-            // when it names the same picture again. Another picture may be asked for afresh.
-            arguments: [Int64(order), again && of != nil, author, author, photo.hash.raw, again, again, conversation]
+            // when it names the same picture again. The asks' budget is the group's, whatever
+            // picture is named: a member naming new pictures can't make this phone ask more.
+            arguments: [Int64(order), again && of != nil, author, author, photo.hash.raw, again, conversation]
         )
         return try Self.wantGroupPhoto(photo, conversation: conversation, shown: shown, pending: pending, same: again, now: now, in: db)
     }
@@ -128,9 +128,12 @@ extension MessagesEngine {
         guard usable else {
             // Nothing to fetch under this ref. A fetch on its way for another picture goes; one
             // for this picture stays (a repeat brought a ref that works before this word came).
-            if pending != nil, !same {
-                try db.execute(sql: "UPDATE conversation SET photo_pending_id = NULL WHERE id = ?", arguments: [conversation])
+            // And the picture shown is not the one named, with nothing coming in its place:
+            // it goes, so that every phone holding this word shows the same (none).
+            if !same {
+                try db.execute(sql: "UPDATE conversation SET photo_pending_id = NULL, avatar_attachment_id = NULL WHERE id = ?", arguments: [conversation])
                 try drop(pending)
+                try drop(shown)
             }
             return nil
         }
@@ -560,8 +563,9 @@ extension MessagesEngine {
             (
                 try Int64.fetchAll(
                     db,
-                    sql: "SELECT a.id FROM conversation c JOIN attachment a ON a.id = c.photo_pending_id WHERE c.state = 0 AND a.state = 0 AND a.expires_at > ?",
-                    arguments: [Int64(now)]
+                    // Expired ones too: the fetch marks them failed, and the picture shown before
+                    // them, which the word no longer names, then goes.
+                    sql: "SELECT a.id FROM conversation c JOIN attachment a ON a.id = c.photo_pending_id WHERE c.state = 0 AND a.state = 0"
                 ),
                 try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE kind = 1 AND state = 0 AND photo_repeat = 1"),
                 try Row.fetchAll(
@@ -614,17 +618,22 @@ extension MessagesEngine {
           AND NOT EXISTS (SELECT 1 FROM attachment p WHERE p.id = c.photo_pending_id AND p.state = 0 AND p.expires_at > ?)))
         """
 
-    /// Whether a group (alias `c`) may be asked now: fewer than `messagesGroupPhotoAsks` asks
-    /// since a picture last landed or another picture was named, and spaced. The second ask
-    /// comes `messagesGroupPhotoAskAgain` after the first; the third only after the hour in
-    /// which a member answers one asker once, whatever makes the phone want to ask (a history
-    /// read, a connect check, a word with a ref that is gone). So the asks are never all spent
-    /// while those who answer are still silent for this phone.
+    /// Whether a group (alias `c`) may be asked now. The budget is the group's and counts from
+    /// when a picture last landed, whatever pictures were named since and whatever makes the
+    /// phone want to ask (a history read, a connect check): at most two asks in an hour, the
+    /// second `messagesGroupPhotoAskAgain` after the first, then one for each hour in which a
+    /// member answers one asker once. So one member naming picture after picture costs the
+    /// group nothing more, and the asks are never all spent while those who answer are silent.
     nonisolated static func groupPhotoMayAskSQL(_ now: UInt64) -> String {
         let asks = FixedChoices.messagesGroupPhotoAsks, soon = Int64(FixedChoices.messagesGroupPhotoAskAgain * 1000)
-        let later = Int64((FixedChoices.messagesGroupPhotoAnswerEvery + 300) * 1000)
-        // Numbers only: nothing here comes from outside.
-        return "(c.photo_asked = 0 OR (c.photo_asked < \(asks) AND c.photo_asked_at + (CASE WHEN c.photo_asked = 1 THEN \(soon) ELSE \(later) END) <= \(Int64(clamping: now))))"
+        let later = Int64((FixedChoices.messagesGroupPhotoAnswerEvery + 300) * 1000), now = Int64(clamping: now)
+        // Numbers only: nothing here comes from outside. First ask; a second `soon` after it;
+        // then one per `later`. A group this phone holds no word for stops at `asks` (it may
+        // never have had a photo); one whose picture is named and missing keeps asking, slowly.
+        return """
+            (c.photo_asked = 0 OR (c.photo_asked = 1 AND c.photo_asked_at + \(soon) <= \(now))
+              OR (c.photo_asked >= 2 AND c.photo_asked_at + \(later) <= \(now) AND (c.photo_seq > 0 OR c.photo_asked < \(asks))))
+            """
     }
 
     /// A member's phone asked for the photo (`want_photo`, at `seq`). A few of the members
@@ -646,7 +655,14 @@ extension MessagesEngine {
         let key = conversation.uuidString + asker.uuidString
         if let last = groupPhotoAnswered[key], now < last + every { return }
         // Only an answer that went counts: a group with nothing to say yet answers the next ask.
-        if await repeatGroupPhoto(conversation, to: asker) { groupPhotoAnswered[key] = now }
+        let photo = await repeatGroupPhoto(conversation, to: asker)
+        // And the group's name, to the asker alone: a phone that asks may have lost it with
+        // the photo (a deleted chat that came back keeps neither).
+        let name = await sendGroupName(conversation: conversation, hash: chain.sendState.hash, to: asker)
+        if photo || name {
+            groupPhotoAnswered[key] = now
+            wakeOutbox()
+        }
     }
 
     /// Who answers the ask made at `seq`: `messagesGroupPhotoAnswerers` of the other members,
@@ -657,6 +673,12 @@ extension MessagesEngine {
         let ranked = members.filter { $0 != asker }.map { (account: $0, rank: Crypto.sha256(salt + $0.bytes).raw) }
             .sorted { $0.rank.lexicographicallyPrecedes($1.rank) }
         return Set(ranked.prefix(FixedChoices.messagesGroupPhotoAnswerers).map(\.account))
+    }
+
+    private func askAgainForGroupPhotos(_ conversations: [ID16], epoch: Int) async {
+        for conversation in conversations { groupPhotoAskTimers.remove(conversation) }
+        guard sessionEpoch == epoch else { return }
+        await askForGroupPhotos(conversations)
     }
 
     /// Asks every group whose photo this device misses (`askForGroupPhotos`).
@@ -708,13 +730,13 @@ extension MessagesEngine {
         // photo elsewhere): the first ask is made once more after a while, if the picture is
         // still missed. The last one waits for a later check, hours on: past the hour in which
         // a member answers one asker once, so the asks are never all spent inside it.
-        let again = first.first
+        // One such wait for a group at a time.
+        let again = first.first.filter { groupPhotoAskTimers.insert($0).inserted }
         guard !again.isEmpty else { return }
         let epoch = sessionEpoch
         Task { [weak self, sleep = config.sleep] in
             await sleep(FixedChoices.messagesGroupPhotoAskAgain)
-            guard let self, await self.sessionEpoch == epoch else { return }
-            await self.askForGroupPhotos(again)
+            await self?.askAgainForGroupPhotos(again, epoch: epoch)
         }
     }
 }

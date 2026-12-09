@@ -170,6 +170,7 @@ extension MessagesEngine {
             let account = own.account
             let moved = chain
             let left = op == .leave
+            let keys = accountDataKeys()
             // The server took the commit: sends see it at once, as before. A failed write drops
             // the cache back to the stored chain, and the commit's own queue row moves it.
             if decision == .reseal { chains[conversation] = moved }
@@ -178,8 +179,12 @@ extension MessagesEngine {
                 if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account) }
                 guard let row = try db.conversationRowID(conversation) else { return nil }
                 guard left else { return try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]) }
+                // Leaving (and declining a group's request) forgets the group's records in the
+                // account's history log as deleting does: its name and its photo's key.
+                let forget = try Self.forgetTargets(row, server: conversation, through: nil, in: db)
                 try Self.clearConversation(row, in: db)
                 try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row])
+                try Self.noteForget(forget, keys: keys, in: db)
                 return nil
             } } catch {
                 chains[conversation] = nil
@@ -194,7 +199,10 @@ extension MessagesEngine {
             if op == .add, decision == .reseal { await resendProfile(to: conversation) }
             // The group's photo goes to them when this add comes back in the queue (`handleCommit`).
             // A chat left has no photo here any more: its file goes now.
-            if left { await sweepAttachmentFiles() }
+            if left {
+                await sweepAttachmentFiles()
+                Task { await self.flushHistory() }
+            }
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))
             wakeOutbox()

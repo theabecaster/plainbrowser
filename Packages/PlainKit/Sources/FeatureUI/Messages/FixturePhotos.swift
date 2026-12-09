@@ -57,7 +57,7 @@ public enum FixturePhotos {
             guard let jpeg = PassportPhoto.square(image, crop: CGRect(x: 160, y: 0, width: 640, height: 640)) else { return }
             let url = FileManager.default.temporaryDirectory.appending(path: "plain-fixture-group-preset.jpg")
             guard (try? jpeg.write(to: url, options: .atomic)) != nil else { return }
-            await MainActor.run { ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: "fixture-group-preset"), for: id) }
+            await MainActor.run { ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: "fixture-group-preset"), forGroup: id) }
         }
     }
 

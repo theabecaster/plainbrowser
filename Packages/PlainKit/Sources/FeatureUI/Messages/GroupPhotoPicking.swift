@@ -47,7 +47,7 @@ struct GroupPhotoControl: View {
     @State private var cameraNote: String?
     @State private var work: Task<Void, Never>?
 
-    private var hasPhoto: Bool { ProfilePhotos.shared.file(for: summary.id.uuidString) != nil }
+    private var hasPhoto: Bool { ProfilePhotos.shared.file(forGroup: summary.id.uuidString) != nil }
 
     var body: some View {
         if canEdit {

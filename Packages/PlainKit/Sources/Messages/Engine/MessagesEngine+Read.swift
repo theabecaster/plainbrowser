@@ -126,16 +126,21 @@ extension MessagesEngine {
                 db,
                 sql: "SELECT c.account_id, a.file_name FROM contact c JOIN attachment a ON a.id = c.avatar_attachment_id WHERE a.state = 2 AND a.file_name IS NOT NULL"
             ).map { (account: $0["account_id"], file: $0["file_name"]) }
-            // Groups' photos, by conversation id. Not a request's: a group someone added this
-            // account to shows no photo until the person accepts, as a stranger's own photo never
-            // shows in a request (docs/decisions.md "Messages: group photos").
+            // Groups' photos, each under its own key (`ProfilePhotos.groupKey`: never a person's).
+            // Only an accepted group this account is in: a request shows none until Accept (as
+            // a stranger's own photo never shows in a request), and a group left or deleted
+            // shows none. And only the picture the newest word names: every phone that holds
+            // the same word shows the same thing. The one before it stays on screen only while
+            // the new one is on its way; once that fails for good, the group shows none.
             out.photos += try Row.fetchAll(
                 db,
                 sql: """
                     SELECT c.server_id, a.file_name FROM conversation c JOIN attachment a ON a.id = c.avatar_attachment_id
-                    WHERE c.kind = 1 AND c.state NOT IN (1, 3) AND a.state = 2 AND a.file_name IS NOT NULL
+                    WHERE c.kind = 1 AND c.state = 0 AND a.state = 2 AND a.file_name IS NOT NULL AND c.photo_hash IS NOT NULL
+                      AND (a.file_name = 'avatar-' || lower(hex(c.photo_hash)) || '.jpg'
+                           OR EXISTS (SELECT 1 FROM attachment p WHERE p.id = c.photo_pending_id AND p.state = 0))
                     """
-            ).map { (account: $0["server_id"], file: $0["file_name"]) }
+            ).map { (account: ProfilePhotos.groupKey($0["server_id"]), file: $0["file_name"]) }
             let rows = try Row.fetchAll(
                 db,
                 sql: """

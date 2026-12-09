@@ -334,11 +334,24 @@ extension MessagesEngine {
         defer { photoFetches.remove(server) }
         func mark(_ state: Int64) async {
             guard sessionEpoch == epoch else { return }
-            await store.attempt("messages.friendPhoto") { db -> Void in
+            let cleared = await store.attempt("messages.friendPhoto") { db -> Bool in
                 try db.execute(
                     sql: "UPDATE attachment SET state = ?, updated_at = ? WHERE id = ? AND server_id = ? AND state = 0",
                     arguments: [state, Int64(now), id, server.uuidString]
                 )
+                // A group's newest photo failed for good: the one before it is not the photo the
+                // group's word names, so it goes too, and the group shows none until a ref
+                // that works comes. Every phone that holds the word then shows the same.
+                guard db.changesCount > 0, let group = try Row.fetchOne(
+                    db, sql: "SELECT id, avatar_attachment_id FROM conversation WHERE photo_pending_id = ? AND avatar_attachment_id IS NOT NULL", arguments: [id]
+                ) else { return false }
+                try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL WHERE id = ?", arguments: [group["id"] as Int64])
+                try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [group["avatar_attachment_id"] as Int64])
+                return true
+            }
+            if cleared == true {
+                await publishAll()
+                await sweepAttachmentFiles()
             }
         }
         guard row.expires > now else { return await mark(4) }
@@ -400,7 +413,6 @@ extension MessagesEngine {
                 if (try? Data(contentsOf: path)).map({ Crypto.sha256($0) }) != plainHash {
                     try plain.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 }
-                copyAvatarForExtensions(plain, name: hex)
                 shown = try await store.write { db -> Bool in
                     guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }
                     // A group's photo (`MessagesEngine+GroupPhoto.swift`): the same steps on its row.
@@ -435,8 +447,12 @@ extension MessagesEngine {
                 // Nothing names the file written above: it goes (unless a row does name it),
                 // and it is fetched again at the next check.
                 await dropUnusedPhotoFile(file)
+                await writeTrustSnapshotIfNeeded(force: true)
                 return
             }
+            // In the App Group only once the store says the photo is still wanted (the chat may
+            // have been deleted while it came).
+            if shown { copyAvatarForExtensions(plain, name: hex) }
             // Shown or not, the lists go out: what the App Group holds is then what they name
             // (a copy made for a photo that was replaced or deleted meanwhile leaves).
             await publishAll()
@@ -444,8 +460,10 @@ extension MessagesEngine {
                 await sweepAttachmentFiles()
                 if let row = landedBox.row { await groupPhotoLanded(row) }
             } else {
-                // Not this group's or friend's photo any more: its file goes unless a row names it.
+                // Not this group's or friend's photo any more: its file goes unless a row names it,
+                // and the App Group holds exactly what the snapshot names.
                 await dropUnusedPhotoFile(file)
+                await writeTrustSnapshotIfNeeded(force: true)
             }
         } catch let error as APIError where error.isUnknownOutcome {
             // Tried again at the next check.

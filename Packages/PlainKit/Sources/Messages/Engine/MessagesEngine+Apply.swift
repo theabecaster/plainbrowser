@@ -54,14 +54,23 @@ extension MessagesEngine {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
                 try self.commitQueue(fields.q, in: db)
             }
-            if let record {
+            // A word about a group's name or photo for a chat this account deleted or is no
+            // longer in is ignored whole: not applied below, and not kept for the history log
+            // (a photo's record carries its key).
+            var ignored = false
+            if case .groupMeta = body,
+               let state = try db.int("SELECT state FROM conversation WHERE server_id = ?", [fields.conversationID.uuidString]),
+               state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue {
+                ignored = true
+            }
+            if let record, !ignored {
                 try db.execute(
                     sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)", arguments: [record.id, record.plain, Int64(now)]
                 )
                 try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [record.id])
                 result.recorded = true
             }
-            guard claimed else { return result }
+            guard claimed, !ignored else { return result }
             guard let conversation = try Row.fetchOne(
                 db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
             ) else { return result }
@@ -595,8 +604,8 @@ extension MessagesEngine {
                 result.groupPhotoGone = photo == nil
                 // A word whose picture can't be fetched under the ref it came with (the server's
                 // copy is gone): asked for (`askForGroupPhotos` asks only if it is still missed).
-                // Not for each record of a history read: that asks once, at its end.
-                if history == nil, let photo, result.groupPhotoFetch == nil, photo.ref.expiresAt <= now { result.groupPhotoAsk = true }
+                // A word whose ref is already gone asks nothing now: the next check does, within
+                // the group's budget (a member sending such words can't make every phone ask).
                 // Nothing of a group is fetched before this account accepted it: the word is
                 // kept, and its picture comes at Accept (`fetchPendingGroupPhotos`).
                 if (conversation["state"] as Int64) == StoredConversationState.request.rawValue {
@@ -944,7 +953,17 @@ extension MessagesEngine {
 
     /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.
     nonisolated static func clearConversation(_ id: Int64, in db: Database) throws {
-        try db.execute(sql: "UPDATE conversation SET cleared_seq = max(cleared_seq, last_seq, ingest_seq), unread_count = 0 WHERE id = ?", arguments: [id])
+        // Up to the newest row held: a name or photo change read from the history log sits
+        // above `last_seq` and `ingest_seq`. The group's name goes too (the row stays, the
+        // chat does not): if the group comes back it asks, and is told its name and photo.
+        try db.execute(
+            sql: """
+                UPDATE conversation SET cleared_seq = max(cleared_seq, last_seq, ingest_seq, coalesce((SELECT max(seq) FROM message WHERE conversation_id = ?), 0)),
+                  unread_count = 0, title = CASE WHEN kind = 1 THEN NULL ELSE title END, title_seq = CASE WHEN kind = 1 THEN 0 ELSE title_seq END
+                WHERE id = ?
+                """,
+            arguments: [id, id]
+        )
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])

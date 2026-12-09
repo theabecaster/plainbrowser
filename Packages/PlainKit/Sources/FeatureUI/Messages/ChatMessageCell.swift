@@ -90,7 +90,7 @@ final class ChatAvatarView: UIView {
         group = summary
         observePhotos()
         // A group's photo, where a person's would be; with none, the group's glyph as before.
-        let file = ProfilePhotos.shared.file(for: summary.id.uuidString)
+        let file = ProfilePhotos.shared.file(forGroup: summary.id.uuidString)
         guard shown != summary.id || shownPhoto != file?.id || glyph.image == nil else { return }
         let sameGroup = shown == summary.id
         shown = summary.id

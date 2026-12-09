@@ -458,9 +458,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
             // Written off the main thread; a picture that could not be written is not shown.
             let written = await Task.detached { (try? jpeg.write(to: url, options: .atomic)) != nil }.value
             guard written else { return .failed(.other) }
-            ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: id), for: conversation.uuidString)
+            ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: id), forGroup: conversation.uuidString)
         } else {
-            ProfilePhotos.shared.put(nil, for: conversation.uuidString)
+            ProfilePhotos.shared.put(nil, forGroup: conversation.uuidString)
         }
         let line = jpeg == nil ? "You removed the group photo." : "You changed the group photo."
         // Several changes in a row are one line, the last.

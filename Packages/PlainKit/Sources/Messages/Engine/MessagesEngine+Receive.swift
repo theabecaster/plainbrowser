@@ -608,12 +608,26 @@ extension MessagesEngine {
             if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account) {
                 let added = commit.commit.actorDevice == own.device
                 let changedIt = commit.commit.actorAccount != own.account ? await setGroupPhotoHere(conversation) : false
-                if added || changedIt { await repeatGroupPhoto(conversation) }
-                // The name the same way, from the phone that added them (final review 2, Neon 8).
-                if added, let now = await self.chain(of: conversation) {
-                    await sendGroupName(conversation: conversation, hash: now.sendState.hash)
-                    wakeOutbox()
+                // Not awaited here: a fresh copy may have to go up first, and the queue does
+                // not wait for an upload.
+                if added || changedIt {
+                    Task {
+                        await self.repeatGroupPhoto(conversation)
+                        // The name the same way, from the phone that added them.
+                        if added, let now = await self.chain(of: conversation) {
+                            await self.sendGroupName(conversation: conversation, hash: now.sendState.hash)
+                            self.wakeOutbox()
+                        }
+                    }
                 }
+            }
+            // This account is no longer in the group (it left on another phone, or was removed):
+            // the group's photo goes from this phone, with its key and its file.
+            if !unverifiable, applied.receiveState.role(of: own.account) == nil {
+                await store.attempt("messages.dropGroupPhotoOnLeaving") { db -> Void in
+                    if let id = try db.conversationRowID(conversation) { try Self.dropGroupPhoto(id, in: db) }
+                }
+                await sweepAttachmentFiles()
             }
             return conversation
         }

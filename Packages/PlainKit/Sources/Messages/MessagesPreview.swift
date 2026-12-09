@@ -563,7 +563,7 @@ actor PreviewBackend: MessagesBackend {
             groupPhotos[conversationID.lowercased()] = nil
         }
         // This one photo only: the people's photos stay.
-        emit(.photo(id: conversationID, file: groupPhotos[conversationID.lowercased()]))
+        emit(.photo(id: ProfilePhotos.groupKey(conversationID), file: groupPhotos[conversationID.lowercased()]))
         return true
     }
 

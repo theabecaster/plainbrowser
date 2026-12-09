@@ -125,8 +125,10 @@ enum BodyEncoder {
     /// The group's photo (`ref`: an attachment ref's JSON; `hash`: the SHA-256 of the picture's
     /// bytes), or with `ref` nil that it has none. No `name`: the name stays, and a build before
     /// group photos refuses the body and changes nothing (protocol §9 `group_meta`).
-    static func groupPhoto(commit: Bytes32, ref: Data?, hash: Bytes32?) -> Data {
+    /// `of`: the `seq` of the change this only says again (a repeat); nil for a change.
+    static func groupPhoto(commit: Bytes32, ref: Data?, hash: Bytes32?, of: UInt64? = nil) -> Data {
         var o: [String: Any] = ["t": "group_meta", "commit": Base64URL.encode(commit.raw)]
+        if let of { o["of"] = of }
         if let ref, let hash, let photo = try? JSONSerialization.jsonObject(with: ref) {
             o["photo"] = photo
             o["photo_hash"] = Base64URL.encode(hash.raw)
@@ -134,6 +136,11 @@ enum BodyEncoder {
             o["no_photo"] = true
         }
         return json(o)
+    }
+
+    /// Asks the group for its photo (protocol §9 `group_meta`, `want_photo`).
+    static func groupPhotoWanted(commit: Bytes32) -> Data {
+        json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "want_photo": true])
     }
 
     static func syncPrefs(readReceipts: Bool) -> Data {

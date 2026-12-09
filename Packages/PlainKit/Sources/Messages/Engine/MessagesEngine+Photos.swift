@@ -343,48 +343,72 @@ extension MessagesEngine {
         }
         guard row.expires > now else { return await mark(4) }
         do {
-            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(server.uuidString)", token: token)
-            guard let url = URL(string: answer.url) else { throw APIError.transport }
-            // No further than the sealed size the ref states (round 2 security minor).
-            let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: size)
-            guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
-            let plain = try AttachmentCipher.open(object, key: key, expectedSize: size, expectedSHA256: digest)
-            // Never trusted as an image until ImageIO reads its size and its format is the one
-            // the ref states; a sane size only.
-            guard plain.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(plain) == row.mime,
-                  let px = Self.pixelSize(plain), px.w <= 4096, px.h <= 4096
-            else { throw MessagesError.notAllowed }
-            guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
-            let plainHash = Crypto.sha256(plain)
-            let hex = plainHash.hex
             // A group's photo is the one its `group_meta` named by hash, or it is dropped for
             // good (`mark(3)` below): a ref never shows another picture than the one it promised.
-            let named = try await store.read { db in
-                try Row.fetchOne(db, sql: "SELECT photo_hash FROM conversation WHERE photo_pending_id = ?", arguments: [id]).map { $0["photo_hash"] as Data? }
+            let named: Data?
+            do {
+                named = try await store.read { db in
+                    try Row.fetchOne(db, sql: "SELECT photo_hash FROM conversation WHERE photo_pending_id = ?", arguments: [id]).flatMap { $0["photo_hash"] as Data? }
+                }
+            } catch {
+                // This device's own failure says nothing about the photo: tried again at the next check.
+                Self.logFailure("messages.profilePhotoRead", error)
+                return
             }
+            guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
+            // The picture is on this device already under its name (this device set it, or a
+            // friend or another group shows the same one): no download.
+            var plain: Data?
+            if let named, let hash = Bytes32(named), let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
+                plain = held
+            }
+            if plain == nil {
+                let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(server.uuidString)", token: token)
+                guard let url = URL(string: answer.url) else { throw APIError.transport }
+                // No further than the sealed size the ref states (round 2 security minor).
+                let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: size)
+                guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
+                plain = try AttachmentCipher.open(object, key: key, expectedSize: size, expectedSHA256: digest)
+            }
+            // Never trusted as an image until ImageIO reads its size and its format is the one
+            // the ref states; a sane size only.
+            guard let plain, plain.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(plain) == row.mime,
+                  let px = Self.pixelSize(plain), px.w <= 4096, px.h <= 4096
+            else { throw MessagesError.notAllowed }
+            guard sessionEpoch == epoch else { return }
+            let plainHash = Crypto.sha256(plain)
+            let hex = plainHash.hex
             if let named, named != plainHash.raw { throw MessagesError.notAllowed }
             let file = "avatar-\(hex).jpg"
             let path = directory.appending(path: file)
-            if !FileManager.default.fileExists(atPath: path.path) { try plain.write(to: path, options: .atomic) }
-            copyAvatarForExtensions(plain, name: hex)
-            let shown = try await store.write { db -> Bool in
-                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }
-                // A group's photo (`MessagesEngine+GroupPhoto.swift`): the same steps on its row.
-                if let group = try Row.fetchOne(db, sql: "SELECT id, photo_hash, avatar_attachment_id FROM conversation WHERE photo_pending_id = ?", arguments: [id]) {
-                    // Another photo was named while this one came: it is not the group's.
-                    guard (group["photo_hash"] as Data?) == plainHash.raw else { return false }
-                    let old: Int64? = group["avatar_attachment_id"]
+            let shown: Bool
+            // From here a failure is this device's own (the disk, the store): the photo is the
+            // right one, and it is tried again at the next check, never dropped.
+            do {
+                if !FileManager.default.fileExists(atPath: path.path) { try plain.write(to: path, options: .atomic) }
+                copyAvatarForExtensions(plain, name: hex)
+                shown = try await store.write { db -> Bool in
+                    guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }
+                    // A group's photo (`MessagesEngine+GroupPhoto.swift`): the same steps on its row.
+                    if let group = try Row.fetchOne(db, sql: "SELECT id, photo_hash, avatar_attachment_id FROM conversation WHERE photo_pending_id = ?", arguments: [id]) {
+                        // Another photo was named while this one came: it is not the group's.
+                        guard (group["photo_hash"] as Data?) == plainHash.raw else { return false }
+                        let old: Int64? = group["avatar_attachment_id"]
+                        try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
+                        try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, group["id"] as Int64])
+                        if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
+                        return true
+                    }
+                    guard let contact = try db.int("SELECT id FROM contact WHERE photo_pending_id = ?", [id]) else { return false }
+                    let old = try db.int("SELECT avatar_attachment_id FROM contact WHERE id = ?", [contact])
                     try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
-                    try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, group["id"] as Int64])
+                    try db.execute(sql: "UPDATE contact SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, contact])
                     if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
                     return true
                 }
-                guard let contact = try db.int("SELECT id FROM contact WHERE photo_pending_id = ?", [id]) else { return false }
-                let old = try db.int("SELECT avatar_attachment_id FROM contact WHERE id = ?", [contact])
-                try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
-                try db.execute(sql: "UPDATE contact SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, contact])
-                if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
-                return true
+            } catch {
+                Self.logFailure("messages.profilePhotoKeep", error)
+                return
             }
             if shown { await publishAll() }
             await sweepAttachmentFiles()

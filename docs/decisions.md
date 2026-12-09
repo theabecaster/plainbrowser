@@ -13461,9 +13461,16 @@ it, along with the name."
   same moment leave every phone on the later one, and a name and a photo changed together both
   stand (one body never carries both, so neither can carry a stale copy of the other). The photo
   shown stays until the new one is fetched, opened and found to hash to `photo_hash`; a ref that
-  delivers another picture is dropped. Rejected: ordering a repeated photo by the `seq` of the
-  change it repeats: a member added later never got that change, so they would keep a photo the
-  others had replaced.
+  delivers another picture is dropped.
+- **A repeat is ordered where its change was.** A photo sent again (below) carries `of`, the
+  `seq` of the change it repeats, and is ordered at `min(of, seq)`. So a repeat held back in an
+  outbox that arrives after someone removed or replaced the photo undoes nothing (Codex round 1:
+  ordered by its own `seq` it brought the old photo back for everyone, with a line), while a
+  phone with no word yet (added later, new) takes it. Whoever adds a member to a group whose
+  newest word is "no photo" says that again too, so a late repeat of an older photo is not the
+  newest word the new member holds. A repeat never makes a line. Limit: a member with a changed
+  app could send a "repeat" of a picture nobody set, which only phones with no word yet would
+  take; a member can change the photo for everyone anyway, and the next real change ends it.
 - **It outlives the server's 30 days: members keep it, senders re-upload.** A member keeps the
   photo it fetched (`conversation.avatar_attachment_id`, an attachment row of kind 3, with the
   ref it fetched or uploaded itself: the only one it knows opens to that picture). It is sent
@@ -13499,8 +13506,30 @@ it, along with the name."
   leaving is the way out of a group. A group photo is not message media: Hide Media does not
   cover it. Reports carry message envelopes, not profile or group photos, so a group's photo
   can't be reported as a picture; reporting the chat reports the group (noted for App Review).
-- **A change needs the network.** The photo goes up before anything changes here, so this phone
-  never shows a photo the group does not get: offline, Info says "You're offline. The photo
-  didn't change." A rename still queues, as before.
+- **A change shows once the group has it.** Nothing changes on the phone that makes the change
+  until the change comes back from the server at its `seq`, as on every other phone: the photo
+  goes up, its `group_meta` is posted, and Info shows the picked photo dimmed with a spinner
+  meanwhile. Offline, refused, or no answer in 20 s (`messagesGroupPhotoWait`): the change is
+  taken out of the outbox and Info says "You're offline. The photo didn't change." It is never
+  sent later behind the person's back. (Codex round 1: the first build set it here at once and
+  left the `group_meta` queued, so a phone could show a photo nobody else got.) Remove Photo
+  works the same way. One change at a time: the menu waits. A rename still queues, as before.
+- **A phone that missed it asks.** A phone that ran a build from before group photos refused
+  the changes that came then, and nothing would send them again for weeks. After the update it
+  asks each of its groups with no word about a photo, once (`group_meta` with `want_photo`,
+  which older builds refuse like the photo itself); a keeper answers with a repeat, at most
+  once a minute for a group (`messagesGroupPhotoAnswerEvery`).
+- **Deleting the chat drops its photo.** The picture's row, with the key of the server's copy,
+  goes with the messages, and a deleted chat takes no photo. When a message brings the group
+  back, it asks for the photo as above.
+- **Mixed builds on one account.** An old phone refuses a member's rename from its queue, but
+  takes it from the account's history log when a newer phone of the same account recorded it
+  (the log's reader does not ask for an admin). So "older builds keep the old name" holds for
+  an account whose phones are all old; the photo is refused on both paths (`name` is required).
+- **Only the newest list is published.** `publishAll` suspends between its read and sending its
+  lists, so two that overlapped could send the older read last: a photo fetched and stored stayed
+  unseen until the next change. Each call now takes a number and only the newest sends. This was
+  the cause of the profile photo tests' timeouts under load (2 of 4 runs of the photo suites
+  failed before, 0 of 6 after).
 - **Left out:** a photo at New Group (set it in Info); an update intro (owner: none); showing who
   set the current photo; a larger view of the photo on tap (the tap is the menu, for members).

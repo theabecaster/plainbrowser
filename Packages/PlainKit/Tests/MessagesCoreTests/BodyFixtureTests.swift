@@ -27,13 +27,21 @@ import Testing
             Issue.record("not a name")
             return
         }
-        guard case .groupMeta(commit, .photo(let ref, let hash)) = try Body.parse(try Fixtures.data("body-group-photo.json")) else {
+        guard case .groupMeta(commit, .photo(let ref, let hash, of: nil)) = try Body.parse(try Fixtures.data("body-group-photo.json")) else {
             Issue.record("not a photo")
             return
         }
         #expect(ref.type == .jpeg && ref.w == 320 && ref.h == 320 && ref.size == 32_784 && hash.raw.count == 32)
-        guard case .groupMeta(commit, .noPhoto) = try Body.parse(try Fixtures.data("body-group-photo-removed.json")) else {
+        guard case .groupMeta(commit, .noPhoto(of: nil)) = try Body.parse(try Fixtures.data("body-group-photo-removed.json")) else {
             Issue.record("not a removal")
+            return
+        }
+        guard case .groupMeta(commit, .photo(_, hash, of: 41)) = try Body.parse(try Fixtures.data("body-group-photo-again.json")) else {
+            Issue.record("not a repeat")
+            return
+        }
+        guard case .groupMeta(commit, .wantPhoto) = try Body.parse(try Fixtures.data("body-group-photo-wanted.json")) else {
+            Issue.record("not a request")
             return
         }
         // The app's own encoder writes the same members.

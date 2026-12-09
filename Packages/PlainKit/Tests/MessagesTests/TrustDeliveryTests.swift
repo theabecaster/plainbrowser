@@ -318,13 +318,13 @@ import Testing
             body: BodyEncoder.groupPhoto(commit: before, ref: uploaded.ref(w: 320, h: 320), hash: hash), envelopeClass: EnvelopeClass.control.rawValue,
             audience: .members
         )
-        guard case .groupMeta(let moved, .photo(let ref, let named)) = try Body.parse(MessagesEngine.sealedContent(photo, kind: .control, at: after).body) else {
+        guard case .groupMeta(let moved, .photo(let ref, let named, of: nil)) = try Body.parse(MessagesEngine.sealedContent(photo, kind: .control, at: after).body) else {
             Issue.record("not a photo"); return
         }
         #expect(moved == after)
         #expect(ref.id == uploaded.id && ref.size == 1040 && named == hash)
         let none = OutboxContent(body: BodyEncoder.groupPhoto(commit: before, ref: nil, hash: nil), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
-        guard case .groupMeta(after, .noPhoto) = try Body.parse(MessagesEngine.sealedContent(none, kind: .control, at: after).body) else {
+        guard case .groupMeta(after, .noPhoto(of: nil)) = try Body.parse(MessagesEngine.sealedContent(none, kind: .control, at: after).body) else {
             Issue.record("not a removal"); return
         }
         // Anything else is sealed as it was queued.

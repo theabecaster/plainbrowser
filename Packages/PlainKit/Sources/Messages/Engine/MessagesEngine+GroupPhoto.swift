@@ -93,108 +93,106 @@ extension MessagesEngine {
     // MARK: Changing
 
     /// Sets the group's photo (`jpeg`, a square as the profile's own, made to fit
-    /// `profilePhotoMaxBytes`), or removes it (nil). Any member may. The photo goes up first: a
-    /// change that cannot reach the server is refused here and changes nothing, so this device
-    /// never shows a photo the group does not get. Then, in one write, the photo shows here and
-    /// its `group_meta` waits in the outbox.
+    /// `profilePhotoMaxBytes`), or removes it (nil). Any member may. Nothing changes on this
+    /// device until the group has the change: the photo goes up, its `group_meta` is posted, and
+    /// what comes back from the server (at its `seq`, as for every member) is what sets it here.
+    /// So this device never shows a photo the group did not get, and never runs ahead of a
+    /// change someone else made at the same moment. Throws when the change did not get through
+    /// (`offline`: no network, no answer in `messagesGroupPhotoWait`); nothing then stays queued.
     func setGroupPhoto(conversationID: String, jpeg: Data?) async throws {
         guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
         guard chain.sendRefusal(for: own.account) == nil else { throw MessagesError.notAllowed }
+        guard connection == .connected else { throw MessagesError.offline }
         let account = own.account
 
-        guard let jpeg else {
-            let now = nowMs
-            let hash = chain.sendState.hash
+        var ref: Data?
+        var photoHash: Bytes32?
+        if let jpeg {
+            // The picture as friends' photos are: a JPEG within the limit that ImageIO reads.
+            guard let fitted = Self.fitPhoto(jpeg), fitted.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(fitted) == "image/jpeg",
+                  let size = Self.pixelSize(fitted), size.w <= 4096, size.h <= 4096
+            else { throw MessagesError.notAllowed }
+            let hash = Crypto.sha256(fitted)
+            let uploaded: Uploaded
+            do { uploaded = try await uploadSealed(fitted, conversation: conversation, kind: .image) } catch { throw surfaced(error) }
+            guard let made = uploaded.ref(w: size.w, h: size.h), let directory = attachmentsDirectory() else { throw MessagesError.notAllowed }
+            // This device's own copy, under the picture's name: when the change comes back it
+            // is here already and is not downloaded (`fetchProfilePhoto`). Best effort.
+            let path = directory.appending(path: Self.avatarFile(hash))
             do {
-                try await store.write("messages.removeGroupPhoto") { db -> Void in
-                    guard let row = try Row.fetchOne(
-                        db, sql: "SELECT id, photo_hash, avatar_attachment_id, photo_pending_id FROM conversation WHERE server_id = ? AND state = 0",
-                        arguments: [conversation.uuidString]
-                    ) else { throw MessagesError.notFound }
-                    let id: Int64 = row["id"]
-                    // No photo to remove: nothing is said.
-                    guard (row["photo_hash"] as Data?) != nil || (row["avatar_attachment_id"] as Int64?) != nil else { return }
-                    try db.execute(
-                        sql: "UPDATE conversation SET photo_hash = NULL, photo_by = ?, avatar_attachment_id = NULL, photo_pending_id = NULL, photo_repeat = 0 WHERE id = ?",
-                        arguments: [try db.contactID(account, nowMs: now), id]
-                    )
-                    for old in [row["avatar_attachment_id"] as Int64?, row["photo_pending_id"] as Int64?].compactMap({ $0 }) {
-                        try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old])
-                    }
-                    let content = OutboxContent(
-                        body: BodyEncoder.groupPhoto(commit: hash, ref: nil, hash: nil), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
-                    )
-                    try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
-                }
-            } catch { throw surfaced(error) }
-            await publishAll()
-            wakeOutbox()
-            await sweepAttachmentFiles()
-            return
-        }
-
-        // The picture as friends' photos are: a JPEG within the limit that ImageIO reads.
-        guard let fitted = Self.fitPhoto(jpeg), fitted.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(fitted) == "image/jpeg",
-              let size = Self.pixelSize(fitted), size.w <= 4096, size.h <= 4096
-        else { throw MessagesError.notAllowed }
-        let photoHash = Crypto.sha256(fitted)
-        let uploaded: Uploaded
-        do { uploaded = try await uploadSealed(fitted, conversation: conversation, kind: .image) } catch { throw surfaced(error) }
-        guard let ref = uploaded.ref(w: size.w, h: size.h), let directory = attachmentsDirectory() else { throw MessagesError.notAllowed }
-        let file = Self.avatarFile(photoHash)
-        let path = directory.appending(path: file)
-        do {
-            if !FileManager.default.fileExists(atPath: path.path) { try fitted.write(to: path, options: .atomic) }
-        } catch {
-            Self.logFailure("messages.groupPhotoFile", error)
-            throw MessagesError.notAllowed
+                if !FileManager.default.fileExists(atPath: path.path) { try fitted.write(to: path, options: .atomic) }
+            } catch { Self.logFailure("messages.groupPhotoFile", error) }
+            (ref, photoHash) = (made, hash)
         }
         // The membership may have moved while the photo went up: it is sealed at the state now
         // (and at the state it is posted at, `sealedContent`).
         guard let current = await self.chain(of: conversation), current.sendRefusal(for: account) == nil else { throw MessagesError.notAllowed }
-        let commit = current.sendState.hash
+        let body = BodyEncoder.groupPhoto(commit: current.sendState.hash, ref: ref, hash: photoHash)
         let now = nowMs
+        let client = Identifiers.makeClientID(nowMs: now)
+        let removing = ref == nil
+        let queued: Bool
         do {
-            try await store.write("messages.setGroupPhoto") { db -> Void in
+            queued = try await store.write("messages.setGroupPhoto") { db -> Bool in
                 guard let row = try Row.fetchOne(
-                    db, sql: "SELECT id, avatar_attachment_id, photo_pending_id FROM conversation WHERE server_id = ? AND state = 0", arguments: [conversation.uuidString]
+                    db, sql: "SELECT id, photo_hash, avatar_attachment_id FROM conversation WHERE server_id = ? AND state = 0", arguments: [conversation.uuidString]
                 ) else { throw MessagesError.notFound }
-                let id: Int64 = row["id"]
-                try db.execute(
-                    sql: """
-                        INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, file_name, expires_at, updated_at)
-                        VALUES (NULL, ?, 3, 0, ?, ?, ?, 'image/jpeg', ?, ?, 2, ?, ?, ?)
-                        """,
-                    arguments: [
-                        uploaded.id.uuidString, Int64(uploaded.sealedSize), uploaded.sha256.raw, uploaded.key, Int64(size.w), Int64(size.h), file,
-                        Int64(clamping: uploaded.expiresAt), Int64(now),
-                    ]
-                )
-                let shown = db.lastInsertedRowID
-                try db.execute(
-                    sql: "UPDATE conversation SET avatar_attachment_id = ?, photo_pending_id = NULL, photo_hash = ?, photo_by = ?, photo_repeat = 0 WHERE id = ?",
-                    arguments: [shown, photoHash.raw, try db.contactID(account, nowMs: now), id]
-                )
-                for old in [row["avatar_attachment_id"] as Int64?, row["photo_pending_id"] as Int64?].compactMap({ $0 }) {
-                    try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old])
-                }
-                let content = OutboxContent(
-                    body: BodyEncoder.groupPhoto(commit: commit, ref: ref, hash: photoHash), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
-                )
-                try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
+                // No photo to remove: nothing is said.
+                if removing, (row["photo_hash"] as Data?) == nil, (row["avatar_attachment_id"] as Int64?) == nil { return false }
+                let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+                try Self.enqueue(content, kind: .control, clientID: client, conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
+                return true
             }
         } catch { throw surfaced(error) }
-        copyAvatarForExtensions(fitted, name: photoHash.hex)
-        await publishAll()
+        guard queued else { return }
         wakeOutbox()
-        await sweepAttachmentFiles()
+        try await groupPhotoLanded(client, in: conversation, store: store)
+    }
+
+    /// Waits until the change `client` came back from the server and is applied here (its line
+    /// is in the conversation, and its photo is the one shown or lost to a newer one). When it
+    /// was refused, or no answer came in `messagesGroupPhotoWait`, it is taken out of the outbox
+    /// and this throws: a change the person was told did not happen is not sent later. (A post
+    /// already on its way at that moment can still land; its line then says so.)
+    private func groupPhotoLanded(_ client: ID16, in conversation: ID16, store: MessagesStore) async throws {
+        struct Seen: Sendable { var landed = false, settled = false, refused = false }
+        func look(cancel: Bool) async -> Seen {
+            (await store.attempt("messages.groupPhotoLanded") { db -> Seen in
+                var seen = Seen()
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, photo_pending_id FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
+                else { return seen }
+                seen.landed = try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND client_id = ?", [row["id"] as Int64, client.bytes]) != nil
+                seen.settled = (row["photo_pending_id"] as Int64?) == nil
+                seen.refused = try db.int("SELECT 1 FROM outbox WHERE client_id = ? AND state = 3", [client.bytes]) != nil
+                if cancel, !seen.landed { try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [client.bytes]) }
+                return seen
+            }) ?? Seen()
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(FixedChoices.messagesGroupPhotoWait)
+        var landedAt: ContinuousClock.Instant?
+        while true {
+            let seen = await look(cancel: false)
+            if seen.landed {
+                // Its own picture is on this device: shown within moments. Not waited for long.
+                if seen.settled { return }
+                let since = landedAt ?? clock.now
+                landedAt = since
+                if clock.now - since > .seconds(2) { return }
+            } else if seen.refused || clock.now >= deadline {
+                if await look(cancel: true).landed { return }
+                throw seen.refused ? MessagesError.notAllowed : MessagesError.offline
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
     }
 
     // MARK: Sending it again
 
     /// The group's photo goes to the group again, as it stands on this device: someone was added,
-    /// a member has a new phone, or the server's copy is about to go. Under the ref this device
+    /// a member has a new phone or asked for it, or the server's copy is about to go. It says
+    /// which change it repeats (`of`, that change's `seq`), and is ordered there by whoever gets it. Under the ref this device
     /// holds while the server keeps it `messagesProfilePhotoMargin` more; else a fresh upload of
     /// this device's own copy. Nothing goes unless this device shows the photo the newest word
     /// named (never an older one). A try that fails (no network, the day's uploads spent) is owed
@@ -205,14 +203,14 @@ extension MessagesEngine {
         defer { groupPhotoRepeats.remove(conversation) }
         guard let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { return }
         struct Held: Sendable {
-            let row: Int64, attachment: Int64, hash: Bytes32, file: String, mime: String, w: Int, h: Int
+            let row: Int64, attachment: Int64, hash: Bytes32, file: String, mime: String, w: Int, h: Int, seq: UInt64
             let server: ID16?, key: Data?, digest: Bytes32?, size: Int, expires: UInt64
         }
         let held = (try? await store.read { db -> Held? in
             guard let r = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT c.id, c.photo_hash, a.id AS attachment, a.file_name, a.mime, a.width, a.height, a.server_id, a.key, a.sha256, a.byte_size, a.expires_at
+                    SELECT c.id, c.photo_hash, c.photo_seq, a.id AS attachment, a.file_name, a.mime, a.width, a.height, a.server_id, a.key, a.sha256, a.byte_size, a.expires_at
                     FROM conversation c JOIN attachment a ON a.id = c.avatar_attachment_id
                     WHERE c.server_id = ? AND c.kind = 1 AND c.state = 0 AND a.state = 2 AND a.kind = 3
                     """,
@@ -221,16 +219,35 @@ extension MessagesEngine {
             else { return nil }
             return Held(
                 row: r["id"], attachment: r["attachment"], hash: hash, file: file, mime: r["mime"] ?? "image/jpeg", w: Int((r["width"] as Int64?) ?? 0),
-                h: Int((r["height"] as Int64?) ?? 0), server: (r["server_id"] as String?).flatMap(ID16.init(uuidString:)), key: r["key"],
+                h: Int((r["height"] as Int64?) ?? 0), seq: UInt64(max(1, r["photo_seq"] as Int64)), server: (r["server_id"] as String?).flatMap(ID16.init(uuidString:)), key: r["key"],
                 digest: (r["sha256"] as Data?).flatMap(Bytes32.init), size: Int(r["byte_size"] as Int64),
                 expires: UInt64(max(0, (r["expires_at"] as Int64?) ?? 0))
             )
         }) ?? nil
         guard let held else {
-            // No photo here to send (none, or one this device could not fetch): nothing is owed.
-            await store.attempt("messages.groupPhotoNotOwed") { db -> Void in
+            // No photo here to send: nothing is owed. When the newest word is that the group
+            // has none, that word goes again instead (a repeat of an older photo that reaches
+            // someone just added after it is then not the newest they hold).
+            let commit = chain.sendState.hash
+            let now = nowMs
+            let said = await store.attempt("messages.groupPhotoNotOwed") { db -> Bool in
                 try db.execute(sql: "UPDATE conversation SET photo_repeat = 0 WHERE server_id = ? AND photo_repeat != 0", arguments: [conversation.uuidString])
+                guard let r = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT id, photo_seq FROM conversation
+                        WHERE server_id = ? AND kind = 1 AND state = 0 AND photo_seq > 0 AND photo_hash IS NULL AND avatar_attachment_id IS NULL
+                        """,
+                    arguments: [conversation.uuidString]
+                ) else { return false }
+                let content = OutboxContent(
+                    body: BodyEncoder.groupPhoto(commit: commit, ref: nil, hash: nil, of: UInt64(r["photo_seq"] as Int64)),
+                    envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+                )
+                try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: r["id"], messageID: nil, nowMs: now, in: db)
+                return true
             }
+            if said == true { wakeOutbox() }
             return
         }
         let now = nowMs
@@ -269,7 +286,7 @@ extension MessagesEngine {
                 arguments: [fresh.id.uuidString, Int64(fresh.sealedSize), fresh.sha256.raw, fresh.key, Int64(clamping: fresh.expiresAt), Int64(now), held.attachment]
             )
             let content = OutboxContent(
-                body: BodyEncoder.groupPhoto(commit: commit, ref: ref, hash: held.hash), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+                body: BodyEncoder.groupPhoto(commit: commit, ref: ref, hash: held.hash, of: held.seq), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: held.row, messageID: nil, nowMs: now, in: db)
             try db.execute(sql: "UPDATE conversation SET photo_repeat = 0 WHERE id = ?", arguments: [held.row])
@@ -322,6 +339,8 @@ extension MessagesEngine {
         }
     }
 
+    nonisolated static let groupPhotoAskedKey = "groupPhoto.asked"
+
     /// With the profile photos' check (a connect, at most every `messagesProfilePhotoCheck`):
     /// group photos still to fetch are fetched, ones owed again are sent, and ones this account
     /// keeps whose ref the server deletes within the margin go up again.
@@ -345,10 +364,54 @@ extension MessagesEngine {
                 )
             )
         }) ?? (fetch: [], owed: [], aging: [])
+        // Once per device: a phone that ran a build from before group photos refused the changes
+        // that came then. Its groups with no word about a photo are asked for theirs.
+        let unasked: [String]? = (try? await store.read { db -> [String]? in
+            guard try db.engineValue(Self.groupPhotoAskedKey) == nil else { return nil }
+            return try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE kind = 1 AND state = 0 AND photo_seq = 0")
+        }) ?? nil
+        if let unasked { await askForGroupPhotos(unasked.compactMap(ID16.init(uuidString:)), once: Self.groupPhotoAskedKey) }
         for id in work.fetch { await fetchProfilePhoto(id) }
         for conversation in work.owed.compactMap(ID16.init(uuidString:)) { await repeatGroupPhoto(conversation) }
         for conversation in work.aging.compactMap(ID16.init(uuidString:)) where await keepsGroupPhoto(conversation) {
             await repeatGroupPhoto(conversation)
         }
+    }
+
+    // MARK: Asking for it
+
+    /// A member's phone asked for the photo (`want_photo`): this account sends it again when it
+    /// keeps it, at most once per `messagesGroupPhotoAnswerEvery` for a group.
+    func answerGroupPhotoWanted(_ conversation: ID16) async {
+        let now = nowMs
+        if let last = groupPhotoAnswered[conversation], now < last + UInt64(FixedChoices.messagesGroupPhotoAnswerEvery * 1000) { return }
+        guard await keepsGroupPhoto(conversation) else { return }
+        groupPhotoAnswered[conversation] = now
+        await repeatGroupPhoto(conversation)
+    }
+
+    /// Asks these groups for their photo, where this device has no word about it.
+    func askForGroupPhotos(_ conversations: [ID16], once key: String? = nil) async {
+        guard let store, let own, session?.enrolled == true else { return }
+        var bodies: [(ID16, Data)] = []
+        for conversation in conversations {
+            guard let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { continue }
+            bodies.append((conversation, BodyEncoder.groupPhotoWanted(commit: chain.sendState.hash)))
+        }
+        let now = nowMs
+        let asked = bodies
+        let sent = await store.attempt("messages.askForGroupPhotos") { db -> Bool in
+            var any = false
+            for (conversation, body) in asked {
+                guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ? AND kind = 1 AND state = 0 AND photo_seq = 0", [conversation.uuidString])
+                else { continue }
+                let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+                try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+                any = true
+            }
+            if let key { try db.setEngineValue(key, Data([1])) }
+            return any
+        }
+        if sent == true { wakeOutbox() }
     }
 }

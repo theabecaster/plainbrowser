@@ -58,6 +58,13 @@ extension MessagesEngine {
     /// Reads and publishes every list. One read transaction; called after any change.
     func publishAll() async {
         guard let store, let own else { return }
+        // Two of these overlap (this suspends between its read and its lists going out): the
+        // one that began later read the store later, so the earlier one's lists are not sent
+        // after it. Without this an older list could land last, and a photo just fetched, or a
+        // name just changed, stayed unseen until the next change (the cause of the profile
+        // photo tests' timeouts under load).
+        publishGeneration &+= 1
+        let generation = publishGeneration
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -89,7 +96,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT c.server_id, a.file_name FROM conversation c JOIN attachment a ON a.id = c.avatar_attachment_id
-                    WHERE c.kind = 1 AND c.state != 1 AND a.state = 2 AND a.file_name IS NOT NULL
+                    WHERE c.kind = 1 AND c.state NOT IN (1, 3) AND a.state = 2 AND a.file_name IS NOT NULL
                     """
             ).map { (account: $0["server_id"], file: $0["file_name"]) }
             let rows = try Row.fetchAll(
@@ -278,6 +285,7 @@ extension MessagesEngine {
         // The extension's snapshot first: once the list says a chat hides more and its delivered
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
+        guard generation == publishGeneration else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))
@@ -407,12 +415,17 @@ extension MessagesEngine {
             // Someone changing the group's photo several times in a row is one line, the last:
             // a photo line directly followed by the same person's next one is left out.
             var coalesced = Set<Int64>()
-            var lastPhotoLine: (id: Int64, account: String)?
+            var lastPhotoLine: (id: Int64, account: String, sortKey: Int64)?
             for r in window {
                 let photoLine = (r["kind"] as Int64) == StoredMessageKind.system.rawValue
                     && (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }?.photo != nil
-                if photoLine, let last = lastPhotoLine, last.account == (r["account_id"] as String) { coalesced.insert(last.id) }
-                lastPhotoLine = photoLine ? (r["id"], r["account_id"]) : nil
+                let sortKey: Int64 = r["sort_key"]
+                // Directly: with nothing between them, a join, a leave or a key change included.
+                if photoLine, let last = lastPhotoLine, last.account == (r["account_id"] as String),
+                   !notices.contains(where: { $0.sortKey > last.sortKey && $0.sortKey <= sortKey }) {
+                    coalesced.insert(last.id)
+                }
+                lastPhotoLine = photoLine ? (r["id"], r["account_id"], sortKey) : nil
             }
             for r in window {
                 guard let client = ID16(blob: r["client_id"] as Data) else { continue }

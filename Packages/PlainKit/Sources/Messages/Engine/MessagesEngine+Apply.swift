@@ -303,6 +303,9 @@ extension MessagesEngine {
                     result.image = messageID
                 }
                 // A new message brings a deleted conversation back, without what was cleared.
+                if (conversation["state"] as Int64) == StoredConversationState.deleted.rawValue, (conversation["kind"] as Int64) == 1, history == nil {
+                    result.groupPhotoAsk = true
+                }
                 try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
                 // A message the conversation shows on screen is read as it lands: its read position
                 // moves with its `read` receipt at the end of the batch (`flushReceipts`), in one
@@ -564,14 +567,29 @@ extension MessagesEngine {
                 // The group's photo (2026-12-09): the newest word wins by `seq`, as the name does,
                 // so every member's phones end on the same picture whatever order two changes,
                 // the queue and the history log arrive in.
-                let photo: (ref: AttachmentRef, hash: Bytes32)? = if case .photo(let ref, let hash) = change { (ref, hash) } else { nil }
-                // A DM has no photo of its own (each side shows the other's).
-                guard (conversation["kind"] as Int64) == 1 else { return result }
-                result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: fields.seq, now: now, in: db)
+                // A DM has no photo of its own (each side shows the other's). A chat this account
+                // deleted keeps none: when it comes back it asks for it.
+                guard (conversation["kind"] as Int64) == 1, (conversation["state"] as Int64) != StoredConversationState.deleted.rawValue else { return result }
+                let photo: (ref: AttachmentRef, hash: Bytes32)?
+                let of: UInt64?
+                switch change {
+                case .photo(let ref, let hash, let said): (photo, of) = ((ref, hash), said)
+                case .noPhoto(let said): (photo, of) = (nil, said)
+                case .wantPhoto:
+                    // A member's phone has no word about the photo: whoever keeps it answers.
+                    if !fromThisDevice, history == nil { result.groupPhotoWanted = true }
+                    return result
+                case .name: return result
+                }
+                // A repeat is ordered where the change it repeats was, never above its own
+                // envelope: one that arrives after a newer change undoes nothing.
+                let order = min(of ?? fields.seq, fields.seq)
+                result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: order, now: now, in: db)
                 result.groupPhotoGone = photo == nil
-                // And one line where it happened, by the name's rule: the same photo again (sent
-                // to someone added, to a new phone, before the server's copy goes) is no line.
-                if try target(fields.clientID, author: fields.senderAccount) == nil {
+                // And one line where it happened, for a change: a repeat (to someone added, to a
+                // new phone, before the server's copy goes) is no line. By the name's rule, the
+                // same photo set again is none either.
+                if of == nil, try target(fields.clientID, author: fields.senderAccount) == nil {
                     let word = photo?.hash.hex ?? ""
                     let around = try Self.noticeLines(conversationID, around: fields.seq, photo: true, in: db)
                     let repeated = (around.before?.value ?? "") == word
@@ -636,6 +654,8 @@ extension MessagesEngine {
         if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
+        if result.groupPhotoAsk { Task { await self.askForGroupPhotos([fields.conversationID]) } }
+        if result.groupPhotoWanted { Task { await self.answerGroupPhotoWanted(fields.conversationID) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
         if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
@@ -766,6 +786,10 @@ extension MessagesEngine {
         var groupPhotoFetch: Int64?
         /// A group's photo was removed or replaced: its file may go.
         var groupPhotoGone = false
+        /// A member's phone asked for the group's photo (`want_photo`).
+        var groupPhotoWanted = false
+        /// A deleted group came back: it asks for its photo.
+        var groupPhotoAsk = false
         /// This account's photo is owed to the conversation: try it again.
         var photoOwed = false
         /// A friend's photo was removed: its file may go.
@@ -890,6 +914,18 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
+        // A group's photo goes with the chat (its file, and the key of the server's copy): a
+        // group that comes back has no word about a photo, and asks for it.
+        let held = try Row.fetchOne(db, sql: "SELECT avatar_attachment_id, photo_pending_id FROM conversation WHERE id = ?", arguments: [id])
+        let photos = [held?["avatar_attachment_id"] as Int64?, held?["photo_pending_id"] as Int64?].compactMap { $0 }
+        try db.execute(
+            sql: """
+                UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_hash = NULL, photo_by = NULL, photo_seq = 0, photo_repeat = 0
+                WHERE id = ?
+                """,
+            arguments: [id]
+        )
+        for photo in photos { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [photo]) }
         try clearKeyNotices(id, through: db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]) ?? Int64.max, in: db)
         if let row = try Row.fetchOne(db, sql: "SELECT server_id, cleared_seq FROM conversation WHERE id = ?", arguments: [id]),
            let server = ID16(uuidString: row["server_id"] as String) {

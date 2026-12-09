@@ -575,8 +575,9 @@ END;
 - Group photos (engine migration `m13.group-photo`, protocol §9 `group_meta`):
   `conversation.avatar_attachment_id` is the group's photo as shown (an attachment row of kind 3,
   as a friend's photo; the file is `avatar-<SHA-256 hex>.jpg`), `photo_pending_id` the one on its
-  way, `photo_seq` the `seq` of the newest word about the photo (a word at or below it changes
-  nothing), `photo_hash` the picture that word named (NULL: none), `photo_by` the contact who
+  way, `photo_seq` the order of the newest word about the photo (a change's `seq`, a repeat's
+  `min(of, seq)`; a word at or below it changes nothing; 0: no word, and after the chat was
+  deleted), `photo_hash` the picture that word named (NULL: none), `photo_by` the contact who
   first named it, and `photo_repeat` 1 while this device owes the group the photo again and could
   not send it. The shown row keeps the ref this device fetched or uploaded itself (id, key, hash, size,
   expiry), for sending the photo again. A `system` message row for a photo holds `{"photo": "<hash hex>"}`

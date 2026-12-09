@@ -219,8 +219,15 @@ public enum Body: Equatable, Sendable {
         case name(String)
         /// A photo to fetch, and the SHA-256 of its bytes: the photo's own name, the same when
         /// the same picture is uploaded again under another ref.
-        case photo(AttachmentRef, hash: Bytes32)
-        case noPhoto
+        /// `of`: nil for a change. Set, the body only says again what the change at that `seq`
+        /// said (to someone added, to a new phone): it is ordered at that `seq`, never above
+        /// its own envelope's, so a repeat that arrives late never undoes a newer change.
+        case photo(AttachmentRef, hash: Bytes32, of: UInt64?)
+        case noPhoto(of: UInt64?)
+        /// A phone that has no word about the photo asks for it (a phone that ran a build from
+        /// before group photos refused the change when it came). Whoever keeps the photo sends
+        /// it again. It changes nothing.
+        case wantPhoto
     }
 
     /// What a `profile` says about the sender's photo (protocol §9 `profile`): a photo to fetch,
@@ -354,10 +361,13 @@ public enum Body: Equatable, Sendable {
             if let name = try o.optional("name", { try text(o, $0, max: 64, min: 0) }) {
                 return .groupMeta(commit: commit, change: .name(name))
             }
-            if try o.optional("no_photo", o.bool) == true { return .groupMeta(commit: commit, change: .noPhoto) }
+            let of = try o.optional("of", o.int)
+            if let of, of == 0 { throw BodyError.malformed }
+            if try o.optional("no_photo", o.bool) == true { return .groupMeta(commit: commit, change: .noPhoto(of: of)) }
+            if try o.optional("want_photo", o.bool) == true { return .groupMeta(commit: commit, change: .wantPhoto) }
             // Neither a name nor a word about the photo says nothing.
             guard let photo else { throw BodyError.malformed }
-            return .groupMeta(commit: commit, change: .photo(photo, hash: try o.bytes32("photo_hash")))
+            return .groupMeta(commit: commit, change: .photo(photo, hash: try o.bytes32("photo_hash"), of: of))
         case .profile:
             let name = try text(o, "name", max: 64, min: 0)
             if let ref = try o.optional("avatar", { try AttachmentRef(try o.object($0)) }) { return .profile(name: name, photo: .photo(ref)) }

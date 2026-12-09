@@ -36,6 +36,13 @@ then. Read this before every Messages release; remove an entry only when its fix
   photo's last copy shows it once an admin or whoever set it comes online (they send it again). A
   group whose only keeper is that restored phone loses the photo. Closing it means keeping group
   photos in the account's own sealed data.
+- **A removed member's change is refused by the membership check, tested at the core only:** the
+  engine harness's server refuses a removed member's post before any member sees it, so no
+  engine test injects a signed photo or name from a removed member at a later `seq`
+  (`SealOpenTests.groupMetaNamesItsOwnCommitAndNeedsAMember` covers the verdict).
+- **A photo change that was already on its way when Info gave up can still land:** the wait ends
+  at 20 s and the item leaves the outbox; a post in flight at that instant may be taken by the
+  server, and the photo then changes with its line after Info said it did not.
 - **No photo at group creation:** New Group asks for people and a name; the photo is set in Info.
 - **A group photo can't be reported as a picture:** Report on the chat reports the group and the
   messages chosen; reports carry no profile or group photos (they carry message envelopes).

@@ -55,9 +55,53 @@ extension MessagesEngine {
         }
     }
 
-    /// Reads and publishes every list. One read transaction; called after any change.
+    /// Reads and publishes every list; called after any change. It returns once a round that
+    /// began after the call has ended.
+    ///
+    /// Rounds run one at a time, in one task (the pump). A read suspends, and so does the work
+    /// between a read and its lists going out, so two rounds side by side could send the older
+    /// read last: a photo just fetched, or a name just changed, stayed unseen until the next
+    /// change (the cause of the profile photo tests' timeouts under load). Numbering the calls
+    /// alone does not fix that: which data a call holds depends on when its read runs.
+    ///
+    /// Each call takes a number. The pump runs rounds while a call is not covered; a round
+    /// covers every call made before it began, and its read starts after them. So the lists
+    /// sent last are never older than the last call whose round could read (a round whose read
+    /// fails sends nothing, and still ends the wait of the calls it covered: the next call
+    /// publishes). A caller waits for at most the round under way and one more, never for calls
+    /// that come after it. A call made from inside a round (a round's own work reaches back
+    /// here, through the trust snapshot) only asks for another round and returns: waiting
+    /// there would wait for itself. For the same reason a round's work must never await a
+    /// detached task that calls this: that task does not carry the round's mark, so it would
+    /// wait for a round that cannot start until the one awaiting it ends.
     func publishAll() async {
+        publishRequested &+= 1
+        let mine = publishRequested
+        // The pump runs if it does not: a task started during a round carries the round's mark
+        // with it (`Task {}` inherits it) and may call this long after that round and the pump
+        // ended. The mark only means "do not wait".
+        if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
+        if PublishRound.inside { return }
+        await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
+    }
+
+    /// The pump of `publishAll`: rounds, one after another, until every call is covered.
+    private func pumpPublishes() async {
+        while publishCovered < publishRequested {
+            let target = publishRequested
+            await PublishRound.$inside.withValue(true) { await publishOnce() }
+            publishCovered = target
+            let ended = publishWaiters.filter { $0.target <= target }
+            publishWaiters.removeAll { $0.target <= target }
+            for waiter in ended { waiter.done.resume() }
+        }
+        publishPump = nil
+    }
+
+    /// One round of `publishAll`: one read transaction, then its lists.
+    private func publishOnce() async {
         guard let store, let own else { return }
+        if let hook = publishHook, await hook(.beforeRead) == false { return }
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -263,11 +307,14 @@ extension MessagesEngine {
             return out
         }
         guard let lists else { return }
+        if let hook = publishHook { _ = await hook(.afterRead) }
         // A waiting key change has its Accept row wherever it is shown (cheap: only while one waits).
         await reconcileKeyNotices(lists.keyRowMissing)
         // The extension's snapshot first: once the list says a chat hides more and its delivered
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
+        // Signed out meanwhile: nothing of that account goes out.
+        guard self.store === store, self.own?.account == own.account else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))

@@ -55,6 +55,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
+  branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a
+  profile pic; any member should be able to change it, along with the name." In a group's Info
+  the picture is the control (Choose Photo, Take Photo, Remove Photo, the profile's own picker and
+  crop), with the Group Name row under it; both for any member. It shows in the list, the header,
+  Info, the share pickers and notifications, end-to-end encrypted like a profile photo, with one
+  quiet line in the chat. No server change. Phones on an older build show no group photo and keep
+  the old name when a member who is no admin renames. (docs/decisions.md, "Messages: group
+  photos")
 - **The swipe up into the switcher "feels like an Android app" (2026-12-08):** fixed in
   TestFlight 2612082318 (branch `tab-gallery-feel`). Owner, on the Duo: "animation of the cards when I
   swipe up to go the switcher still isn't smooth, I'd describe feeling like an Android app, it

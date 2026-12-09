@@ -13427,3 +13427,80 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
 - **Left out on purpose:** a per-message exception inside a Hide Media chat (turn it off, then
   Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
   intro or tip (owner: "no update intro needed").
+
+## Messages: group photos (2026-12-09, group-photo lane)
+
+Owner: "I should be able to give group chats a profile pic; any member should be able to change
+it, along with the name."
+
+- **What the user gets.** In a group's Info the picture is the control: the picture and "Add
+  Photo" / "Change Photo" under it open one menu (Choose Photo, Take Photo, Remove Photo), the
+  profile's own flow (the system's out-of-process picker, the camera, the crop circle, a 320 px
+  JPEG within 64 KiB with no metadata; `PassportPhoto`, `PhotoCropView`). The picked photo shows
+  at once, dimmed with a spinner while it goes, and stays only if the group got it. The Group
+  Name row sits right under it. Both are **any current member's** to change; adding, removing
+  and admins stay the admins'.
+- **One rule for the name and the photo: any member.** Before, only an admin named a group (the
+  engine refused, and every phone refused a member's `group_meta` as `malformed`). Now
+  `Opening.check` asks only that the sender is a member at the version that covers the row's
+  `seq`, and `renameGroup` only that this account may send. A removed member changes nothing: the
+  same membership check refuses what they send after the removal, and the server stops routing to
+  them. Rejected: keeping the name admin-only and the photo open (two rules for one place).
+- **No new kind, no server change.** The photo rides in `group_meta` (protocol §9), which had a
+  `photo` member no build ever sent. A body with `name` is the name; a body with no `name` is the
+  photo: `photo` (attachment ref) with `photo_hash` (SHA-256 of the picture), or
+  `no_photo: true`. A new control kind was the first design and was dropped: builds in the field
+  store an unknown kind as a message whatever its class (`MessagesEngine+Apply`, against §9's
+  "otherwise it is dropped"), so every photo change would have shown "This message needs a newer
+  version of Plain." on them. A photo body with no `name` fails their parser (`name` is required)
+  and a member's name fails their admin check: both become a failure record with no row and no
+  bubble, and those phones keep what they had. The server sees a sealed attachment of the group
+  and a `control` envelope, as for a friend's photo; it learns neither the picture nor the name.
+- **Convergence: the newest word wins by `seq`, the name and the photo each on its own.** `seq`
+  is the server's order of the conversation, the same for every member, so two photos set at the
+  same moment leave every phone on the later one, and a name and a photo changed together both
+  stand (one body never carries both, so neither can carry a stale copy of the other). The photo
+  shown stays until the new one is fetched, opened and found to hash to `photo_hash`; a ref that
+  delivers another picture is dropped. Rejected: ordering a repeated photo by the `seq` of the
+  change it repeats: a member added later never got that change, so they would keep a photo the
+  others had replaced.
+- **It outlives the server's 30 days: members keep it, senders re-upload.** A member keeps the
+  photo it fetched (`conversation.avatar_attachment_id`, an attachment row of kind 3, with the
+  ref it fetched or uploaded itself: the only one it knows opens to that picture). It is sent
+  again, under that ref while it has 7 days left
+  (`messagesProfilePhotoMargin`) and as a fresh upload of the sender's own copy otherwise: by
+  whoever adds someone; by whoever set it, when someone else adds someone; by its **keepers**
+  (the admins, and whoever set it) when a member's device list grows, this account's own
+  included, and at the connect check when the ref is inside the margin. Keepers, not everyone: a
+  group always has an admin, and 32 members would otherwise upload the same picture 32 times.
+  Only the photo the newest word named is ever sent again.
+- **A new phone, a reinstall, a second phone.** The `group_meta` is in the account's history
+  log, so a new phone shows the photo from it while the server keeps the file; when the file is
+  gone, a keeper's repeat brings it (the account's own older phone counts). A group whose only
+  keeper is the phone being restored, after the file's 30 days, loses the photo
+  (`docs/messages-followups.md`).
+- **One quiet line.** "Ana changed the group photo." / "Ana removed the group photo." (and
+  "You …"), a `system` row at the change's `seq`, never unread and never the list's preview, by
+  the rename line's rule: the same photo again (a repeat) is no line. Several changes in a row
+  by one person show as one line, the last.
+- **Where it shows.** Everything that draws a conversation's avatar reads one place
+  (`ProfilePhotos`, a group by its conversation id): the list row and pinned tile, search
+  results, the conversation's header, Info, Send in Plain's grid. The extensions read the trust
+  snapshot's `conversations[].avatar` (there since the notifications lane, always nil until
+  now): the Share sheet's picker and a group notification's picture. A group with no photo keeps
+  today's look (the group glyph on its wash; two faces in the share grids).
+- **A request shows no group photo.** A group this account has not accepted shows the glyph, in
+  the request card and the list, until Accept: a stranger's request never shows an unsolicited
+  picture (the profile photo's rule). The server already refuses uploads from a member who has
+  not accepted. The photo is fetched meanwhile, as a request's link card is, so Accept shows it
+  at once.
+- **Blocked people, Hide Media, reports.** A blocked person who shares a group can still change
+  its name or photo, as their messages still arrive there: the block is between two people, and
+  leaving is the way out of a group. A group photo is not message media: Hide Media does not
+  cover it. Reports carry message envelopes, not profile or group photos, so a group's photo
+  can't be reported as a picture; reporting the chat reports the group (noted for App Review).
+- **A change needs the network.** The photo goes up before anything changes here, so this phone
+  never shows a photo the group does not get: offline, Info says "You're offline. The photo
+  didn't change." A rename still queues, as before.
+- **Left out:** a photo at New Group (set it in Info); an update intro (owner: none); showing who
+  set the current photo; a larger view of the photo on tap (the tap is the menu, for members).

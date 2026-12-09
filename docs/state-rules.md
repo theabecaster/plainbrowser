@@ -708,6 +708,27 @@ Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.sh
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
 `messages.hidden.ask` (interval).
 
+### Messages: group photos (2026-12-09, group-photo lane)
+
+Rules: docs/decisions.md, "Messages: group photos". Code: `GroupPhotoControl`,
+`MessagesEngine+GroupPhoto`.
+
+| What | Shows when | Never |
+|---|---|---|
+| A group's photo in an avatar (list row, pinned tile, search, the header, Info, Send in Plain, the Share sheet, a notification) | The group has one, this phone has fetched it, and this account accepted the group | In a request (the glyph until Accept); for a DM (the person's own photo) |
+| The group glyph on its wash | A group with no photo, as before | |
+| The picture as a button, and "Add Photo" / "Change Photo" under it (Info) | A group, to any current member (admin or not), while the group takes changes | A DM; a group this account left or was removed from; a group that can't be verified |
+| Choose Photo, Take Photo | The menu, always (Take Photo only with a camera) | |
+| Remove Photo | The menu, while the group has a photo | With none |
+| The picked photo, dimmed, with a spinner | From Choose in the crop circle until the group has it or the send failed | Afterwards |
+| "You're offline. The photo didn't change." / "Couldn't change the photo." | Under the picture after a change that could not be sent, until the next try or the sheet closes | A toast or an alert |
+| The Group Name row (Info) | A group, to any current member | A DM; a group that takes no changes |
+| "… changed the group photo." / "… removed the group photo." | Once in the conversation, where it happened; several in a row by one person as one line | For the same photo sent again; as unread; as the list's preview |
+| Add People, Remove, admin marks | Admins only, as before | |
+
+Signposts: `messages.groupPhoto.menu` (event), `messages.groupPhoto.load`,
+`messages.groupPhoto.crop`, `messages.groupPhoto.set` (intervals).
+
 ### Messages safety (2026-12-05, msg-safety lane)
 
 Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. Code: `FeatureUI/MessagesSafety/`.

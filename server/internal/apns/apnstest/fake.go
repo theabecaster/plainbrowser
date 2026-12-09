@@ -5,6 +5,7 @@ package apnstest
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -31,6 +32,11 @@ type Fake struct {
 	chanCount   int
 	chanSeq     int
 	chanRespond func(i int, op ChannelOp) (apns.Result, error)
+	allOps      []ChannelOp // successful creates and deletes, kept across Reset
+
+	// Extra are channels APNs holds that the fake never created (orphans),
+	// listed by ListChannels until deleted. Set before use; guarded by mu.
+	Extra map[apns.Environment][]string
 }
 
 var _ apns.Sender = (*Fake)(nil)
@@ -139,10 +145,16 @@ func (f *Fake) channelOp(ctx context.Context, op ChannelOp, ok int) (apns.Result
 	f.ops = append(f.ops, op)
 	respond := f.chanRespond
 	f.mu.Unlock()
+	res, err := apns.Result{Status: ok, ApnsID: fmt.Sprintf("00000000-0000-4000-9000-%012x", i)}, error(nil)
 	if respond != nil {
-		return respond(i, op)
+		res, err = respond(i, op)
 	}
-	return apns.Result{Status: ok, ApnsID: fmt.Sprintf("00000000-0000-4000-9000-%012x", i)}, nil
+	if err == nil && res.Status == ok && (op.Kind == "create" || op.Kind == "delete") {
+		f.mu.Lock()
+		f.allOps = append(f.allOps, op)
+		f.mu.Unlock()
+	}
+	return res, err
 }
 
 // CreateChannel implements apns.Broadcaster. Channel ids are "Y2gt" + an
@@ -173,6 +185,34 @@ func (f *Fake) Broadcast(ctx context.Context, env apns.Environment, bundle strin
 		return apns.Result{}, err
 	}
 	return f.channelOp(ctx, ChannelOp{Kind: "broadcast", Env: env, Bundle: bundle, Channel: b.Channel, B: b}, 200)
+}
+
+// ListChannels implements apns.Broadcaster: every channel the fake created
+// and has not seen deleted, plus Extra.
+func (f *Fake) ListChannels(ctx context.Context, env apns.Environment, bundle string) ([]string, apns.Result, error) {
+	f.mu.Lock()
+	live := map[string]bool{}
+	for _, x := range f.Extra[env] {
+		live[x] = true
+	}
+	for _, o := range f.allOps {
+		if o.Env != env {
+			continue
+		}
+		switch o.Kind {
+		case "create":
+			live[o.Channel] = true
+		case "delete":
+			delete(live, o.Channel)
+		}
+	}
+	f.mu.Unlock()
+	var out []string
+	for id := range live {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, apns.Result{Status: 200}, ctx.Err()
 }
 
 // Ops returns a copy of the channel requests, in order.

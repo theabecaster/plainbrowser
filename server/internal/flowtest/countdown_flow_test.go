@@ -835,7 +835,9 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdown_channels.id", "countdown_channels.key", "countdown_channels.environment", "countdown_channels.channel_id",
 		"countdown_channels.created_at", "countdown_channels.expires_at", "countdown_channels.ended_at",
 		"countdown_jobs.id", "countdown_jobs.key", "countdown_jobs.channel", "countdown_jobs.kind", "countdown_jobs.due_at",
-		"countdown_jobs.expires_at", "countdown_jobs.attempts", "countdown_jobs.claimed_at", "countdown_jobs.done_at", "countdown_jobs.outcome",
+		"countdown_device_starts.device_id", "countdown_device_starts.at",
+		"countdown_jobs.expires_at", "countdown_jobs.attempts", "countdown_jobs.claimed_at", "countdown_jobs.claim", "countdown_jobs.done_at",
+		"countdown_jobs.outcome",
 		"countdown_starts.sender", "countdown_starts.conversation_id", "countdown_starts.at", "countdown_starts.started",
 		"countdown_targets.key", "countdown_targets.device_id", "countdown_targets.created_at", "countdown_targets.sent_at", "countdown_targets.outcome",
 		"countdown_usage.day", "countdown_usage.starts", "countdown_usage.start_pushes", "countdown_usage.channel_pushes",
@@ -887,5 +889,140 @@ func TestCountdownNoTokensInLogs(t *testing.T) {
 	}
 	if len(e.laPushes()) != 1 {
 		t.Fatalf("%d starts after the retry", len(e.laPushes()))
+	}
+}
+
+// Review round 1 (Codex 1, 6): a zero or an end that APNs refuses for a
+// while is sent again until it goes, the zero still with "z": 1.
+func TestCountdownZeroRetried(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	e.countdownsOn(true)
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	e.registerActivity(btok, 0x20, "production", true)
+	start := e.clock.Now()
+	c.start(ana, atok, 300)
+	e.cdRun()
+	fail := true
+	e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
+		if op.Kind == "broadcast" && fail && strings.Contains(string(op.B.Payload), `"event":"update"`) {
+			return apns.Result{Status: 503, Reason: "ServiceUnavailable"}, nil
+		}
+		return apns.Result{Status: map[string]int{"create": 201, "delete": 204, "broadcast": 200}[op.Kind]}, nil
+	})
+	e.clock.Set(start.Add(300 * time.Second))
+	for i := 0; i < 8; i++ { // 5 s, 20 s, 80 s, then every 5 min: past the old seven-minute give-up
+		e.cdRun()
+		e.clock.Advance(5 * time.Minute)
+	}
+	fail = false
+	e.cdRun()
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE kind = 'zero' AND outcome = 'sent' AND attempts >= 6`) != 1 {
+		t.Fatal("the zero was not retried until it went")
+	}
+	var zeros int
+	for _, o := range e.chanOps("broadcast") {
+		if aps := apsOf(t, o.B.Payload); aps["event"] == "update" && aps["content-state"].(map[string]any)["z"] == float64(1) {
+			zeros++
+		}
+	}
+	if zeros < 6 {
+		t.Fatalf("%d zero attempts", zeros)
+	}
+}
+
+// Review round 1 (Codex 7): a ban cancels the sender's running countdowns;
+// a start not sent yet never goes, and a live card gets its end.
+func TestCountdownBanEnds(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	e.countdownsOn(true)
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	e.registerActivity(btok, 0x20, "production", true)
+	_, key, _ := c.start(ana, atok, 600)
+	e.cdRun()
+	tx, err := e.app.Pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Devs.BanCountdowns(context.Background(), tx, ana.account, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'cancelled'`, key) != 1 {
+		t.Fatal("not cancelled")
+	}
+	e.cdRun()
+	if bc := e.chanOps("broadcast"); len(bc) != 1 || apsOf(t, bc[0].B.Payload)["event"] != "end" {
+		t.Fatalf("no end after the ban: %d", len(bc))
+	}
+}
+
+// Review round 1 (Codex 4, 8, 10): the reconcile job deletes a channel APNs
+// holds that the database does not; the sweep clears the bundle's marker
+// and the start log's conversation; a sender's deletion does not refund a
+// recipient device's hourly cap.
+func TestCountdownRetention(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	e.countdownsOn(true)
+	ana, apk, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	e.registerActivity(btok, 0x20, "production", true)
+	start := e.clock.Now()
+	c.start(ana, atok, 600)
+	e.cdRun()
+	known := e.chanOps("create")[0].Channel
+	e.push.Extra = map[apns.Environment][]string{apns.Production: {"b3JwaGFu"}}
+	e.run("countdown_reconcile")
+	dels := e.chanOps("delete")
+	if len(dels) != 1 || dels[0].Channel != "b3JwaGFu" {
+		t.Fatalf("reconcile deleted %+v (kept %s?)", dels, known)
+	}
+	if e.count(`SELECT count(*) FROM sent_bundles WHERE countdown IS NOT NULL`) != 1 {
+		t.Fatal("no marker")
+	}
+	e.clock.Set(start.Add(2 * time.Hour))
+	e.bindAlive(atok)
+	e.run("countdown_sweep")
+	if e.count(`SELECT count(*) FROM countdown_starts WHERE conversation_id IS NOT NULL`) != 0 {
+		t.Fatal("the start log kept its conversation past the hour")
+	}
+	e.clock.Set(start.Add(9 * time.Hour))
+	e.bindAlive(atok)
+	e.run("countdown_sweep")
+	if e.count(`SELECT count(*) FROM sent_bundles WHERE countdown IS NOT NULL`) != 0 {
+		t.Fatal("the marker outlived 8 hours")
+	}
+	// Six starts on ben's device, then the sender goes: the cap holds.
+	e.clock.Advance(2 * time.Hour)
+	e.bindAlive(atok)
+	e.bindAlive(btok)
+	for i := 0; i < 4; i++ {
+		c.start(ana, atok, 600)
+	}
+	if n := e.count(`SELECT count(*) FROM countdown_device_starts WHERE device_id = $1`, bd.id); n != 4 {
+		t.Fatalf("%d device starts", n)
+	}
+	e.passkeyReauth(apk, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	if n := e.count(`SELECT count(*) FROM countdown_device_starts WHERE device_id = $1`, bd.id); n != 4 {
+		t.Fatal("the sender's deletion refunded the recipient's cap")
 	}
 }

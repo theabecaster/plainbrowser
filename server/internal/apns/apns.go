@@ -519,6 +519,8 @@ type Broadcaster interface {
 	DeleteChannel(ctx context.Context, env Environment, bundle, channel string) (Result, error)
 	// Broadcast sends one push on a channel (200 on success).
 	Broadcast(ctx context.Context, env Environment, bundle string, b Broadcast) (Result, error)
+	// ListChannels reads every channel of the app in env (200 on success).
+	ListChannels(ctx context.Context, env Environment, bundle string) ([]string, Result, error)
 }
 
 var _ Broadcaster = (*Client)(nil)
@@ -636,6 +638,53 @@ func (c *Client) DeleteChannel(ctx context.Context, env Environment, bundle, cha
 	}
 	res, _, err := c.do(ctx, http.MethodDelete, c.manageURL(env, bundle), nil, map[string]string{"apns-channel-id": channel})
 	return res, err
+}
+
+// ListChannels implements Broadcaster [CHAN] "Read all channel IDs for a bundle
+// ID": GET /1/apps/<bundleId>/all-channels, 200 with {"channels": [...]}.
+// UNVERIFIED: the page says both "the body of the response empty" and that the
+// body holds "channels"; this reads the body and takes an empty one as no list.
+func (c *Client) ListChannels(ctx context.Context, env Environment, bundle string) ([]string, Result, error) {
+	if _, ok := defaultBase[env]; !ok || bundle == "" || !headerSafe(bundle) || strings.ContainsAny(bundle, "/?#% ") {
+		return nil, Result{}, invalid("bad channel request")
+	}
+	jwt, err := c.providerToken()
+	if err != nil {
+		return nil, Result{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.manage[env]+"/1/apps/"+bundle+"/all-channels", nil)
+	if err != nil {
+		return nil, Result{}, errors.New("apns: building the request failed")
+	}
+	req.Header.Set("authorization", "bearer "+jwt)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, Result{}, scrub(err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		resp.Body.Close()
+	}()
+	// 10,000 channels of at most 512 bytes each, quoted: bounded well below 8 MiB.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	res := Result{Status: resp.StatusCode, ApnsID: resp.Header.Get("apns-request-id")}
+	if res.Status != http.StatusOK {
+		res.Reason, _ = parseErrorBody(body)
+		return nil, res, nil
+	}
+	var v struct {
+		Channels []string `json:"channels"`
+	}
+	if json.Unmarshal(body, &v) != nil {
+		return nil, Result{Status: http.StatusBadGateway, Reason: "BadListAnswer"}, nil
+	}
+	out := v.Channels[:0]
+	for _, id := range v.Channels {
+		if ValidateChannel(id) == nil {
+			out = append(out, id)
+		}
+	}
+	return out, res, nil
 }
 
 // Broadcast implements Broadcaster [BCAST]. No apns-topic: the path names the app.

@@ -19,8 +19,10 @@ ALTER TABLE devices ADD COLUMN activity_token_at timestamptz;
 CREATE INDEX devices_activity_token ON devices (activity_token) WHERE activity_token IS NOT NULL;
 
 -- What POST /v1/bundles answered about a countdown member ('accepted', 'skipped'), so a
--- duplicate answers the same. NULL: the bundle carried none.
+-- duplicate answers the same. NULL: the bundle carried none, or the sweep cleared it 8 h after
+-- the accept (the 8-hour retention covers this marker too).
 ALTER TABLE sent_bundles ADD COLUMN countdown text;
+CREATE INDEX sent_bundles_countdown ON sent_bundles (accepted_at) WHERE countdown IS NOT NULL;
 
 -- One row per countdown the server accepted. Deleted at expires_at (the start + 8 h) by the
 -- sweep, and at once when its sender's account is deleted.
@@ -52,24 +54,35 @@ CREATE TABLE countdown_targets (
 );
 CREATE INDEX countdown_targets_device ON countdown_targets (device_id, created_at);
 
--- The starts each sender made, for the rolling hour and day quotas (rows live 24 h). started:
--- the start got a row (it counts toward the daily cap); false: replaced and logged only.
+-- The starts each sender made, for the rolling hour and day quotas (rows live 24 h; the
+-- conversation is cleared after the hour its cap needs). started: the start got a row (it
+-- counts toward the daily cap); false: logged for the per-chat cap only.
 CREATE TABLE countdown_starts (
     sender          uuid NOT NULL,
-    conversation_id uuid NOT NULL,
+    conversation_id uuid,
     at              timestamptz NOT NULL,
     started         boolean NOT NULL
 );
 CREATE INDEX countdown_starts_sender ON countdown_starts (sender, at);
 
+-- Push-to-starts per recipient device, for its hourly cap (rows live 1 h). Kept apart from
+-- countdown_targets so a sender's deletion never refunds a recipient's cap; nothing here
+-- names a sender or a countdown.
+CREATE TABLE countdown_device_starts (
+    device_id uuid NOT NULL,
+    at        timestamptz NOT NULL
+);
+CREATE INDEX countdown_device_starts_device ON countdown_device_starts (device_id, at);
+
 -- One APNs broadcast channel per countdown and push environment actually used. key is NULL
--- once its countdown is gone (account deletion): the row then lives only until its purge
--- job ends and deletes the channel.
+-- once its countdown is gone (account deletion, the sweep): the row then lives only until
+-- the channel is ended and deleted at APNs. channel_id NULL: a creation in flight (the
+-- intent is stored before APNs is asked, so two workers never both create one).
 CREATE TABLE countdown_channels (
     id          bigserial PRIMARY KEY,
     key         text REFERENCES countdowns (key) ON DELETE SET NULL,
     environment text NOT NULL CHECK (environment IN ('sandbox', 'production')),
-    channel_id  text NOT NULL,                -- apns-channel-id, as APNs gave it
+    channel_id  text,                         -- apns-channel-id, as APNs gave it
     created_at  timestamptz NOT NULL,
     expires_at  timestamptz NOT NULL,         -- the countdown's expires_at: deleted after it
     ended_at    timestamptz                   -- the end push went
@@ -89,6 +102,7 @@ CREATE TABLE countdown_jobs (
     expires_at timestamptz NOT NULL,          -- retried until then, never after
     attempts   integer NOT NULL DEFAULT 0,
     claimed_at timestamptz,
+    claim      bigint,                        -- the claimant's random fence
     done_at    timestamptz,
     outcome    text,
     CHECK ((kind = 'purge') = (channel IS NOT NULL))

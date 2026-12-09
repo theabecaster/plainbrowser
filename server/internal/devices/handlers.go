@@ -585,7 +585,7 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 				return httpx.ErrMalformed
 			}
 			a, err := hex.DecodeString(h)
-			if err != nil || len(a) < 16 || len(a) > 128 {
+			if err != nil || len(a) < 16 || len(a) > 100 { // 200 hex: what apns.Validate sends
 				return httpx.ErrMalformed
 			}
 			activity, setActivity = hex.EncodeToString(a), s.Countdowns

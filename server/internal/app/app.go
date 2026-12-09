@@ -29,6 +29,7 @@ import (
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/health"
 	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/nearby"
@@ -255,6 +256,12 @@ func (a *App) open(ctx context.Context) {
 		go func() {
 			defer a.bg.Done()
 			a.Devs.RunPush(bgCtx)
+		}()
+		// The countdown worker, apart, so a fan-out never holds up messages.
+		a.bg.Add(1)
+		go func() {
+			defer a.bg.Done()
+			a.Devs.RunCountdowns(bgCtx)
 		}()
 	}
 	a.bg.Add(1)
@@ -483,7 +490,13 @@ func (a *App) buildAuth() error {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
 	}, deps.Log)
 	// Site Comments: the same binary and database (site-comments §11).
-	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
+	a.Auth.BanStep, a.Auth.UnbanStep = func(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
+		if err := comments.BanTx(ctx, tx, account, already); err != nil {
+			return err
+		}
+		// Countdowns (plan P10): a banned sender's cards end at once.
+		return a.Devs.BanCountdowns(ctx, tx, account, already)
+	}, comments.UnbanTx
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
@@ -528,6 +541,7 @@ func (a *App) buildAuth() error {
 	}})
 	// Countdowns tier B (devices/countdowns.go): rows and channels past their 8 hours.
 	a.Jobs.Add(jobs.Job{Name: "countdown_sweep", Interval: 10 * time.Minute, Run: a.Devs.SweepCountdowns})
+	a.Jobs.Add(jobs.Job{Name: "countdown_reconcile", Interval: 6 * time.Hour, Run: a.Devs.ReconcileChannels})
 	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
 	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: a.Devs.ExpireReports})
 	// Report alerts and the automatic hold (moderation §6.1a, §5.5).

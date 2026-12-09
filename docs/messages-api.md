@@ -135,7 +135,7 @@ Auth §4A owns the rules. The wire:
 
 **`activity_token`** (countdowns tier B, plan `docs/research/chat-timer-plan.md` §5.3): the Live
 Activities push-to-start token from `Activity<CountdownActivityAttributes>.pushToStartTokenUpdates`,
-lowercase or uppercase hex of 16 to 128 bytes. Three states: **absent** keeps the stored one (old
+lowercase or uppercase hex of 16 to 100 bytes (200 hex characters, what the push client sends). Three states: **absent** keeps the stored one (old
 builds, plain token refreshes), **`null`** clears it (Live Activities turned off, Don't Allow), a
 **string** sets it. Another shape is 400 `malformed`. It follows the device's `environment` (no
 environment of its own) and goes whenever the push token goes: `DELETE`, sign-out, removal, the
@@ -949,6 +949,13 @@ the countdown key, `e` its end.
 | Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `event: "update"`, `content-state` `{"e": <end>, "z": 1}` (drawn "Now") |
 | End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `event: "end"`, `content-state` (`"z": 1` only when zero was reached), `dismissal-date`: now |
 | Channel delete | `DELETE /1/apps/<bundle id>/channels` with `apns-channel-id` | provider token | 204. At the start + 8 h (the sweep), or at once after the end when the sender's account is deleted |
+| Channel list | `GET /1/apps/<bundle id>/all-channels` | provider token | every 6 h (`countdown_reconcile`): a channel APNs holds that the database does not know is deleted (a crash between its creation and its row). Assumes no other server uses this bundle id |
+
+Retries: a push-to-start is sent at most once per device (a target is claimed before its push; no
+answer is not retried) and its job at most 5 times, never with under 30 s left; channel updates,
+zero, end and purges are retried until the start + 8 h (backoff 5 s, 20 s, 80 s, then every 5
+min). A banned sender's running countdowns are cancelled in the ban (their end goes at once). The
+countdown worker runs apart from the message push worker.
 
 No `alert` on any channel push. The content state is `{"e": Int, "z": Int?}`: `e` is Unix
 seconds, so the app's `ContentState` declares it as an integer, never a `Date` (the system decodes

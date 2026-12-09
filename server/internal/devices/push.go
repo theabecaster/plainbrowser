@@ -613,9 +613,7 @@ func (s *Service) RunPush(ctx context.Context) {
 		if err != nil {
 			s.Log.Error("push", slog.String("kind", "worker"))
 		}
-		// Countdown jobs (countdowns.go) share this worker and its wake.
-		c := s.runCountdownsInPush(ctx)
-		if (n == pushBatch && err == nil) || c == countdownBatch {
+		if n == pushBatch && err == nil {
 			continue
 		}
 		select {

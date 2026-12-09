@@ -994,6 +994,22 @@ starts when its cell reaches the screen, the ticker reads only visible cells, th
 only the last six hours, the composer's caps from the store, and a countdown waits for its link's
 card like any send.
 
+Codex round 2 (`b-code-r2-codex.md`): 14 blocking, 4 minor. Fixed: a body with both `countdown` and
+`countdown_change` is neither (#1); an `id_reused` answer settles with no server time and the
+message's own copy brings it, so a countdown never counts from a guess (#2); an answer that never
+left before its countdown stopped is dropped with its local reaction, never sent late (#3, T24); the
+pending answer overlay reads the outbox, not the shared reaction row (#4); the background flush waits
+for reactions too (#5); a card button whose countdown this phone cannot find yet leaves the card to
+the planner (#6); the six-hour window is server time for accepted countdowns (#7); a reminder pass
+waits, bounded to 30 s, while the engine reads the queue (#8, R2); sign-out's clearing runs in the
+same serial loop after the pass on its way (#9); a delivered reminder whose words changed goes
+(#10, R16); opening a chat and each zero and settle make a pass (#11); the edit limit counts the
+line (#12); an own countdown not yet accepted shows a provisional card and never arms a reminder
+(#13); the notification test used two clocks (#14); a wall-clock change reloads open chats, so a bubble
+converts its end again (#15). Left, minor: the composer cap refreshes at chat open,
+not at the hour boundary (#16); the answers row is reached through the cell's Answers action, not as
+its own VoiceOver element (#17); the cap fold reads the conversation's countdown origins (#18).
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a

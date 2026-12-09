@@ -441,6 +441,12 @@ public final class MessagesService {
         await backend.ownCountdownCounts(conversationID: conversationID)
     }
 
+    /// Every open conversation reads again: a wall-clock change moves where a countdown's end
+    /// falls on this phone's clock.
+    public func reloadOpenThreads() {
+        for entry in threads.values { entry.thread?.reload() }
+    }
+
     /// Whether the engine is reading the queue now: reminders wait for it (§14.8 R2).
     public func countdownCatchingUp() async -> Bool { await backend.countdownCatchingUp() }
 

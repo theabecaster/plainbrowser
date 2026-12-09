@@ -101,7 +101,11 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         n.timeObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name("UIApplicationSignificantTimeChangeNotification"), object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in MessagesNotifications.current?.reconcileCountdowns(force: true) }
+            Task { @MainActor in
+                MessagesNotifications.current?.reconcileCountdowns(force: true)
+                // Open chats convert their countdowns' ends again (code review B2 #15).
+                MessagesNotifications.current?.service.reloadOpenThreads()
+            }
         }
         return n
     }

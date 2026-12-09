@@ -33,6 +33,8 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Countdowns this account sent in the last day (the sender's cap, chat-timer-plan §14.8 R20),
     /// read when a conversation opens and after each one sent.
     private var countdownCounts: [UUID: (hour: Int, day: Int)] = [:]
+    /// When the store was last asked for a chat's caps from the composer (at most once a minute).
+    @ObservationIgnored private var countdownCountsAsked: [UUID: Date] = [:]
     private(set) var failure: ChatFailure?
 
     /// Where pins lived before they belonged to the account: moved to the account once.
@@ -350,6 +352,16 @@ final class MessagesServiceModel: MessagesUIModel {
     /// phone shows of it.
     func canStartCountdown(in conversation: UUID) -> Bool {
         let counts = countdownCounts[conversation] ?? (0, 0)
+        // At the cap, ask the store again (the hour may have passed, code review B2 #16); the
+        // next look at the composer sees the answer.
+        if counts.hour >= MessagesRules.countdownsPerHour || counts.day >= FixedChoices.messagesCountdownsPerDay,
+           Date().timeIntervalSince(countdownCountsAsked[conversation] ?? .distantPast) > 60 {
+            countdownCountsAsked[conversation] = Date()
+            Task {
+                let fresh = await self.service.ownCountdownCounts(conversationID: Self.string(conversation))
+                if self.countdownCounts[conversation].map({ $0 != fresh }) ?? true { self.countdownCounts[conversation] = fresh }
+            }
+        }
         return counts.hour < MessagesRules.countdownsPerHour && counts.day < FixedChoices.messagesCountdownsPerDay
     }
 

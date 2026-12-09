@@ -1006,8 +1006,8 @@ same serial loop after the pass on its way (#9); a delivered reminder whose word
 (#10, R16); opening a chat and each zero and settle make a pass (#11); the edit limit counts the
 line (#12); an own countdown not yet accepted shows a provisional card and never arms a reminder
 (#13); the notification test used two clocks (#14); a wall-clock change reloads open chats, so a bubble
-converts its end again (#15). Left, minor: the composer cap refreshes at chat open,
-not at the hour boundary (#16); the answers row is reached through the cell's Answers action, not as
+converts its end again (#15); a composer at its cap asks the store again, at most once a minute
+(#16). Left, minor: the answers row is reached through the cell's Answers action, not as
 its own VoiceOver element (#17); the cap fold reads the conversation's countdown origins (#18).
 
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)

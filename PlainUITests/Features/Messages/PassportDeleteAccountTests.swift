@@ -1,7 +1,8 @@
 import XCTest
 
-/// Delete Account on the signed-in Passport, never in a menu (App Store 5.1.1(v)). It asks first
-/// with the sentence that names the loss, then the fresh sign-in the account's kind needs. Every step
+/// Delete Account on the signed-in Passport (owner, 2026-12-09): a quiet red text button, last on
+/// the screen and set apart from Sign Out, never in a menu (App Store 5.1.1(v)). It asks first with
+/// the sentence that names the loss, then the fresh sign-in the account's kind needs. Every step
 /// has a way out: the code alert's Cancel and Delete Account always work (they were dead while
 /// the row was disabled, release blocker 2026-12-09), and a slow or failed step leaves the screen
 /// usable. Scenes: `-PlainPassport delete-*` (`PassportHost.startDebug`).
@@ -24,7 +25,7 @@ final class PassportDeleteAccountTests: XCTestCase {
     /// Scrolls to Delete Account, taps it and answers its confirmation with Delete Account.
     private func confirmDelete(_ app: XCUIApplication) {
         let delete = app.buttons["passportDelete"]
-        for _ in 0..<6 where !delete.isHittable { app.swipeUp() }
+        scrollToEnd(app)
         XCTAssertTrue(delete.isHittable, "Delete Account can't be reached")
         delete.tap()
         XCTAssertTrue(app.staticTexts[Self.loss].firstMatch.waitFor(timeout: 5), "Delete Account did not ask first")
@@ -36,6 +37,13 @@ final class PassportDeleteAccountTests: XCTestCase {
             _ = app.staticTexts[Self.loss].firstMatch.waitForNonExistence(timeout: 2)
         }
         XCTAssertFalse(app.staticTexts[Self.loss].firstMatch.exists, "the confirmation's Delete Account did not answer")
+    }
+
+    /// To the list's end, where Delete Account is the last thing (a footer can report itself
+    /// hittable while it is still below the screen's edge).
+    private func scrollToEnd(_ app: XCUIApplication) {
+        for _ in 0..<4 { app.swipeUp() }
+        _ = app.buttons["passportDelete"].waitFor(timeout: 2)
     }
 
     private func codeAlert(_ app: XCUIApplication, timeout: TimeInterval = 8) -> XCUIElement {
@@ -70,15 +78,25 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["passportContinueWithApple"].firstMatch.waitFor(timeout: 10), why)
     }
 
-    func testDeleteAccountIsOnTheScreenAndAsksFirst() {
+    func testDeleteAccountIsLastApartAndAsksFirst() {
         let app = launch("home")
         let delete = app.buttons["passportDelete"]
         let signOut = app.buttons["passportSignOut"]
-        for _ in 0..<6 where !delete.isHittable { app.swipeUp() }
+        scrollToEnd(app)
         XCTAssertTrue(delete.isHittable, "Delete Account can't be reached on the screen")
         XCTAssertEqual(delete.label, "Delete Account")
         XCTAssertGreaterThanOrEqual(delete.frame.height, 44, "Delete Account's target is under 44 pt")
         XCTAssertTrue(signOut.exists)
+        XCTAssertGreaterThanOrEqual(delete.frame.minY, signOut.frame.maxY, "Delete Account is not under Sign Out")
+        // Apart, and only its words take a tap: beside them, or just under Sign Out, nothing asks.
+        // (A footer reports its whole frame to accessibility, so this is measured by taps.)
+        let window = app.windows.firstMatch.frame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for (x, y) in [(window.minX + 12, delete.frame.midY), (window.maxX - 12, delete.frame.midY), (window.midX, signOut.frame.maxY + 12)] {
+            origin.withOffset(CGVector(dx: x, dy: y)).tap()
+            XCTAssertFalse(app.staticTexts[Self.loss].firstMatch.waitFor(timeout: 1.5), "a tap at \(x), \(y) asked to delete")
+            XCTAssertFalse(app.staticTexts["Messages on this iPhone are deleted."].firstMatch.exists, "a tap at \(x), \(y) asked to sign out")
+        }
 
         delete.tap()
         let message = app.staticTexts[Self.loss].firstMatch
@@ -141,15 +159,24 @@ final class PassportDeleteAccountTests: XCTestCase {
     func testSlowNetworkNeverLeavesADeadScreen() {
         let app = launch("delete-slow")
         confirmDelete(app)
-        // Every call takes 3 s: Cancel at the code once it comes.
-        let alert = codeAlert(app, timeout: 15)
+        // Every call takes 5 s: Cancel at the code once it comes.
+        let alert = codeAlert(app, timeout: 25)
         XCTAssertTrue(cancel(alert), "Cancel did not close the code alert")
         XCTAssertTrue(app.buttons["passportDelete"].isEnabled)
         // Again, and close the Passport while the code is on its way.
         confirmDelete(app)
         let done = app.buttons["Done"].firstMatch
-        XCTAssertTrue(done.waitFor(timeout: 3) && done.isHittable, "no way out while the code is sent")
-        done.tap()
+        XCTAssertTrue(done.waitFor(timeout: 3), "no Done while the code is sent")
+        // Once the confirmation's dialog has left. A tap where Done is, as a finger would: the
+        // Passport must close whatever the accessibility tree says is on top.
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: done)
+        if XCTWaiter.wait(for: [hittable], timeout: 4) != .completed {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "tree-while-sending"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: done.frame.midX, dy: done.frame.midY)).tap()
         XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.waitForNonExistence(timeout: 5), "Done did not close the Passport")
         XCTAssertFalse(app.alerts.firstMatch.waitFor(timeout: 8), "the code alert came up after the Passport closed")
     }

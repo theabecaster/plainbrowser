@@ -35,6 +35,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   can return: `PostViewRules.Navigation.isFromOutside` is the one switch. Nothing on such a page
   offers Post View today (there is no "Show Post"); an offer in the pill, like Reader's, would
   be the calm way back. docs/decisions.md, "Post View: a link from outside loads its page".
+- **Delete Account on the Passport: a more elegant style (2026-12-09):** built on branch
+  `delete-account-style` (on top of `delete-account-fix`), for the next TestFlight once merged.
+  Sign Out keeps its card; Delete Account is now quiet red words under it, no fill or card, the
+  last thing on the screen and set apart so it is never hit by mistake. Its confirmation is
+  unchanged. docs/decisions.md, "Delete Account as quiet red words".
 - **Delete Account stuck at the code (2026-12-09, release blocker, App Review account):** fixed
   on branch `delete-account-fix`, for the next TestFlight once merged. The code alert came up
   with its field and buttons disabled on every email account. Now the code, Delete Account and

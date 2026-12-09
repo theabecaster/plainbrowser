@@ -15,8 +15,9 @@ extension FixedChoices {
     /// The counter shows only in the last 100 characters: a number nobody needs earlier is noise
     /// (owner, 2026-12-04: every string earns its place).
     public static let moderationAppealCounterFrom = 900
-    /// The list is read again at most this often while Plain keeps becoming active: each read
-    /// costs one of the account's 120 an hour, and a decision is never minutes-urgent.
+    /// Inside the app (the Passport and Notices opening) the list is read again at most this
+    /// often: each read costs one of the account's 120 an hour, and a decision is never
+    /// minutes-urgent. Each activation reads once whatever this says (design §7).
     public static let noticesRefreshInterval: TimeInterval = 30
     /// The acknowledgment names at most 50 entries a call (the server's bound).
     public static let noticesSeenBatch = 50

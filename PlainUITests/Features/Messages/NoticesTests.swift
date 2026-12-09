@@ -1,0 +1,244 @@
+#if DEBUG
+import XCTest
+
+/// Moderation notices and appeals (docs/research/mod-notices-design.md §4, docs/state-rules.md
+/// "Notices") on the made-up server (`-PlainNotices <scenario>`): the toast once per change and
+/// never again, Show into Notices, the list, an appeal sent, failed, limited and answered, a
+/// decision that moved on, the banned Passport's appeal, and a server without Notices. Debug
+/// builds (the scenarios are Debug hooks).
+@MainActor
+final class NoticesTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    // MARK: The toast
+
+    /// A removed comment: one toast at the open, Show opens Notices on the entry; the next open
+    /// says nothing (the server was told it was seen).
+    func testRemovalToastShowsOnceAndOpensNotices() throws {
+        let app = launchShell("removed")
+        let toast = app.staticTexts["Plain removed your comment on example.com"]
+        XCTAssertTrue(toast.waitFor(timeout: 15), "the removal's toast shows at the open")
+        app.buttons["toastButton"].tap()
+        XCTAssertTrue(notices(app).waitFor(timeout: 10), "Show opens Notices")
+        let entry = entry(NoticeID.removed, in: app)
+        XCTAssertTrue(entry.waitFor(timeout: 5), "the entry is listed")
+        XCTAssertTrue(entry.staticTexts["Comment Removed"].exists, "its title")
+        XCTAssertTrue(entry.staticTexts["Spam and scams"].exists, "the rule by its name")
+        XCTAssertTrue(entry.staticTexts["A person at Plain decided this."].exists, "who decided")
+        XCTAssertTrue(entry.buttons["notice.appeal"].exists, "Appeal is offered")
+        XCTAssertTrue(entry.staticTexts.matching(identifier: "notice.appealBy").firstMatch.exists, "with its last day")
+
+        // Leave and come back: no second toast.
+        closePassport(app)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.waitForBackground(), "Plain went to the background")
+        app.activate()
+        XCTAssertFalse(toast.waitFor(timeout: 6), "a seen change never toasts again")
+    }
+
+    /// A hold is listed, quietly: no toast, the row on the Passport, Appeal at once.
+    func testHoldIsListedWithoutToast() throws {
+        let app = launchShell("hidden")
+        XCTAssertFalse(app.buttons["toastButton"].waitFor(timeout: 6), "a hold has no toast")
+        app.terminate()
+        let passport = launchPassport("home", notices: "hidden")
+        openNotices(passport)
+        let entry = entry(NoticeID.hidden, in: passport)
+        XCTAssertTrue(entry.waitFor(timeout: 5), "the hold is listed")
+        XCTAssertTrue(entry.staticTexts["Comment Hidden"].exists)
+        XCTAssertTrue(entry.staticTexts["Hidden after reports. A person will decide."].exists)
+        XCTAssertTrue(entry.buttons["notice.appeal"].waitFor(timeout: 5), "a hold can be appealed once shown")
+    }
+
+    // MARK: Appeals
+
+    /// Appeal opens the field in place; the arrow waits for ten characters; sent, the entry says
+    /// "Appeal sent"; at the next open the answer arrives with its toast and the operator's note.
+    func testAppealSentThenAnswered() throws {
+        let app = launchShell("answer-later")
+        openPassportFromSettings(app)
+        openNotices(app)
+        let entry = entry(NoticeID.removed, in: app)
+        XCTAssertTrue(entry.waitFor(timeout: 5))
+        type("Too short", into: entry, in: app)
+        XCTAssertFalse(entry.buttons["notice.send"].isEnabled, "the arrow waits for 10 characters")
+        app.typeText(" and long enough now.")
+        XCTAssertTrue(entry.buttons["notice.send"].isEnabled)
+        entry.buttons["notice.send"].tap()
+        XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "the entry says Appeal sent")
+        XCTAssertFalse(entry.buttons["notice.appeal"].exists, "one appeal per decision")
+
+        closePassport(app)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.waitForBackground())
+        app.activate()
+        let toast = app.staticTexts["Plain answered your appeal"]
+        XCTAssertTrue(toast.waitFor(timeout: 15), "the answer's toast")
+        app.buttons["toastButton"].tap()
+        let answered = self.entry(NoticeID.removed, in: app)
+        XCTAssertTrue(answered.descendants(matching: .any)["notice.answered"].waitFor(timeout: 10), "the answer on the entry")
+        XCTAssertTrue(answered.staticTexts["Plain kept its decision."].exists)
+        XCTAssertTrue(answered.staticTexts["“The link went to a shop selling the same headphones.”"].exists, "the operator's note")
+        XCTAssertTrue(answered.links.matching(identifier: "notice.support").firstMatch.exists, "the support line: never a dead end")
+    }
+
+    /// A send that fails keeps the words with one line; Try Again (the arrow) sends.
+    func testAppealFailureKeepsTheTextAndSendsAgain() throws {
+        let app = launchPassport("home", notices: "fails")
+        openNotices(app)
+        let entry = entry(NoticeID.removed, in: app)
+        type("It was my own shop, not spam.", into: entry, in: app)
+        entry.buttons["notice.send"].tap()
+        XCTAssertTrue(entry.staticTexts["Couldn't send. Try again."].waitFor(timeout: 10), "the failure's line")
+        let field = entry.textViews["notice.field"].exists ? entry.textViews["notice.field"] : entry.textFields["notice.field"]
+        XCTAssertEqual(field.value as? String, "It was my own shop, not spam.", "the words stay")
+        entry.buttons["notice.send"].tap()
+        XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "the second send goes")
+    }
+
+    /// The server's limit: one line with the time it lifts; the words stay.
+    func testRateLimitSaysWhen() throws {
+        let app = launchPassport("home", notices: "limited")
+        openNotices(app)
+        let entry = entry(NoticeID.removed, in: app)
+        type("It was my own shop, not spam.", into: entry, in: app)
+        entry.buttons["notice.send"].tap()
+        let line = entry.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'You can appeal again'")).firstMatch
+        XCTAssertTrue(line.waitFor(timeout: 10), "the limit's line with its time")
+        XCTAssertFalse(entry.descendants(matching: .any)["notice.waiting"].exists, "nothing was sent")
+    }
+
+    /// A draft written against a hold meets the removal: the new decision shows, the draft stays,
+    /// and it can be sent against the removal.
+    func testDecisionThatMovedOnKeepsTheDraft() throws {
+        let app = launchPassport("home", notices: "changed")
+        openNotices(app)
+        let entry = entry(NoticeID.hidden, in: app)
+        type("This was a fair point about the story.", into: entry, in: app)
+        entry.buttons["notice.send"].tap()
+        XCTAssertTrue(entry.staticTexts["Comment Removed"].waitFor(timeout: 10), "the removal shows in the hold's place")
+        XCTAssertTrue(entry.staticTexts["Spam and scams"].exists)
+        entry.buttons["notice.send"].tap()
+        XCTAssertTrue(entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "sent against the removal")
+    }
+
+    // MARK: A banned account
+
+    /// The banned Passport: what the ban stops, the review link opening the appeal in place,
+    /// "Appeal sent", the account's other entries one row away, Sign Out and Delete Account.
+    func testBannedAccountAppealsInPlace() throws {
+        let app = launchPassport("banned", notices: "banned")
+        XCTAssertTrue(app.descendants(matching: .any)["bannedNotice"].waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["You can't use Messages or post comments. Your comments are hidden."].waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts["For messages you sent."].exists, "what it was for")
+        let review = app.buttons["notice.appeal"]
+        XCTAssertTrue(review.waitFor(timeout: 5), "Ask for a Review opens the appeal")
+        XCTAssertEqual(review.label, "Think it's a mistake? Ask for a Review")
+        XCTAssertTrue(app.buttons["banned.signOut"].exists && app.buttons["banned.deleteAccount"].exists, "the ways out stay")
+        review.tap()
+        let field = app.descendants(matching: .any)["notice.field"]
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        app.typeText("I never sent those messages to anyone.")
+        app.buttons["notice.send"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10), "Appeal sent")
+
+        app.buttons["banned.notices"].tap()
+        XCTAssertTrue(notices(app).waitFor(timeout: 5), "the other entries")
+        let answered = entry(NoticeID.answered, in: app)
+        XCTAssertTrue(answered.waitFor(timeout: 5))
+        XCTAssertTrue(answered.staticTexts["“The reply named a person and their street.”"].exists)
+    }
+
+    // MARK: A server without Notices
+
+    /// The routes off (or an old server): no row, no toast, the banned Passport keeps its link.
+    func testServerWithoutNoticesShowsNothing() throws {
+        let home = launchPassport("home", notices: "off")
+        XCTAssertTrue(home.descendants(matching: .any)["passportProfile"].waitFor(timeout: 10))
+        XCTAssertFalse(home.buttons["passportNotices"].waitFor(timeout: 3), "no Notices row")
+        home.terminate()
+        let banned = launchPassport("banned", notices: "off")
+        XCTAssertTrue(banned.links["banned.support"].waitFor(timeout: 10), "the support link, as before")
+        XCTAssertFalse(banned.buttons["notice.appeal"].exists)
+        XCTAssertFalse(banned.buttons["banned.notices"].exists)
+    }
+
+    // MARK: Helpers
+
+    enum NoticeID {
+        static let removed = "0193a000-0000-7000-8000-000000000001"
+        static let hidden = "0193a000-0000-7000-8000-000000000002"
+        static let answered = "0193a000-0000-7000-8000-000000000004"
+    }
+
+    private func launchShell(_ scenario: String) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainNotices", scenario]
+        app.launch()
+        return app
+    }
+
+    private func launchPassport(_ scene: String, notices scenario: String) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", scene, "-PlainNotices", scenario]
+        app.launch()
+        return app
+    }
+
+    private func notices(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["notices"].firstMatch
+    }
+
+    private func entry(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["notice.\(id)"].firstMatch
+    }
+
+    private func openNotices(_ app: XCUIApplication) {
+        let row = app.buttons["passportNotices"]
+        XCTAssertTrue(row.waitFor(timeout: 15), "the Passport has a Notices row")
+        row.tap()
+        XCTAssertTrue(notices(app).waitFor(timeout: 10), "Notices opens")
+    }
+
+    /// Settings' first row opens the Passport.
+    private func openPassportFromSettings(_ app: XCUIApplication) {
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        app.buttons["menu.settings"].tap()
+        let row = app.buttons["settings.passport"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "Settings' Passport row")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.waitFor(timeout: 10), "the Passport opens")
+    }
+
+    private func closePassport(_ app: XCUIApplication) {
+        for _ in 0..<3 where app.descendants(matching: .any)["passportSheet"].firstMatch.exists {
+            let back = app.buttons["Back"].firstMatch
+            if back.exists, back.isHittable { back.tap(); pause(0.6); continue }
+            let done = app.buttons["Done"].firstMatch
+            if done.exists, done.isHittable { done.tap(); pause(0.8) }
+        }
+        // Settings, if the Passport was opened over it.
+        let done = app.buttons["Done"].firstMatch
+        if done.exists, done.isHittable { done.tap() }
+        pause(0.8)
+    }
+
+    /// Appeal, then the words into its field.
+    private func type(_ text: String, into entry: XCUIElement, in app: XCUIApplication) {
+        let appeal = entry.buttons["notice.appeal"]
+        XCTAssertTrue(appeal.waitFor(timeout: 10), "Appeal is offered")
+        appeal.tap()
+        let field = entry.descendants(matching: .any)["notice.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5), "the field opens in place")
+        if !app.keyboards.firstMatch.waitFor(timeout: 2) { field.tap() }
+        app.typeText(text)
+    }
+}
+#endif

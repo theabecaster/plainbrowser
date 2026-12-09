@@ -104,13 +104,15 @@ public final class NoticesCenter {
 
     // MARK: Reading
 
-    /// Plain became active with a session: read the list (at most every 30 s) and allow one toast.
+    /// Plain became active with a session: read the list once (design §7: "each activation reads
+    /// once") and allow one toast.
     public func becameActive() async {
         toldThisOpen = false
-        await refresh()
+        await refresh(force: true)
     }
 
-    /// Reads the first page. `force` reads even inside the 30 s (the screen's Try Again, a push).
+    /// Reads the first page; inside the app (the Passport, the screen) at most every 30 s.
+    /// `force` reads anyway (an activation, Try Again, a push).
     public func refresh(force: Bool = false) async {
         if let reading {
             await reading.value

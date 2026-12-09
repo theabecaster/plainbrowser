@@ -735,6 +735,22 @@
       "classes": [
         "PostViewTests"
       ]
+    },
+    "notices": {
+      "about": "Moderation notices and appeals: the Passport's Notices row and screen, the toast at the open, the appeal, the banned Passport's appeal and the account push.",
+      "paths": [
+        "Packages/PlainKit/Sources/Messages/Notices/**",
+        "Packages/PlainKit/Sources/FeatureUI/Notices/**",
+        "Packages/PlainKit/Sources/FeatureUI/Passport/PassportBanned.swift",
+        "Packages/PlainKit/Sources/FeatureUI/MessagesSafety/SafetyViews.swift",
+        "Packages/PlainKit/Sources/ShellUI/Passport/BrowserViewController+Notices.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Notices.swift",
+        "Packages/PlainKit/Sources/PerfSignposts/Signposts+Notices.swift"
+      ],
+      "classes": [
+        "NoticesTests",
+        "NoticesCaptureTests"
+      ]
     }
   }
 }

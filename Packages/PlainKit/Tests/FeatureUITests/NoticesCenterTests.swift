@@ -84,13 +84,15 @@ import Testing
         #expect(center.shown.count == 1 && center.line == nil)
     }
 
-    @Test func theListIsReadAtMostEveryThirtySecondsUnlessForced() async {
+    @Test func eachOpenReadsOnceAndTheScreensReadAtMostEveryThirtySeconds() async {
         let (server, center) = Self.make()
         await center.becameActive()
         await center.becameActive()
-        #expect(await server.calls.filter { $0 == "list" }.count == 1)
-        await center.refresh(force: true)
         #expect(await server.calls.filter { $0 == "list" }.count == 2)
+        await center.refresh()
+        #expect(await server.calls.filter { $0 == "list" }.count == 2)
+        await center.refresh(force: true)
+        #expect(await server.calls.filter { $0 == "list" }.count == 3)
     }
 
     @Test func signingOutForgetsEverything() async {

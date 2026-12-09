@@ -1,0 +1,165 @@
+#if DEBUG
+import XCTest
+
+/// Captures of Notices for design review and the matrix (`-PlainNotices <scenario>`): the list
+/// with every kind of entry, the toast, the appeal's field and its states, the banned Passport,
+/// a report's outcome; and, with `PLAIN_STRIP=1`, frame strips of the toast arriving and an
+/// appeal being sent at a quarter speed (`-PlainAnimationSpeed 0.25`). Skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --rows se,17,max,duo-outer -only-testing:PlainUITests/NoticesCaptureTests`.
+@MainActor
+final class NoticesCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+    }
+
+    /// The list: a removal just told, a hold, a waiting appeal, an answer, a reversal and a
+    /// report's outcome; then scrolled to its end; then a text opened whole.
+    func testCapture1List() throws {
+        let app = passport("home", notices: "notices")
+        open(app)
+        pause(1.5)
+        attachEveryScreen("notices-list")
+        app.swipeUp()
+        pause(1)
+        attachEveryScreen("notices-list-end")
+        app.terminate()
+
+        let reports = passport("home", notices: "report")
+        open(reports)
+        pause(1.5)
+        attachEveryScreen("notices-report")
+    }
+
+    /// The toast at the open, over the start screen.
+    func testCapture2Toast() throws {
+        let app = shell("removed")
+        let toast = app.buttons["toastButton"]
+        _ = toast.waitFor(timeout: 15)
+        pause(0.6)
+        attachEveryScreen("notices-toast")
+    }
+
+    /// The appeal: the field with words, sending, failed, limited, sent.
+    func testCapture3Appeal() throws {
+        let app = passport("home", notices: "slow")
+        open(app)
+        let entry = entry("0193a000-0000-7000-8000-000000000001", in: app)
+        typeAppeal("It was my own shop's link, not spam. I sell these headphones.", entry: entry, app: app)
+        pause(0.8)
+        attachEveryScreen("notices-appeal-field")
+        entry.buttons["notice.send"].tap()
+        pause(0.8)
+        attachEveryScreen("notices-appeal-sending")
+        _ = entry.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 15)
+        pause(1)
+        attachEveryScreen("notices-appeal-sent")
+        app.terminate()
+
+        for (scenario, name) in [("fails", "notices-appeal-failed"), ("limited", "notices-appeal-limited")] {
+            let app = passport("home", notices: scenario)
+            open(app)
+            let entry = entry("0193a000-0000-7000-8000-000000000001", in: app)
+            typeAppeal("It was my own shop's link, not spam.", entry: entry, app: app)
+            entry.buttons["notice.send"].tap()
+            _ = entry.descendants(matching: .any)["notice.failure"].waitFor(timeout: 10)
+            pause(0.8)
+            attachEveryScreen(name)
+            app.terminate()
+        }
+    }
+
+    /// The banned Passport: the notice with its appeal, the field, sent; an answer.
+    func testCapture4Banned() throws {
+        let app = passport("banned", notices: "banned")
+        _ = app.buttons["notice.appeal"].waitFor(timeout: 10)
+        pause(1)
+        attachEveryScreen("notices-banned")
+        app.buttons["notice.appeal"].tap()
+        let field = app.descendants(matching: .any)["notice.field"].firstMatch
+        _ = field.waitFor(timeout: 5)
+        if !app.keyboards.firstMatch.waitFor(timeout: 2) { field.tap() }
+        app.typeText("I never sent those messages to anyone.")
+        pause(0.8)
+        attachEveryScreen("notices-banned-field")
+        app.buttons["notice.send"].tap()
+        _ = app.descendants(matching: .any)["notice.waiting"].waitFor(timeout: 10)
+        pause(1)
+        attachEveryScreen("notices-banned-sent")
+        app.terminate()
+
+        let answered = passport("banned", notices: "banned-answered")
+        _ = answered.descendants(matching: .any)["notice.answered"].waitFor(timeout: 10)
+        pause(1)
+        attachEveryScreen("notices-banned-answered")
+    }
+
+    /// Frame strips (`PLAIN_STRIP=1`): the toast arriving, and an appeal sent (field to "Appeal
+    /// sent"), at a quarter speed, a shot as fast as the runner takes them.
+    func testCapture9Strips() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_STRIP"] == "1", "strips run on request only")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainNotices", "removed", "-PlainAnimationSpeed", "0.25"]
+        app.launch()
+        strip("strip-toast", seconds: 9)
+        app.terminate()
+
+        let appeal = passport("home", notices: "removed", extra: ["-PlainAnimationSpeed", "0.25"])
+        open(appeal)
+        let entry = entry("0193a000-0000-7000-8000-000000000001", in: appeal)
+        typeAppeal("It was my own shop's link, not spam.", entry: entry, app: appeal)
+        // The keyboard goes first, then the field gives way to "Appeal sent".
+        entry.buttons["notice.send"].tap()
+        strip("strip-appeal", seconds: 8)
+    }
+
+    // MARK: Helpers
+
+    private func shell(_ scenario: String) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainNotices", scenario]
+        app.launch()
+        return app
+    }
+
+    private func passport(_ scene: String, notices: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", scene, "-PlainNotices", notices] + extra
+        app.launch()
+        return app
+    }
+
+    private func open(_ app: XCUIApplication) {
+        let row = app.buttons["passportNotices"]
+        if !row.waitFor(timeout: 15) {
+            app.swipeUp()
+        }
+        row.tap()
+        _ = app.descendants(matching: .any)["notices"].firstMatch.waitFor(timeout: 10)
+    }
+
+    private func entry(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["notice.\(id)"].firstMatch
+    }
+
+    private func typeAppeal(_ text: String, entry: XCUIElement, app: XCUIApplication) {
+        let appeal = entry.buttons["notice.appeal"]
+        _ = appeal.waitFor(timeout: 10)
+        appeal.tap()
+        let field = entry.descendants(matching: .any)["notice.field"].firstMatch
+        _ = field.waitFor(timeout: 5)
+        if !app.keyboards.firstMatch.waitFor(timeout: 2) { field.tap() }
+        app.typeText(text)
+    }
+
+    private func strip(_ name: String, seconds: TimeInterval) {
+        let start = Date()
+        var index = 0
+        while Date().timeIntervalSince(start) < seconds {
+            attachMainScreen(String(format: "\(name)-%03d", index))
+            index += 1
+        }
+    }
+}
+#endif

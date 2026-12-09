@@ -393,10 +393,12 @@ func (f *Friend) streamEnded(ctx context.Context) error {
 		return err
 	}
 	if api.Code(err) == "ack_ahead" {
-		// The server's queue is behind the cursor (a restore). Read it
-		// from its start: the replay records drop what was seen before.
-		f.restoreReset()
-		r.needCatchUp, r.catchUpAt, r.connectedSince = true, time.Now(), time.Time{}
+		// The server's queue is behind the cursor: a database restore. The
+		// bot does not recover by itself; an operator moves it to a new
+		// device (docs/app-review-guide.md). Until then, retry slowly.
+		f.failed("stream", fmt.Errorf("%w: the server's queue is behind row %d (a database restore?); "+
+			"run launchagent.sh new-device (docs/app-review-guide.md)", err, f.st.LastQ))
+		f.retry(f.tm.revokedWait)
 		return nil
 	}
 	var e *api.Error
@@ -462,13 +464,6 @@ func (f *Friend) page(ctx context.Context) (*api.Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	if page.Head < f.st.LastQ {
-		// The server's queue is behind the cursor (a restore).
-		f.restoreReset()
-		if page, err = f.c.Queue(ctx, 0); err != nil {
-			return nil, err
-		}
-	}
 	f.skipExpired(page.ExpiredThrough)
 	return page, f.take(ctx, page.Rows)
 }
@@ -487,21 +482,14 @@ func (f *Friend) skipExpired(through int64) {
 	}
 }
 
-// restoreReset reads the queue from its start after the server's queue
-// fell behind the cursor (a database restore); the replay records drop
-// what was seen before.
-func (f *Friend) restoreReset() {
-	f.logf("the server's queue is behind row %d; reading it from the start", f.st.LastQ)
-	f.st.LastQ, f.rx.acked = 0, 0
-}
-
 // saveFailed ends the process: what the friend did is ahead of its saved
 // state (cursor, replay records, jobs), and only a restart from the disk
 // can't answer a message twice. The LaunchAgent restarts it (exit 1).
 var saveFailed = exitOnSaveFailure
 
 func exitOnSaveFailure(f *Friend, err error) {
-	f.logf("cannot save the state, stopping: %v", err)
+	f.logf("FATAL: cannot save the state, so the bot stops (exit 1) and the LaunchAgent starts it "+
+		"again in 30 s, until the disk is fixed: %v (docs/app-review-guide.md, \"Keeping Plain Team up\")", err)
 	os.Exit(1)
 }
 
@@ -559,11 +547,6 @@ func (f *Friend) ackPending(ctx context.Context) error {
 		return nil
 	}
 	if err := f.c.Ack(ctx, f.st.LastQ); err != nil {
-		if api.Code(err) == "ack_ahead" {
-			f.restoreReset()
-			f.rx.needCatchUp, f.rx.catchUpAt = true, time.Now()
-			f.endStream()
-		}
 		return err
 	}
 	f.rx.acked = f.st.LastQ

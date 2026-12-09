@@ -4,6 +4,8 @@
 #   launchagent.sh [--review] install <plain-friends binary>   copy it to ~/.local/bin, (re)start the agent
 #   launchagent.sh [--review] uninstall                         stop it and remove the agent and binary (state kept)
 #   launchagent.sh [--review] status | logs [n] | restart
+#   launchagent.sh [--review] new-device   after a server database restore: stop, forget the
+#                                          session (keys kept), start; it enrolls a new device
 #   launchagent.sh [--review] health    is it up? agent loaded, process alive, heartbeat fresh,
 #                                       event stream connected, Mac set never to sleep; exit 1 if not
 # The dev sign-in secret must be in this Mac's login Keychain, service
@@ -54,6 +56,11 @@ uninstall)
 status) launchctl print "$DOMAIN/$LABEL" | grep -E "state|pid|last exit" ;;
 logs) tail -n "${2:-50}" "$LOG" ;;
 restart) launchctl kickstart -k "$DOMAIN/$LABEL" && echo "restarted" ;;
+new-device)
+  launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+  "$BIN" $(printf '%s' "$ARGS" | sed 's/<[^>]*>//g') -new-device
+  launchctl bootstrap "$DOMAIN" "$PLIST"
+  echo "started; it signs in as a new device" ;;
 health)
   # The bot rewrites <state>/<name>.heartbeat.json every minute (stream.go). It holds
   # no message content, keys or codes, so it is printed whole.
@@ -61,11 +68,13 @@ health)
   if info=$(launchctl print "$DOMAIN/$LABEL" 2>/dev/null); then
     pid=$(printf '%s\n' "$info" | awk '$1 == "pid" && $2 == "=" { print $3; exit }')
     exit_line=$(printf '%s\n' "$info" | awk -F' = ' '/last exit code/ { print $2; exit }')
-    echo "agent: loaded ($LABEL)"
+    runs=$(printf '%s\n' "$info" | awk -F' = ' '$1 ~ /^[[:space:]]*runs$/ { print $2; exit }')
+    echo "agent: loaded ($LABEL), started ${runs:-?} times since loaded, last exit: ${exit_line:-none}"
+    [ "${runs:-0}" -le 3 ] || echo "  many starts: read the logs for FATAL (a disk that can't be written)"
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
       echo "process: alive, pid $pid"
     else
-      echo "process: NOT running (last exit: ${exit_line:-unknown})"; bad=1
+      echo "process: NOT running"; bad=1
     fi
   else
     echo "agent: NOT loaded ($LABEL)"; bad=1
@@ -92,5 +101,5 @@ health)
   fi
   [ "$bad" = 0 ] && echo "OK" || echo "NOT OK"
   exit "$bad" ;;
-*) echo "usage: $0 [--review] install <binary> | uninstall | status | logs [n] | restart | health" >&2; exit 2 ;;
+*) echo "usage: $0 [--review] install <binary> | uninstall | status | logs [n] | restart | new-device | health" >&2; exit 2 ;;
 esac

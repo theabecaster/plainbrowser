@@ -270,6 +270,13 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
 - State `reconnecting` or `fallback poll` for more than a few minutes: the server's stream is
   down; messages still arrive, up to 5 minutes late. Check `/readyz` and the server logs.
 - `heartbeat: STALE` with the process alive: the bot is stuck. Restart it.
+- The agent line says it started many times, and the logs show `FATAL: cannot save the state`:
+  the disk can't be written. The bot stops rather than run ahead of its saved state (which
+  could answer a message twice) and the LaunchAgent starts it again every 30 s. Free the disk.
+- After a **server database restore**, the bot's queue position can be above the server's
+  queue: the last error says `ack_ahead … database restore?` and it retries every 5 minutes. It
+  does not recover by itself. Move it to a new device (keys kept, a new queue from row 1):
+  `ssh <mac2> 'sh -s -- --review new-device' < tools/plain-friends/launchagent.sh`.
 
 ### Testing the review accounts
 

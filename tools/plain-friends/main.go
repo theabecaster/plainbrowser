@@ -91,6 +91,7 @@ func main() {
 	names := flag.String("names", "ana,robin,kai", "friend names (handles are plain.<name>)")
 	host := flag.String("host", "ana", "the friend who starts the group")
 	review := flag.Bool("review", false, "review mode: Plain Team for App Review, on the production server by default (review.go)")
+	newDevice := flag.Bool("new-device", false, "forget each friend's session, so the next start signs in as a new device (after a server database restore), then exit")
 	flag.Parse()
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -109,6 +110,22 @@ func main() {
 	}
 	if err := os.MkdirAll(*stateDir, 0o700); err != nil {
 		log.Fatal(err)
+	}
+	if *newDevice {
+		// The keys stay; only the session goes. The next start signs in and
+		// enrolls a new device, whose queue starts at row 1.
+		for _, n := range cfg.Names {
+			st, err := loadState(*stateDir, n)
+			if err != nil {
+				log.Fatalf("%s: %v", n, err)
+			}
+			st.Session, st.Bound = "", false
+			if err := st.save(); err != nil {
+				log.Fatalf("%s: %v", n, err)
+			}
+			log.Printf("%s: the next start signs in as a new device", n)
+		}
+		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

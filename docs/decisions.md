@@ -14309,16 +14309,18 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   a signal exits 1, so a stray `kill` does not leave it down. With plain `KeepAlive`, two
   instances would take turns closing each other's stream every 10 s.
 - **Never acknowledged past the saved cursor.** A failed state save ends the process (exit 1;
-  the LaunchAgent restarts it from the disk): what it did is ahead of its saved replay records,
-  and only a restart from the disk can't answer a message twice. A catch-up reads at most 5
+  the LaunchAgent restarts it from the disk, every 30 s while the disk stays broken, each time
+  with a `FATAL` log line; `health` shows the start count): what it did is ahead of its saved
+  replay records, and only a restart from the disk can't answer a message twice. A catch-up reads at most 5
   pages before jobs run; the heartbeat is written between pages and rows.
 - **`revoked` and 401** never reopen the stream with that session. The bot is not a person who
   can be asked to sign in, so, as before, a queue answer of 401 makes it sign in again as a new
   device (with its 1 s to 5 min backoff). If the queue still answers, the stream is tried again
   after 5 minutes and the safety poll covers the gap.
-- **A cursor above the server's head** (a queue page whose `head` is lower, or `ack_ahead`, after
-  a database restore) reads the queue from its start; the replay records drop what was already
-  seen. Before, the bot would have waited above the head and skipped the renumbered rows.
+- **A database restore is an operator step**, not handled by the bot (lead, 2026-12-09). A
+  cursor above the server's queue (`ack_ahead` on connect) is logged with the fix and retried
+  every 5 minutes; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
+  the next start enrolls a new device, whose queue starts at row 1.
 - **Observable:** `<state>/<name>.heartbeat.json`, rewritten every minute: state, connected
   since, last row, last error, requests in the last hour; no content or secrets.
   `launchagent.sh health` (and `scripts/review-bot-status.sh` from this Mac) checks the agent, the

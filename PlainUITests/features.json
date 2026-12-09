@@ -735,6 +735,19 @@
       "classes": [
         "PostViewTests"
       ]
+    },
+    "messages-countdown": {
+      "about": "Countdowns on messages (docs/research/chat-timer-plan.md): the ring, the answers, the composer's ways in, the sender's changes, Nudge.",
+      "paths": [
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ChatCountdownViews.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/CountdownWording.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Countdown.swift",
+        "Packages/PlainKit/Sources/MessagesCore/Countdown.swift",
+        "Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Countdown.swift"
+      ],
+      "classes": [
+        "CountdownTests"
+      ]
     }
   }
 }

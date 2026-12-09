@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Messages
+import MessagesCore
 import Observation
 import UniformTypeIdentifiers
 
@@ -61,6 +62,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
+        /// Countdowns (chat-timer-plan §4.1): Game night (a group) with Ana's countdown running
+        /// (the capsules), the user's own with answers (faces, a late one, a can't), one at "Now"
+        /// and a settled one; Leo's DM with a countdown about to reach zero (the flip, for the
+        /// frame strip). Times are the real clock's, since the bubbles count against it.
+        case countdown
     }
 
     public private(set) var me: ChatPerson
@@ -116,6 +122,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
+        if scenario == .countdown { buildCountdowns() }
         loadPictures()
     }
 
@@ -317,6 +324,113 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
         deliver(id, in: conversation, fails: text == "fail" || connection != .online)
         return id
+    }
+
+    // MARK: Countdowns (the `countdown` scenario, chat-timer-plan §4.1)
+
+    public func send(text: String, card: PostCard?, replyingTo: UUID?, countdown seconds: Int, in conversation: UUID) -> UUID {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && card == nil ? CountdownWording.emptyText(seconds) : text
+        let id = send(text: words, card: card, replyingTo: replyingTo, in: conversation)
+        let start = Date()
+        change(id, in: conversation) {
+            $0.countdown = ChatCountdown(key: id.uuidString, phase: .running, start: start, end: start.addingTimeInterval(TimeInterval(seconds)), isMine: true)
+        }
+        return id
+    }
+
+    public func canStartCountdown(in conversation: UUID) -> Bool { summary(conversation)?.isReadOnly != true }
+
+    public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
+        change(message, in: conversation) { m in
+            guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
+            c.myAnswer = answer
+            c.answers.removeAll { $0.person.id == me.id }
+            if let answer { c.answers.append(.init(person: me, answer: answer)) }
+            c.answers.sort { (CountdownAnswer.allCases.firstIndex(of: $0.answer)!, $0.person.name) < (CountdownAnswer.allCases.firstIndex(of: $1.answer)!, $1.person.name) }
+            m.countdown = c
+        }
+    }
+
+    public func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {
+        self.change(message, in: conversation) { m in
+            guard var c = m.countdown, c.isMine, c.isRunning(at: Date()) else { return }
+            switch change {
+            case .extend:
+                guard c.canExtend else { return }
+                c.extensions += 1
+                c.end = c.end.addingTimeInterval(300)
+            case .cancel:
+                c.phase = .cancelled
+            }
+            m.countdown = c
+        }
+        // The change's own line, as every phone shows it.
+        _ = send(text: change == .extend ? CountdownWording.addedFive : CountdownWording.cancelled, card: nil, replyingTo: message, in: conversation)
+    }
+
+    private func buildCountdowns() {
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let ana = people["ana"], let leo = people["leo"], let sam = people["sam"], let mia = people["mia"] else { return }
+        let real = Date()
+        var counter = 9000
+        func next() -> UUID {
+            counter += 1
+            return Self.id(counter)
+        }
+        func message(_ from: ChatPerson, _ text: String, ago: TimeInterval, countdown: ChatCountdown? = nil) -> ChatMessage {
+            var m = ChatMessage(
+                id: next(), sender: from, isOwn: from.id == me.id, text: text, date: real.addingTimeInterval(-ago),
+                delivery: from.id == me.id ? .read : nil
+            )
+            m.countdown = countdown
+            return m
+        }
+        // Settled earlier today: the quiet record.
+        let settledEnd = real.addingTimeInterval(-3 * 3600)
+        let settled = ChatCountdown(
+            key: "settled", phase: .ended, start: settledEnd.addingTimeInterval(-1200), end: settledEnd,
+            answers: [.init(person: ana, answer: .going), .init(person: leo, answer: .going)], isMine: true
+        )
+        // At "Now": zero a minute ago; the sender's Nudge names who said Late or nothing.
+        let nowEnd = real.addingTimeInterval(-60)
+        let atNow = ChatCountdown(
+            key: "now", phase: .ended, start: nowEnd.addingTimeInterval(-600), end: nowEnd,
+            answers: [.init(person: ana, answer: .going), .init(person: sam, answer: .late)], isMine: true, nudgeHandles: ["mia", "sam"]
+        )
+        // Running, the user's own: faces, a late one, a can't.
+        let mineStart = real.addingTimeInterval(-300)
+        let mineRunning = ChatCountdown(
+            key: "mine", phase: .running, start: mineStart, end: mineStart.addingTimeInterval(1200),
+            answers: [.init(person: ana, answer: .going), .init(person: leo, answer: .going), .init(person: sam, answer: .late), .init(person: mia, answer: .out)],
+            isMine: true
+        )
+        // Running, Ana's: the capsules for the user.
+        let anaStart = real.addingTimeInterval(-120)
+        let anaRunning = ChatCountdown(
+            key: "ana", phase: .running, start: anaStart, end: anaStart.addingTimeInterval(600),
+            answers: [.init(person: leo, answer: .going)], isMine: false
+        )
+        add(
+            Conversation.gameNight, title: "Game night", people: [ana, leo, sam, mia], group: true,
+            messages: [
+                message(me, "Rocket League at 9", ago: 3 * 3600 + 1300, countdown: settled),
+                message(ana, "gg everyone", ago: 3 * 3600 - 600),
+                message(me, "Round two?", ago: 660, countdown: atNow),
+                message(me, "I'm on", ago: 300, countdown: mineRunning),
+                message(ana, "Squads in 10, bring snacks", ago: 120, countdown: anaRunning),
+            ],
+            unread: 1, pinned: true
+        )
+        // Leo's DM: his countdown reaches zero a few seconds after the chat opens (the flip).
+        let leoStart = real.addingTimeInterval(-55)
+        let leoCountdown = ChatCountdown(
+            key: "leo", phase: .running, start: leoStart, end: leoStart.addingTimeInterval(65), answers: [], isMine: false
+        )
+        if var leoHistory = history[Conversation.leo] {
+            leoHistory.append(message(leo, "On in 1 min", ago: 55, countdown: leoCountdown))
+            history[Conversation.leo] = leoHistory
+            refreshSummary(Conversation.leo)
+        }
     }
 
     /// The other person accepts the user's request: what waited goes.
@@ -742,6 +856,8 @@ extension MessagesFixtureModel {
         public static let previews = MessagesFixtureModel.id(111)
         /// The seen scenario's nine-person group.
         public static let trailCrew = MessagesFixtureModel.id(112)
+        /// The countdown scenario's group.
+        public static let gameNight = MessagesFixtureModel.id(113)
     }
 
     /// The previews scenario's links: public posts of every platform a card is built for.

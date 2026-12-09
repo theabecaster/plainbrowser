@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Sharing to Plain signed out lost the page; it could not keep pages (2026-12-09):** built on
+  branch `share-saves`, for the next TestFlight once merged. From the feature gap audit: signed
+  out, "Plain" in another app's share sheet offered Save for Later, which nothing ever read. Now
+  the sheet offers Read Later and Add to Favorites under any shared link, signed in or not; Plain
+  puts them in the reading list and favorites the next time it runs (at once when it is running),
+  and iCloud syncs them. Save for Later records from earlier builds land in the reading list.
+  docs/decisions.md, "Share sheet: Read Later and Add to Favorites".
 - **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
   - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it
     cannot write a new one, so notifications fail closed), and an open sheet does not load again

@@ -1,7 +1,7 @@
 # Site claims: a site's owner manages its comments
 
 Status: **design only, for after 1.0** (branch `site-claim-design`, 2026-12-09). No app or server
-code exists for it. Owner's ask, 2026-12-09: "we should have a way for users to claim a page
+code exists for it. The owner decided its five open questions on 2026-12-09 ("Decided", below). Owner's ask, 2026-12-09: "we should have a way for users to claim a page
 domain so they can manage the comments themselves; this one will take some good design; I think
 the best way is with some sort of DNS record verification, but this needs to be properly thought
 of and designed."
@@ -19,14 +19,14 @@ cited as "comments §n"), `docs/messages-moderation.md` and `docs/messages-api.m
    two of the three. It never contacts a host a user names. DNS only at first; no file on the site.
 4. The app shows the record, each part copyable, and checks by itself. Nobody presses Verify.
 5. The record must stay. Plain looks every day, and a claim only counts while two services
-   confirmed the record in the last 3 days. When it is gone the claim pauses (no powers, no
-   mark) and ends after 7 days.
+   confirmed the record in the last 3 days. When it is gone the claim pauses (no powers) and ends after 7 days.
 6. The zone decides disputes: whoever can delete the other's record wins, after a day's notice.
-7. A site owner can: carry a mark on their own comments, **hide** a comment, pin one, slow the
-   thread, turn it off. Nothing else.
+7. A site owner can: **hide** a comment, pin one, slow the thread, turn it off. Nothing else.
+   **Nobody ever learns which account that is** (owner, 2026-12-09): no mark, no name, no field
+   in any answer. What an owner does is done by "nytimes.com".
 8. **Hidden is not gone.** A hidden comment leaves the thread and sits one tap away under "3
    Hidden by nytimes.com". An owner can demote criticism, never erase it. Only Plain removes.
-9. The owner gets nothing private: no identities, no reports, no reporters, no editing, no bans.
+9. The owner learns nothing private: no identities, no reports, no reporters, no editing, no bans.
 10. Everything an owner does is logged, shown, and undone when the claim ends.
 11. Plain stays the moderator (App Review 1.2). Report and Block stay on every comment, the
     owner's too. Plain can revoke any claim.
@@ -161,9 +161,9 @@ she cannot claim it in the first version. She can with a custom domain. See §2.
 
 ### 2.2 Who holds it
 
-- **One Plain account.** The account is the site's voice in the thread. A business uses one
+- **One Plain account**, known only to itself and to Plain (§3.5). A business uses one
   account; Plain has no organization accounts.
-- **Co-moderators** come later (§3.2, step 9), named by handle, with the power to hide only.
+- **Co-moderators** come later (§3.2, step 11), invited by handle, privately, with the power to hide only.
 - A banned account, or a deleted one, holds nothing: its claims end at once.
 - Whoever holds the account holds the claim. Passkeys and Sign in with Apple are its protection,
   as for everything else in the account.
@@ -172,7 +172,7 @@ she cannot claim it in the first version. She can with a custom domain. See §2.
 
 One DNS record, shown by the app:
 
-| Part | Value | Example for `nytimes.com`, account `@nyt` |
+| Part | Value | Example for `nytimes.com` |
 |---|---|---|
 | Type | `TXT` | `TXT` |
 | Name | `_plain` before the host | `_plain.nytimes.com` (in most panels: `_plain`) |
@@ -185,8 +185,9 @@ One DNS record, shown by the app:
 - **No handle in the value** (review, 2026-12-09; a first draft had `plain-site=<handle>.<token>`
   so that whoever adds the record sees who gets the site). Handles change, and a freed handle
   can be taken by a stranger: the zone would then name the wrong person for as long as the
-  record stays. The live answer to "who holds this site" is the thread's first line and
-  `plainbrowser.com/site` (§4.1), which the message to the DNS holder links to.
+  record stays. And since the owner's decision of 2026-12-09 nothing may name the holder at
+  all (§3.5): the token is random, stored only on the server, and derived from nothing, so only
+  the server can tell which account a record belongs to.
 - **Lowercase letters, digits, `=` and `-` only**, 43 bytes: it survives panels that
   lowercase, and fits one TXT string.
 - **Name `_plain`.** Underscore labels are not host names, so no site visitor, mail system or
@@ -220,8 +221,8 @@ picks. Site builders that non-technical owners use (Squarespace, Wix, Shopify, G
 TXT field and no way to place a file, so the file would help mostly developers.
 
 It has one real use: sites on hosts where the user controls files and never DNS
-(`alice.github.io`, `alice.pages.dev`). If the owner wants those (decision 2), the rules are
-fixed here so they are not improvised later:
+(`alice.github.io`, `alice.pages.dev`). The owner decided against it for now (2026-12-09). The
+rules are fixed here so that, if it is ever wanted, they are not improvised:
 
 - Only for a host exactly one label under a suffix on Plain's own short list
   (`claim-file-suffixes.txt`: suffixes Plain checked by hand, where each subdomain is one
@@ -288,7 +289,7 @@ claim alive (review, 2026-12-09: with a single resolver in turn, one resolver an
 influence would have renewed a claim alone).
 
 **A claim is a lease, not a state.** Each "confirmed there" sets the claim's `confirmed_until`
-to 72 hours from that check. Every use of a claim (the mark, each owner action) requires
+to 72 hours from that check. Every use of a claim (each owner action) requires
 `now() < confirmed_until`, read from the row at that moment, whatever the job did or did not do.
 So a job that is late, overloaded or down cannot keep anyone in power: without a fresh
 confirmation by two resolvers, powers stop by the clock within 3 days. The same holds for what a
@@ -318,29 +319,42 @@ claim on one site cost what one costs.
 | Waiting (§2.6) | Every 24 h |
 | Unknown result | Again in 15 to 90 minutes. The lease is not renewed, so 72 hours without a confirmation end the powers; the claim is then paused, and its 7 days count from the last confirmation, not from the pause (4 days are left) |
 
-**Rate limits** (moderation §4.2's counters):
+**Limits.** Every one is enforced on the server, in the transaction of the request or the job
+that it bounds; the app only words the refusal. Per-account and per-claim counts use moderation
+§4.2's `rate_counters` (the claim's id or the host as `scope`); "at once" limits are counts of
+rows under the account's guard; server-wide ones are one counter row per day and lane.
 
-| Limit | Value |
-|---|---|
-| Claims started, per account | 3 a day; 1 a day for an account under 7 days old |
-| Open claims (pending or waiting), per account | 5; 1 under 7 days old |
-| Claims held (active or paused), per account | 20 (more through Plain) |
-| "Look now" from the app | 1 in 30 s and 30 a day per claim; 6 an hour per account and host. Over a limit the app gets the last stored answer, silently. One account's looks never use up another's |
-| Waiting claims | End after 30 days without becoming active |
-| Checks of one host, all accounts | The job's schedule above; a "look now" within 60 s of the last check gets its answer instead of a new one |
-| Requests to resolvers, whole server | 1,000,000 a day (3 per check): 700,000 kept for hosts with a held claim, 300,000 for pending ones, "look now" and the lookups of §4 |
-| New claims, whole server | Refused ("Plain can't take new sites right now.") while live hosts exceed 250,000, the number the budget can check daily |
-| Hide, unhide, pin, per claim | 120 an hour |
-| Mode changes (Slow, Off, On), per claim | 6 a day |
+| Limit | Number | Why this number | Over it |
+|---|---|---|---|
+| Claims started, per account | 3 a day; 1 a day under 7 days old | A person has a handful of sites; a new account is the cheap way to make lookups | `429`, `limit: daily` |
+| Unfinished claims (pending or waiting), per account | 5; 1 under 7 days old | Each one is polled for a week | `429`, `limit: open` |
+| Sites held (active or paused), per account | 20 | Above any single owner; an agency writes to Plain (`claims grant` has no cap) | `429`, `limit: held` |
+| A pending claim's life | 7 days | Google names "two or three days" for DNS to show (§1.4); a week covers a slow IT desk | Ends, `expired` |
+| A waiting claim's life | 30 days | Long enough to get the other record deleted; not a standing reservation | Ends, `expired` |
+| "Look now", per claim | 1 in 30 s, 30 a day | Faster than DNS changes is waste; 30 covers a long evening of trying | The last stored answer, no error |
+| "Look now", per account and host | 6 an hour | So one account's looks never use up another's on the same site | Same |
+| Checks of one host | One at a time; an answer under 60 s old is reused | Twenty claimants cost what one costs | The stored answer |
+| The lease (`confirmed_until`) | 72 hours | Three daily checks may fail before an honest owner loses the thread; a lost domain cannot hold longer | Powers stop, by the clock |
+| A record's TTL | At most 1 day | Bounds how long a deleted record lives in caches (§2.6) | `absent`, with its own line |
+| Pause, then end | 7 days after the last confirmation or the pause; 24 hours with a confirmed rival (`replace_after`) | A DNS move gets a week to be repaired; a rival waits one day, the holder's notice | Settings stop by the clock; the job ends the claim |
+| One resolver request | 3 s; 4 s for the three; 16 KB; 16 records | A healthy resolver answers in well under a second | `broken` |
+| Checks running at once | 8: 6 for hosts with a held claim, 2 for pending and "look now"; 1 per zone | Slow name servers can only fill their own lane | They wait |
+| Hosts taken per job tick | 400 | 576,000 checks a day of headroom, above the budget | Next tick |
+| Requests to resolvers, whole server, a day | 1,000,000: 700,000 for held claims, 300,000 for pending, "look now" and the zone lookups | About $1.50 a month of egress at the very most (§5.6) | That lane stops until the next day; held claims' lane is never lent out |
+| Live hosts, whole server | 200,000 | 3 requests a day each must fit the held lane with room for re-asks | New claims refused, `limit: server` |
+| Hide, unhide, pin, unpin, per claim | 120 an hour together | Two a minute is a busy moderator; more is a script | `429` |
+| Mode changes, per claim | 6 a day | A thread that flips open and shut is being used against its readers | `429` |
+| Log rows | Changes only; every row 400 days | A year of history for a dispute, then gone | Deleted by the daily job |
+| "New site claim" pushes to Plain's owner | 1 an hour, apart from report pushes | Claims must never crowd out a report | Counted into the next push |
 
 ### 2.6 How long it lasts, and who wins
 
-| State | Means | Powers, mark |
+| State | Means | Powers |
 |---|---|---|
 | `pending` | Started; the record has not been seen | None |
 | `active` | The record was confirmed; this account holds the thread | All of §3 |
 | `waiting` | This account's record is confirmed, but another account holds the thread | None |
-| `paused` | Was active; the record is confirmed gone | **None, no mark.** What was set stays in force |
+| `paused` | Was active; the record is confirmed gone | **None.** What was set stays in force |
 | `ended` | Over, for good. Reasons: `released`, `expired`, `lapsed`, `replaced`, `revoked`, `denied`, `account_deleted`, `banned` | None; what was set is undone |
 
 - **Only one claim per host is `active` or `paused`.**
@@ -364,8 +378,8 @@ claim on one site cost what one costs.
   site, and a hide is a site owner's taste, not Plain's judgement. Comments that broke Plain's
   rules were removed by Plain and stay removed.
 - **Two claimants: the zone decides.** A second account can always start a claim on a claimed
-  host. When its record is confirmed it is `waiting`, and its screen says who holds the site and
-  which record to delete (§4.4). Both records sit at the same name; whoever can delete the
+  host. When its record is confirmed it is `waiting`, and its screen says that someone else manages
+  the site, never who, and which record to delete (§4.4). Both records sit at the same name; whoever can delete the
   other's is the one who controls the zone. When one check confirms the holder's record gone,
   the holder is paused. The row gets `replace_after`: 24 hours after the later of two moments,
   the holder's pause and the challenger's first confirmation, so the holder always has a full
@@ -387,7 +401,7 @@ claim on one site cost what one costs.
 - **A domain that changed hands** is the same case: the new owner's zone does not hold the old
   record, the old claim pauses at its next check, the new owner claims.
 - **Giving it up:** Stop Managing in the app (`released`), or deleting the record.
-- **Handing it to a colleague** is step 9: without it, the colleague claims with their own record
+- **Handing it to a colleague** is step 11: without it, the colleague claims with their own record
   and the old one is deleted, and the thread starts clean.
 
 ### 2.7 Disputes and Plain's override
@@ -396,7 +410,7 @@ claim on one site cost what one costs.
 |---|---|
 | Two people both say it is theirs | The zone decides (§2.6). Plain does not judge papers |
 | A big site's staff says "we never asked for this" | Someone who can write their DNS did. They delete the record (the claim pauses at the next check) or write to Plain, which revokes and can deny the host |
-| A trademark holder objects to a claim on someone else's domain | The mark says only "this account controls this domain". A complaint about the domain is a domain dispute (UDRP, a court); its result changes the DNS, and the claim follows. Plain revokes on a court order, and for impersonation under rule 8 |
+| A trademark holder objects to a claim on someone else's domain | A claim says only "someone who controls this domain's DNS manages its thread", and names nobody. A complaint about the domain is a domain dispute (UDRP, a court); its result changes the DNS, and the claim follows. Plain revokes on a court order |
 | An owner hides every critic | Allowed, and shown (§3.2). Plain steps in when hiding is used to harass a person, or on its own judgement |
 | A claim made with a stolen DNS login | The real owner deletes the record; Plain revokes on request. All it did is undone when it ends |
 
@@ -438,13 +452,13 @@ So: **an owner can demote and can close; only Plain removes.**
 
 | # | Power | What it is | The abuse it opens, and the answer |
 |---|---|---|---|
-| 1 | **The mark** | The owner's comments and replies carry `checkmark.seal.fill` after the handle. The thread's first line names the handle | Passing as the site. Answer: that is what the proof is for; a mark exists only while the claim is active |
+| 1 | **Nothing that shows.** The owner's own comments and replies look like anyone's: no mark, no label, no order. The thread says only that the site can hide comments (§3.4) | None: there is nothing to pass as |
 | 2 | **Hide / Unhide** | A hidden comment (and, for a top-level one, its sub-thread) leaves the thread and its counts, and is listed under one row at the top: "3 Hidden by nytimes.com". A tap opens them, readable by everyone, with everything a comment has: Reply, Like, Report, Copy Text, Send in Messages. Unhide puts it back. A hide changes where a comment is listed and nothing else: not its state, its expiry, its stored counts or who may answer it | Burying criticism. Answer: it stays one tap away, the count is on the thread's first screen, every hide is logged, and all of it returns when the claim ends |
 | 3 | **Off / On** | The existing opt-out, now self-service: "This site's owner turned off Site Comments." Comments are kept, hidden, and return with On | Silencing a live discussion. Already the owner's decision of 2026-12-04; now it needs a proof instead of an email |
 | 4 | **Slow** | The existing slow mode: one comment per person per 10 minutes | Little: it applies to everyone, the owner too |
 | 5 | **Pin one** | One visible top-level comment shows first, with `pin.fill`. Anyone's comment, the owner's too | A pinned ad or a pinned scam link after a stolen claim. Answer: one pin, reportable like any comment, gone when Plain removes the comment or the claim ends |
 | 6 | **Hide All from a person** (later) | That person's future comments on this thread arrive hidden | A standing mute of one critic. Same answer as Hide: readable under the hidden row. It is not a block: the person can post, and is never banned anywhere |
-| 7 | **Co-moderators** (later) | Up to 3 accounts, named by handle, who accept. They can hide and unhide. No mark, no pin, no mode, no naming others | A hired hand hiding for the owner. Each hide is logged under the account that did it |
+| 7 | **Co-moderators** (later) | Up to 3 accounts, invited by handle, who accept. They can hide and unhide. No pin, no mode, no naming others; invited and shown only privately, like the holder | A hired hand hiding for the owner. Each hide is logged under the account that did it |
 
 **Rejected: showing the owner what was reported**, even the category alone (review,
 2026-12-09). An owner can post bait from a second account and watch whether it shows as
@@ -466,7 +480,8 @@ Nobody is told who reported what.
   no address, no device, no "same person as".
 - Any Messages content, ever. The claim touches only that host's public thread.
 - Reports' reporters, notes or counts.
-- Other people's words: no editing, no editing by deleting-and-reposting under the mark.
+- Other people's words: no editing.
+- A voice as the site. The owner comments as themselves, like anyone (§3.5).
 - Removal. A comment an owner hid still exists and is still readable.
 - Bans, word filters of their own, link rules, limits, or any setting outside their one thread.
 - Readers: who opened the thread, how many, from where. Plain keeps none of it (comments §5).
@@ -480,12 +495,46 @@ Nobody is told who reported what.
 | Thread | First line (footnote, ink secondary) |
 |---|---|
 | Unclaimed (today) | "Public comments from people who use Plain. Not run by nytimes.com." |
-| Claimed | "Public comments from people who use Plain. @nyt speaks for nytimes.com and can hide comments." |
+| Claimed | "Public comments from people who use Plain. nytimes.com can hide comments." |
 | Claimed, with hidden comments | The same, then the row "3 Hidden by nytimes.com" (footnote semibold, ink secondary, 44 pt, a `chevron.forward`) |
 | Paused | The unclaimed line. The hidden row stays while anything is hidden |
 
+The pinned comment shows `pin.fill` before its handle and nothing else: no "Pinned by". The
+glyph says it, and only the site can pin. VoiceOver: "Pinned".
+
 The count is the whole transparency report: a thread with "41 Hidden by acme.com" says what it
 needs to. No log screen, no badge, no explanation.
+
+### 3.5 Nobody learns who the owner is
+
+Owner, 2026-12-09: "the site comments should show no indication of who the owner is, ever."
+A first draft marked the owner's comments and named the handle on the thread's first line.
+Both are gone. The rule: **only the claiming account itself, and Plain's operator tools, can
+tell that an account holds a claim.** Every act is the site's: "Hidden by nytimes.com".
+
+Each way it could leak, and how it is closed:
+
+| Channel | Closed by |
+|---|---|
+| The owner's comments | Drawn, ordered and answered exactly as anyone's. No mark, no field |
+| Answers to other clients | No route returns a holder, an actor or an `is_owner`. `read` says `claimed: true` and nothing about who. Hidden and pinned comments carry no "by whom" and no time of the act |
+| Answers to the owner | The read routes take no account (comments §5), so the owner's phone gets the same bytes as everyone's. What it may do comes from its own `GET /v1/sites/claims`, which only it can call |
+| Timing and shape | A hide or pin by a non-holder is `403` to that caller alone. No public answer changes shape or speed with who asks, since none knows who asks |
+| The DNS record | Names nobody; the token is random and stored only on the server |
+| A rival's claim screen | "Someone else manages this site." and the start of the record to delete. Never a handle |
+| Pushes and notices (found, gone, replaced, ended) | To the claimant's own devices only. Their text names the host, never an account |
+| Passport | Sites is a row in the account's own Passport. Nothing about claims is in the profile friends see, in Add Friends, or in any card |
+| The log, and "by" on a hide | In the database, read only by `plain-server` |
+| Reports | A holder's report is marked as such in Plain's queue only |
+| Send to Someone | The message names no account. The claimant's name is on it only if they sign it themselves |
+| `plainbrowser.com/site` | Says what a record gives. It looks nothing up |
+
+**What cannot be closed, stated once:** an owner who pins their own comment, or hides the
+replies to their own comment, invites a guess. It is a guess: any comment can be pinned or
+hidden. Plain adds no rule against it.
+
+**Speaking as the site** ("nytimes.com" as the author of a comment) is out of scope. If it is
+ever wanted it is its own design: a post with the host as its author and no account shown.
 
 ## 4. The flow
 
@@ -504,8 +553,7 @@ dashboard.
   app (the host in the fragment, as `/c#`; the app turns whatever is there into the thread key,
   `www.` folded, or shows "This site can't be claimed."). In a browser, `plainbrowser.com/site`
   is one static page for the person asked to add a record: what the record is, what it lets its
-  holder do, how to see who holds a site (the thread's first line), and how to undo it (delete
-  the record). The line in the privacy text that says a site's owner
+  holder do, and how to undo it (delete the record). It never says who holds a site. The line in the privacy text that says a site's owner
   can ask Plain to turn comments off points there too. Writing to Plain still works.
 - **Passport gets a row, "Sites"**, only once the account has a claim (valued "nytimes.com", or
   "3"). It lists the account's claims with their state; a tap opens that site's screen below.
@@ -550,12 +598,12 @@ domain is managed. Plain will find it.
   Type: TXT
   Name: _plain (full name: _plain.nytimes.com)
   Value: plain-site=k7f3m2qx9d4hvw8zr5tn6pb1cy0jgsae
-  Add it by Dec 16. It lets the Plain account @nyt manage nytimes.com's comments in Plain.
+  Add it by Dec 16. It lets me manage nytimes.com's comments in the Plain browser.
   https://plainbrowser.com/site
   ```
 
-  The last lines are there for the reader's protection: what the record gives, to whom, and
-  where to read more.
+  The last lines are there for the reader's protection: what the record gives, and where to
+  read more. No account is named (§3.5).
 - **The status line** is the only thing that changes: a quiet spinner and "Waiting for the
   record."
 - No Verify button. Once the Value was copied or sent, the app asks the server to look when the
@@ -590,7 +638,7 @@ looks for a cause when the app asked for a look (two more lookups, at one resolv
 | A CNAME | "_plain points somewhere else. Remove that, then add the TXT record." |
 | Resolvers fail | "Plain can't read nytimes.com's records right now." |
 | 7 days passed | "Plain stopped looking." with **Start Again** (a new claim, a new value) |
-| Another account holds it, this record confirmed | "@nyt manages this site. Delete the record that starts plain-site=k7f3 and keep yours. nytimes.com is yours a day later." The start shown is the holder's value, long enough to tell it from the claimant's own |
+| Another account holds it, this record confirmed | "Someone else manages this site. Delete the record that starts plain-site=k7f3 and keep yours. nytimes.com is yours a day later." The start shown is the holder's value, long enough to tell it from the claimant's own. Never who |
 | A public suffix, a denied host or a name too long (before any record is shown) | "This site can't be claimed." |
 | The daily limit on new claims | "You can add another site tomorrow." |
 | Too many unfinished claims, or 20 sites held | "Finish or remove a site first." (the Passport's Sites list is where) |
@@ -623,13 +671,12 @@ No dashboard. The holder opens their site's comments like anyone, and three plac
   thread off (`can_turn_on` in the claim). When Plain turned it off, or the host is on Plain's
   opt-out list, the holder sees what everyone sees and no button: a button that could not
   reopen the thread would be a lie.
-- The holder's own comments show the mark. Nothing else changes: the composer, likes, replies
-  and reports work as for everyone.
+- The holder's own comments look like anyone's (§3.5). The composer, likes, replies and reports
+  work as for everyone.
 - **The hidden view** (everyone): a tap on "3 Hidden by nytimes.com" pushes a list inside the
-  sheet, titled "Hidden by nytimes.com", the same rows without Reply. For the holder each has
-  Unhide.
+  sheet, titled "Hidden by nytimes.com", the same rows. For the holder each has Unhide.
 
-VoiceOver: the mark reads "site owner" after the handle; the hidden row "3 comments hidden by
+VoiceOver: the hidden row "3 comments hidden by
 nytimes.com, button"; the status line is a live region.
 
 ### 4.6 Strings, all new
@@ -639,7 +686,7 @@ nytimes.com, button"; the status line is a live region.
 | Header menu | "This Is My Site", "Slow Mode", "Turn Off Comments", "Your Site" |
 | Claim screen | "Your Site", "Add this record at GoDaddy, where nytimes.com's domain is managed. Plain will find it.", "Add this record where nytimes.com's domain is managed. Plain will find it.", "Type", "Name", "Value", "Copy Full Name", "Send to Someone", "Copied", "Keep the record. Plain checks it every day.", "Stop Managing", "Start Again" |
 | Status | The lines of §4.3 and §4.4 |
-| Thread | "@nyt speaks for nytimes.com and can hide comments.", "1 Hidden by nytimes.com", "3 Hidden by nytimes.com", "Hidden by nytimes.com" |
+| Thread | "nytimes.com can hide comments.", "1 Hidden by nytimes.com", "3 Hidden by nytimes.com", "Hidden by nytimes.com" |
 | Comment menu | "Hide", "Unhide", "Pin", "Unpin" |
 | Off state | "Turn On Comments" |
 | Confirmations | "Turn Off Comments for nytimes.com", "Stop Managing nytimes.com" |
@@ -676,7 +723,7 @@ CREATE TABLE site_claims (
   confirmed_at  timestamptz,                -- the record was first confirmed
   active_at     timestamptz,
   confirmed_until timestamptz,              -- the lease: last quorum "there" + 72 h (a grant: set
-                                            -- by hand). Powers and the mark need now() < this
+                                            -- by hand). Powers need now() < this
   gone_since    timestamptz,                -- first confirmed gone, cleared when confirmed there
   replace_after timestamptz,                -- paused with a confirmed rival: when it is replaced
   effects_until timestamptz,                -- paused: gone_since + 7 days (1 day once a waiting
@@ -745,8 +792,8 @@ Comments §11's one rule gains one clause and one mode source:
   exist only for a claim that is active or paused (ending a claim deletes them), so the read is
   one left join, no state check.
 - **A claim's settings apply** (hides, pin, mode) while its row says so by the clock: `active`
-  with `now() < confirmed_until`, or `paused` with `now() < effects_until`. **Its powers and
-  mark** need `active` and `now() < confirmed_until`. Both are conditions in the query, so a
+  with `now() < confirmed_until`, or `paused` with `now() < effects_until`. **Its powers**
+  need `active` and `now() < confirmed_until`. Both are conditions in the query, so a
   late job changes nothing (§2.5).
 - `read`, `replies`, `get` and the index leave hidden comments out. `read` adds `hidden_count`:
   the entries the hidden list would return, counted by the same visibility rule (a hidden comment
@@ -782,11 +829,11 @@ Comments §11's one rule gains one clause and one mode source:
 
 **Old apps** (before this feature; told apart by the `Plain-Client` version every request
 carries) get the thread as if nothing were hidden: hidden comments stay in `read`, `replies`,
-`get` and the index, in their places. They get no `owner`, `hidden_count` or `pinned`, and the
+`get` and the index, in their places. They get no `claimed`, `hidden_count` or `pinned`, and the
 owner's Off and Slow as `opted_out` and `slow`, which they already know. Why: an app that
 cannot show "3 Hidden by nytimes.com" must not be given a thread with the comments silently
 gone (review, 2026-12-09). The cost: a hide does nothing for readers on an old app, until they
-update. The app version that knows hides ships in the same release as step 5.
+update. The app version that knows hides is the one that ships step 7.
 
 ### 5.3 Routes
 
@@ -795,7 +842,7 @@ comments §5 requires.
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
-| `POST /v1/sites/claims` | bound | `host` (a thread key; anything else `400 bad_host`) | `201` or `200` the claim: `{id, host, state, record: {type, name, full_name, value}?, provider?, problem?, expires_at?, paused_until?, holder?: {handle, value_start}, can_turn_on?}` (`record` absent for a granted claim; `name` and `provider` are filled in when the zone lookups return, the app shows the full name until then, so this route never waits on DNS). The account's open claim for the host is returned if there is one. `403 not_claimable` (public suffix, denied, name too long); `429 rate_limited` with `limit`: `daily`, `open`, `held` or `server` |
+| `POST /v1/sites/claims` | bound | `host` (a thread key; anything else `400 bad_host`) | `201` or `200` the claim: `{id, host, state, record: {type, name, full_name, value}?, provider?, problem?, expires_at?, paused_until?, other?: {value_start}, can_turn_on?}` (`record` absent for a granted claim; `name` and `provider` are filled in when the zone lookups return, the app shows the full name until then, so this route never waits on DNS). The account's open claim for the host is returned if there is one. `403 not_claimable` (public suffix, denied, name too long); `429 rate_limited` with `limit`: `daily`, `open`, `held` or `server` |
 | `GET /v1/sites/claims` | bound | | `200` `{claims}`: every claim of the account that is not ended, and those ended in the last 30 days. It names no host the account is reading |
 | `POST /v1/sites/claims/{id}/check` | bound, the claimant | | `200` the claim after one look now (or the shared answer under 60 s old). Sets `problem`: `none_yet`, `wrong_name`, `doubled_name`, `wrong_value`, `alias`, `unreadable`. `429` over the limit |
 | `DELETE /v1/sites/claims/{id}` | bound, the claimant | | `204`; ends a claim that is not ended (`released`); an ended one is left as it is. A pending claim that was never looked up is deleted outright |
@@ -805,8 +852,8 @@ comments §5 requires.
 | `POST /v1/comments/hidden` | none | `host`, optional `cursor` | `200` `{entries, next?}`: 30 a page, newest hide first; each a hidden comment, with its parent for a reply (§5.2). Same visibility rule otherwise (state, expiry, bans, Plain's modes) |
 | `POST /v1/comments/replies` | none | gains optional `hidden: true` | The replies of a hidden top-level comment |
 
-`POST /v1/comments/read` gains, on the first page: `owner` `{account_id, handle}` (active claims
-only), `hidden_count`, `pinned` (the comment, when it is readable; it is then left out of
+`POST /v1/comments/read` gains, on the first page: `claimed: true` (an active claim inside its
+lease; nothing about whose, §3.5), `hidden_count`, `pinned` (the comment, when it is readable; it is then left out of
 `comments`, on every page).
 
 The holder's own powers show in the app from `GET /v1/sites/claims` (fetched where the liked list
@@ -859,7 +906,7 @@ a line in `plain-server status`.
 
 ### 5.5 What the public sees
 
-- That a host is claimed, and by which handle: the thread's first line and the mark.
+- That a host is claimed: the thread's first line. **Never by whom** (§3.5).
 - How many comments its owner hid, and the comments themselves.
 - The pin.
 - **Not** public: pending and waiting claims (nobody learns who is trying), the log, the times of
@@ -897,8 +944,8 @@ Plain to turn Site Comments off for the site."):
 > what everyone sees, your handle and your comment, and nothing else: not who you are, not who
 > reported a comment, not who read the thread. If you claim a site, Plain's server keeps the
 > site's name with your account, the record's value, when Plain last found it, and a list of what
-> you hid, pinned or switched; your handle shows on that site's comments as its owner's. The
-> record itself names nobody. The claim and its settings go when
+> you hid, pinned or switched. Plain shows nobody which account manages a site: not in its
+> comments, not to other people who claim it, and the record itself names nobody. The claim and its settings go when
 > you stop managing the site or delete your account; the list of what was done is kept for up to 400
 > days without your account.
 
@@ -945,7 +992,7 @@ the owner can hide a comment; Report still goes to Plain."
 | # | Threat | Outcome in this design |
 |---|---|---|
 | 1 | Claim a site by copying its published record | Fails: the value holds a token made for the other account |
-| 2 | Start a claim for a victim's site and ask its IT desk to "add this record" | Possible, as with every DNS proof. Softened: the message names the handle and links a page that says what the record gives; the thread names the holder in public; Plain's owner gets a push per new claim; the real owner deletes the record or writes to Plain; everything done is undone; a revoked account cannot claim that host again |
+| 2 | Start a claim for a victim's site and ask its IT desk to "add this record" | Possible, as with every DNS proof. Softened: the message links a page that says what the record gives; the thread says the site is claimed; Plain's owner gets a push per new claim; the real owner deletes the record or writes to Plain; everything done is undone; a revoked account cannot claim that host again. Since nobody is named (§3.5), the real owner cannot see who it was; Plain can |
 | 3 | Take over a dangling subdomain (a dead CNAME target) and claim its thread | Fails: serving the host does not publish `_plain.<host>` |
 | 4 | A subdomain delegated (NS) or aliased to an expired domain, re-registered | Succeeds: the attacker now answers all DNS for that name and runs the site itself. Out of scope; the claim is the smallest of that site's problems. Ends when the DNS is fixed |
 | 5 | A wildcard CNAME to someone else's zone answers `_plain.<host>` | Fails: an answer with a CNAME is never accepted |
@@ -953,14 +1000,14 @@ the owner can hide a comment; Report still goes to Plain."
 | 7 | A shared DNS service where anyone adds names under one domain | The service's name and everything under it is on the denied list, or the name is a public suffix. A service not yet on the list is the same exposure ACME has; found cases go on the list, which ends their claims |
 | 8 | Poison or hijack the path of one resolver | Fails: two must agree. Signed zones fail closed at all three |
 | 9 | Hijack the site's name servers' addresses for a while (BGP) | Can win a claim while it lasts. The first check after the record's TTL (a day at most) and the daily checks end it; what it did is undone. Not defended further |
-| 10 | Temporary access to the zone (a contractor, a stolen login) | Holds the claim while the record stays. Visible in the thread, by handle, and in the zone. The owner deletes it. Out of scope to prevent |
+| 10 | Temporary access to the zone (a contractor, a stolen login) | Holds the claim while the record stays. The thread says the site is claimed and the record is in the zone. The owner deletes it. Out of scope to prevent |
 | 11 | A former employee's account holds the claim | The company deletes the record: paused within about two days (§2.6). A colleague's record replaces it in a day |
 | 12 | The domain expires and someone else registers it | The old record is not in the new zone: paused within about two days, ended 7 days later, or replaced 24 h after the new owner's record is confirmed |
-| 13 | The domain is sold with its zone file intact | The old holder stays until the new owner deletes the record. The thread names the holder; the claim screen tells the new owner what to delete |
+| 13 | The domain is sold with its zone file intact | The old holder stays until the new owner deletes the record. The thread says it is claimed; the claim screen tells the new owner what to delete |
 | 14 | Keep powers after losing the domain by making DNS fail, by a long cache, by one friendly resolver, or because Plain's job is late | The lease: powers need a confirmation by two resolvers in the last 72 hours, checked by the clock on every use. A record with a TTL over a day is not accepted. One resolver alone renews nothing |
 | 15 | Keep a thread off or comments hidden after losing the domain | At most 7 days (the pause), 1 day once the new owner claims. Then undone |
 | 16 | An owner hides all criticism | Possible, and shown: the count on the first screen, every comment a tap away |
-| 17 | An owner pins a scam link, or replies with the mark to mislead | Reportable; Plain removes and can revoke. Links follow the same rules as everyone's (2 links, blocked hosts, no links in the first week) |
+| 17 | An owner pins a scam link | Reportable; Plain removes and can revoke. Links follow the same rules as everyone's (2 links, blocked hosts, no links in the first week). The owner has no mark to lend a comment weight |
 | 18 | An owner learns who a commenter or reporter is | Nothing in any answer goes beyond what a signed-out reader gets. No report data in version 1; the later filter never shows reporter, note or count |
 | 19 | An owner targets one person | Hide All (later) only demotes. Harassment is rule 3: Plain revokes the claim, and that account cannot claim the host again |
 | 20 | Hide and unhide in a loop to make noise or load | 120 actions an hour per claim; no push is sent for a hide |
@@ -971,7 +1018,7 @@ the owner can hide a comment; Report still goes to Plain."
 | 25 | Learn who is trying to claim a site | Pending and waiting claims are not public, and the record names nobody |
 | 26 | Steal the holder's Plain account | The thief holds the claim. Passkeys and Sign in with Apple; the record's removal ends it from the site's side |
 | 27 | Plain's database is read | Tokens are public values; nothing secret is stored for claims |
-| 28 | A look-alike domain's owner uses the mark to pass as the real site | The mark and the line name the host in ASCII, as the thread does. The thread of `nytirnes.com` is only seen by people on that site |
+| 28 | A reader or another client learns which account owns a site | No answer, push, record or screen carries it (§3.5's table). Left: a guess from an owner pinning or protecting their own comment |
 
 **Out of scope, on purpose:**
 
@@ -987,35 +1034,62 @@ the owner can hide a comment; Report still goes to Plain."
 
 ## 7. Build plan
 
-Each step ships by itself, behind nothing, and is useful or invisible without the next.
+**The rule for every step: the server goes first, behind a switch, and an app that is already
+on someone's phone never sees a difference.**
 
-| # | Step | Ships | Tests (failing first where practical) |
-|---|---|---|---|
-| 1 | **Rules, pure.** Claimable hosts (public suffix, denied list), the record's name and short name, the value's format, the answer classifier (§2.3, §2.5) | Nothing visible. Go, with shared fixtures for the name and value so the app can show the record without asking | Vectors: every "none" host of comments §4, `co.uk`, `github.io`, `alice.github.io`, a denied host; short names for apex, `www`, two-level subdomains, IDN; joined and quoted TXT; CNAME in the answer; 17 records; 5 KB |
-| 2 | **The resolver client and the check.** DoH wire format to three resolvers behind an interface; quorum; limits | Nothing visible. `plain-server claims probe <host>` prints the three answers | A fake resolver: every row of §2.5's tables, timeouts, `429` back-off, oversize, SERVFAIL, one liar among three, the daily budget. One live test against `plainbrowser.com`, run by hand, never in CI |
-| 3 | **Claims on the server.** The migration, the claim routes, the job, the state machine, the log, pushes, `plain-server claims …`, Delete Account and ban | Plain can claim `plainbrowser.com` for the review account with `curl`. `read` answers `owner` | Each state move and each refused one; two claimants in every order; the 24-hour replacement; pause and resume with the same token; a dead token never works again; the lease by the clock with the job stopped; one `found` among three renews nothing; a waiting claim that lost its record is never promoted; `deny` ends every claim and blocks activation; two checks of one host never interleave; a TTL over a day; every rate limit at and over; one lookup for 20 claimants; lock order under concurrency; Delete Account and ban end claims and clear the log's account |
-| 4 | **The claim in the app.** The header menu, the claim screen, its states and failure lines, Send to Someone, the Passport's Sites row, the `/site#` link, the mark and the claimed first line | A site owner can claim a site and is marked in its thread. No powers yet | `ControlRules` and `SiteCommentRules` rows; a scripted client for every line of §4.3 and §4.4; signed out, then sign-in and cancel; `matrix.sh --quick` on the rows of comments §14 with the record on screen (SE, large text); VoiceOver order |
-| 5 | **Hide.** The hides table, the visibility clause, `hidden_count`, the hidden route and view, Hide and Unhide | The first power | Server: hidden roots and replies leave `read`, `replies`, `get`, the index and counts; `one` flags them; no reply under one; like and report still work; a non-holder, a paused claim and a waiting claim are refused; ending a claim returns every comment; Plain's hold, remove and ban still win over a hide. App: the row's count, the view, the motion, Reduce Motion |
-| 6 | **Off and Slow, self-service.** `owner_mode`, the mode precedence, `can_turn_on`, Turn On Comments, `claims adopt-optout`. The support page and the terms and privacy text of §5.7 | The owner's 2026-12-04 opt-out no longer needs an email | Every combination of Plain's and the owner's modes (strictest wins); an owner's On under Plain's Off changes nothing; a claim never touches `comment_optouts`; no Turn On button under Plain's Off; paused keeps the mode, ended opens it |
-| 7 | **Pin.** | One comment first | Pin moves with unpin, hide, removal, expiry and the claim's end; never a hidden or removed comment; old apps unaffected |
-| 8 | **The provider's name** in the claim sentence (one NS lookup through the same resolvers, kept on the host's row, a table) | Nicer first sentence | The table's vectors; unknown falls back |
-| 9 | Later, each only if owners ask: Hide All from a person; co-moderators; handing a claim to a colleague with its settings; the file proof for hosts without DNS (decision 2) | | |
+- **The switch** is `settings.claims_mode`, next to `comments_mode`: `off` (the default the
+  migration sets), `staff`, `on`. `plain-server claims mode off|staff|on` changes it.
+  - `off`: every claim route answers `404 not_found`, the job takes no host, `read` and the
+    other comment routes answer byte for byte as today, and stored claims apply nothing (no
+    hide, no pin, no mode). Turning the switch off is the kill switch for the whole feature.
+  - `staff`: only accounts in `moderators` may start a claim. Everything else as `on`.
+  - `on`: for everyone.
+- **Old builds keep working at every step**, by three rules the tests hold:
+  1. Nothing is ever removed from or renamed in an answer an old build reads. New fields are
+     additions; a 1.0 build's decoder is run against every new answer in the server's tests
+     (the existing fixtures `comment-read-response.json` and `comment-one-response.json` must
+     still decode, and a recorded 1.0 request must get today's answer with the switch `off`).
+  2. New behaviour is given only to a build that says it understands it. The `Plain-Client`
+     version a build sends decides: below the version that ships step 5, hidden comments stay in
+     the thread; no build ever gets a mode or an error code it does not already know (an owner's
+     Off is `opted_out`, Slow is `slow`).
+  3. The server step lands, runs in production with the switch at `off`, then at `staff`, before
+     the app step that uses it ships.
 
-Steps 1 to 3 are server only and can land before any design work on the app. Step 4's screens
-get the usual design round on contact sheets. The perf gate applies to steps 4, 5 and 7 (the
-sheet's first frame must not wait for the claims list).
+| # | Step | Where | Switch when it lands | An old build sees | Tests (failing first where practical) |
+|---|---|---|---|---|---|
+| 1 | **Rules, pure.** Claimable hosts (public suffix, denied list, length), the record's name, the value's format, the answer classifier (§2.3, §2.5) | Server | none needed: no route | Nothing | Vectors: every "none" host of comments §4, `co.uk`, `github.io`, `alice.github.io`, a denied host and one under it, 247 bytes; joined and quoted TXT; CNAME and DNAME; mixed-case owner names; truncation; 17 records; 5 KB; TTL over a day |
+| 2 | **The resolver client and the check.** DoH wire format to three resolvers behind an interface; majority; lanes and budgets | Server | none needed. `plain-server claims probe <host>` prints the three answers | Nothing | A fake resolver: every row of §2.5's tables, timeouts, `429` back-off, one liar among three, one refusing among three, each budget and lane full. One live test against `plainbrowser.com`, run by hand, never in CI |
+| 3 | **Claims on the server.** The migration (additive; `claims_mode` = `off`), the claim routes, the job, the state machine, the lease, the log, pushes, `plain-server claims …`, Delete Account and ban | Server | `off`, then `staff`: Plain claims `plainbrowser.com` with `curl` | Nothing: no field is added to any comment answer yet | Each state move and each refused one; two claimants in every order; `replace_after`; pause and resume with the same token; a dead token never works again; the lease by the clock with the job stopped; one `found` among three renews nothing; a waiting claim that lost its record is never promoted; `deny` ends every claim and blocks activation; a revoked account is refused; two checks of one host never interleave; every limit of §2.5 at and over; Delete Account clears the account from claim, log and hides; **with the switch `off`, every route is `404` and `read` is byte-identical** |
+| 4 | **`read` says a thread is claimed.** `claimed` on the first page, for builds that know it | Server | `staff` | Nothing (the field is not sent to it) | Old-build decoder fixtures; `claimed` only for an active claim inside its lease; **no answer of any comment or claim route to another account contains the holder's account id or handle (a test that greps every response fixture for them)**; the read answer is byte-identical for the holder and a stranger |
+| 5 | **The claim in the app.** The header menu, the claim screen, its states and failure lines, Send to Someone, the Passport's Sites row, the `/site#` link and the page behind it, the claimed first line | App | `staff` until the build is in TestFlight, then `on` | Nothing new; a claimed thread reads as an unclaimed one | `ControlRules` and `SiteCommentRules` rows; a scripted client for every line of §4.3 and §4.4; nothing is looked up before the Value is copied; closing before that deletes the claim; signed out, then sign-in and cancel; `matrix.sh --quick` on the rows of comments §14 with the record on screen (SE, large text); VoiceOver order |
+| 6 | **Hide, on the server.** The hides table, the visibility clause, `hidden_count`, the hidden list, `replies` with `hidden`, the hide routes | Server | `staff`; the routes work, no shipped build calls them | The whole thread, nothing hidden (rule 2) | Hidden roots and replies leave `read`, `replies`, `get` and the index for a new build and stay for an old one; the shown count subtracts and the stored one never moves, through ban, unban and delete; `one` flags them; replies, likes and reports work on hidden comments; a non-holder, a paused claim, a waiting claim and an expired lease are refused; ending a claim returns every comment and takes no comment lock (a hide racing an end, 1,000 times); Plain's hold, remove and ban still win |
+| 7 | **Hide, in the app.** Hide and Unhide, the hidden row and view | App | `on` | Unchanged | The row's count, the view, replies inside it, the motion, Reduce Motion, the matrix rows |
+| 8 | **Off and Slow, self-service.** `owner_mode`, the precedence below Plain's switches, `can_turn_on`, `claims adopt-optout`; then Slow Mode, Turn Off and Turn On Comments in the app; the support page and the terms and privacy text of §5.7 | Server, then app | `on` | An owner's Off as `opted_out`, Slow as `slow`: both known to it | Every combination of Plain's and the owner's modes; Plain's answer wins when both closed; a claim never touches `comment_optouts`; no Turn On button under Plain's Off; paused keeps the mode until `effects_until`, ended opens it; 6 changes a day |
+| 9 | **Pin.** Server, then app | Server, then app | `on` | The pinned comment in its normal place | Pin moves with unpin, hide, removal, expiry and the claim's end; never a hidden or removed comment; left out of `comments` only for a build that draws the pin |
+| 10 | **The provider's name** in the claim sentence (one NS lookup through the same resolvers, kept on the host's row, a table) | Server, then app | `on` | Nothing | The table's vectors; unknown falls back |
+| 11 | Later, each only if owners ask: Hide All from a person; co-moderators; handing a claim to a colleague with its settings; the file proof (§2.4), which the owner decided against for now | | | | |
 
-## Decisions for the owner
+Steps 1 to 4 and 6 are server only and can land before any design work on the app. Steps 5 and
+7's screens get the usual design round on contact sheets. The perf gate applies to steps 5, 7
+and 9 (the sheet's first frame must not wait for the claims list). Each server step is one
+deploy that can be undone by setting the switch back to `off`; no migration here drops or
+rewrites a column.
 
-| # | Question | Recommendation |
+## Decided (owner, 2026-12-09)
+
+All five as recommended, and a sixth of his own.
+
+| # | Question | Decided |
 |---|---|---|
-| 1 | **Can a site owner make a comment disappear, or only move it one tap away?** | **One tap away** ("3 Hidden by nytimes.com"). It keeps Plain's threads worth reading, keeps Plain the only one who removes, and makes a wrong or stolen claim nearly harmless. The alternative (gone, with only a count) is what a site owner would prefer, and it turns every company's thread into its own |
-| 2 | **DNS only, or also a file on the site?** | **DNS only** for the first version. The file helps mostly `github.io`-style sites, is the weaker proof, and makes the server fetch from addresses strangers pick. Add it later for a short hand-checked list of such hosts if people ask |
-| 3 | **One claim per thread, or one per domain covering its subdomains?** | **One per thread**, matching how threads are keyed. The domain's DNS can add a record for each subdomain it wants |
-| 4 | **When the record disappears: how long before the claim is lost?** | **Powers stop as soon as Plain sees it gone (within about two days of the deletion); the claim and its settings wait 7 days** for the record to return, 1 day if someone else has proven the site meanwhile |
-| 5 | **Does Plain approve claims first?** | **No.** A push to you for each new claim, and `claims revoke`. Approval would put you between every site owner and their thread, for powers that are all undoable |
+| 1 | Can a site owner make a comment disappear, or only move it one tap away? | **One tap away** ("3 Hidden by nytimes.com"). Only Plain removes |
+| 2 | DNS only, or also a file on the site? | **The DNS record only.** §2.4's file stays unbuilt |
+| 3 | One claim per thread, or one per domain covering its subdomains? | **One per thread** |
+| 4 | When the record disappears: how long before the claim is lost? | **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days**, 1 day if someone else has proven the site |
+| 5 | Does Plain approve claims first? | **No.** A push per new claim, and `claims revoke` |
+| 6 | Is the owner shown? (owner, 2026-12-09, unasked: "the site comments should show no indication of who the owner is, ever") | **Never.** No mark, no handle, no field. Acts are the site's. §3.5 |
 
-Everything else in this document is decided as written unless he objects.
+Recorded in `docs/decisions.md`, "Site claims".
 
 ## Review history
 

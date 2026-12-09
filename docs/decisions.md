@@ -14283,3 +14283,35 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## Site claims: a site's owner manages its comments, by a DNS record (2026-12-09, site-claim-design lane)
+
+Design only, for after 1.0: `docs/research/site-claim-design.md`. No code yet. The owner's ask:
+"a way for users to claim a page domain so they can manage the comments themselves ... with some
+sort of DNS record verification". He decided its open questions the same day:
+
+- **Hidden is one tap away; only Plain removes.** A site owner can hide a comment, pin one, slow
+  the thread or turn it off. A hidden comment leaves the thread and stays readable under "3
+  Hidden by nytimes.com". Why: threads stay worth reading, Plain stays the one moderator (App
+  Review 1.2), and a wrong or stolen claim does little harm, since everything it did is undone
+  when it ends.
+- **The DNS record only**, no file on the site: `TXT _plain.<host>` = `plain-site=<token>`, the
+  token random per account and host. Why: a taken-over subdomain can serve a file but not that
+  record, and with DNS the server never connects to an address a stranger picks (it asks three
+  public resolvers over HTTPS and goes by two).
+- **One claim per thread**, the host key Site Comments already uses. The domain's DNS can add a
+  record for each subdomain it wants.
+- **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days** for it
+  to return, 1 day if someone else has proven the site. A claim is a 72-hour lease renewed by
+  each confirmation and checked by the clock, so a late job keeps nobody in power.
+- **No approval by Plain.** A push per new claim, and `claims revoke`.
+- **Nobody ever learns which account owns a site** (owner: "the site comments should show no
+  indication of who the owner is, ever"). No mark on the owner's comments, no handle on the
+  thread, no field in any answer, no name in the record, in a push or to a rival claimant. Acts
+  are the site's. Only the account itself and `plain-server` can tell. Speaking as the site is
+  out of scope.
+- **Build order:** the server first, behind `settings.claims_mode` (`off`, `staff`, `on`), and a
+  build already on someone's phone never sees a difference (new fields and behaviour only for a
+  build whose `Plain-Client` version knows them).
+- **Reviewed** by Codex and by Neon (Gemini 4), adversarially, twice; findings, fixes and what was
+  rejected are in the document's "Review history".

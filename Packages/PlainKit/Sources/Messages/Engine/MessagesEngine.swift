@@ -242,7 +242,7 @@ actor MessagesEngine: MessagesBackend {
     /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
     /// Groups whose photo this device is sending again right now (`repeatGroupPhoto`).
-    var groupPhotoRepeats: Set<ID16> = []
+    var groupPhotoRepeats: Set<String> = []
     /// When this device last answered a `want_photo`, by group and asker (`answerGroupPhotoWanted`).
     var groupPhotoAnswered: [String: UInt64] = [:]
     /// This device's changes to a group's photo or name that are waited on right now

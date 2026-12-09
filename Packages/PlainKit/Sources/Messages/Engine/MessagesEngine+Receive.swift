@@ -609,6 +609,11 @@ extension MessagesEngine {
                 let added = commit.commit.actorDevice == own.device
                 let changedIt = commit.commit.actorAccount != own.account ? await setGroupPhotoHere(conversation) : false
                 if added || changedIt { await repeatGroupPhoto(conversation) }
+                // The name the same way, from the phone that added them (final review 2, Neon 8).
+                if added, let now = await self.chain(of: conversation) {
+                    await sendGroupName(conversation: conversation, hash: now.sendState.hash)
+                    wakeOutbox()
+                }
             }
             return conversation
         }

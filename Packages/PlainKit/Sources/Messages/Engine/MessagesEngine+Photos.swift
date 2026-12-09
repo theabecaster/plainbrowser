@@ -432,6 +432,9 @@ extension MessagesEngine {
                 }
             } catch {
                 Self.logFailure("messages.profilePhotoKeep", error)
+                // Nothing names the file written above: it goes (unless a row does name it),
+                // and it is fetched again at the next check.
+                await dropUnusedPhotoFile(file)
                 return
             }
             // Shown or not, the lists go out: what the App Group holds is then what they name

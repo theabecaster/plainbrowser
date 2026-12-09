@@ -531,10 +531,14 @@ extension MessagesEngine {
                 // to a member's new phone) is ordered where the name it repeats was, never
                 // above its own envelope, so said late it never undoes a newer name (the
                 // photo's rule, `applyGroupPhoto`).
+                // A DM has no name.
+                guard (conversation["kind"] as Int64) == 1 else { return result }
                 let order = min(of ?? fields.seq, fields.seq)
+                // At the same order two different names are only ever a false `of`: the greater
+                // one stands, on every phone, so they still agree (as for the photo).
                 try db.execute(
-                    sql: "UPDATE conversation SET title = ?, title_seq = ? WHERE id = ? AND title_seq < ?",
-                    arguments: [name.isEmpty ? nil : name, Int64(order), conversationID, Int64(order)]
+                    sql: "UPDATE conversation SET title = ?, title_seq = ? WHERE id = ? AND (title_seq < ? OR (title_seq = ? AND coalesce(title, '') < ?))",
+                    arguments: [name.isEmpty ? nil : name, Int64(order), conversationID, Int64(order), Int64(order), name]
                 )
                 // A new name is also a line in the conversation, where it happened (a `system`
                 // row: never unread, never the list's preview). The same name sent again (to
@@ -591,7 +595,8 @@ extension MessagesEngine {
                 result.groupPhotoGone = photo == nil
                 // A word whose picture can't be fetched under the ref it came with (the server's
                 // copy is gone): asked for (`askForGroupPhotos` asks only if it is still missed).
-                if let photo, result.groupPhotoFetch == nil, photo.ref.expiresAt <= now { result.groupPhotoAsk = true }
+                // Not for each record of a history read: that asks once, at its end.
+                if history == nil, let photo, result.groupPhotoFetch == nil, photo.ref.expiresAt <= now { result.groupPhotoAsk = true }
                 // Nothing of a group is fetched before this account accepted it: the word is
                 // kept, and its picture comes at Accept (`fetchPendingGroupPhotos`).
                 if (conversation["state"] as Int64) == StoredConversationState.request.rawValue {

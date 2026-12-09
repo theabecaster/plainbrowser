@@ -185,10 +185,10 @@ extension MessagesEngine {
                 chains[conversation] = nil
                 throw surfaced(error)
             }
-            // People just added see the group's name, not a list of handles (M25).
-            if op == .add, decision == .reseal, let title, !title.isEmpty {
-                await sendGroupName(conversation: conversation, hash: signed.commitHash)
-            }
+            // People just added see the group's name, not a list of handles (M25): it goes to
+            // them, like the photo, when this add comes back in the queue (`handleCommit`), so a
+            // name another member gave just before the add is the one they get.
+            _ = title
             // And this account's name and photo (the commit's own row does it on the other
             // devices, `handleCommit`).
             if op == .add, decision == .reseal { await resendProfile(to: conversation) }

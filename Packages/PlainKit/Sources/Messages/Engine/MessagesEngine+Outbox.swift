@@ -550,6 +550,13 @@ extension MessagesEngine {
         case .account: copyTo.map { [own.account, $0] } ?? [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
         case .own: [own.account]
         }
+        // A word about a group's photo or name for one account (an answer to its ask) goes only
+        // to a member at the state it is sealed at: someone removed since it was queued gets
+        // nothing (a photo's ref carries its key).
+        if item.kind == .control, content.audience == .account, case .groupMeta? = try? Body.parse(content.body),
+           !members.allSatisfy({ state.role(of: $0) != nil }) {
+            throw SealRefusal.cannotSend("not_member")
+        }
         let others = copyTo.map { to in state.members.map(\.account).filter { $0 != to && $0 != own.account } } ?? []
         // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).
         let now = nowMs

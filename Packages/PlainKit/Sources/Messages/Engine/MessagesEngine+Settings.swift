@@ -545,7 +545,8 @@ extension MessagesEngine {
             arguments: [id, id]
         )
         // Deleted on another phone of the account: the group's photo goes here too.
-        if db.changesCount > 0 { try dropGroupPhoto(id, in: db) }
+        // Also for a group already left: its photo's row holds the key of the server's copy.
+        try dropGroupPhoto(id, in: db)
     }
 
     /// The record as last applied, again: a conversation that just arrived gets its pin, mark and
@@ -626,7 +627,8 @@ extension MessagesEngine {
     /// repeats (`of`: the order of the name this device holds), so it never stands over a newer
     /// name this device has not seen yet. A name this device holds no order for (its own, not
     /// yet back from the server) is not said again: its change is still on its way to everyone.
-    func sendGroupName(conversation: ID16, hash: Bytes32) async {
+    /// `to`: that account's phones only (this account's own new phone); nil for the group.
+    func sendGroupName(conversation: ID16, hash: Bytes32, to account: ID16? = nil) async {
         guard let store else { return }
         let now = nowMs
         // Lost, the name goes again with the next resend to that account (`resendAccountData`).
@@ -636,7 +638,7 @@ extension MessagesEngine {
             else { return }
             let content = OutboxContent(
                 body: BodyEncoder.groupMeta(commit: hash, name: title, of: UInt64(r["title_seq"] as Int64)), envelopeClass: EnvelopeClass.control.rawValue,
-                audience: .members
+                audience: account == nil ? .members : .account, toAccount: account?.uuidString
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: r["id"], messageID: nil, nowMs: now, in: db)
         }

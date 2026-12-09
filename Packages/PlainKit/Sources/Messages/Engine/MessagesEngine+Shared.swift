@@ -175,7 +175,8 @@ extension MessagesEngine: HandoffOutbox {
         }
         let inputs = SnapshotInputs(
             generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked,
-            hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked
+            hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked,
+            shown: read.conversations.map { "\($0.id)|\($0.title ?? "")|\($0.photo ?? "")" } + read.contacts.map { "\($0.account)|\($0.name)|\($0.photo ?? "")" }
         )
         guard inputs != snapshotInputs else { return }
 
@@ -349,4 +350,8 @@ struct SnapshotInputs: Equatable, Sendable {
     /// read them, so a change writes the snapshot again.
     var hidden: Set<String> = []
     var marked: [String: Set<String>] = [:]
+    /// Each conversation's and friend's name and photo as the snapshot shows them: a photo
+    /// removed or a name changed writes it again, and the App Group's copies follow (a photo
+    /// that left does not stay there until some other change).
+    var shown: [String] = []
 }

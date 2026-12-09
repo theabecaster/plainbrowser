@@ -70,16 +70,18 @@ extension MessagesEngine {
             try drop(pending)
             return nil
         }
-        // The same picture under a newer order (set again, or its change seen after a repeat
-        // of it): who changed it is who first named it here, and what is on its way stays.
+        // The same picture under a newer order (set again, or said again): what is on its way stays.
         let again = heldHash == photo.hash.raw
         try db.execute(
             sql: """
                 UPDATE conversation SET photo_seq = ?, photo_by = CASE WHEN ? THEN coalesce(photo_by, ?) ELSE ? END, photo_hash = ?,
-                  photo_fresh_until = CASE WHEN ? THEN photo_fresh_until ELSE 0 END
+                  photo_fresh_until = CASE WHEN ? THEN photo_fresh_until ELSE 0 END,
+                  photo_asked = CASE WHEN ? THEN photo_asked ELSE 0 END
                 WHERE id = ?
                 """,
-            arguments: [Int64(order), again, author, author, photo.hash.raw, again, conversation]
+            // A repeat of the picture held keeps who changed it; a change is by its author, also
+            // when it names the same picture again. Another picture may be asked for afresh.
+            arguments: [Int64(order), again && of != nil, author, author, photo.hash.raw, again, again, conversation]
         )
         return try Self.wantGroupPhoto(photo, conversation: conversation, shown: shown, pending: pending, same: again, now: now, in: db)
     }
@@ -245,7 +247,16 @@ extension MessagesEngine {
             } catch { Self.logFailure("messages.groupPhotoFile", error) }
         }
         wakeOutbox()
-        return try await groupChangeLanded(client, in: conversation, store: store, settles: true)
+        do {
+            return try await groupChangeLanded(client, in: conversation, store: store, settles: true)
+        } catch {
+            // Refused, or the chat went: the refusal may have come before the file was written
+            // (the outbox can post while this waits for its own write), so its cleanup found
+            // nothing. The file goes now, unless a row names it.
+            if let upload { groupPhotoUploads[upload] = nil }
+            if let photoHash { await dropUnusedPhotoFile(Self.avatarFile(photoHash)) }
+            throw error
+        }
     }
 
     /// Waits until this device's change `client` (a photo, a name) came back from the server and
@@ -350,8 +361,11 @@ extension MessagesEngine {
     @discardableResult
     func repeatGroupPhoto(_ conversation: ID16, to asker: ID16? = nil, fresh: Bool = false) async -> Bool {
         guard let store, let own, session?.enrolled == true else { return false }
-        guard groupPhotoRepeats.insert(conversation).inserted else { return false }
-        defer { groupPhotoRepeats.remove(conversation) }
+        // One at a time for a group and whom it goes to: an answer to one phone does not hold
+        // back the send to the group, or an answer to another.
+        let sending = conversation.uuidString + (asker?.uuidString ?? "") + (fresh ? "+" : "")
+        guard groupPhotoRepeats.insert(sending).inserted else { return false }
+        defer { groupPhotoRepeats.remove(sending) }
         guard let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { return false }
         struct Held: Sendable {
             let row: Int64, attachment: Int64, hash: Bytes32, file: String, mime: String, w: Int, h: Int, seq: UInt64
@@ -403,6 +417,7 @@ extension MessagesEngine {
             // The newest word is that the group has none: that goes again (someone just added
             // who got an older photo from someone else then holds the newer word too).
             guard !fresh else { return false }
+            if let asker, chain.sendState.role(of: asker) == nil { return false }
             let commit = chain.sendState.hash
             let (to, account) = audience(false)
             let said = await store.attempt("messages.groupPhotoNone") { db -> Bool in
@@ -435,6 +450,9 @@ extension MessagesEngine {
         }
         // The state now: the photo or the members may have changed while it went up.
         guard let current = await self.chain(of: conversation), current.sendRefusal(for: own.account) == nil else { return false }
+        // Whoever asked is still a member now: someone removed since gets nothing (the photo may
+        // be one set after they left, and the ref carries its key).
+        if let asker, current.sendState.role(of: asker) == nil { return false }
         let commit = current.sendState.hash
         let ref = uploaded?.ref(w: held.w, h: held.h, type: held.mime)
         let made = uploaded
@@ -497,6 +515,16 @@ extension MessagesEngine {
             try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE kind = 1 AND state = 0 AND avatar_attachment_id IS NOT NULL")
         }) ?? []
         for conversation in ids.compactMap(ID16.init(uuidString:)) { await repeatGroupPhoto(conversation, to: own.account) }
+        // And the groups' names: one this account learned from a repeat is not in its history
+        // log, so the new phone has it from here.
+        let named: [String] = (try? await store.read { db in
+            try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE kind = 1 AND state = 0 AND title IS NOT NULL AND title_seq > 0")
+        }) ?? []
+        for conversation in named.compactMap(ID16.init(uuidString:)) {
+            guard let chain = await chain(of: conversation), chain.sendRefusal(for: own.account) == nil else { continue }
+            await sendGroupName(conversation: conversation, hash: chain.sendState.hash, to: own.account)
+        }
+        wakeOutbox()
     }
 
     /// A group's picture landed on this device (`fetchProfilePhoto`): what this device owed the
@@ -545,8 +573,8 @@ extension MessagesEngine {
                         """
                 ).map { Kept(conversation: $0["server_id"], hash: $0["photo_hash"], until: $0["until"]) },
                 try String.fetchAll(
-                    db, sql: "SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND c.photo_asked < ? AND \(Self.groupPhotoMissingSQL)",
-                    arguments: [FixedChoices.messagesGroupPhotoAsks, Int64(clamping: now)]
+                    db, sql: "SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND \(Self.groupPhotoMayAskSQL(now)) AND \(Self.groupPhotoMissingSQL)",
+                    arguments: [Int64(clamping: now)]
                 )
             )
         }) ?? (fetch: [], owed: [], kept: [], missing: [])
@@ -586,6 +614,19 @@ extension MessagesEngine {
           AND NOT EXISTS (SELECT 1 FROM attachment p WHERE p.id = c.photo_pending_id AND p.state = 0 AND p.expires_at > ?)))
         """
 
+    /// Whether a group (alias `c`) may be asked now: fewer than `messagesGroupPhotoAsks` asks
+    /// since a picture last landed or another picture was named, and spaced. The second ask
+    /// comes `messagesGroupPhotoAskAgain` after the first; the third only after the hour in
+    /// which a member answers one asker once, whatever makes the phone want to ask (a history
+    /// read, a connect check, a word with a ref that is gone). So the asks are never all spent
+    /// while those who answer are still silent for this phone.
+    nonisolated static func groupPhotoMayAskSQL(_ now: UInt64) -> String {
+        let asks = FixedChoices.messagesGroupPhotoAsks, soon = Int64(FixedChoices.messagesGroupPhotoAskAgain * 1000)
+        let later = Int64((FixedChoices.messagesGroupPhotoAnswerEvery + 300) * 1000)
+        // Numbers only: nothing here comes from outside.
+        return "(c.photo_asked = 0 OR (c.photo_asked < \(asks) AND c.photo_asked_at + (CASE WHEN c.photo_asked = 1 THEN \(soon) ELSE \(later) END) <= \(Int64(clamping: now))))"
+    }
+
     /// A member's phone asked for the photo (`want_photo`, at `seq`). A few of the members
     /// answer, chosen by the ask itself so that every phone picks the same ones without a word
     /// (`groupPhotoAnswerers`), and each answers the asker's phones alone, at most once per
@@ -594,6 +635,8 @@ extension MessagesEngine {
     /// account's other phones always answer its own.
     func answerGroupPhotoWanted(_ conversation: ID16, asker: ID16, seq: UInt64) async {
         guard let own, let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { return }
+        // Only a member is answered (an ask made just before its sender was removed is not).
+        guard chain.sendState.role(of: asker) != nil else { return }
         if asker != own.account {
             let members = chain.sendState.members.map(\.account)
             guard Self.groupPhotoAnswerers(members, asker: asker, seq: seq).contains(own.account) else { return }
@@ -622,8 +665,8 @@ extension MessagesEngine {
         let now = nowMs
         let missing: [String] = (try? await store.read { db in
             try String.fetchAll(
-                db, sql: "SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND c.photo_asked < ? AND \(Self.groupPhotoMissingSQL)",
-                arguments: [FixedChoices.messagesGroupPhotoAsks, Int64(clamping: now)]
+                db, sql: "SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND \(Self.groupPhotoMayAskSQL(now)) AND \(Self.groupPhotoMissingSQL)",
+                arguments: [Int64(clamping: now)]
             )
         }) ?? []
         await askForGroupPhotos(missing.compactMap(ID16.init(uuidString:)))
@@ -648,12 +691,12 @@ extension MessagesEngine {
             for (conversation, body) in asked {
                 guard let row = try Row.fetchOne(
                     db,
-                    sql: "SELECT c.id, c.photo_asked FROM conversation c WHERE c.server_id = ? AND c.kind = 1 AND c.state = 0 AND c.photo_asked < ? AND \(Self.groupPhotoMissingSQL)",
-                    arguments: [conversation.uuidString, FixedChoices.messagesGroupPhotoAsks, Int64(clamping: now)]
+                    sql: "SELECT c.id, c.photo_asked FROM conversation c WHERE c.server_id = ? AND c.kind = 1 AND c.state = 0 AND \(Self.groupPhotoMayAskSQL(now)) AND \(Self.groupPhotoMissingSQL)",
+                    arguments: [conversation.uuidString, Int64(clamping: now)]
                 ) else { continue }
                 let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
-                try db.execute(sql: "UPDATE conversation SET photo_asked = photo_asked + 1 WHERE id = ?", arguments: [row["id"] as Int64])
+                try db.execute(sql: "UPDATE conversation SET photo_asked = photo_asked + 1, photo_asked_at = ? WHERE id = ?", arguments: [Int64(now), row["id"] as Int64])
                 if (row["photo_asked"] as Int64) == 0 { first.append(conversation) }
                 any = true
             }

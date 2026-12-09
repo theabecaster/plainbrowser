@@ -886,7 +886,11 @@ extension MessagesEngine {
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
-            let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64))
+            // Up to the newest row this device holds: a name or a photo change read from the
+            // history log sits above `last_seq` and `ingest_seq` (neither follows it), and its
+            // record carries the photo's key.
+            let newest = try db.int("SELECT max(seq) FROM message WHERE conversation_id = ?", [id]) ?? 0
+            let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64, newest))
             let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
             try Self.clearConversation(id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])

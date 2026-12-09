@@ -268,6 +268,10 @@ final class MessageHoldTests: XCTestCase {
         }
         guard menu.exists else { return print("hold-capture skipped \(name): no menu") }
         pause(0.9)
+        if app.keyboards.firstMatch.exists {
+            let owner = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+            print("hold-capture keyboard up under \(name): \(owner.exists ? "\(owner.elementType.rawValue) \(owner.identifier) \(owner.label)" : "no owner found")")
+        }
         shot(name)
         closeMenu(in: app)
         pause(0.9)

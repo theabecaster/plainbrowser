@@ -14565,10 +14565,10 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   conversation's blur away so the face reads sharp under the menu: the system moves the lifted
   message over its neighbours, and the blur keeps them apart (design round, 2026-12-07).
 - **Cost:** nothing new on the hold: no cell is reloaded, measured or redrawn. On the iPhone 17
-  simulator, five holds each, before and after: `messages.menu.lift` 1.572 s and 1.568 s
+  simulator, five holds each, before and after: `messages.menu.lift` 1.572 s and 1.560 s
   (0.9 s of it is the test's press), `messages.menu.drop` 0.975 s and 0.974 s (the system's
-  own length), the app's CPU time for a hold and its close 0.957 s and 0.911 s, instructions
-  6.01 and 5.83 billion. A simulator reports no hitch data; the device pass reads it.
+  own length), the app's CPU time for a hold and its close 0.957 s and 0.830 s, instructions
+  6.01 and 5.82 billion (the system moves one small view where it moved the whole row). A simulator reports no hitch data; the device pass reads it.
 - **Tests:** `ChatMessageLiftTests` (package, iOS): the face, name, footer and seen faces are
   outside the lift view and stay in the row; the outline is the bubble with its reactions; text
   with no bubble has no plate; a reused row shows its message. `MessageHoldTests` (UI): holds

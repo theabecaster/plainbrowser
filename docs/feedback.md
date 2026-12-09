@@ -32,6 +32,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   5. `ConversationViewController.swift:1574`: text with no bubble (emoji alone) lifted as a
      square with a shadow around it. Fix: no shadow path where there is no plate.
   6. No signpost on the hold (AGENTS.md). Added: `messages.menu.lift`, `messages.menu.drop`.
+  Found and not fixed, each needs its own lane:
+  7. On the Duo's outer screen (simulator), a hold with the keyboard down brings the keyboard
+     up over the menu and the held message; with the keyboard up it steps aside as designed.
+     dev does the same (`build/msg-hold-menu-proof/matrix/duo-outer-keyboard-over-menu.png`);
+     no field reports the focus while the menu is up, so the cause is not known yet. To check
+     on a Duo first: the simulator may be alone in this.
+  8. A reaction picked from the menu, Undo Send's row and the keyboard's return show about
+     0.7 s after the blur clears: the system keeps the lifted message until it reports the
+     close over (`messages.menu.drop`, 0.97 s). As on dev. Sooner needs a close that does not
+     fly the message back, or a preview of Plain's own.
   Left as it is, on purpose: the system places the lifted message beside its menu (a few points
   to the side, more near the screen's edges, a message taller than the screen scaled to fit),
   plays the lift's haptic and crossfades under Reduce Motion; Plain adds nothing to those. The

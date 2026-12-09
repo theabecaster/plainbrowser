@@ -168,6 +168,9 @@ actor MessagesEngine: MessagesBackend {
     var activityToken: Wire.PushRegistration.ActivityToken?
     /// Queue reads in progress: countdown reminders wait for them (§14.8 R2).
     var queueDrains = 0
+    /// The queue was read to its end at least once since launch: before that, a pushed card's
+    /// message may still be on its way (§14 L9).
+    var queueCaughtUpOnce = false
     /// What the last snapshot written for the extensions was made from (its trust generation,
     /// the conversations' order, the blocks); nil writes the next one whatever it holds.
     var snapshotInputs: SnapshotInputs?

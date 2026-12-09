@@ -423,10 +423,12 @@ extension MessagesEngine {
                     try Self.keepSentAttachments(message: message, in: db)
                     // Unsent while it was on its way: the unsend follows it now.
                     if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [message, StoredMessageState.unsent.rawValue]) != nil {
-                        let content = OutboxContent(
+                        var content = OutboxContent(
                             body: BodyEncoder.unsend(target: item.clientID, targetSeq: seq), envelopeClass: EnvelopeClass.control.rawValue,
                             audience: .members, retractSeq: seq
                         )
+                        // Tier B: a countdown unsent on its way ends its Lock Screen cards too.
+                        content.countdownChange = item.content.countdownStart.map { .init(key: $0.key, unsend: true) }
                         try Self.enqueue(
                             content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: item.conversationRow,
                             messageID: message, nowMs: now, in: db

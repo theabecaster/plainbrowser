@@ -605,9 +605,9 @@ func (s *Service) HandleBundle(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// duration_s and add_s may hold any number on the wire, so a countdown's
-	// bad number skips the countdown and never refuses the message (R13).
-	if err := httpx.DecodeJSON(body, &req, "duration_s", "add_s"); err != nil {
+	// Any number may stand in the countdown members, so a countdown's bad
+	// number skips the countdown and never refuses the message (R13).
+	if err := httpx.DecodeJSON(body, &req, "/countdown", "/countdown_change"); err != nil {
 		return err
 	}
 	b, err := parseBundle(&req)

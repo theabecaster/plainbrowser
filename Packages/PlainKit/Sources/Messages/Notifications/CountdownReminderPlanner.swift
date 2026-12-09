@@ -46,6 +46,8 @@ public struct CountdownReminderInput: Equatable, Sendable {
     public var dismissed: Bool
     /// Own, not yet accepted by the server: a card may show, a reminder never arms (§13.4).
     public var provisional = false
+    /// The chat is muted here: a pushed card nobody asked for goes (§14.8 R5).
+    public var muted = false
 
     public init(
         key: String, conversationID: String, thread: String?, title: String, senderName: String, isGroup: Bool, label: String, isHidden: Bool,
@@ -222,7 +224,9 @@ public enum CountdownActivityPlanner {
         let settle = UInt64(CountdownChoices.settleSeconds) * 1000
         var candidates: [Card] = []
         for input in inputs where input.allowed && input.phase != .stopped && !input.dismissed {
-            let wanted = input.asked || (pushed.contains(input.key) && input.myAnswer != .out)
+            // Asked (In, Late, the sender) keeps its card; an unanswered pushed card stays only in
+            // an unmuted chat (R5, R18).
+            let wanted = input.asked || (pushed.contains(input.key) && input.myAnswer == nil && !input.muted)
             guard wanted else { continue }
             let running = input.phase == .running && input.endServerMs > now
             let beforeSettle = input.endServerMs + settle > now

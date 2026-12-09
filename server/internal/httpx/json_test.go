@@ -48,6 +48,29 @@ func TestCheckJSONFraction(t *testing.T) {
 	}
 }
 
+// A "/member" name allows any finite number in that top-level member's
+// subtree only (countdown metadata, skipped rather than refused).
+func TestCheckJSONSubtreeNumbers(t *testing.T) {
+	for _, ok := range []string{
+		`{"countdown":-1,"n":1}`,
+		`{"countdown":{"key":1.5,"duration_s":-600.25}}`,
+		`{"countdown":[1e3,{"x":-2}]}`,
+	} {
+		if err := CheckJSON([]byte(ok), "/countdown"); err != nil {
+			t.Errorf("refused %s", ok)
+		}
+	}
+	for _, bad := range []string{
+		`{"countdown":1,"n":-1}`,
+		`{"n":{"countdown":1.5}}`,
+		`{"countdown":{"a":1},"countdown":2}`,
+	} {
+		if err := CheckJSON([]byte(bad), "/countdown"); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
 func TestDecodeJSONIgnoresUnknownMembers(t *testing.T) {
 	var v struct {
 		A int `json:"a"`

@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -112,7 +113,15 @@ func CheckJSON(data []byte, allowFraction ...string) error {
 			if top != nil && top.object {
 				name = top.key
 			}
-			if !numberOK(string(v), name, allowFraction) {
+			// A name "/member" in allowFraction lets any finite number stand anywhere
+			// under that top-level member (a countdown's metadata, which is skipped,
+			// never refused, when it is wrong).
+			if len(stack) > 0 && stack[0].object && slices.Contains(allowFraction, "/"+stack[0].key) {
+				f, err := v.Float64()
+				if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+					return errJSON
+				}
+			} else if !numberOK(string(v), name, allowFraction) {
 				return errJSON
 			}
 		}

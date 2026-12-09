@@ -59,6 +59,7 @@ extension MessagesEngine {
             setConnection(.connecting)
             // What the stream missed while it was down comes from the queue first.
             let caughtUp = await drainQueue()
+            if caughtUp { queueCaughtUpOnce = true }
             if Task.isCancelled { break }
             guard caughtUp else {
                 failures += 1

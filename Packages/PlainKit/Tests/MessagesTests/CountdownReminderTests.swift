@@ -279,4 +279,14 @@ import Testing
         let out = Self.input(answer: .out)
         #expect(CountdownActivityPlanner.plan([out], serverNowMs: Self.now, live: ["k1"], canStart: false, pushed: ["k1"]).end == ["k1"])
     }
+
+    /// Code review C1 #6: muting ends an unanswered pushed card; In keeps it.
+    @Test func mutedEndsUnansweredPushedCard() {
+        var none = Self.input(answer: nil)
+        none.muted = true
+        #expect(CountdownActivityPlanner.plan([none], serverNowMs: Self.now, live: ["k1"], canStart: false, pushed: ["k1"]).end == ["k1"])
+        var going = Self.input(answer: .going)
+        going.muted = true
+        #expect(CountdownActivityPlanner.plan([going], serverNowMs: Self.now, live: ["k1"], canStart: false, pushed: ["k1"]).show.count == 1)
+    }
 }

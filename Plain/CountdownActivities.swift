@@ -24,11 +24,12 @@ enum CountdownActivities {
     /// The next moment a card changes by itself (zero, settle): a pass runs then, Plain open.
     private static var boundary: Task<Void, Never>?
 
-    /// Cards this process started itself; any other live card came by push (tier B).
-    private static var localIDs: Set<String> = []
-    /// When this process first saw a pushed card it cannot match yet: kept a while, its message
-    /// may still be on its way (§14 L9).
-    private static var firstSeen: [String: Date] = [:]
+    /// Cards this phone started itself; any other live card came by push (tier B). Kept across
+    /// launches (code review C1 #5); pruned to the cards that exist.
+    private static var localIDs: Set<String> = Set(TestIsolation.defaults.stringArray(forKey: localIDsKey) ?? []) {
+        didSet { TestIsolation.defaults.set(Array(localIDs), forKey: localIDsKey) }
+    }
+    private static let localIDsKey = "messages.countdownLocalActivities"
 
     static func install(service: MessagesService) {
         self.service = service
@@ -101,11 +102,49 @@ enum CountdownActivities {
 
     static func reconcile() async { schedule() }
 
+    private static func end(_ activity: Activity<CountdownActivityAttributes>, _ why: String) async {
+        ending.insert(activity.id)
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownActivityEnd, "\(why, privacy: .public)")
+        nonisolated(unsafe) let target = activity
+        await target.end(nil, dismissalPolicy: .immediate)
+    }
+
     private static func pass() async {
         guard let service, !TestIsolation.isActive else { return }
         let inputs = await service.countdownReminderInputs()
-        let activities = Activity<CountdownActivityAttributes>.activities
+        var activities = Activity<CountdownActivityAttributes>.activities
         for activity in activities { watch(activity) }
+        let pruned = localIDs.intersection(activities.map(\.id))
+        if pruned != localIDs { localIDs = pruned }
+        // Signed out: no card of the account stays (§14 P11).
+        switch service.account {
+        case .signedOut, .signInAgain:
+            for activity in activities { await end(activity, "signed-out") }
+            await write([:])
+            return
+        default: break
+        }
+        let catchingUp = await service.countdownCatchingUp()
+        let byKey = Dictionary(inputs.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        // One card per countdown: a pushed one wins over a local one (§13.4); the rest end
+        // (code review C1 #5).
+        for (_, group) in Dictionary(grouping: activities, by: \.attributes.c) where group.count > 1 {
+            let keep = group.first(where: { !localIDs.contains($0.id) }) ?? group[0]
+            for extra in group where extra.id != keep.id { await end(extra, "duplicate") }
+        }
+        // A pushed card that disagrees with the encrypted countdown, once this phone has caught
+        // up, ends; the bubble is right (R7, G1). A local card may take its place if it may start.
+        if !catchingUp {
+            for activity in activities where !localIDs.contains(activity.id) {
+                guard let input = byKey[activity.attributes.c] else { continue }
+                let pushedEnd = activity.content.state.e
+                let localEnd = Double(ServerTime.shared.wallTime(ofServer: input.endServerMs, wallMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))) / 1000
+                if abs(pushedEnd - localEnd) > 2 || (activity.content.state.z == 1) != (input.phase != .running) {
+                    await end(activity, "conflict")
+                }
+            }
+        }
+        activities = Activity<CountdownActivityAttributes>.activities.filter { !ending.contains($0.id) }
         let live = Set(activities.filter { $0.activityState == .active || $0.activityState == .stale }.map(\.attributes.c))
         let wall = UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         let serverNow = ServerTime.shared.now(wallMs: wall)
@@ -113,10 +152,9 @@ enum CountdownActivities {
         let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
         let pushed = Set(activities.filter { !localIDs.contains($0.id) }.map(\.attributes.c))
         let plan = CountdownActivityPlanner.plan(inputs, serverNowMs: serverNow, live: live, canStart: foreground && enabled, pushed: pushed)
-        // A pushed card whose countdown this phone cannot open yet stays two minutes (L9).
+        // A pushed card whose countdown this phone cannot open yet stays while the queue is still
+        // being read; after that it goes (L9, code review C1 #4).
         let known = Set(inputs.map(\.key))
-        let now = Date()
-        for key in pushed where !known.contains(key) && firstSeen[key] == nil { firstSeen[key] = now }
         // Words only where the Lock Screen may show them (§14.8 R17).
         let previewsAlways = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting == .always
         var records: [String: CountdownActivityRecord] = [:]
@@ -134,13 +172,8 @@ enum CountdownActivities {
         // they changed (code review 15).
         await write(records)
         var shown: [String: CountdownActivityRecord] = [:]
-        for key in plan.end where known.contains(key) || now.timeIntervalSince(firstSeen[key] ?? .distantPast) > 120 {
-            for activity in activities where activity.attributes.c == key {
-                ending.insert(activity.id)
-                Signposts.signposter.emitEvent(Signposts.messagesCountdownActivityEnd, "plan")
-                nonisolated(unsafe) let target = activity
-                await target.end(nil, dismissalPolicy: .immediate)
-            }
+        for key in plan.end where known.contains(key) || !catchingUp {
+            for activity in activities where activity.attributes.c == key { await end(activity, "plan") }
         }
         for card in plan.show {
             let i = card.input

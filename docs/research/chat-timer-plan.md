@@ -1010,6 +1010,19 @@ converts its end again (#15); a composer at its cap asks the store again, at mos
 (#16). Left, minor: the answers row is reached through the cell's Answers action, not as
 its own VoiceOver element (#17); the cap fold reads the conversation's countdown origins (#18).
 
+### 14.10 Code review of step C (2026-12-09)
+
+Codex round 1 (`c-code-r1-codex.md`): 7 blocking. Fixed: an Undo Send that follows a countdown
+still on its way carries `{"key", "unsend": true}` (#2); a pushed card that disagrees with the
+encrypted countdown ends once the phone has caught up, and the bubble's card may start in its place
+(#3, R7); a pushed card whose message is not here stays while the queue has not been read to its end
+since launch and goes after, and sign-out ends every card at once (#4, L9, P11); one card per
+countdown, a pushed one kept over a local one, and which cards this phone started is kept across
+launches (#5); muting ends an unanswered pushed card, In and Late keep theirs (#6, R5); any number in
+the countdown members is skipped, never a refused bundle (#7, R13). Left by design: the migration is
+0034 as assigned, so this branch alone has a gap until 0031 to 0033 land (#1); the server refuses to
+start on the gap, which is the intended guard.
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a

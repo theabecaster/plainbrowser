@@ -412,7 +412,7 @@ extension MessagesEngine {
 extension MessagesEngine {
     /// Every countdown that may still need a reminder or a card on this phone (running, or ended
     /// less than the settle ago), with what the planner needs (chat-timer-plan §13.3, §14.8 R18).
-    func countdownCatchingUp() -> Bool { queueDrains > 0 }
+    func countdownCatchingUp() -> Bool { queueDrains > 0 || !queueCaughtUpOnce }
 
     func countdownReminderInputs() async -> [CountdownReminderInput] {
         await boot()
@@ -431,7 +431,7 @@ extension MessagesEngine {
             let conversations = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT DISTINCT c.id, c.server_id, c.kind, c.state, c.title, c.push_ref, c.hides_media FROM countdown d
+                    SELECT DISTINCT c.id, c.server_id, c.kind, c.state, c.title, c.push_ref, c.hides_media, c.muted_until FROM countdown d
                     JOIN conversation c ON c.id = d.conversation_id WHERE d.void = 0
                     """
             )
@@ -501,6 +501,7 @@ extension MessagesEngine {
                     input.messageID = read.client.uuidString
                     input.startServerMs = read.origin?.at ?? 0
                     input.provisional = provisional
+                    input.muted = ((c["muted_until"] as Int64?) ?? 0) > Int64(nowMs)
                     out.append(input)
                 }
             }

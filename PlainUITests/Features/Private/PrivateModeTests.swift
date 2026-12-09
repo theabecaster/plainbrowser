@@ -385,8 +385,10 @@ final class PrivateModeTests: XCTestCase {
                 app.buttons["tabs"].firstMatch.tap()
                 XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3))
                 app.buttons["galleryPrivate"].tap()
-                XCTAssertTrue(app.buttons["galleryNewTab"].waitFor(timeout: 3))
-                app.buttons["galleryNewTab"].tap()
+                // An empty private list offers its own New Private Tab; with private tabs, the "+".
+                let plus = app.buttons["galleryNewTab"], empty = app.buttons["emptyNewTab"]
+                XCTAssertTrue(waitUntil(timeout: 3) { plus.exists || empty.exists })
+                (empty.exists ? empty : plus).tap()
             }),
         ]
         // ⇧⌘N where the simulator's typed keys reach the app (not the Duo's inner screen, where

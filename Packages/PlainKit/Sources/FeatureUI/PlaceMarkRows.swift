@@ -1,0 +1,159 @@
+#if os(iOS)
+import DesignSystem
+import Observation
+import SwiftUI
+
+/// A Plain Team card's mark on a SwiftUI screen (Settings, the Passport): the row named `target`
+/// scrolls into view, then pulses once (docs/research/team-friend-design.md §6.3; the UIKit form
+/// is `PlaceMark`). The shell makes it with the screen and calls `fire()` once the sheet has
+/// settled, so the pulse never plays under a sheet still rising.
+@MainActor
+@Observable
+public final class PlaceMarkRequest {
+    /// The row's mark id: the place's id (`HelpPlace.id`).
+    public let target: String
+    /// Runs once, as the pulse begins (the mark is on screen), or with `false` when the screen
+    /// has no such row (`missing`).
+    @ObservationIgnored public var onMarked: ((Bool) -> Void)?
+    fileprivate(set) var scrollToken = 0
+    fileprivate(set) var pulseToken = 0
+    /// The row that pulsed, for the debug probe.
+    fileprivate(set) var marked: String?
+    @ObservationIgnored fileprivate var hasReported = false
+
+    public init(target: String) {
+        self.target = target
+    }
+
+    /// The screen is up: the row comes into view, then pulses.
+    public func fire() {
+        scrollToken += 1
+    }
+
+    fileprivate func report(_ found: Bool) {
+        guard !hasReported else { return }
+        hasReported = true
+        onMarked?(found)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var placeMark: PlaceMarkRequest?
+}
+
+extension View {
+    /// The screen that can take a mark: wrap its scrolling list. Without a request it changes
+    /// nothing.
+    func placeMarkScrolling(_ request: PlaceMarkRequest?) -> some View {
+        modifier(PlaceMarkScrolling(request: request))
+    }
+
+    /// A list row that can take the mark, by the place's id. It draws the row's paper ground
+    /// itself (the same as `paperRows`) so the tint can lie on it.
+    func placeMarkRow(_ id: String) -> some View {
+        modifier(PlaceMarkRow(id: id, isRow: true))
+    }
+
+    /// A control outside a row (a footer's button) that can take the mark: the tint is a rounded
+    /// wash behind it.
+    func placeMarkInline(_ id: String) -> some View {
+        modifier(PlaceMarkRow(id: id, isRow: false))
+    }
+}
+
+private struct PlaceMarkScrolling: ViewModifier {
+    let request: PlaceMarkRequest?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The row pulses; a screen without it (a row this device or state leaves out) says so once
+    /// the row had its chance.
+    private static func pulse(_ request: PlaceMarkRequest) {
+        request.pulseToken += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * PlaceMark.debugSlowdown) { request.report(false) }
+    }
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .environment(\.placeMark, request)
+                .onChange(of: request?.scrollToken) { _, token in
+                    guard let request, token != nil else { return }
+                    // The least scroll that shows the whole row (nil anchor): a row in view stays
+                    // put. A row the list had not made yet (below the fold) is made as it scrolls
+                    // in, so the pulse goes out after the scroll, and under Reduce Motion a moment
+                    // later, once the list has laid it out.
+                    if reduceMotion {
+                        proxy.scrollTo(request.target)
+                        DispatchQueue.main.async { Self.pulse(request) }
+                    } else {
+                        withAnimation(PlaceMark.slowed(Motion.content)) {
+                            proxy.scrollTo(request.target)
+                        } completion: {
+                            Self.pulse(request)
+                        }
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if PlaceMark.leavesProbe, let marked = request?.marked {
+                        Color.clear.frame(width: 1, height: 1)
+                            .accessibilityElement()
+                            .accessibilityIdentifier(PlaceMark.probeIdentifier)
+                            .accessibilityLabel(marked)
+                            .accessibilityValue(marked)
+                    }
+                }
+        }
+    }
+}
+
+private struct PlaceMarkRow: ViewModifier {
+    let id: String
+    let isRow: Bool
+    @Environment(\.placeMark) private var request
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sheetIsNight) private var isNight
+    @State private var tint: Double = 0
+    @State private var scale: CGFloat = 1
+    @AccessibilityFocusState private var focused: Bool
+
+    private var wash: Color { Color(uiColor: PlaceMark.tint).opacity(tint) }
+
+    func body(content: Content) -> some View {
+        Group {
+            if isRow {
+                content
+                    .scaleEffect(scale)
+                    .listRowBackground(ZStack {
+                        isNight ? Color(uiColor: Palette.nightLifted) : Style.card
+                        wash
+                    })
+            } else {
+                content
+                    .background(wash.padding(-Spacing.s).clipShape(.rect(cornerRadius: Radius.large)))
+                    .scaleEffect(scale)
+            }
+        }
+        .accessibilityFocused($focused)
+        .id(id)
+        .onChange(of: request?.pulseToken) { _, token in
+            guard let request, token != nil, request.target == id else { return }
+            pulse(request)
+        }
+    }
+
+    /// Out to `pulseScale` on `quick`, back on `zoomReturn`; the tint in on `quick`, fading on
+    /// `content`. Reduce Motion: the tint alone.
+    private func pulse(_ request: PlaceMarkRequest) {
+        request.marked = id
+        request.report(true)
+        focused = true
+        withAnimation(PlaceMark.slowed(Motion.quick)) {
+            tint = 1
+            if !reduceMotion { scale = Motion.pulseScale }
+        } completion: {
+            withAnimation(PlaceMark.slowed(Motion.zoomReturn)) { scale = 1 }
+            withAnimation(PlaceMark.slowed(Motion.content)) { tint = 0 }
+        }
+    }
+}
+#endif

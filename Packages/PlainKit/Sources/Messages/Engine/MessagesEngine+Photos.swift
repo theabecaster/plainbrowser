@@ -360,7 +360,7 @@ extension MessagesEngine {
             // is its own upload, so nothing is downloaded. Anyone else's ref is downloaded and
             // opened: one that does not hold the picture is never kept or sent on.
             var plain: Data?
-            if groupPhotoUploads.remove(server) != nil, let named, let hash = Bytes32(named), let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
+            if let named, let hash = Bytes32(named), groupPhotoUploads.removeValue(forKey: server) == hash, let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
                 plain = held
             }
             if plain == nil {

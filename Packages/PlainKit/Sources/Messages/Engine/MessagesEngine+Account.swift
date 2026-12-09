@@ -1321,7 +1321,8 @@ extension MessagesEngine {
         groupPhotoAnswered = [:]
         groupPhotoAnswerOwed = []
         groupPhotoRefused = []
-        groupPhotoUploads = []
+        groupPhotoUploads = [:]
+        groupPhotoWaiting = []
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
         store?.close()
         store = nil

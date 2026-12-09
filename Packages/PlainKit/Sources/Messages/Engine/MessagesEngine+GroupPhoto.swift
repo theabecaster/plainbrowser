@@ -49,6 +49,8 @@ extension MessagesEngine {
         }
         let seq = order
         let said = of == nil ? 0 : 1
+        // A new word from a change: its picture may be asked for afresh.
+        if of == nil { try db.execute(sql: "UPDATE conversation SET photo_asked = 0 WHERE id = ?", arguments: [conversation]) }
         // Who said a repeat is not who set the photo: that stays unknown.
         let author: Int64? = of == nil ? author : nil
         let shown: Int64? = row["avatar_attachment_id"], pending: Int64? = row["photo_pending_id"]
@@ -172,6 +174,7 @@ extension MessagesEngine {
 
         var ref: Data?
         var photoHash: Bytes32?
+        var upload: ID16?
         if let jpeg {
             // The picture as friends' photos are: a JPEG within the limit that ImageIO reads.
             guard let fitted = Self.fitPhoto(jpeg), fitted.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(fitted) == "image/jpeg",
@@ -184,7 +187,8 @@ extension MessagesEngine {
             guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
             guard let made = uploaded.ref(w: size.w, h: size.h), let directory = attachmentsDirectory() else { throw MessagesError.notAllowed }
             // Only a ref this device uploaded itself is adopted from its own file.
-            groupPhotoUploads.insert(uploaded.id)
+            groupPhotoUploads[uploaded.id] = hash
+            upload = uploaded.id
             // This device's own copy, under the picture's name: when the change comes back it
             // is here already and is not downloaded (`fetchProfilePhoto`). Best effort.
             let path = directory.appending(path: Self.avatarFile(hash))
@@ -213,8 +217,17 @@ extension MessagesEngine {
                 return true
             }
         } catch { throw surfaced(error) }
-        guard queued else { return true }
+        guard queued else {
+            if let upload { groupPhotoUploads[upload] = nil }
+            return true
+        }
         wakeOutbox()
+        // A refusal is kept only while this waits for it.
+        groupPhotoWaiting.insert(client)
+        defer {
+            groupPhotoWaiting.remove(client)
+            groupPhotoRefused.remove(client)
+        }
         return try await groupPhotoLanded(client, in: conversation, store: store)
     }
 
@@ -257,6 +270,7 @@ extension MessagesEngine {
                 if seen.settled || clock.now - since > .seconds(2) {
                     // What the screens show is this change before the caller hears of it.
                     await publishAll()
+                    guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
                     return true
                 }
             } else if groupPhotoRefused.remove(client) != nil {
@@ -276,7 +290,9 @@ extension MessagesEngine {
     /// which change it repeats (`of`, that change's `seq`), and is ordered there by whoever gets it. Under the ref this device
     /// holds while the server keeps it `messagesProfilePhotoMargin` more; else a fresh upload of
     /// this device's own copy. Nothing goes unless this device shows the photo the newest word
-    /// named (never an older one). A try that fails (no network, the day's uploads spent) is owed
+    /// named (never an older one), and holds that word from the change itself: a word that only
+    /// a repeat brought (`photo_provisional`) is nobody's to pass on, since an admin's repeat is
+    /// believed by phones that saw the changes (Codex round 3). A try that fails (no network, the day's uploads spent) is owed
     /// (`photo_repeat`) and made again at a later connect.
     func repeatGroupPhoto(_ conversation: ID16) async {
         guard let store, let own, session?.enrolled == true else { return }
@@ -294,7 +310,7 @@ extension MessagesEngine {
                 sql: """
                     SELECT c.id, c.photo_hash, c.photo_seq, a.id AS attachment, a.file_name, a.mime, a.width, a.height, a.server_id, a.key, a.sha256, a.byte_size, a.expires_at
                     FROM conversation c JOIN attachment a ON a.id = c.avatar_attachment_id
-                    WHERE c.server_id = ? AND c.kind = 1 AND c.state = 0 AND a.state = 2 AND a.kind = 3
+                    WHERE c.server_id = ? AND c.kind = 1 AND c.state = 0 AND c.photo_provisional = 0 AND a.state = 2 AND a.kind = 3
                     """,
                 arguments: [conversation.uuidString]
             ), let hash = (r["photo_hash"] as Data?).flatMap(Bytes32.init), let file: String = r["file_name"], file == Self.avatarFile(hash)
@@ -322,7 +338,7 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT id, photo_seq FROM conversation
-                        WHERE server_id = ? AND kind = 1 AND state = 0 AND photo_seq > 0 AND photo_hash IS NULL AND avatar_attachment_id IS NULL
+                        WHERE server_id = ? AND kind = 1 AND state = 0 AND photo_seq > 0 AND photo_provisional = 0 AND photo_hash IS NULL AND avatar_attachment_id IS NULL
                         """,
                     arguments: [conversation.uuidString]
                 ) else { return false }
@@ -358,7 +374,8 @@ extension MessagesEngine {
             // Still the photo shown: a change that came meanwhile is the newest word, and whoever
             // made it sent it to everyone.
             guard try db.int(
-                "SELECT 1 FROM conversation WHERE id = ? AND state = 0 AND avatar_attachment_id = ? AND photo_hash = ?", [held.row, held.attachment, held.hash.raw]
+                "SELECT 1 FROM conversation WHERE id = ? AND state = 0 AND photo_provisional = 0 AND avatar_attachment_id = ? AND photo_hash = ?",
+                [held.row, held.attachment, held.hash.raw]
             ) != nil else {
                 try db.execute(sql: "UPDATE conversation SET photo_repeat = 0 WHERE id = ?", arguments: [held.row])
                 return true
@@ -453,8 +470,8 @@ extension MessagesEngine {
         // Asked at this check, a few times at most for a group.
         let wordless: [String] = (try? await store.read { db in
             try String.fetchAll(
-                db, sql: "SELECT server_id FROM conversation WHERE kind = 1 AND state = 0 AND photo_seq = 0 AND photo_asked < ?",
-                arguments: [FixedChoices.messagesGroupPhotoAsks]
+                db, sql: "SELECT c.server_id FROM conversation c WHERE c.kind = 1 AND c.state = 0 AND c.photo_asked < ? AND \(Self.groupPhotoMissingSQL)",
+                arguments: [FixedChoices.messagesGroupPhotoAsks, Int64(clamping: now)]
             )
         }) ?? []
         await askForGroupPhotos(wordless.compactMap(ID16.init(uuidString:)))
@@ -466,6 +483,17 @@ extension MessagesEngine {
     }
 
     // MARK: Asking for it
+
+    /// A group (alias `c`) whose photo this device should ask for: it has no word about one, or
+    /// the word names a picture that is neither shown here nor on its way (the ref the word
+    /// came with had expired, or could not be fetched, and the repeat that would have brought
+    /// another came first and was not taken). Its one argument is the time now.
+    nonisolated static let groupPhotoMissingSQL = """
+        (c.photo_seq = 0 OR (c.photo_hash IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM attachment a WHERE a.id = c.avatar_attachment_id AND a.state = 2
+                          AND a.file_name = 'avatar-' || lower(hex(c.photo_hash)) || '.jpg')
+          AND NOT EXISTS (SELECT 1 FROM attachment p WHERE p.id = c.photo_pending_id AND p.state = 0 AND p.expires_at > ?)))
+        """
 
     /// A member's phone asked for the photo (`want_photo`): this account sends it again when it
     /// keeps it, at most once per `messagesGroupPhotoAnswerEvery` for a group. An ask inside
@@ -497,7 +525,8 @@ extension MessagesEngine {
         await answerGroupPhotoWanted(conversation)
     }
 
-    /// Asks these groups for their photo, where this device has no word about it and has asked
+    /// Asks these groups for their photo, where this device has no word about it (or holds a
+    /// word whose picture it could not get, `groupPhotoMissingSQL`) and has asked
     /// fewer than `messagesGroupPhotoAsks` times (a group that never had a photo has nothing
     /// to answer with, so the asking ends).
     func askForGroupPhotos(_ conversations: [ID16]) async {
@@ -514,8 +543,8 @@ extension MessagesEngine {
             var any = false
             for (conversation, body) in asked {
                 guard let row = try db.int(
-                    "SELECT id FROM conversation WHERE server_id = ? AND kind = 1 AND state = 0 AND photo_seq = 0 AND photo_asked < ?",
-                    [conversation.uuidString, FixedChoices.messagesGroupPhotoAsks]
+                    "SELECT c.id FROM conversation c WHERE c.server_id = ? AND c.kind = 1 AND c.state = 0 AND c.photo_asked < ? AND \(Self.groupPhotoMissingSQL)",
+                    [conversation.uuidString, FixedChoices.messagesGroupPhotoAsks, Int64(clamping: now)]
                 ) else { continue }
                 let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)

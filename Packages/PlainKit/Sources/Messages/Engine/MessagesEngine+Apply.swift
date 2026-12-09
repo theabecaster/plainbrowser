@@ -600,6 +600,9 @@ extension MessagesEngine {
                     photo, conversation: conversationID, by: author, seq: fields.seq, of: of, fromAdmin: fromAdmin, now: now, in: db
                 )
                 result.groupPhotoGone = photo == nil
+                // A change whose picture can't be fetched under the ref it came with (the server's
+                // copy is gone): asked for, as a keeper's repeat may have come and gone before it.
+                if of == nil, let photo, result.groupPhotoFetch == nil, photo.ref.expiresAt <= now { result.groupPhotoAsk = true }
                 // And one line where it happened, for a change: a repeat (to someone added, to a
                 // new phone, before the server's copy goes) is no line. By the name's rule, the
                 // same photo set again is none either.

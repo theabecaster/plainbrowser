@@ -250,9 +250,12 @@ actor MessagesEngine: MessagesBackend {
     /// Photo changes of this device's that the server refused (`setGroupPhoto` waits on them).
     var groupPhotoRefused: Set<ID16> = []
     /// Attachments this device uploaded for a group's photo: only these are adopted from this
-    /// device's own file when their change comes back (another member's ref is downloaded and
+    /// device's own file when their change comes back, and only for the picture they were
+    /// uploaded as, by its hash (another member's ref is downloaded and
     /// opened, so a ref that does not hold the picture is never kept).
-    var groupPhotoUploads: Set<ID16> = []
+    var groupPhotoUploads: [ID16: Bytes32] = [:]
+    /// This device's photo changes that `setGroupPhoto` is waiting on right now.
+    var groupPhotoWaiting: Set<ID16> = []
     /// Groups with an answer waiting for that time to end.
     var groupPhotoAnswerOwed: Set<ID16> = []
     /// The newest `publishAll` whose lists went out.

@@ -191,7 +191,9 @@ ran). Undo Send stays as for any message.
 | Zero | **One reminder**, on the phones of people who answered In or Late: "Abe: I'm on", "Now", Time Sensitive, short distinct sound; on the sender's, "Now · Ana, Leo in" with **Nudge**. Shown even while Plain is open (§5.2). The bubble flips to "Now"; the Live Activity reads 0:00, or "Now" if iOS redraws it at its stale date (P2) | Same |
 | After | The bubble settles; the app ends its Live Activity when it next runs (if it never does, iOS removes it after 8 h on the Dynamic Island, 12 h on the Lock Screen) | The server sends the end 15 min after zero |
 
-At most two alerts reach a person per countdown: the message, and the reminder they asked for.
+At most two alerts reach a person per countdown, the message and the reminder they asked for,
+plus a quiet row (no sound, no banner) for each +5 Min or Cancel, and a nudge if the sender sends
+one. Old builds show changes as ordinary messages, with sound per today's gates.
 Tier B adds the activity's start, which lights the screen once (no sound requested; whether that
 is silent is P1).
 
@@ -204,7 +206,7 @@ is silent is P1).
 | A Live Activity on every friend's phone | **Trade-off** | Tier A: on the phones of people who answered In or Late, once Plain has been open. Tier B: on everyone's from the start, but the server and Apple learn the end time |
 | A nudge at zero that is hard to miss | **Possible, for those who asked** | Time Sensitive reminder (breaks Focus and the Scheduled Summary unless the person turned that off for Plain) plus a short custom sound. Sending it to people who never asked would be the sender deciding what is urgent for them, which the HIG and guideline 4.5.3 warn against |
 | Escalating automatic reminders ("Abe is waiting, 3 min") | **Refused** | HIG: "Avoid sending multiple notifications for the same thing, even if someone hasn't responded"; repeated automatic pushes are the spam 4.5.3 names |
-| A poke from the sender | **Possible, by hand** | **Nudge** fills the composer with mentions of who is Late or silent; the existing mention rules and caps (3 a minute, 10 an hour per sender per chat) decide who is alerted. A person chose to be annoying, in words everyone in the chat sees |
+| A poke from the sender | **Possible, by hand** | **Nudge** fills the composer with mentions of who is Late or silent; the existing mention rules and caps (3 a minute per sender per chat; 10 an hour with the group-mentions lane) decide who is alerted. A person chose to be annoying, in words everyone in the chat sees |
 | Breaking through Silent mode like an alarm | **Not from a friend** | Time Sensitive does not pass the Ring/Silent switch. Only AlarmKit does, for alarms the person sets themselves (tier C) |
 | Haptics and motion | **Possible, small** | One pulse at zero; nothing ticks or loops for decoration (ui-motion) |
 | One tap for the recipient to make it stop | **Possible** | **Can't** (notification, bubble, activity); swiping the activity away; Mute on the chat |
@@ -213,7 +215,7 @@ is silent is P1).
 
 | Case | Rule |
 |---|---|
-| Several at once | One running countdown per sender per chat: a newer one from the same sender replaces theirs ("Replaced"). Another member's countdown never ends yours |
+| Several at once | One running countdown per sender per chat: a newer one from the same sender replaces theirs ("Replaced"); a sleeping phone drops the old reminder only if the new message's push reaches its NSE. Another member's countdown never ends yours |
 | Who may change it | Only its sender: +5 Min (3 at most), Cancel (any number of times, idempotent), Undo Send |
 | Muted chat | No notification, as for any message. An answer In given in the bubble still sets a reminder: the person asked for it. Muting later removes this phone's reminders for that chat when Plain next runs |
 | Focus | The message's notification follows today's communication rules; only the requested reminder is Time Sensitive |
@@ -249,8 +251,9 @@ ordinary message notifications, already bounded by the sound gates (one sound pe
 - **Identity.** A countdown is named by its message: (conversation id, sender account, client id),
   since client ids are unique only per sender. Local identifiers (reminders, activities) use
   `countdownKey` = base64url(SHA-256(conversation id ‖ sender account ‖ client id))[0:16].
-- **`text` and `card` bodies** gain optional `countdown`: `{"duration_s": n}`, `60 ≤ n ≤ 28,800`
-  (`FixedChoices.messagesCountdownMax`, 8 h; presets 300 to 3,600); otherwise the member is ignored
+- **`text` and `card` bodies** gain optional `countdown`: `{"duration_s": n}`, `60 ≤ n ≤ 14,400`
+  (`FixedChoices.messagesCountdownMax`, 4 h; presets 300 to 3,600; with three extensions and the
+  15-minute settle a countdown still ends well inside a Live Activity's 8 h); otherwise the member is ignored
   and the message is plain text. The end is the row's server time `at` plus `n` (§4.4, Clocks).
   The label is the text (a card's `text`, else its `title`). An edit changes the label, never the
   countdown. Older builds ignore unknown members (protocol §9), so
@@ -282,7 +285,9 @@ ordinary message notifications, already bounded by the sound gates (one sound pe
 - **Nudge** is an ordinary `text` message whose text holds the real mentions ("👋 @ana @leo"), so
   the protocol's `ping` rule (the text must spell the handle, or, with the group-mentions lane, a
   mention range) holds. Everyone in the chat gets it as a message; only the mentioned are pinged,
-  under the existing caps. A modified client can send it any time, as any mention today.
+  under the existing caps (3 a minute per sender per chat on dev; the group-mentions lane adds 10 an
+  hour), and in a muted group too, as any mention. A modified client can send it any time, as any
+  mention today.
 - **The server sees nothing new**: a countdown is a message of the usual size bucket, an answer a
   reaction (whose `quiet` value to the author it already sees today), a change a message, a nudge
   a mention. It cannot tell a countdown from any other message.
@@ -301,8 +306,16 @@ launch.
   bundle), starts and ends the Live Activity (start only in the foreground; update and end from
   the background when it runs), and draws the bubble. A notification button launches it in the
   background through the same path as Reply today (`replyFromNotification`, usable while locked
-  exactly as far as Reply is): it queues the reaction in the outbox and schedules the reminder; it
+  exactly as far as Reply is): it reads its queue through the countdown's row first (Reply already
+  waits up to `replyWait` for the engine), so the end comes from the row's `at`; offline, it queues
+  the answer and schedules from `sender_ts` + duration, corrected when the row is processed. It
   cannot start a Live Activity there (`visibility` error), so that waits for the next foreground.
+  The app records each countdown's reminder as fired once its time passes and never schedules it
+  again, whatever arrives later.
+- **The reminder row** (an amendment to notifications spec §5, which allows only the Messages and
+  Mentions rows): identifier `countdown.<countdownKey>`, the chat's `thread-id`, not counted in the
+  badge, no `s`. It is removed at Cancel, at Can't, when the chat is opened after it fired, and at
+  settle; its In / Late / Can't buttons on a fired or ended countdown do nothing but open the chat.
 - **While Plain is open.** Today `willPresent` shows nothing while Plain is active
   (notifications spec §5, "Presentation override"). Plain is a browser, so people are often in it
   on a page: the reminder is the one exception, presented as a banner with its sound unless its
@@ -311,9 +324,13 @@ launch.
   countdown message; on a change message, passive and silent. It keeps no state and writes none of
   Plain's data. One addition: on a change or cancel it **replaces or removes the pending reminder
   with that identifier if one exists** (the notification center's state, not Plain's), so a phone
-  whose app does not run still moves its alert. Stateless and order-proof: a cancel removes; an
-  extension replaces only if its new end is later than the pending trigger; nothing pending, it
-  does nothing (a reminder is only ever created by the app). Best effort (device proof P4): a
+  whose app does not run still moves its alert. Plain's store stays untouched: the pending request
+  carries its own small record in `userInfo` (the target's sender account, the extension ids
+  applied, their count). A cancel from that sender removes it; an extension from that sender whose
+  id is not yet in the record, while fewer than three are, replaces it with the trigger 300 s later
+  and the id added; a new countdown from the same sender in the same chat removes the older one's
+  (the replacement rule). Nothing pending: it does nothing, so a cancel, a fired reminder or a
+  replay can never be re-armed by a late push (a reminder is only ever created by the app). Best effort (device proof P4): a
   change can miss the NSE (alerts off, the NSE killed, or APNs keeping only the newest of several
   pushes for an offline phone), and then the old reminder rings.
 - **Widget extension** (`PlainWidgets`) gains the `ActivityConfiguration`: Lock Screen (label,
@@ -355,24 +372,36 @@ launch.
   creates one broadcast channel for the countdown with `message-storage-policy` 1 (the most recent
   message kept for offline devices, up to 8 h; [CHAN]), sends each device a push-to-start with
   `input-push-channel`, sends PATCH and DELETE and the end (15 minutes after zero, with a
-  `dismissal-date` of now) on the channel, then deletes the channel. A job sweeps rows past their
-  `expires` (end + 15 min, at most 8 h 15 min after the start) so a crash never leaves a channel
+  `dismissal-date` of now) on the channel, each with `apns-expiration` at the end + 15 min (required
+  for broadcasts; 0 would store nothing), from a retried job, then deletes the channel. Apple says
+  deleting a channel may still deliver what it stored, not that it will: an offline phone's end is
+  best effort (P3). A job sweeps rows past their
+  `expires` (end + 15 min, at most 4 h 30 min after the start) so a crash never leaves a channel
   behind, far inside Apple's 10,000-channel limit. Payload: `attributes`
   `{"c": countdown_id}`, `content-state` `{"e": ends_at}`, `stale-date` = ends_at, `alert` with
   `loc-key` "COUNTDOWN" (a word in the app's strings, "Countdown") and no `sound` key, priority 10.
   Whether that start alert is then silent: UNVERIFIED (P1).
+- **One truth.** The encrypted messages are the truth; the routes follow them. The sender's outbox
+  makes each REST call after the matching message is accepted, with its own idempotency key and
+  retries; a phone that sees the activity and the bubble disagree trusts the bubble and corrects
+  the activity when Plain runs. `countdown.aid` is a UUID, unique per (conversation, sender); the
+  app finds an activity's message by `aid` among that sender's messages in that chat.
 - **The label arrives on the phone, not through the push.** After a push start the system "wakes
   up your app, and grants it background runtime" [PUSH]: Plain reads its queue, opens the message
   (which carries the same random `countdown_id` as `countdown.aid`), and updates the activity
-  locally with the label, the name and the person's answer buttons. If Plain was force-quit
-  (forum reports: no wake) the activity shows "Countdown" and the time until Plain next runs. If
+  locally with the label, the name and the person's answer buttons. A later remote update (+5 Min)
+  replaces the whole content state with `{"e"}` and drops the label, so the label must live where a
+  push cannot erase it: the app also writes it to an App Group record keyed by `countdown_id` that
+  the view reads (whether the view may read it: UNVERIFIED, P2); without that, the label shows only
+  until the first remote change. If Plain was force-quit (forum reports: no wake) the activity shows
+  "Countdown" and the time until Plain next runs. If
   Plain had already started its own activity for that countdown, it ends the duplicate.
 - **Why a channel and not per-device update tokens.** An update token reaches the server only if
   the system wakes Plain after the start; reportedly it does not after a force-quit, and that
   activity could then never be moved or ended. A channel needs no wake, and storage policy 1
   covers phones that were offline. The cost: one channel's updates go to all its devices, so a
-  member who blocks the sender, mutes or leaves after the start keeps a label-less countdown until
-  Plain runs there (then the app ends it) or the end push. Apple aims channels at large
+  member who blocks the sender, mutes or leaves after the start keeps the countdown (with its label,
+  if Plain added one) until Plain runs there (then the app ends it) or the end push. Apple aims channels at large
   audiences; for 2 to 32 people it works but is off the intended path (P3).
 - **What the server learns** (new): who started a countdown in which chat, which message it is
   (the route names its `seq`), its duration and end, each change and cancel, and which devices have
@@ -496,7 +525,7 @@ change handling rests on it, then P1 and P2, since tier B is worth building only
 |---|---|---|
 | D1 | Attach to any message (his idea) or a separate card | **Attach.** One concept; old builds read it as text |
 | D2 | Who gets the ring at zero: everyone, or those who answered In or Late | **Those who answered.** Ringing everyone means the sender decides what is urgent for friends who never asked; Apple's rules and the owner's "within the guidelines" point the same way. The un-answered get the message's notification and the sender's Nudge |
-| D3 | Build tier B (server and Apple learn "a countdown ends at T in this chat") | **Prototype first**, then yes if P1 and P2 pass; ship tier A meanwhile |
+| D3 | Build tier B (server and Apple learn "a countdown ends at T in this chat") | **Prototype first**, then yes only if P1, P2 and P3 pass; ship tier A meanwhile |
 | D4 | Time Sensitive for the reminder (a first for Plain, which today sends none) | **Yes**, the reminder only |
 | D5 | Nudge as mentions the sender sends by hand; no automatic reminders | **Yes** |
 | D6 | AlarmKit "Alarm Me" | **Later**, only if friends ask |

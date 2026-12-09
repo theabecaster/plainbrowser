@@ -37,13 +37,6 @@ nonisolated enum MessagesWording {
         }
     }
 
-    /// Why setup is not moving; it resumes by itself.
-    static func setupProblem(_ problem: SetupProblem) -> String {
-        switch problem {
-        case .offline: String(localized: "You're offline.")
-        case .unreachable: String(localized: "Can't reach Plain.")
-        }
-    }
 
     /// The list's way to the Passport's setup rows with too many devices (Try Again).
     static let setupOptions = String(localized: "Open Passport")

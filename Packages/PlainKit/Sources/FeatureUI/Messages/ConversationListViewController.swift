@@ -267,7 +267,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var passportAvatar: ChatAvatarView?
     private var setup: ChatSetup?
     private var joinAvailable = false
-    private var pendingJoin: PendingJoin?
+    private var pendingJoinIsPad: Bool?
     private var requestCount = 0
 
     nonisolated enum Item: Hashable, Sendable {
@@ -379,7 +379,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                 cell.show(symbol: Glyph.requests.rawValue, text: MessagesWording.requests(self.requestCount), isAction: true,
                           identifier: "messages.requests")
             case .joinScan:
-                cell.show(symbol: Glyph.scanCode.rawValue, text: JoinWording.scanRow(isPad: self.pendingJoin?.isPad == true), isAction: true,
+                cell.show(symbol: Glyph.scanCode.rawValue, text: JoinWording.scanRow(isPad: self.pendingJoinIsPad == true), isAction: true,
                           identifier: "messages.joinScan")
             case .noMatches: cell.show(symbol: nil, text: MessagesWording.noMatches, isAction: false, identifier: "messages.noMatches")
             default: break
@@ -470,7 +470,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         banner = MessagesWording.connection(connection).map { waiting > 0 ? "\($0) \(MessagesWording.waiting(waiting))" : $0 }
         setup = model.setup
         joinAvailable = model.joinAvailable
-        pendingJoin = model.pendingJoin
+        pendingJoinIsPad = model.pendingJoinIsPad
         let old = summaries
         summaries = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let searching = !query.isEmpty
@@ -495,7 +495,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         if !isEmpty {
             snapshot.appendItems([.search])
             if setup != nil, !searching { snapshot.appendItems([.setup]) }
-            if setup == nil, pendingJoin != nil, !searching { snapshot.appendItems([.joinScan]) }
+            if setup == nil, pendingJoinIsPad != nil, !searching { snapshot.appendItems([.joinScan]) }
             if banner != nil { snapshot.appendItems([.banner]) }
             if requestCount > 0, !searching { snapshot.appendItems([.requests]) }
             if !pinned.isEmpty { snapshot.appendItems([.pinned]) }

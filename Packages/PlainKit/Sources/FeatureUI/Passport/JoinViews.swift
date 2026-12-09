@@ -18,6 +18,14 @@ nonisolated enum JoinWording {
     static let cancel = String(localized: "Cancel")
     static let codeSpoken = String(localized: "Code for your other device.")
 
+    /// Why setup is not moving; it resumes by itself.
+    static func setupProblem(_ problem: SetupProblem) -> String {
+        switch problem {
+        case .offline: offline
+        case .unreachable: unreachable
+        }
+    }
+
     static func scanRow(isPad: Bool) -> String {
         isPad ? String(localized: "Scan Code for New iPad") : String(localized: "Scan Code for New iPhone")
     }

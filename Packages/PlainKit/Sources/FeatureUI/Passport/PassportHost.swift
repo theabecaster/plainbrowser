@@ -323,6 +323,7 @@ public final class PassportHost {
         if let account = service.account.account, name.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(name))
         }
+        Self.debugJoin(name, service: service)
         switch name {
         case "update": service.show(.updateRequired)
         case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
@@ -415,6 +416,11 @@ public final class PassportHost {
                 try? await Task.sleep(for: .seconds(1))
                 await coordinator.home.accept(request)
             case "scanner", "camera-off": coordinator.scanTapped()
+            case "join-code", "join-lands", "join-code-update", "join-code-failed", "join-code-offline": coordinator.showsJoinCode = true
+            case "join-allow": coordinator.joinAllow = JoinAllowSheet(phase: .ask(JoinRequest(joinID: "fixture", isPad: false, text: DeviceJoinSample.text)))
+            case "join-refused": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.expired))
+            case "join-other": coordinator.joinAllow = JoinAllowSheet(phase: .refused(.otherAccount))
+            case "join-unfinished": coordinator.joinAllow = JoinAllowSheet(phase: .notFinished(isPad: false))
             case _ where name.hasPrefix("nearby-"):
                 coordinator.open(.addFriends)
             case "found": coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
@@ -578,9 +584,32 @@ public final class PassportHost {
         switch name {
         case "setup-publishing": .publishing
         case "setup-waiting": .waitingForKey
-        case "setup-many": .tooManyDevices
+        case "setup-many", "setup-many-offline": .tooManyDevices
         default: .keyMissing
         }
+    }
+
+    /// Use Another Device's scenes (key-recovery-design §4): `setup-join` (a scan can work),
+    /// `setup-join-update` (the other device must update), `setup-offline`, `setup-unreachable`,
+    /// `setup-many-offline`, the new device's code (`join-code`, `join-code-update`,
+    /// `join-code-failed`, `join-code-offline`, `join-lands`: the scan lands after 3 s), the old
+    /// device's row (`join-row`) and its question (`join-allow`, `join-refused`, `join-other`,
+    /// `join-unfinished`).
+    static func debugJoin(_ name: String, service: PassportFixtureService) {
+        switch name {
+        case "setup-join", "join-code", "join-code-failed", "join-code-offline", "join-lands": service.joinAvailability = .ready
+        case "setup-join-update", "join-code-update": service.joinAvailability = .update
+        case "setup-offline", "setup-many-offline": service.setupProblem = .offline
+        case "setup-unreachable": service.setupProblem = .unreachable
+        case "join-row": service.pendingJoins = [PendingJoin(id: "fixture", isPad: false, expiresAt: Date().addingTimeInterval(600))]
+        default: break
+        }
+        if name.hasPrefix("join-code") || name == "join-lands", let account = service.account.account {
+            service.show(.settingUp(account), setup: .keyMissing)
+        }
+        if name == "join-lands" { service.joinLandsAfter = .seconds(3) }
+        if name == "join-code-failed" { service.joinCodeScript = .code(text: DeviceJoinSample.text, generation: 2, didFail: true) }
+        if name == "join-code-offline" { service.joinCodeScript = .offline }
     }
 
     private func debugIntroFlow(_ scenario: String, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
@@ -589,6 +618,7 @@ public final class PassportHost {
         if let account = service.account.account, scenario.hasPrefix("setup-") {
             service.show(.settingUp(account), setup: Self.debugSetup(scenario))
         }
+        Self.debugJoin(scenario, service: service)
         if scenario == "update" { service.show(.updateRequired) }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false

@@ -52,7 +52,7 @@ struct PassportSetupStatus: View {
             .frame(minWidth: 24, minHeight: 24)
             VStack(alignment: centered ? .center : .leading, spacing: Spacing.xs) {
                 Text(MessagesWording.setupTitle(setup)).font(.body.weight(.semibold)).foregroundStyle(Style.ink)
-                if let detail = problem.map(MessagesWording.setupProblem) ?? MessagesWording.setupDetail(setup) {
+                if let detail = problem.map(JoinWording.setupProblem) ?? MessagesWording.setupDetail(setup) {
                     Text(detail).font(.footnote).foregroundStyle(Style.inkSecondary)
                         .contentTransition(.opacity)
                 }

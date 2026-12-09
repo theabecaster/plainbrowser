@@ -345,9 +345,12 @@ public final class PassportFixtureService: PassportService {
 
     public func refreshJoinAvailability() { calls.append("refreshJoinAvailability") }
 
+    /// What the code screen shows instead of the plain code (a failed scan, offline).
+    public var joinCodeScript: JoinCodeState?
+
     public func startJoinCode(isPad: Bool) {
         calls.append("startJoinCode")
-        joinCode = .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
+        joinCode = joinCodeScript ?? .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
         guard let delay = joinLandsAfter, let account = account.account else { return }
         joinTask = Task { [weak self] in
             try? await Task.sleep(for: delay)

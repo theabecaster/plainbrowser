@@ -191,7 +191,7 @@ protocol MessagesBackend: Sendable {
 
     // Plain Team (docs/research/team-friend-design.md §18).
     /// Queues a typed body for Plain Team's devices only; returns its client id.
-    func sendTeamBody(_ body: Data, conversationID: String) async throws -> String
+    func sendTeamBody(_ body: Data, conversationID: String, clientID: String?) async throws -> String
     /// Where each of `clientIDs` stands (`TeamSendState`); an id it does not know is missing.
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState]
     /// Plain Team's pinned account key (base64url), nil before it is known.
@@ -201,7 +201,7 @@ protocol MessagesBackend: Sendable {
 }
 
 extension MessagesBackend {
-    func sendTeamBody(_ body: Data, conversationID: String) async throws -> String { throw MessagesError.notAllowed }
+    func sendTeamBody(_ body: Data, conversationID: String, clientID: String?) async throws -> String { throw MessagesError.notAllowed }
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { [:] }
     func plainTeamAccountKey() async -> String? { nil }
     func teamAssistProvider() async -> String? { nil }

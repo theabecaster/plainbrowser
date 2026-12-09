@@ -134,8 +134,9 @@ public protocol TeamChatTransport: AnyObject {
     func isTrusted() async -> Bool
     /// The cloud provider while the server lets cloud answers run, else nil (§8.6).
     func assistProvider() async -> String?
-    /// Queues a typed body for Plain Team; returns its client id.
-    func send(_ body: Data) async throws -> String
+    /// Queues a typed body for Plain Team under `clientID` (the same id twice is one item);
+    /// returns its client id. `stillWanted` is asked right before it is queued: false sends nothing.
+    func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String
     /// Where each sent body stands; an id the device does not know is missing.
     func states(_ ids: [String]) async -> [String: TeamSendState]
     /// Called with each AI answer that arrives.
@@ -221,6 +222,10 @@ public final class TeamChat {
     @ObservationIgnored private var isLoaded = false
     /// The chat was deleted or the account left: nothing is written or sent any more.
     @ObservationIgnored public private(set) var isClosed = false
+    /// Moves on every consent change and at close: a question prepared under an older one is
+    /// never queued (`stillWanted`).
+    @ObservationIgnored private var consentGeneration = 0
+    @ObservationIgnored private var lastTrustCheck: Date?
 
     /// - Parameters:
     ///   - helpData: the bundled help (`help.json`), read off the main thread.
@@ -245,6 +250,7 @@ public final class TeamChat {
             let bundle = data().flatMap(HelpBundle.decode)
             return (log, bundle.map(HelpDecider.init))
         }.value
+        guard !isClosed else { return }
         self.decider = decider
         if let log {
             // What was asked while the log was read comes after it.
@@ -254,20 +260,38 @@ public final class TeamChat {
         }
         isLoaded = true
         if !entries.isEmpty { save() }
-        await refresh()
+        // The network checks run beside the chat: an ask never waits for them.
+        Task { await self.refresh(force: true) }
+    }
+
+    /// Queues a body that needs no answer (a consent word), now, if the chat is still open.
+    private func sendNow(_ body: Data) async throws -> String {
+        try await transport.send(body, clientID: nil, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })
+    }
+
+    /// Reads Plain Team's trust again, at most every two seconds (a key change while the chat is
+    /// open takes its cards and bylines away).
+    public func recheckTrust() async -> Bool {
+        if let lastTrustCheck, Date().timeIntervalSince(lastTrustCheck) < 2 { return isTrusted }
+        lastTrustCheck = Date()
+        let trusted = await transport.isTrusted()
+        if trusted != isTrusted { isTrusted = trusted }
+        if !trusted { answersWithAI = false }
+        return trusted
     }
 
     /// Reads the trust and the kill switch again (when the chat opens; the switch at most hourly,
     /// §8.6), and settles reports sent earlier.
     public func refresh(force: Bool = false) async {
         guard !isClosed else { return }
+        lastTrustCheck = Date()
         isTrusted = await transport.isTrusted()
         if force || lastAssistCheck.map({ Date().timeIntervalSince($0) >= FixedChoices.teamAssistCheckInterval }) ?? true {
             lastAssistCheck = Date()
             provider = await transport.assistProvider().flatMap { TeamProviders.info($0) == nil ? nil : $0 }
         }
         answersWithAI = isTrusted && provider != nil && consent?.provider == provider && consent?.yes == true
-        await settleReports()
+        if entries.contains(where: { $0.reportState == .sending }) { Task { await followReports() } }
     }
 
     /// The device facts as the chat's window has them now (the device class follows the window).
@@ -381,16 +405,8 @@ public final class TeamChat {
             return
         }
         let id = UUID().uuidString.lowercased()
-        let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
-        let body = TeamBodies.question(
-            id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
-            max: FixedChoices.teamQuestionMaxScalars
-        )
-        guard (try? await transport.send(body)) != nil else {
-            append(fallback)
-            Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
-            return
-        }
+        let generation = consentGeneration
+        // One deadline from here: preparing and queueing the question count against the 6 s.
         isWriting = true
         let deadline = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait)
@@ -400,6 +416,17 @@ public final class TeamChat {
             self.giveUp(id)
         }
         waiting[id] = CloudWait(question: text, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval)
+        let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
+        let body = TeamBodies.question(
+            id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
+            max: FixedChoices.teamQuestionMaxScalars
+        )
+        let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
+            guard let self else { return false }
+            return !self.isClosed && self.consentGeneration == generation && self.waiting[id] != nil && self.consent?.yes == true
+        })
+        // Not queued (withdrawn, closed, untrusted, offline store): the phone's answer now.
+        if sent == nil { giveUp(id) }
     }
 
     /// Ends a cloud wait with the phone's answer.
@@ -441,9 +468,10 @@ public final class TeamChat {
         entries[index].consent = card
         let epoch = nextEpoch()
         consent = TeamConsent(provider: card.provider, yes: yes, cardVersion: FixedChoices.teamConsentCardVersion, epoch: epoch)
+        consentGeneration += 1
         save()
         Task {
-            _ = try? await transport.send(TeamBodies.consent(
+            _ = try? await sendNow(TeamBodies.consent(
                 provider: card.provider, cardVersion: FixedChoices.teamConsentCardVersion, state: yes ? .yes : .no, epoch: epoch
             ))
             await refresh()
@@ -474,10 +502,11 @@ public final class TeamChat {
         }
         let epoch = nextEpoch()
         consent = TeamConsent(provider: current.provider, yes: false, cardVersion: current.cardVersion, epoch: epoch)
+        consentGeneration += 1
         answersWithAI = false
         for id in Array(waiting.keys) { giveUp(id) }
         save()
-        Task { _ = try? await transport.send(TeamBodies.consent(provider: current.provider, cardVersion: current.cardVersion, state: .off, epoch: epoch)) }
+        Task { _ = try? await sendNow(TeamBodies.consent(provider: current.provider, cardVersion: current.cardVersion, state: .off, epoch: epoch)) }
     }
 
     // MARK: Reports (§9)
@@ -505,32 +534,53 @@ public final class TeamChat {
         if !newSubject.isEmpty { draft.subject = TeamReportDraft.clamp(newSubject, FixedChoices.teamReportSubjectMaxScalars) }
         if !newWords.isEmpty { draft.words = TeamReportDraft.clamp(newWords, FixedChoices.teamReportWordsMaxScalars) }
         if draft.facts == nil { draft.facts = facts }
-        let shown = draft.facts ?? facts
+        // The outbox id is chosen and kept before anything is queued: after a crash the same
+        // report is queued again under it, never twice.
+        let client = UUID().uuidString.lowercased()
         entries[index].report = draft
         entries[index].reportState = .sending
+        entries[index].reportClient = client
         reportsToday.append(Date())
         save()
+        Task {
+            guard await queueReport(draft, client: client) else {
+                // Nothing went: the card is ready again.
+                if let i = entries.firstIndex(where: { $0.id == id }) {
+                    entries[i].reportState = .ready
+                    entries[i].reportClient = nil
+                }
+                save()
+                Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
+                return
+            }
+            await followReports()
+            Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "settled")
+        }
+    }
+
+    /// Queues a report exactly as its card showed it, under its own outbox id.
+    private func queueReport(_ draft: TeamReportDraft, client: String) async -> Bool {
+        let shown = draft.facts ?? facts
         let report = TeamReport(
             id: draft.id, subject: draft.subject, words: draft.words, version: shown.version, build: shown.build, ios: shown.ios,
             device: shown.device, lang: shown.lang
         )
         let body = TeamBodies.report(report, subjectMax: FixedChoices.teamReportSubjectMaxScalars, wordsMax: FixedChoices.teamReportWordsMaxScalars)
-        Task {
-            guard let client = try? await transport.send(body) else {
-                // Nothing went: the card is ready again.
-                if let i = entries.firstIndex(where: { $0.id == id }) { entries[i].reportState = .ready }
-                save()
-                Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
-                return
-            }
-            if let i = entries.firstIndex(where: { $0.id == id }) { entries[i].reportClient = client }
-            save()
-            // Quick looks while the chat shows it; the rest settles when the chat opens again.
-            for delay in [0.5, 1, 2, 4, 8, 15, 30] {
-                try? await Task.sleep(for: .seconds(delay))
-                if await settleReports() { break }
-            }
-            Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "settled")
+        return (try? await transport.send(body, clientID: client, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })) != nil
+    }
+
+    @ObservationIgnored private var following = false
+
+    /// Looks at reports on their way while the chat lives: quickly at first, then every 15 s,
+    /// for at most ten minutes; the chat's next open looks again.
+    private func followReports() async {
+        guard !following else { return }
+        following = true
+        defer { following = false }
+        let delays: [Double] = [0.5, 1, 2, 4, 8] + Array(repeating: 15, count: 38)
+        for delay in delays {
+            try? await Task.sleep(for: .seconds(delay))
+            if isClosed || (await settleReports()) { return }
         }
     }
 
@@ -542,6 +592,11 @@ public final class TeamChat {
         guard !sending.isEmpty, !isClosed else { return true }
         let states = await transport.states(sending)
         var open = false
+        // Chosen but never queued (the app ended in between): queued now, under the same id.
+        for client in sending where states[client] == nil {
+            guard let entry = entries.first(where: { $0.reportClient == client }), let draft = entry.report else { continue }
+            open = await queueReport(draft, client: client) || open
+        }
         for (client, state) in states {
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
             switch state {
@@ -557,7 +612,7 @@ public final class TeamChat {
             }
         }
         save()
-        return !open && states.count == sending.count
+        return !open && states.values.allSatisfy { $0 != .pending }
     }
 
     // MARK: Showing
@@ -612,6 +667,7 @@ public final class TeamChat {
     /// more is written or sent, and the log on disk is erased (design §7.4, §10.1).
     public func close() {
         isClosed = true
+        consentGeneration += 1
         for wait in waiting.values { wait.deadline.cancel() }
         waiting = [:]
         isWriting = false

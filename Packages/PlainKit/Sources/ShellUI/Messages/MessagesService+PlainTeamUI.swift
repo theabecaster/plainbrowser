@@ -52,6 +52,9 @@ extension MessagesServiceModel {
     /// rest, its place cards. Only while its key is the shipped one; otherwise plain text with no
     /// card and no byline (fail closed, §6.2). A "fixed" line waits until this build has the fix.
     func plainTeamMessages(_ messages: [ChatMessage], items: [MessageItem]) -> [ChatMessage] {
+        // A change in the chat reads the key again (at most every 2 s): a key that changed while
+        // the chat is open takes its cards and bylines away.
+        for held in teamChats.values { Task { _ = await held.chat.recheckTrust() } }
         let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
         let marks = Dictionary(items.compactMap { item in item.team.flatMap { mark in UUID(uuidString: item.id).map { ($0, mark) } } },
                                uniquingKeysWith: { a, _ in a })
@@ -59,7 +62,7 @@ extension MessagesServiceModel {
             guard let mark = marks[message.id] else { return message }
             if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
             // Shown only while this chat has found Plain Team's key to be the shipped one; read
-            // again whenever the chat shows (`TeamChat.refresh`).
+            // again when the chat shows and whenever its messages change (`recheckTrust`).
             guard teamChats.values.contains(where: { $0.chat.isTrusted }) else { return message }
             var message = message
             message.team = ChatTeamMark(
@@ -85,7 +88,9 @@ final class ServiceTeamTransport: TeamChatTransport {
 
     func isTrusted() async -> Bool { await service.plainTeamTrusted() }
     func assistProvider() async -> String? { await service.teamAssistProvider() }
-    func send(_ body: Data) async throws -> String { try await service.sendTeamBody(body, conversationID: conversationID) }
+    func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
+        try await service.sendTeamBody(body, conversationID: conversationID, clientID: clientID, stillWanted: stillWanted)
+    }
     func states(_ ids: [String]) async -> [String: TeamSendState] { await service.teamSendStates(ids) }
 }
 #endif

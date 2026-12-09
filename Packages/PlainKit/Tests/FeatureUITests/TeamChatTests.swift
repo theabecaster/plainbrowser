@@ -21,10 +21,10 @@ import Testing
 
         func isTrusted() async -> Bool { trusted }
         func assistProvider() async -> String? { provider }
-        func send(_ body: Data) async throws -> String {
-            if failSends { throw CancellationError() }
+        func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
+            if failSends || !stillWanted() { throw CancellationError() }
             sent.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
-            let id = UUID().uuidString.lowercased()
+            let id = clientID ?? UUID().uuidString.lowercased()
             sentIDs.append(id)
             return id
         }

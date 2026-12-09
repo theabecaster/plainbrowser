@@ -29,16 +29,15 @@ extension ConversationViewController {
         guard let team else { return }
         switch action {
         case .open(let place):
-            // Checked again at the tap: the page may have closed since the card showed (§6.2).
-            guard let opener = helpPlaces else { return }
-            let availability = place.availability(in: opener.helpPlaceContext())
-            guard availability == .available else {
-                Haptic.nothingThere.play(in: view)
-                if let line = availability.line { host?.conversation(self, say: line) }
+            // A card on a message from Plain Team opens only while its key is still the shipped one.
+            if message.team?.isLocal == false {
+                Task { [weak self] in
+                    guard let self, await team.recheckTrust() else { return }
+                    self.open(place)
+                }
                 return
             }
-            view.endEditing(true)
-            opener.openHelpPlace(place)
+            open(place)
         case .send:
             guard let draft = message.team?.report else { return }
             team.update(facts: deviceFacts())
@@ -50,6 +49,19 @@ extension ConversationViewController {
         case .consent(let yes):
             team.answerConsent(yes, entry: message.id)
         }
+    }
+
+    /// Opens a place a card names, if it can open now (checked again at the tap, §6.2).
+    func open(_ place: HelpPlace) {
+        guard let opener = helpPlaces else { return }
+        let availability = place.availability(in: opener.helpPlaceContext())
+        guard availability == .available else {
+            Haptic.nothingThere.play(in: view)
+            if let line = availability.line { host?.conversation(self, say: line) }
+            return
+        }
+        view.endEditing(true)
+        opener.openHelpPlace(place)
     }
 
     /// The card's subject and words, editable (§9.2: every part the person can see and change).
@@ -109,10 +121,19 @@ struct TeamReportEditor: View {
         NavigationStack {
             Form {
                 Section {
+                    // The limits hold while typing: what shows is exactly what goes.
                     TextField("Subject", text: $subject)
+                        .onChange(of: subject) { _, new in
+                            let kept = TeamReportDraft.clamp(new, FixedChoices.teamReportSubjectMaxScalars)
+                            if kept != new { subject = kept }
+                        }
                         .accessibilityIdentifier("team.report.subject")
                     TextField("What happened?", text: $words, axis: .vertical)
-                        .lineLimit(3...8)
+                        .lineLimit(3...12)
+                        .onChange(of: words) { _, new in
+                            let kept = TeamReportDraft.clamp(new, FixedChoices.teamReportWordsMaxScalars)
+                            if kept != new { words = kept }
+                        }
                         .accessibilityIdentifier("team.report.words")
                 } footer: {
                     Text("\(line)\n\(TeamWording.reportFooter)")

@@ -1344,7 +1344,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// VoiceOver's actions on a message (review M31): every link in its text, then each item of
     /// the long-press menu (react, reply, copy, edit, retry, unsend, report), in the menu's order.
     private func accessibilityActions(for message: ChatMessage, links: [URL]) -> [UIAccessibilityCustomAction] {
-        guard message.kind != .notice, team == nil else { return [] }
+        guard message.kind != .notice else { return [] }
+        // Plain Team's chat: Copy only, as its menu (nothing else may send to it).
+        if team != nil {
+            return [UIAccessibilityCustomAction(name: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in
+                self?.copy(message)
+                return true
+            }]
+        }
         var out: [UIAccessibilityCustomAction] = links.map { url in
             UIAccessibilityCustomAction(name: MessagesWording.openLink(url.host() ?? url.absoluteString), image: UIImage(systemName: "safari")) { [weak self] _ in
                 guard let self else { return false }

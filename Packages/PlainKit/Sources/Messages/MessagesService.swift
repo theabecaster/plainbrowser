@@ -64,6 +64,9 @@ public final class MessagesService {
     @ObservationIgnored public var teamHelpDirectory: URL?
     /// Plain Team's AI answers (`team_a`) as they arrive; the help chat keeps only those it waits for.
     @ObservationIgnored public var onTeamAnswer: (@MainActor (TeamAnswer) -> Void)?
+    /// Every change of the account's state (sign-in, sign-out, a deleted account): Plain Team's
+    /// help chats end with the account they belong to.
+    @ObservationIgnored public var onAccountChange: (@MainActor (MessagesAccountState) -> Void)?
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
@@ -89,7 +92,10 @@ public final class MessagesService {
     private func apply(_ event: MessagesBackendEvent) {
         switch event {
         case .account(let state):
-            if account != state { account = state }
+            if account != state {
+                account = state
+                onAccountChange?(state)
+            }
         case .connection(let state):
             if connection != state { connection = state }
         case .conversations(let list):
@@ -290,6 +296,9 @@ public final class MessagesService {
     /// delivers it and retries by itself. Returns the message's id.
     @discardableResult
     public func send(_ message: OutgoingMessage, in conversationID: String) -> String {
+        // Plain Team takes no messages: its chat asks on the phone, and only Send to Abe sends
+        // (docs/research/team-friend-design.md §2.1).
+        if isPlainTeamChat(conversationID) { return Identifiers.makeClientID(nowMs: UInt64(Date().timeIntervalSince1970 * 1000)).uuidString }
         let (id, now) = showOptimistic(message, in: conversationID)
         save(message, id: id, sentAt: now, in: conversationID)
         return id
@@ -323,6 +332,11 @@ public final class MessagesService {
         _ text: String, conversationID direct: String?, pushThread: String, within seconds: TimeInterval
     ) async -> NotificationReply {
         let found: String? = if let direct { direct } else { await backend.conversationID(forPushThread: pushThread) }
+        // A reply to Plain Team from a notification is never a message (§2.1): it waits in the
+        // chat's field, to be asked there.
+        if let found, isPlainTeamChat(found) {
+            return await backend.keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
+        }
         if let found {
             // The store's own change reloads an open thread: no optimistic bubble that could be
             // left on "Sending" with nothing behind it.

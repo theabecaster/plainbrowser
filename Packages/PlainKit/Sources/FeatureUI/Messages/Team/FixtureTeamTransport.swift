@@ -18,8 +18,9 @@ final class FixtureTeamTransport: TeamChatTransport {
     func isTrusted() async -> Bool { trusted }
     func assistProvider() async -> String? { provider }
 
-    func send(_ body: Data) async throws -> String {
-        let id = UUID().uuidString.lowercased()
+    func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
+        guard stillWanted() else { throw CancellationError() }
+        let id = clientID ?? UUID().uuidString.lowercased()
         inFlight.insert(id)
         Task {
             try? await Task.sleep(for: .milliseconds(600))

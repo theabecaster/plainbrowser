@@ -39,6 +39,12 @@ final class MessagesServiceModel: MessagesUIModel {
     init(service: MessagesService, defaults: UserDefaults = TestIsolation.defaults) {
         self.service = service
         self.defaults = defaults
+        // Plain Team's help chats end with their account: sign-out, a deleted account, another
+        // account (design §10.1), not only when a chat is next opened.
+        service.onAccountChange = { [weak self] state in
+            guard let self else { return }
+            if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
+        }
     }
 
     /// Pins this device kept before they belonged to the account go to the account, once it is
@@ -457,7 +463,7 @@ final class MessagesServiceModel: MessagesUIModel {
         } else if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
                   let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
                   let url = teamLogURL(account: account) {
-            TeamLogWriter.erase(url)
+            Task.detached(priority: .utility) { TeamLogWriter.erase(url) }
         }
         setPinned(false, for: conversation)
         run { try await self.service.deleteConversation(Self.string(conversation)) }

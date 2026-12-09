@@ -10,11 +10,13 @@ extension MessagesEngine {
     /// Queues a `team_report`, `team_q` or `team_consent` for Plain Team's devices only: class
     /// `control`, notify `none`, no copy to this account's other devices (§18). Returns the item's
     /// client id. Offline, it waits in the outbox and goes when the connection is back.
-    func sendTeamBody(_ body: Data, conversationID: String) async throws -> String {
+    /// `clientID`: the caller's own id, kept with what it sent, so the same body queued twice
+    /// (a retry after a crash) is one item.
+    func sendTeamBody(_ body: Data, conversationID: String, clientID: String? = nil) async throws -> String {
         guard let team = config.plainTeam else { throw TeamSendError.noPlainTeam }
         guard let store else { throw MessagesError.notSignedIn }
         let now = nowMs
-        let client = Identifiers.makeClientID(nowMs: now)
+        let client = clientID.flatMap(ID16.init(uuidString:)) ?? Identifiers.makeClientID(nowMs: now)
         let queued = try await store.write { db -> Bool in
             guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return false }
             let content = OutboxContent(
@@ -37,9 +39,12 @@ extension MessagesEngine {
         let marks = ids.map { _ in "?" }.joined(separator: ",")
         let blobs = ids.map(\.bytes) as [any DatabaseValueConvertible]
         let rows = try? await store.read { db -> [(Data, Int64)] in
-            let pending = try Data.fetchAll(db, sql: "SELECT client_id FROM outbox WHERE client_id IN (\(marks))", arguments: StatementArguments(blobs))
+            // An item the outbox gave up on (failed) is refused as far as the chat is concerned:
+            // its card is ready again.
+            let pending = try Row.fetchAll(db, sql: "SELECT client_id, state FROM outbox WHERE client_id IN (\(marks))", arguments: StatementArguments(blobs))
+                .map { ($0["client_id"] as Data, ($0["state"] as Int64) == StoredOutboxState.failed.rawValue ? Int64(2) : 0) }
             let done = try Row.fetchAll(db, sql: "SELECT client_id, state FROM team_send WHERE client_id IN (\(marks))", arguments: StatementArguments(blobs))
-            return pending.map { ($0, 0) } + done.map { ($0["client_id"] as Data, $0["state"] as Int64) }
+            return pending + done.map { ($0["client_id"] as Data, $0["state"] as Int64) }
         }
         var out: [String: TeamSendState] = [:]
         for (blob, state) in rows ?? [] {

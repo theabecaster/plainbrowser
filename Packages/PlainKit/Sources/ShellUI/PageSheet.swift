@@ -202,7 +202,7 @@ final class PageSheetController: UIViewController {
         button.menu = dismissing(menu.replacingChildren(children))
         button.contextMenuInteraction?.updateVisibleMenu { [weak self] visible in
             guard let self else { return visible }
-            return dismissing(Self.updated(visible, root: menu.title, children: children))
+            return dismissing(Self.updated(visible, root: menu, children: children))
         }
         guard let subtitle, button.configuration?.attributedSubtitle.map({ String($0.characters) }) != subtitle else { return }
         button.configuration?.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
@@ -211,13 +211,22 @@ final class PageSheetController: UIViewController {
         button.accessibilityLabel = [menu.title, subtitle].joined(separator: ", ")
     }
 
-    /// The visible menu with new choices: the root's own, or, when the person went into one of
-    /// its submenus (Listen's Speed), that submenu's new choices, never the root's in its place.
-    static func updated(_ visible: UIMenu, root: String, children: [UIMenuElement]) -> UIMenu {
-        guard visible.title != root,
-              let submenu = children.lazy.compactMap({ $0 as? UIMenu }).first(where: { $0.title == visible.title })
-        else { return visible.replacingChildren(children) }
-        return visible.replacingChildren(submenu.children)
+    /// The visible menu with new choices: when the person went into a submenu (Listen's Speed,
+    /// found by its fixed `UIMenu.Identifier` at any depth), that submenu's new choices; the root
+    /// (`root`, by identifier or title), the root's; any other menu stays as it is, never the
+    /// root's choices in its place.
+    static func updated(_ visible: UIMenu, root: UIMenu, children: [UIMenuElement]) -> UIMenu {
+        if let submenu = submenu(visible.identifier, in: children) { return visible.replacingChildren(submenu.children) }
+        guard visible.identifier == root.identifier || visible.title == root.title else { return visible }
+        return visible.replacingChildren(children)
+    }
+
+    private static func submenu(_ identifier: UIMenu.Identifier, in elements: [UIMenuElement]) -> UIMenu? {
+        for case let menu as UIMenu in elements {
+            if menu.identifier == identifier { return menu }
+            if let found = submenu(identifier, in: menu.children) { return found }
+        }
+        return nil
     }
 
     /// The row menu `identifier` is gone from the shell's state (Listen ended): its open menu

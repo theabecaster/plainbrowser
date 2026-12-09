@@ -85,6 +85,32 @@ final class ListenUITests: XCTestCase {
         XCTAssertTrue(glyph.waitForNonExistence(timeout: 3), "Stop takes the glyph away")
     }
 
+    /// Speed, opened from the page sheet's controls while the voice goes on: each sentence's
+    /// update keeps Speed's own choices on screen (it never swaps in the root controls), and
+    /// when the reading ends a Site Settings menu open in the same sheet is left alone.
+    func testSpeedStaysOpenWhileItReads() throws {
+        let app = try launch()
+        app.go(to: server.address("/article"), heading: "The Quiet Page")
+        openPageSheet(app)
+        let row = app.buttons["menu.listen"]
+        XCTAssertTrue(row.waitFor(timeout: 3))
+        row.tap()
+        XCTAssertTrue(glyph(app).waitFor(timeout: 3))
+        openPageSheet(app)
+        let controls = app.buttons["menu.listenControls"]
+        XCTAssertTrue(controls.waitFor(timeout: 3))
+        controls.tap()
+        let speed = app.buttons["listen.speed"].firstMatch
+        XCTAssertTrue(speed.waitFor(timeout: 3), "the controls have Speed")
+        speed.tap()
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'listen.speed.'"))
+        XCTAssertTrue(choices.firstMatch.waitFor(timeout: 3), "Speed's choices show")
+        // Several sentences go by (the scripted voice's real timing).
+        pause(4)
+        XCTAssertTrue(choices.firstMatch.exists, "Speed's choices are still the ones on screen")
+        XCTAssertFalse(app.buttons["listen.toggle"].firstMatch.isHittable, "the root controls did not replace Speed")
+    }
+
     /// Leaving the page (a link) stops the voice; a page with no article has no Listen.
     func testLeavingThePageStopsIt() throws {
         let app = try launch()

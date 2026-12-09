@@ -175,10 +175,11 @@ extension BrowserViewController {
         }
         // An open menu shows the new state (Pause became Play) without closing: the pill's, or
         // the page sheet's row's, whose subtitle follows.
-        let pillRoot = listenUI.pillMenu?.title ?? ""
+        let pillRoot = listenUI.pillMenu
         pill.listenButton?.contextMenuInteraction?.updateVisibleMenu { [weak self] menu in
             guard let self, ListenPlayer.ifMade?.isActive == true else { return menu }
-            // Speed open: its own choices stay, never the root's in its place.
+            // Speed open: its own new choices, never the root's in its place.
+            guard let pillRoot else { return menu.replacingChildren(listenMenuElements(source: "pill")) }
             return PageSheetController.updated(menu, root: pillRoot, children: listenMenuElements(source: "pill"))
         }
         let subtitle = player.face == .paused ? String(localized: "Paused") : String(localized: "Playing")
@@ -191,6 +192,8 @@ extension BrowserViewController {
     /// Paragraph, Pause or Play and Next Paragraph in one row, Speed, and Stop Listening. The
     /// row's buttons keep the menu open (a skip is heard, and the next tap is near; Pause turns
     /// into Play in place); Speed and Stop close it.
+    static let listenSpeedMenu = UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.listen.speed")
+
     func listenMenuElements(source: String) -> [UIMenuElement] {
         guard let player = ListenPlayer.ifMade, player.isActive else { return [] }
         let keep: UIMenuElement.Attributes = .keepsMenuPresented
@@ -228,9 +231,10 @@ extension BrowserViewController {
             action.accessibilityIdentifier = "listen.speed.\(speed)"
             return action
         }
+        // A fixed identifier: an open Speed is found again when the menu is redrawn in place.
         let speed = UIMenu(
             title: String(localized: "Speed"), subtitle: Self.speedLabel(player.speed),
-            image: UIImage(systemName: "gauge.with.needle"), children: speeds
+            image: UIImage(systemName: "gauge.with.needle"), identifier: Self.listenSpeedMenu, children: speeds
         )
         speed.accessibilityIdentifier = "listen.speed"
         let stop = UIAction(title: String(localized: "Stop Listening"), image: UIImage(systemName: "stop.fill")) { _ in

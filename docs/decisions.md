@@ -13440,12 +13440,16 @@ do; Return goes to github.com. No setting.
   the engine's suggestions (only page rows count), never for text with a space. A private field
   completes from history and favorites but never from its open tabs: a page seen only in a
   private tab is never completed (private tabs write no history).
-- **Only right after a keystroke at the end.** One character the keyboard inserts (the field's
-  `insertText`, on screen or hardware) at the end of the text, or over a selection that ran to the
-  end (the first letter over the page's selected address). Not after a paste (even one whose items
-  arrive later: it never comes through `insertText`), dictation (`textInputMode` "dictation", and a
-  dictated phrase is longer than one character), a drop, a deletion or Plain changing the text, and nothing while an
-  input method has marked text (Japanese, Chinese, Korean): those keystrokes are the method's.
+- **Only right after a keystroke at the end.** One character inserted at the end of the text, or
+  over a selection that ran to the end (the first letter over the page's selected address). Not
+  after Paste (the edit menu, the shortcuts bar, ⌘V), dictation (`textInputMode` "dictation"), a
+  deletion or Plain changing the text. UIKit does not say where a change comes from: the keyboard
+  reaches the delegate through the field editor, not the field's `insertText` (tried, measured in
+  the UI tests). So the one-character rule is the guard that holds: a paste, drop or dictated
+  phrase of two or more characters never completes. A one-character paste whose item arrives
+  later can complete; Backspace takes it away, as after typing. Accepted.
+  Nothing while an input method has marked text (Japanese, Chinese, Korean): those
+  keystrokes are the method's.
   A character typed along the completion narrows it at once, before its rows arrive, so it
   never blinks. One Backspace takes it away; the same text is not completed again until the
   user types another character. Escape and Forward Delete take it away too (a second Escape

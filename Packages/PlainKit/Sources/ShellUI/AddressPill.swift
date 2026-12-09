@@ -1938,11 +1938,13 @@ final class AddressPill: UIView {
         set { addressField.onCompletionKey = newValue }
     }
 
-    /// The change the field is making is a key's: the keyboard (on screen or hardware) inserting
-    /// text, not a paste, a drop or a dictated phrase. A paste, even one whose items arrive later,
-    /// never comes through the keys' insertion.
+    /// The change the field is making may be a key's: not Paste (the edit menu, the shortcuts
+    /// bar, ⌘V) and not dictation. UIKit says no more about where a change comes from: the
+    /// keyboard's insertion reaches the delegate through the field editor, never through the
+    /// field's own `insertText` (measured). A paste or drop of more than one character never
+    /// completes anyway (`InlineCompletionController` completes only one typed character).
     var isKeystroke: Bool {
-        addressField.isKeyInsertion && !addressField.isPasting && textField.textInputMode?.primaryLanguage != "dictation"
+        !addressField.isPasting && textField.textInputMode?.primaryLanguage != "dictation"
     }
 
     /// The drawn completion no longer fits where it belongs (the field narrowed, the text scrolled):
@@ -2157,8 +2159,6 @@ private final class AddressField: UITextField, InlineCompletionField {
     var onCompletionKey: (InlineCompletionKey) -> Bool = { _ in false }
     var onCompletionUndrawable: () -> Void = {}
     private(set) var isPasting = false
-    /// Inside the keyboard's `insertText`: a key, typed or hardware.
-    private(set) var isKeyInsertion = false
     /// The pill hides the caret while the sheet grows (`holdSelectionHighlight`).
     var holdsCaret = false {
         didSet { applyCaret() }
@@ -2187,12 +2187,6 @@ private final class AddressField: UITextField, InlineCompletionField {
             return
         }
         super.pressesBegan(presses, with: event)
-    }
-
-    override func insertText(_ text: String) {
-        isKeyInsertion = true
-        defer { isKeyInsertion = false }
-        super.insertText(text)
     }
 
     override func deleteBackward() {

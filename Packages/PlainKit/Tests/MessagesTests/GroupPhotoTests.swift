@@ -1581,6 +1581,84 @@ import Testing
         await stop(ana, ben)
     }
 
+    // MARK: Final review 8: the sweep decides and removes in one store write
+
+    /// Final review 8. A picture's file is shared by its hash. The sweep finds a file nothing
+    /// names; before it removes it, a fetch of the same bytes stores a row that names it
+    /// (here: between the sweep's read and its removal, through a hook). The sweep's last
+    /// check and its removal are one store write, behind the fetch's: the file stays, and no
+    /// row is left without its file.
+    @Test func final8_aSweepAndAFetchOfTheSameBytesNeverLeaveARowWithoutItsFile() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.41, green: 0.59)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        let store = try #require(await ben.engine.store)
+        let folder = try #require(await ben.engine.attachmentsDirectory())
+        let name = MessagesEngine.avatarFile(Crypto.sha256(jpeg))
+        let file = folder.appending(path: name)
+        // The group leaves the picture: its row goes, the file is marked, nothing names it.
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3 AND state = 2 AND file_name = ?", [name]) } == 1)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL WHERE server_id = ?", arguments: [group])
+            try db.execute(sql: "DELETE FROM attachment WHERE kind = 3 AND file_name = ?", arguments: [name])
+        }
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM file_removal WHERE name = ?", [name]) } == 1)
+        // Between the sweep's read and its removal, a friend's fetch of the same bytes stores its row.
+        let now = Int64(clock.now)
+        await ben.engine.setSweepHook {
+            _ = try? await store.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO attachment (message_id, server_id, kind, direction, byte_size, sha256, key, mime, width, height, state, expires_at, updated_at, file_name)
+                        VALUES (NULL, ?, 3, 0, ?, ?, ?, ?, 320, 320, 2, ?, ?, ?)
+                        """,
+                    arguments: [ID16.random().uuidString, 4_000, Crypto.sha256(Data([7])).raw, Crypto.random32(), "image/jpeg", now + 86_400_000, now, name]
+                )
+            }
+        }
+        await ben.engine.sweepAttachmentFiles()
+        await ben.engine.setSweepHook(nil)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3 AND state = 2 AND file_name = ?", [name]) } == 1)
+        // The same for the pass over files nothing named when it looked (an old, unmarked file).
+        try await store.write { db in
+            try db.execute(sql: "DELETE FROM attachment WHERE kind = 3 AND file_name = ?", arguments: [name])
+            try db.execute(sql: "DELETE FROM file_removal")
+        }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: file.path)
+        await ben.engine.sweepAttachmentFiles()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        await stop(ana, ben)
+    }
+
+    /// Final review 8, second line. A row that says its picture is here while the file is
+    /// gone is not left broken: the photo is not shown, the row becomes "to fetch" again, and
+    /// the picture comes back from the server's copy.
+    @Test func final8_aPhotoWhoseFileIsMissingIsFetchedAgain() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.66, green: 0.22)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        let folder = try #require(await ben.engine.attachmentsDirectory())
+        let file = folder.appending(path: MessagesEngine.avatarFile(Crypto.sha256(jpeg)))
+        let fetched = await server.downloads.values.reduce(0, +)
+        try FileManager.default.removeItem(at: file)
+        await ben.engine.publishAll()
+        try await eventually("the picture was fetched again", seconds: 30) { await server.downloads.values.reduce(0, +) > fetched }
+        try await eventually("the file is back and the photo shows", seconds: 30) {
+            let shown = await photo(ben, of: group)
+            return FileManager.default.fileExists(atPath: file.path) && shown == jpeg
+        }
+        let store = try #require(await ben.engine.store)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND avatar_attachment_id IS NOT NULL AND photo_pending_id IS NULL", [group]) } == 1)
+        await stop(ana, ben)
+    }
+
     /// The notification's and the share sheet's picture of the group: its photo is in the App
     /// Group under the name the trust snapshot gives the conversation (protocol §14), and leaves
     /// with the photo.

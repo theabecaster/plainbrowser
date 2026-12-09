@@ -75,6 +75,11 @@ extension FixedChoices {
     /// Outbox waits after a failure with no answer (a timeout, no network, a 5xx): the same
     /// ladder as the stream, so one recovering server sees one retry rhythm.
     public static let messagesOutboxBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
+    /// After a write that had to commit failed (a full disk, an I/O error, a lock held past the
+    /// writer's wait), the outbox or the transfers rest this long before they try again, instead
+    /// of repeating the network call at once. Long enough not to spin on a disk that stays full,
+    /// short enough that a send whose answer is already known is stored soon after space frees.
+    public static let messagesWriteRetryDelay: TimeInterval = 15
     /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
     /// person wants to know within minutes.

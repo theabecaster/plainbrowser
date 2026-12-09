@@ -237,10 +237,10 @@ public final class FaviconService {
             return
         }
         if let database {
-            try? await database.saveFavicon(Favicon(host: key.site, data: data, updatedAt: .now))
+            do { try await database.saveFavicon(Favicon(host: key.site, data: data, updatedAt: .now)) } catch { WriteFailures.note("favicons.save", error) }
             // Cleared while it was written: the row goes too.
             guard isCurrent(number, for: key) else {
-                try? await database.removeFavicon(forHost: key.site)
+                do { try await database.removeFavicon(forHost: key.site) } catch { WriteFailures.note("favicons.remove", error) }
                 return
             }
         } else {

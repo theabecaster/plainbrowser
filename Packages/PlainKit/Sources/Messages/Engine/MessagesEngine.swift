@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import PerfSignposts
 import PlainSQLite
 import os
 
@@ -95,6 +96,35 @@ enum ProfilePending: String, Codable, Sendable {
 actor MessagesEngine: MessagesBackend {
     static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages")
 
+    /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
+    /// code in public: a database error's text can carry a row's content, so its description is
+    /// private. A database error goes through `WriteFailures`, the one point for failed writes.
+    nonisolated static func logFailure(_ site: StaticString, _ error: any Error) {
+        if error is DatabaseError {
+            WriteFailures.note(site, error)
+            return
+        }
+        let kind: String
+        switch error {
+        case APIError.transport: kind = "no answer"
+        case APIError.http(let status, let code, _, _):
+            kind = "http \(status) \(publicCode(code))"
+        default:
+            let e = error as NSError
+            kind = "\(e.domain) \(e.code)"
+        }
+        log.error("\(site, privacy: .public) failed: \(kind, privacy: .public) \(String(describing: error), privacy: .private)")
+    }
+
+    /// A server error code fit for a public log: the server's own short constant (`[a-z0-9_]`, at
+    /// most 40 bytes), else "?". Anything else the server sent may echo what was asked.
+    nonisolated static func publicCode(_ code: String?) -> String {
+        guard let code, !code.isEmpty, code.utf8.count <= 40,
+              code.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || $0 == "_" || ("0"..."9").contains($0) })
+        else { return "?" }
+        return code
+    }
+
     let config: MessagesEngineConfiguration
     let api: MessagesAPI
     nonisolated let apiBaseURL: URL
@@ -152,6 +182,10 @@ actor MessagesEngine: MessagesBackend {
     /// One outbox drain at a time: the active loop's and a background send's never interleave.
     var draining = false
     var drainAgain = false
+    /// A send's answer could not be stored: the outbox rests for `messagesWriteRetryDelay`
+    /// before it looks again, for every caller (the active loop and a background send alike), so
+    /// the same item is never posted again and again while writes fail.
+    var outboxResting = false
     /// The push token and environment the server last confirmed; nil until it does, so a failed
     /// upload is tried again on the next connect.
     var pushSentKey: String?
@@ -472,7 +506,7 @@ actor MessagesEngine: MessagesBackend {
             own = OwnIdentity(account: account, device: device, handle: session.handle)
             writeSessionFile(signedIn: true)
         } catch {
-            Self.log.error("store open failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.storeOpen", error)
             self.session?.enrolled = false
         }
     }
@@ -529,7 +563,7 @@ actor MessagesEngine: MessagesBackend {
         guard active, !updateRequired, let session, !session.invalid, !session.banned, let token, session.handle != nil else { return }
         if !session.enrolled || store == nil {
             do { try await runEnrollment(replaceKey: false) } catch {
-                Self.log.error("enroll failed: \(String(describing: error), privacy: .public)")
+                Self.logFailure("messages.enroll", error)
                 handleSessionError(error, token: token)
                 return
             }

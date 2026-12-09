@@ -28,7 +28,7 @@ extension MessagesEngine: HandoffOutbox {
             // mark has said what it had to. Kept when the file could not say it.
             if !same || ended != nil { MessagesSessionEndMark.remove(in: files, ifStill: nil) }
         } catch {
-            Self.log.error("session file write failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.sessionFile", error)
         }
         if !signedIn {
             // Sign Out and Delete Account delete the snapshot with the keys (plan §8).
@@ -228,7 +228,7 @@ extension MessagesEngine: HandoffOutbox {
                 CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
             }
         } catch {
-            Self.log.error("trust snapshot write failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.trustSnapshot", error)
             failClosed(files: files, own: own)
         }
     }
@@ -247,7 +247,7 @@ extension MessagesEngine: HandoffOutbox {
                 try FileManager.default.removeItem(at: files.trustSnapshot)
             }
         } catch {
-            Self.log.error("stale trust snapshot not removed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.trustSnapshotRemove", error)
         }
     }
 

@@ -25,10 +25,12 @@ extension MessagesEngine {
         let body = opened.body
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
-        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields) : nil
+        // One read of the account's keys, for the record and for what the effect erases.
+        let keys = accountDataKeys()
+        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields, keys: keys) : nil
         let waits = waitsSQL()
 
-        let result = try await store.write { db -> ApplyResult in
+        @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()
             defer { _ = result }
             // Step 11: the replay record commits with the effect.
@@ -581,8 +583,14 @@ extension MessagesEngine {
             }
             return result
         }
+        // What the effect erased leaves the log in the same transaction.
+        let result = try await store.write { db -> ApplyResult in
+            let result = try effect(db)
+            try Self.noteForget(result.forget, keys: keys, in: db)
+            return result
+        }
 
-        if !result.forget.isEmpty { await forget(result.forget) }
+        if !result.forget.isEmpty { Task { await self.flushHistory() } }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
@@ -628,7 +636,8 @@ extension MessagesEngine {
                     )
                 } catch { continue }
             }
-            _ = try? await store.write { db in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
+            // Lost, it is applied again at the next start, which sets the same effect again.
+            await store.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
         }
     }
 
@@ -678,7 +687,8 @@ extension MessagesEngine {
             }
             if !done.isEmpty {
                 let removed = done
-                _ = try? await store.write { db in
+                // Lost, the next sweep finds the files gone and removes the records then.
+                await store.attempt("messages.fileRemovalDone") { db -> Void in
                     for name in removed { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
                 }
             }

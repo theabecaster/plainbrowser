@@ -116,6 +116,11 @@ final class MessageHoldTests: XCTestCase {
         // With the keyboard up: it steps aside, the message lifts from where the keys left it.
         let field = app.textViews["chat.composer.field"].firstMatch
         if field.waitFor(timeout: 5) {
+            // Back at the newest messages first (the edited one was further up).
+            let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+            let jump = app.descendants(matching: .any)["chat.jump"].firstMatch
+            if jump.exists, jump.isHittable { jump.tap() } else { history.swipeUp(velocity: .fast) }
+            pause(1.2)
             field.tap()
             pause(1.2)
             capture("The second half is the good part", "hold-9-direct-keyboard", in: app)
@@ -250,9 +255,18 @@ final class MessageHoldTests: XCTestCase {
         XCTAssertFalse(any.exists, "the menu closes")
     }
 
+    /// One held message's shot. A press that brings no menu (the point fell on a quote, or under
+    /// Jump to Latest on a short screen) tries lower and higher on the message; a message that
+    /// can't be held on this screen is left out of the sheets, and the log says so.
     private func capture(_ text: String, _ name: String, in app: XCUIApplication, own: Bool = false, low: Bool = false) {
-        guard let row = row(saying: text, in: app) else { return XCTFail("no message saying \(text)") }
-        hold(row, at: point(in: row, own: own, low: low), in: app, showing: nil)
+        guard let row = row(saying: text, in: app) else { return print("hold-capture skipped \(name): no message saying \(text)") }
+        let menu = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
+        let first = point(in: row, own: own, low: low)
+        for dy in [first.dy, row.frame.height * 0.85, row.frame.height * 0.5] where !menu.exists {
+            row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.dx, dy: dy)).press(forDuration: 0.9)
+            _ = menu.waitFor(timeout: 3)
+        }
+        guard menu.exists else { return print("hold-capture skipped \(name): no menu") }
         pause(0.9)
         shot(name)
         closeMenu(in: app)

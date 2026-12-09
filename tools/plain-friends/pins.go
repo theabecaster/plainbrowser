@@ -194,9 +194,17 @@ func (f *Friend) learnHistory(ctx context.Context, account proto.ID) error {
 // recipients are the current, non-dormant devices of an account, each
 // with the verified prekey whose window holds now (protocol §7 rule 3).
 func (f *Friend) recipients(ctx context.Context, account proto.ID) ([]Recipient, error) {
-	d, err := f.c.Devices(ctx, account)
-	if err != nil {
-		return nil, err
+	return f.recipientsWith(ctx, account, nil)
+}
+
+// recipientsWith is recipients from a devices read already made (nil:
+// read it now), so team mode reads it without holding the state lock.
+func (f *Friend) recipientsWith(ctx context.Context, account proto.ID, d *api.Devices) ([]Recipient, error) {
+	if d == nil {
+		var err error
+		if d, err = f.c.Devices(ctx, account); err != nil {
+			return nil, err
+		}
 	}
 	if d.Deleted || d.List == nil {
 		return nil, nil

@@ -28,6 +28,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"plainbrowser.com/plain-friends/proto"
 )
@@ -99,7 +100,7 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 1
 	}
 	defer db.Close()
-	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off", ReplicaMetrics: replicaMetrics(getenv),
+	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off", ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
 		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
 	switch cmd {
@@ -411,6 +412,9 @@ func (t *Team) cmdFeedback(o *cliOut, c cliArgs) error {
 		if err != nil {
 			return errors.New("--text must be base64url")
 		}
+		if !utf8.Valid(b) {
+			return errors.New("--text is not valid UTF-8")
+		}
 		key, err := t.reply(n, string(b), c.flags["place"])
 		if err != nil {
 			return err
@@ -580,7 +584,7 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 	osExit = func(code int) { db.Close(); os.Exit(code) }
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := t.startWorkers(ctx); err != nil {
+	if err := t.startWorkers(ctx, f); err != nil {
 		logger.Print("plain-team: ", err)
 		return 1
 	}

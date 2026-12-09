@@ -59,8 +59,6 @@ func (t *Team) runMail(ctx context.Context) {
 	if t.mail == nil {
 		return
 	}
-	t.mailMu.Lock()
-	defer t.mailMu.Unlock()
 	if err := t.expireAmbiguous(); err != nil {
 		t.fatal(fmt.Errorf("mail: %w", err))
 		return
@@ -88,13 +86,32 @@ func (t *Team) runMail(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		ok, err := t.reserveMail(d.key, d.kind)
+		res, prevFirst, err := t.reserveMail(d.key, d.kind)
 		if err != nil {
 			t.fatal(fmt.Errorf("mail: %w", err))
 			return
 		}
-		if !ok {
+		switch res {
+		case reserveFull:
 			return // the day's share is used: tomorrow
+		case reserveGone:
+			continue // withdrawn meanwhile (a deletion)
+		}
+		if t.gate != nil {
+			// The payload, its key, the first attempt's time and the place in
+			// the share are in the replica before Resend sees the key, so a
+			// restore never sends this mail again under another key or
+			// outside the key's life.
+			wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			ok := t.gate.Wait(wctx, time.Now())
+			cancel()
+			if !ok {
+				if err := t.unreserveMail(d.key, prevFirst); err != nil {
+					t.fatal(fmt.Errorf("mail: %w", err))
+				}
+				t.log.Printf("mail %s: waiting for the replica", d.key)
+				return
+			}
 		}
 		sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err = t.mail.Send(sctx, Mail{Key: d.key, Subject: d.subject, Text: d.body})
@@ -142,12 +159,25 @@ func (t *Team) expireAmbiguous() error {
 
 // reserveMail takes one attempt from today's share before the attempt; a
 // report keeps one place for today's digest until the digest went.
-func (t *Team) reserveMail(key, kind string) (bool, error) {
+const (
+	reserved = iota
+	reserveFull
+	reserveGone
+)
+
+func (t *Team) reserveMail(key, kind string) (int, int64, error) {
 	tx, err := t.db.Begin()
 	if err != nil {
-		return false, err
+		return 0, 0, err
 	}
 	defer tx.Rollback()
+	var prevFirst int64
+	if err := tx.QueryRow(`SELECT first_try FROM mail WHERE key = ? AND state = 'ready'`, key).Scan(&prevFirst); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return reserveGone, 0, nil
+		}
+		return 0, 0, err
+	}
 	day := t.day()
 	var sent int
 	tx.QueryRow(`SELECT sent FROM mail_days WHERE day = ?`, day).Scan(&sent)
@@ -160,16 +190,34 @@ func (t *Team) reserveMail(key, kind string) (bool, error) {
 		}
 	}
 	if sent >= t.daily()-reserve {
-		return false, nil
+		return reserveFull, 0, nil
 	}
 	if _, err := tx.Exec(`INSERT INTO mail_days (day, sent) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET sent = sent + 1`, day); err != nil {
-		return false, err
+		return 0, 0, err
 	}
-	if _, err := tx.Exec(`UPDATE mail SET state = 'sending', tries = tries + 1,
-		first_try = CASE first_try WHEN 0 THEN ? ELSE first_try END WHERE key = ?`, t.ms(), key); err != nil {
-		return false, err
+	if _, err := tx.Exec(`UPDATE mail SET state = 'sending', tries = tries + 1, res_day = ?,
+		first_try = CASE first_try WHEN 0 THEN ? ELSE first_try END WHERE key = ? AND state = 'ready'`, day, t.ms(), key); err != nil {
+		return 0, 0, err
 	}
-	return true, tx.Commit()
+	return reserved, prevFirst, tx.Commit()
+}
+
+// unreserveMail undoes a reservation that was never used (the replica did
+// not take it in time): its place goes back to its own day.
+func (t *Team) unreserveMail(key string, prevFirst int64) error {
+	tx, err := t.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE mail_days SET sent = max(sent - 1, 0) WHERE day = (SELECT res_day FROM mail WHERE key = ?)`, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE mail SET state = 'ready', tries = max(tries - 1, 0), first_try = ?, res_day = '' WHERE key = ? AND state = 'sending'`,
+		prevFirst, key); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // mailAnswered records an attempt's end.
@@ -201,7 +249,8 @@ func (t *Team) mailAnswered(key, kind string, sendErr error) error {
 	}
 	t.log.Printf("mail %s: %v", key, me)
 	if !me.ambiguous {
-		if _, err := tx.Exec(`UPDATE mail_days SET sent = max(sent - 1, 0) WHERE day = ?`, t.day()); err != nil {
+		// The refund goes back to the day the place was taken from.
+		if _, err := tx.Exec(`UPDATE mail_days SET sent = max(sent - 1, 0) WHERE day = (SELECT res_day FROM mail WHERE key = ?)`, key); err != nil {
 			return err
 		}
 	} else if _, err := tx.Exec(`UPDATE mail SET ambiguous = 1 WHERE key = ?`, key); err != nil {
@@ -397,8 +446,16 @@ func (t *Team) dropFromDigests(tx *sql.Tx, account string) error {
 			}
 			continue
 		}
+		// A digest that was tried may have gone: its other reports are not
+		// sent again as new; the next digest lists them as "may have been sent".
+		var tries, ambiguous int
+		tx.QueryRow(`SELECT tries, ambiguous FROM mail WHERE key = ?`, d.key).Scan(&tries, &ambiguous)
+		back := `UPDATE mail SET state = 'queued', note = '' WHERE state = 'digested' AND key IN (` + members + `)`
+		if tries > 0 || ambiguous == 1 || d.state == "sending" || d.state == "unknown" {
+			back = `UPDATE mail SET state = 'unknown', listed = 0, note = '' WHERE state = 'digested' AND key IN (` + members + `)`
+		}
 		for _, q := range []string{
-			`UPDATE mail SET state = 'queued', note = '' WHERE state = 'digested' AND key IN (` + members + `)`,
+			back,
 			`UPDATE mail SET listed = 0 WHERE state IN ('failed', 'unknown') AND key IN (` + members + `)`,
 			`DELETE FROM mail WHERE key = ?`,
 			`DELETE FROM digest_members WHERE digest_key = ?`,

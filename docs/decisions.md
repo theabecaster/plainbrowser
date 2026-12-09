@@ -15069,12 +15069,14 @@ test friends' protocol code; only its `main` differs (`team_main.go`, build tag)
 - **Litestream 0.3.13** (Apache-2.0), in the container only, not linked: the smallest way to
   make one SQLite file survive a lost volume. Version 0.3 because 0.5 removed `age` encryption
   (it refuses the block at start). Litestream 0.3 keeps no file with the replica's position but
-  serves it as metrics (`litestream_replica_wal_index`, `_offset`, `litestream_sync_count`) on a
-  local address; the bot reads those and the shadow WAL's end on the volume, and treats a commit
-  as replicated once the replica reaches the shadow WAL's end as of the second sync after the
-  commit (`team_replica.go`). Queue acknowledgements, welcomes, replies, "fixed" lines and the
-  operator's "accepted" wait for it (review round 1). Its limit: it trusts Litestream's gauges;
-  if the metrics cannot be read nothing is acknowledged.
+  serves it as metrics (`litestream_replica_wal_index`, `_offset`, set only after an upload
+  succeeds) on a local address. After the commits it covers, the bot commits a random marker;
+  once Litestream copies it into the shadow WAL on the volume, the end of the frame holding it is
+  the target, and the replica's position past it (in the same generation) confirms every commit
+  before the marker (`team_replica.go`; round 2: no sync counter is read, since a failed sync
+  counts too). Queue acknowledgements, welcomes, replies, "fixed" lines, every mail attempt and
+  the operator's "accepted" wait for it. Its limit: it trusts Litestream's position gauges; if
+  they cannot be read nothing is acknowledged.
 - **Keys from sealed seeds:** account key, device key and prekeys come from three 32-byte
   variables; the device id is derived from the device seed, and each prekey from the prekey
   seed and its 7-day window on a fixed grid (`HKDF-SHA256(seed, "plain.team.prekey.v1/<w>")`).
@@ -15099,14 +15101,25 @@ test friends' protocol code; only its `main` differs (`team_main.go`, build tag)
   hours and stores no refused request, so a refused attempt (4xx) gives its place back and is
   retried for 3 days, then "could not be mailed"; an attempt with no clear answer (none, 5xx, a
   409 while another runs, a crash mid-attempt) is retried only within 23 hours of the first,
-  then named in the next digest as "may have been sent". Both list the text. A digest records
-  which mails it holds; a deletion withdraws an unsent digest holding the person's words and the
-  next one is made under a new key (new bytes, new key).
-- **Work off the receive loop** (review round 1): the assistant's calls and the mail run in
-  workers with durable claims (questions `asking`, mail `sending`); the outbox needs the
-  protocol state, which has one owner, so it runs on the loop in slices of at most 2 s, yields
-  to any waiting queue row, and bounds each send (15 s, an answer by its question's deadline).
-  A question's one deadline is its expiry, never past the server's row time plus 5 s.
+  then named in the next digest as "may have been sent". Both list the text. Each attempt waits
+  for the replica before Resend sees its key, and a refund goes back to the day its place was
+  taken from. A digest records which mails it holds; a deletion withdraws an unsent digest
+  holding the person's words; if that digest was tried, its other reports are listed as "may
+  have been sent" rather than sent again as new; the next digest has a new key. A report's
+  retention reaches every mail copy of its words, whatever the mail's state.
+- **Operator input:** a reply's text must be valid UTF-8; `--place` must be a help catalog id
+  (the app's `HelpPlace` list, kept equal by a test, or a newer build's help bundle's `places`).
+- **A cancelled greeting** (the server refuses Plain Team's first bundle in a DM with 403
+  `not_allowed`) is done: the outbox row closes, never retried.
+- **Work off the receive loop** (review rounds 1 and 2): the assistant's calls, the mail, the
+  outbox, the replica gate and the daily deletion check run in workers. The protocol state has
+  one owner lock (`Friend.mu`): the receive loop holds it except while it waits; a worker takes
+  it only for state work (sealing, pinning lists it already read, applying commits) and never
+  across its own requests, which use a copy of the session. A question's one deadline is set
+  when it is taken (its expiry, never past the server's row time plus 5 s); the assistant's
+  budget runs from the server's row time, and the outbox row carries the shortened deadline.
+  An answer is written only while its question's claim stands: a purge or a withdrawn consent
+  deletes the claim. Questions are erased past their deadline whether or not the assistant is on.
 - **A typed body's work comes first:** the envelope's replay record and seq are kept only after
   its handler's work is saved, so a handler that must run again (a consent the assistant could
   not save) sees the envelope again. Reports from

@@ -104,6 +104,7 @@ type Send struct {
 	Notify     func(account proto.ID) uint8
 	To         func(account proto.ID) bool // nil: every member
 	Device     *proto.ID                   // set: only this device of the To accounts (team_a)
+	Devices    map[proto.ID]*api.Devices   // devices reads made beforehand (team mode); missing ones are read
 	Reply      *proto.Reply
 	RetractSeq *int64
 }
@@ -174,7 +175,7 @@ func (f *Friend) seal(ctx context.Context, cs *ConvState, client proto.ID, s Sen
 		if !own && s.To != nil && !s.To(m.Account) {
 			continue
 		}
-		rs, err := f.recipients(ctx, m.Account)
+		rs, err := f.recipientsWith(ctx, m.Account, s.Devices[m.Account])
 		if err != nil {
 			return nil, fmt.Errorf("devices of %s: %w", m.Account, err)
 		}

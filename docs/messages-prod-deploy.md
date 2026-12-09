@@ -453,6 +453,7 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
 | `PLAIN_TEAM_AI_PROVIDER`, `PLAIN_TEAM_AI_MODEL`, `PLAIN_TEAM_AI_KEY` | Read by the assist package (§18); the key is the one the owner made |
 | `PLAIN_TEAM_BUCKET_NAME`, `PLAIN_TEAM_BUCKET_ENDPOINT`, `PLAIN_TEAM_BUCKET_REGION`, `PLAIN_TEAM_BUCKET_ACCESS_KEY_ID`, `PLAIN_TEAM_BUCKET_SECRET_ACCESS_KEY` | Step 1, as references |
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
+| `PLAIN_TEAM_HELP_DIR` | The shipped help bundles (`help-<build>.json`), as the assist package reads them; `feedback reply --place` also takes a newer build's places from them |
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
    (`/data/plain-team.db`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
@@ -468,9 +469,10 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
 
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
 start script restores the file from the bucket. The bot acknowledges a queue row, sends a
-welcome, reply or "fixed" line, and answers an operator's reply "accepted" only once Litestream's
-replica holds the commit (it reads the replica's position from Litestream's local metrics and
-the shadow WAL on the volume), so whatever the restore lacks is still on the server and comes
+welcome, reply or "fixed" line, hands a mail to Resend, and answers an operator's reply
+"accepted" only once Litestream's replica holds the commit (it commits a marker after the work,
+finds it in the shadow WAL on the volume, and waits until the replica's position in Litestream's
+local metrics passes it), so whatever the restore lacks is still on the server and comes
 again, and nothing that went is sent a second time. Answers to questions are the exception: they
 live 5 s, and the app drops a second answer. If Litestream's metrics cannot be read, nothing is
 acknowledged and `status` says the replica is not in step: rows wait on the server (30 days),

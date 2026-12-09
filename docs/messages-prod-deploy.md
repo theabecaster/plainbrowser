@@ -409,3 +409,71 @@ list at `DEPLOYED`'s newest entry (the last good one), then the same encode, set
 
 A redeploy after a promotion that has migrated is still the same build, so it is safe; never
 redeploy an older build (section 9, "Fix forward").
+
+## 11. Plain Team (`plain-team`, 2026-12-09, team-friend-bot)
+
+The help assistant account's bot (`docs/research/team-friend-design.md` §8) as its own Railway
+service. Do these by hand, in this order; nothing here is created by the branch. Values never go
+in a file, a commit, a log or a chat: generate them locally and pipe them into
+`railway variables set … --skip-deploys` from stdin.
+
+**Before:** the server side of the design is deployed (`POST /v1/auth/team`, `team_greet` rows,
+migrations 0036 and up), and the Plain Team account exists in production with its handle. The
+bot's binary is built with the `assist` package (`-tags plainteam,assist`, the Dockerfile's
+default), so it must be in the tree.
+
+1. **Bucket** for the replica: a new private Railway bucket in `plainbrowser-prod`, separate
+   from the server's. Its credentials fill `PLAIN_TEAM_BUCKET_*` below.
+2. **Service** `plain-team` in `plainbrowser-prod`: GitHub repo, root directory
+   `/tools/plain-friends`, config file `/tools/plain-friends/deploy/railway.json` (Dockerfile
+   build, one replica, restart on failure), branch `server-prod` (it moves only with the
+   server's promotion, section 9). Settings, Resources: **0.25 vCPU, 256 MB**. Settings: no
+   public domain, no healthcheck path (the bot serves no HTTP).
+3. **Volume**: attach one to `plain-team`, mount path `/data`, 1 GB. A volume makes Railway stop
+   the old deployment before starting the new one, so there are never two bots.
+4. **Keys and the secret** (32 random bytes each, base64url: `openssl rand -base64 32 | tr '+/'
+   '-_' | tr -d '='`): `PLAIN_TEAM_SECRET` (the same value, set on `plain-server` too, which
+   stores only its hash), `PLAIN_TEAM_ACCOUNT_KEY_SEED`, `PLAIN_TEAM_DEVICE_KEY_SEED`,
+   `PLAIN_TEAM_PREKEY_SEED`. The three seeds are Plain Team's identity: keep a copy in the
+   private runbook's sealed store. Changing a seed is a key change every person sees (the
+   rotation plan, §7.3), so they are set once.
+5. **The age key** for the replica: `age-keygen` locally; `PLAIN_TEAM_AGE_IDENTITY` is the
+   `AGE-SECRET-KEY-…` line, `PLAIN_TEAM_AGE_RECIPIENT` the `age1…` public key. Keep the
+   identity in the sealed store too: without it the replica cannot be restored.
+6. **Variables** on `plain-team`, by name:
+
+| Variable | Value |
+|---|---|
+| `PLAIN_TEAM_ACCOUNT_ID` | The Plain Team account's id (`plain-server`'s `PLAIN_TEAM_ACCOUNT`) |
+| `PLAIN_TEAM_SECRET`, `PLAIN_TEAM_ACCOUNT_KEY_SEED`, `PLAIN_TEAM_DEVICE_KEY_SEED`, `PLAIN_TEAM_PREKEY_SEED` | Step 4 |
+| `PLAIN_TEAM_MAIL_KEY` | A new **sending-only** Resend key (Resend, API keys, permission "Sending access", domain `plainbrowser.com`) |
+| `PLAIN_TEAM_MAIL_TO` | The owner's inbox for bug reports |
+| `PLAIN_TEAM_MAIL_DAILY` | Unset (2) on Resend's free plan; raise it after Resend Pro |
+| `PLAIN_TEAM_AI` | Unset (`on`); `off` is the kill switch: the bot never calls the provider |
+| `PLAIN_TEAM_AI_PROVIDER`, `PLAIN_TEAM_AI_MODEL`, `PLAIN_TEAM_AI_KEY` | Read by the assist package (§18); the key is the one the owner made |
+| `PLAIN_TEAM_BUCKET_NAME`, `PLAIN_TEAM_BUCKET_ENDPOINT`, `PLAIN_TEAM_BUCKET_REGION`, `PLAIN_TEAM_BUCKET_ACCESS_KEY_ID`, `PLAIN_TEAM_BUCKET_SECRET_ACCESS_KEY` | Step 1, as references |
+| `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
+
+   Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
+   (`/data/plain-team.db`), `PLAIN_TEAM_ACK_LAG` (3 s when the bucket is set, else 0).
+
+7. **Deploy** (`railway up` is not used; the service follows `server-prod`). The log says
+   "bound to device …" or "published identity …", then "event stream connected". If the bucket
+   is unset it says the state lives on the volume only: set it before people rely on the bot.
+8. **Check**: `railway ssh --service plain-team -- plain-team status --json` shows `"healthy":
+   true` within a minute. Send a test report from a TestFlight build on a staff account: it is
+   mailed at once (the day's first), `plain-team feedback list` shows it, and a `feedback reply`
+   comes back in the chat as Abe.
+
+**What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
+start script restores the file from the bucket, losing at most the last second; rows are
+acknowledged only once their save is 3 s old (three replica sync intervals), so anything in that
+second is still on the server and comes again. This lag is an approximation: the bot does not
+read Litestream's replicated position. Both lost: the bot signs in as the same device (its keys
+come from the seeds), reads what the server still queues, and keeps no reports or replies that
+were already acknowledged; tell the owner. A server database restore: the bot halts (exit 2,
+`state` "halted"); after the restore is settled, `plain-team new-device`, then redeploy.
+
+**Rollback.** Remove the service's active deployment (Railway, `plain-team`, Deployments). The
+app keeps answering from its own help; reports wait on the server (queue rows live 30 days), and
+the volume keeps the bot's state for the next deploy.

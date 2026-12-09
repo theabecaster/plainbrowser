@@ -139,7 +139,11 @@ extension WebViewPool {
             guard let self, let slot else { return }
             if let tab = slot.tab { self.endAppLinkWait(of: tab) } else { self.endAppLinkWindow(slot) }
         }
-        recognizer.onTap = { [weak slot] in slot?.appLinks.lastTap = .now }
+        recognizer.onTap = { [weak self, weak slot] in
+            guard let slot else { return }
+            slot.appLinks.lastTap = .now
+            self?.popupsSawTap(slot)
+        }
         slot.webView.addGestureRecognizer(recognizer)
         slot.appLinks.recognizer = recognizer
     }

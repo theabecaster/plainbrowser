@@ -4,6 +4,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Pop-ups held back without a tap (2026-12-09):** built on branch `popup-notice`, for the next
+  TestFlight once merged. From the feature gap audit, row 11: a page that opens a pop-up without a
+  tap gets one quiet toast, "Pop-up blocked", with Open (opens it as the page's tab); a long press
+  on Open, or Site Settings' Pop-ups, allows the site, remembered. docs/decisions.md, "Pop-ups".
 - **Inline completion: Browse for Me above the completed row (2026-12-09, branch
   `inline-completion`), owner's call, later.** While the field shows a completed address the
   Browse for Me row still sits first, above the completed page's row (the design round's minor:

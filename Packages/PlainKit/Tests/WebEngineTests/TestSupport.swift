@@ -177,6 +177,16 @@ final class FakeHost: EngineHost {
         return true
     }
 
+    /// Pop-up notices the shell was told of (the count held back each time), and whether the fake
+    /// shell says it showed them.
+    var popupNotices: [Int] = []
+    var showsPopupNotice = true
+    func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool {
+        guard showsPopupNotice else { return false }
+        popupNotices.append(count)
+        return true
+    }
+
     /// AutoFill: every offer the shell was told of (nil: put it away), and what sent forms held.
     var autoFillOffers: [AutoFillOffer?] = []
     var sentCaptures: [AutoFillCapture] = []
@@ -283,6 +293,7 @@ final class Harness {
         contentRules: (any UserContentRules)? = nil,
         tabStates: Bool = false,
         pageZooms: any SitePageZoomStore = InMemorySitePageZoomStore(),
+        popups: any SitePopupStore = InMemorySitePopupStore(),
         passkeysEnabled: Bool = false,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
         hiddenItems: any HiddenItemsStore = InMemoryHiddenItemsStore(),
@@ -312,6 +323,7 @@ final class Harness {
                 store: downloadStore
             ),
             pageZooms: pageZooms,
+            popups: popups,
             passkeysEnabled: passkeysEnabled,
             darkPages: darkPages,
             hiddenItems: hiddenItems,
@@ -384,6 +396,25 @@ enum Pages {
             return .html(page(title: "Opener", body: "<script>window.addEventListener('message', e => document.title = 'got ' + e.data)</script>"))
         case "/child":
             return .html(page(title: "Child", body: "<script>if (window.opener) window.opener.postMessage('hello', '*')</script>"))
+        case "/child-2", "/child-3", "/child-4", "/child-5":
+            return .html(page(title: "Child " + path.dropFirst(7), body: "<script>if (window.opener) window.opener.postMessage('hello', '*')</script>"))
+        case "/popper":
+            // A page that opens windows by itself, with no tap: `?n=` of them, the last one
+            // /child (it greets its opener), and with `&link` one more first, by a script's click
+            // on a `target=_blank` link.
+            let query = request.path.split(separator: "?").dropFirst().first.map(String.init) ?? ""
+            let count = query.split(separator: "&").compactMap { $0.hasPrefix("n=") ? Int($0.dropFirst(2)) : nil }.first ?? 1
+            let opens = (1..<max(1, count)).map { "window.open('/child-\($0 + 1)');" }.joined() + "window.open('/child');"
+            let link = query.contains("link")
+                ? "<a id=far href='/child-5' target=_blank>far</a><script>document.getElementById('far').click()</script>" : ""
+            return .html(page(title: "Popper", body: """
+                <script>window.addEventListener('message', e => document.title = 'got ' + e.data)</script>\(link)
+                <script>\(opens)</script>
+                """))
+        case "/popper-framed":
+            // The same page's pop-up from a frame of another site: the same server by its other name.
+            let port = request.headers["host"]?.split(separator: ":").last.map(String.init) ?? ""
+            return .html(page(title: "Framed Popper", body: "<iframe src='http://localhost:\(port)/popper'></iframe>"))
         case "/file.bin":
             return .data(Data(repeating: 7, count: 4096), type: "application/octet-stream",
                          headers: ["Content-Disposition": "attachment; filename=\"report.bin\""])

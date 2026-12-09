@@ -13865,6 +13865,84 @@ do; Return goes to github.com. No setting.
   keeps it; Right Arrow and Return take it). UI tests that typed a strict prefix of a page they
   had just visited ("/a" after "/article") now use another page, as a person would hit Backspace.
 
+
+## Pop-ups: held back without a tap, said once, allowed per site (2026-12-09, popup-notice lane)
+
+Plain blocked a page's pop-up without a tap silently (feature gap audit, row 11). Safari and
+Chrome say so and let the user open it. Owner approved the audit items, 2026-12-09.
+
+- **WebKit keeps the gate.** `javaScriptCanOpenWindowsAutomatically` stays off, so whether a
+  window opens is WebKit's own judgement of a user gesture (taps, keys, VoiceOver, Switch
+  Control), not a guess of Plain's. WKWebView has no public "this was a gesture" flag, so turning
+  the preference on and judging in `createWebViewWith` would have replaced that judgement with
+  Plain's tap timer. The preference is also shared by every web view's configuration, so it
+  cannot be set per site.
+- **How Plain hears of a refusal.** A small page-world script (`PopupWatch`) wraps `window.open`:
+  a call that returned null while the page had no transient activation
+  (`navigator.userActivation.isActive`) was refused. With `noopener` a null comes back either way,
+  so only the missing activation counts. A blank window (`window.open()`) is never
+  reported: there is nothing to show. Only http(s) and blob addresses are kept, at most
+  `FixedChoices.popupMaxURLLength`. It must run in the page's world to see the page's calls; a
+  page that posts its own report can only make Plain offer a window the page could have asked the
+  user to open anyway. Every frame, from document start. It leaves Apple Pay on: WebKit
+  dropped the rule that injected scripts disable Apple Pay in 2022, for the page world too
+  (docs/research/notes.md, "Apple Pay and injected scripts"); the audit's Apple Pay device check
+  covers this script as well. A page can see the wrapper or replace `window.open` itself; then
+  its refusals go unsaid, as before this change, and a forged report can only offer a window the
+  page could have asked the user to open anyway.
+- **One notice per page load** (`PagePopups`): "Pop-up blocked" (or "3 pop-ups blocked"), Open.
+  The toast's place and time (4 s), so it never covers the page's own controls longer. Later
+  refusals on the page are counted silently; the notice comes back only for one held back within
+  `FixedChoices.popupRetellAfterTap` (5 s) of a real tap on the page (`RealTapRecognizer`): the
+  user may be waiting for what the tap asked for, and a page trying on a timer never nags. Only
+  for the tab on screen with nothing over it (a sheet, the switcher, the search field, the reader,
+  the private lock). No haptic: nothing the user did was refused. The toast's words stop growing
+  where the pill's do, at the largest size that is not an accessibility one (all toasts): past
+  it, on an iPhone SE, the button took the pill's width and cut the message to its first letter.
+  A word that still can't fit beside the button is drawn a little smaller (to 80%), not cut.
+- **Review notes left open:** the toast's glass lets a page's text show faintly in dark mode (all
+  toasts, unchanged here); its exit is `Motion.quick` (all toasts). The Duo rows' Site Settings
+  captures show the simulator's stray keyboard (docs/feedback.md, Listen to Page).
+- **Open opens exactly one**: the one the notice spoke for (later ones held back silently never
+  replace it under the user's finger).
+  It runs `window.open` in the frame that asked, in Plain's own content world (the browser's
+  `window.open`, whatever the page did to its own), with the gesture WebKit gives an app's
+  script: the window goes through `createWebViewWith` and becomes the opener's child tab with
+  `window.opener`, as a sign-in needs. While that script runs, one child may open from the tab
+  and no second (`mayOpenChild`); opens run one at a time, each bound to its document, and only
+  while the frame still shows a document of the origin that asked (an iframe that went elsewhere
+  gets nothing). It is Plain's own open, so the per-tab rate limit for pages does not apply to
+  it. Always a new window (`_blank`), whatever name the page gave; of the page's window
+  features only two protections are kept, by a plain substring rule: if the string contains
+  `noopener` or `noreferrer` anywhere, in any case, the pop-up opens without an opener (and,
+  for `noreferrer`, without a referrer); otherwise it keeps its opener. No tokenizing and no
+  values: three review rounds in a row found a way a parser could drop a protection the page
+  asked for. The accepted trade is over-protection for odd strings: `noopener=0` or a word that
+  merely contains `noreferrer` also loses the opener. If a main frame's document is
+  gone, the address opens in a new tab (never for a frame, whose sandbox Plain can't see, nor a
+  blob).
+- **Allow Pop-ups per site**, remembered like the other site choices: a long press on Open
+  (Allow Pop-ups, which also opens the one held back) or Site Settings' Pop-ups, shown while the
+  site is allowed or once the page held one back. An allowed site's own frames open their
+  pop-ups by themselves, at most `FixedChoices.popupsOpenedPerPage` (3) per page load and
+  `popupsOpenedPerTab` (10) per tab across reloads, only from a page on screen, and never from a
+  tab that an allowed site itself opened (no chains); past that, held back and said as anywhere.
+  A frame of another site (an ad) never rides the allow, and the notice offers Allow only for a
+  pop-up of the page's own site. The site is the committed page's, not one still loading. The
+  choice is keyed by site (host without `www.`), as the other site choices, not by origin as
+  permissions are. A pop-up from a page out of sight never takes the screen: it waits beside its
+  opener in the list. A choice offered on one page never lands on the site the tab went to since.
+- **Stored** in the settings table (`popupsAllowedSites`, one site per line, like the pages
+  opened anyway): no migration. In memory at once, written behind in order with `ChoiceWrites`
+  (a failed write goes again until it lands), as every site choice. Not synced, as no site choice
+  is. Clear History and Data empties it in the same clear as the other choices. Private tabs read
+  the regular choice and keep their own for the private session (`LayeredPopupStore`).
+- **Left out:** a list of every pop-up held back (Chrome's); opening all of them; a global
+  setting; telling the user about pop-ups in a background tab. A script's click on a
+  `target=_blank` link with no tap is still refused silently: watching it was built and cut after
+  review round 3, because the link's address and `rel` can change around the click, so what Open
+  would replay (address, opener, referrer) could not be read reliably.
+
 ## The page sheet, simplified (2026-12-09, more-menu)
 
 Owner, 2026-12-09: "I think the menu when I press the three dots is getting a bit complicated;

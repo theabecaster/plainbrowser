@@ -86,6 +86,7 @@ struct SiteChoices {
     let contentModes: any SiteContentModeStore
     let pageZooms: any SitePageZoomStore
     let permissions: any SitePermissionStore
+    let popups: any SitePopupStore
 }
 
 /// A private session's Desktop Site choices over the persistent ones: it reads them, and keeps its

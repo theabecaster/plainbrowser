@@ -143,6 +143,12 @@ extension BrowserViewController {
     /// notification's tap): Messages comes up on it.
     public func openMessages(conversationID: String) {
         guard let id = UUID(uuidString: conversationID) else { return showMessages() }
+        // From a Passport over a sheet (Settings, Site Comments): the Passport has gone, and the
+        // sheet under it closes too, so the conversation never opens behind it (Messages doesn't
+        // show while a sheet is up).
+        if let sheet = presentedViewController, !sheet.isBeingDismissed {
+            return closeSheet { [weak self] in self?.showMessages(opening: id) }
+        }
         showMessages(opening: id)
     }
 

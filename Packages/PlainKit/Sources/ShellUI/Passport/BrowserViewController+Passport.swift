@@ -39,7 +39,11 @@ extension BrowserViewController {
         guard let service = PassportHost.shared.installedService else { return nil }
         return SettingsPassport(service: service) {
             Signposts.signposter.emitEvent(Signposts.settingsPassport)
-            PassportHost.shared.present(onClosed: {})
+            // A sign-in here skips the host's onSignedIn and onSignedUp (they open Messages), so
+            // it keeps their one lasting effect: the Messages update intro never comes after one.
+            PassportHost.shared.present(onClosed: { [weak service] in
+                if service?.account.account != nil { UpdateIntroGate.markSeen(.messages) }
+            })
         }
     }
 

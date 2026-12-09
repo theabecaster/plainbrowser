@@ -16,12 +16,13 @@ final class SettingsCaptureTests: XCTestCase {
         attachEveryScreen("settings-top")
 
         let passport = app.buttons["settings.passport"]
-        if passport.exists {
-            passport.tap()
-            pause(1.2)
-            attachEveryScreen("settings-passport-signed-out")
-            closeTopSheet(app)
-        }
+        XCTAssertTrue(passport.waitFor(timeout: 3), "the way in to Messages leads Settings")
+        XCTAssertEqual(passport.label, "Messages, Message friends who use Plain.")
+        passport.tap()
+        pause(1.2)
+        attachEveryScreen("settings-passport-signed-out")
+        closePassport(app)
+        XCTAssertTrue(passport.isHittable, "Done comes back to Settings")
 
         for (row, name) in [
             ("settings.searchEngine", "settings-search-engine"), ("settingsAppIcon", "settings-app-icon"),
@@ -30,7 +31,9 @@ final class SettingsCaptureTests: XCTestCase {
         ] {
             let element = app.buttons[row]
             for _ in 0..<6 where !(element.exists && element.isHittable) { sheet.swipeUp() }
-            guard element.exists, element.isHittable else { continue }
+            // App Icon shows only where the icon can change; every other row is always there.
+            if row == "settingsAppIcon", !element.exists { continue }
+            XCTAssertTrue(element.isHittable, "\(row) is in Settings")
             element.tap()
             pause(0.8)
             attachEveryScreen(name)
@@ -60,8 +63,8 @@ final class SettingsCaptureTests: XCTestCase {
         passport.tap()
         pause(1.2)
         attachEveryScreen("settings-passport-signed-in")
-        closeTopSheet(app)
-        XCTAssertTrue(passport.waitFor(timeout: 3), "Done comes back to Settings")
+        closePassport(app)
+        XCTAssertTrue(passport.isHittable, "Done comes back to Settings")
     }
 
     // MARK: Helpers
@@ -71,8 +74,7 @@ final class SettingsCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainAutoFillSeed", "address,cards", "-PlainPassport", scenario] + extra
         app.launch()
         // The scripted Passport shows itself at launch: it goes first, so Settings opens from the page.
-        pause(2)
-        closeTopSheet(app)
+        closePassport(app)
         return app
     }
 
@@ -89,11 +91,13 @@ final class SettingsCaptureTests: XCTestCase {
         return sheet
     }
 
-    /// The topmost sheet's Done (the Passport's, over Settings or the page).
-    private func closeTopSheet(_ app: XCUIApplication) {
-        let done = app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@", "Done", "Done"))
-        guard done.count > 0 else { return }
-        done.element(boundBy: done.count - 1).tap()
-        pause(1)
+    /// The Passport's Done (over Settings or the page); it must be up, and it must go.
+    private func closePassport(_ app: XCUIApplication) {
+        let passport = app.otherElements["passportSheet"]
+        XCTAssertTrue(passport.waitFor(timeout: 10), "the Passport is up")
+        pause(0.8)
+        passport.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(passport.waitForNonExistence(timeout: 5), "the Passport went")
+        pause(0.6)
     }
 }

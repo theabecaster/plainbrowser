@@ -371,9 +371,11 @@ brands or real people appear.
 | iPad 13" | Yes (the app runs on iPad; 12.9" and 11" scale from it) | 2064x2752 portrait | iPad Pro 13-inch (M5) | `APP_IPAD_PRO_3GEN_129` |
 | iPhone Duo | Optional now, required from April 2027; adds the "made for iPhone Duo" badge | inner 2853x2007 landscape | iPhone Duo, opened in Device Hub | Asset Library, `APP_SCREENSHOT` / `IPHONE_DUO_PROFILE` |
 
-Uploaded 2026-12-07 (second pass, after a Codex design review against `docs/ui-motion.md`,
-`docs/ui-reference.md` and Brand/identity.md), all processed (`COMPLETE`, placements `ACTIVE`):
-iPhone 8, iPad 7, Duo 8, in this order:
+Uploaded 2026-12-09 (third pass: every image captured again from `dev` ec890a58 with
+`scripts/store-shots.sh`, each read before upload, all `COMPLETE` on read-back), replacing the
+second pass of 2026-12-07, whose images showed the bar before Messages moved beside the tabs
+button, a chat with "Read" where a group now shows faces, and the old Reader pill. iPhone 8,
+iPad 7, Duo 8, in this order:
 
 | # | Headline | iPhone 6.9" | iPad 13" | Duo inner |
 |---|---|---|---|---|
@@ -387,10 +389,12 @@ iPhone 8, iPad 7, Duo 8, in this order:
 | 8 | Two pages, side by *side*. | (wide only) | long read + recipe split | same |
 | 9 | Every tab, one *tap* away. | Tab switcher, recipe in front | (phone only) | (phone only) |
 
-Known, from the app itself (not the frames): the iPhone 27.2 runtime draws the status bar's
-override as "09:41" (the Duo's draws "9:41"); the phone's Reader pill reads "…ader —
-longwalk.example" (the Messages glyph squeezes "Reader"); on the Duo's inner screen the private
-start page's mark sits close under the tab strip.
+Known, from the app itself (not the frames): on the Duo's inner screen the private start page's
+mark sits close under the tab strip, and the Duo's Add Friends image ends inside the request's
+card, above the Nearby list its headline names (the iPhone image shows it). The Add Friends
+scene's card is a made-up `longwalk.example` page (it named a real trail site until 2026-12-09).
+A capture can catch a page mid-load (one did on 2026-12-09: a blank first image): read every
+framed PNG, and run `--only iphone` again when one is wrong.
 
 - No plainbrowser.com page appears: its home page has "Android · Coming soon", and screenshots
   must not name other mobile platforms (Guideline 2.3.10).

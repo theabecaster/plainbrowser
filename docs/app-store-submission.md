@@ -231,7 +231,7 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (3924 bytes of 4,000 with the placeholder; the pasted code is shorter) |
+| Notes | Below (3719 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS and iPadOS 27.2 or later). Free, no purchases, no ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
@@ -261,7 +261,7 @@ DELETE ACCOUNT
 Messages, your picture (top right), Delete Account (last row). It may ask for the same code. If you delete the demo account, write to us and we restore it within hours.
 
 DEFAULT BROWSER
-Settings > Apps > Default Apps > Browser App > Plain. Links open straight to their page. One exception: a link to a single post on YouTube, X, Instagram, TikTok, Reddit, Threads, Facebook or Spotify opens in Post View, the platform's own official embed of that post under a header; Show Website in the header loads the page. Links an installed app claims still open in that app.
+Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to their page. Links an installed app claims still open in that app.
 
 BACKGROUND AUDIO
 Open en.wikipedia.org/wiki/Web_browser, tap More (•••), then Listen to Page. Lock the screen: the system voice keeps reading, with Now Playing controls on the lock screen. To stop: the headphones in the address field, Stop Listening. A page's own audio also plays on, as in Safari; a video pauses when you leave Plain unless it is in Picture in Picture or on AirPlay.
@@ -330,25 +330,14 @@ Differentiate Without Color, Captions and Audio Descriptions are No until someon
 evaluation criteria over the common tasks. Publish from App Store Connect > Accessibility, or
 `PATCH /v1/accessibilityDeclarations/<id>` with `publish: true`.
 
-## Post View and the default-browser rule (the owner decides)
+## Post View and the default-browser rule (decided 2026-12-09)
 
-- **Today:** a link to a single post on YouTube, X, Instagram, TikTok, Reddit, Threads, Facebook
-  or Spotify that arrives from another app (Plain as default browser), a chat, another site or
-  the address field opens in Post View: the platform's official embed under Plain's header, with
-  Show Website for the real page. An installed app that claims the link gets it first.
-- **The rule:** a default browser "must navigate directly to the specified destination and
-  render the expected web content". No rejection for this was found, either way; what is at
-  stake if a reviewer objects is the entitlement.
-- **Option A (keep, what 1.0 does unless the owner says otherwise):** the notes' DEFAULT BROWSER
-  block says it plainly, and the reply is ready (`build/store-1-0-proof/review-risk-audit.md`,
-  question 6).
-- **Option B (safest):** a link that arrives from another app loads the real page and offers
-  Post View in the pill, as Reader is offered; Post View stays automatic for chat links, cards
-  and typed addresses. A small change in `NavigationRules`' Post View decision, one lane.
-- **Recommendation:** B before Submit if a day is available, else A now with B built and ready
-  as the answer to a rejection. A costs at most one review round; nobody loses the entitlement
-  on a first notice.
-- Nothing was changed in the app for this (lead's instruction, 2026-12-09).
+Owner: "Real page for outside links." A link that another app, a widget, Shortcuts, Spotlight or
+Handoff hands to Plain loads its own page, on every platform; Post View stays for links met
+inside Plain (a chat, a comment, a page, the address field). So the default-browser rule ("must
+navigate directly to the specified destination and render the expected web content") holds with
+nothing to explain, and the notes say only that links open their page. Decision and tests:
+`docs/decisions.md`, "Post View: a link from outside loads its page".
 
 ## Screenshots
 
@@ -595,7 +584,7 @@ App Store Connect > Plain > iOS App 1.0. The API set the text fields on 2026-12-
 | App Review Information | Password | `scripts/review-account.sh code` copies it; paste. **Empty today** |
 | App Review Information | Contact | Already set (4 of 4) |
 | App Review Information | Notes | The block in "App Review information"; set by API with the placeholder. Replace `<paste at submission>` with the same code |
-| App Review Information | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` (none attached today). It does not show Listen to Page on the lock screen or Show Website; a v4 with those two clips would answer 2.5.4 and Post View questions before they are asked |
+| App Review Information | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` (none attached today). It does not show Listen to Page on the lock screen; a v4 with that clip would answer a 2.5.4 question before it is asked |
 | Version Release | Release | Manually release this version (set) |
 | App Privacy | Data types | Add Browsing History and Search History, not linked, App Functionality; Publish (owner, item 3) |
 
@@ -609,7 +598,8 @@ contact and 3D files, clean links, inline completion). Proof: `build/store-1-0-p
 
 | What | Was | Now |
 |---|---|---|
-| Review notes in App Store Connect | Sent the reviewer to a start-screen Messages button, had no background-audio block, promised background video | Rewritten: the bar's button, the arrow after the address, Listen to Page with a named article, video pauses outside Picture in Picture, Post View, AI, 1.2 answers, the notification limit |
+| Review notes in App Store Connect | Sent the reviewer to a start-screen Messages button, had no background-audio block, promised background video | Rewritten: the bar's button, the arrow after the address, Listen to Page with a named article, video pauses outside Picture in Picture, AI, 1.2 answers, the notification limit |
+| Post View for a link from outside Plain | The platform's embed in the page's place | The post's own page (owner, 2026-12-09); Post View stays for links met inside Plain |
 | "Update Plain" (`FixedChoices.passportUpdateURLs`) | Opened TestFlight in every build | The App Store for an App Store install, TestFlight only for a TestFlight install (by the receipt's name) |
 | Version | `0.1.0` | `1.0` |
 | Description | "never the pages you visit"; no Listen to Page; private lock with no exception; "on your phone" | "never the page you are on"; Listen to Page; "(unless one is playing sound or video)"; "on your device" |

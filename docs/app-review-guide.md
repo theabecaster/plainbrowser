@@ -48,9 +48,9 @@ Lead or Gap. They fall into four groups:
 5. **The privacy label doesn't match the app** (5.1.1, 5.1.2). The table in the submission doc
    matches the code and `PrivacyInfo.xcprivacy`. It is published by hand in the web UI, and a
    missed tick shows up as a mismatch.
-6. **Post View against the default-browser rule.** A post's link opens the platform's embed,
-   not its page. The notes say so; the owner's choice is in `docs/app-store-submission.md`,
-   "Post View and the default-browser rule".
+6. **Post View against the default-browser rule: closed (owner, 2026-12-09).** A link from
+   outside Plain loads its own page; Post View is only for links met inside Plain
+   (`docs/decisions.md`, "Post View: a link from outside loads its page").
 7. **iPad.** The app runs on iPad, so it is reviewed there. Wording and popover anchors were
    checked on 2026-12-09; the lead's fresh-install pass on an iPad is in the submission doc,
    "Lead-only checks".

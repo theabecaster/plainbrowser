@@ -4,6 +4,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Post View for links from outside Plain may come back (2026-12-09):** for 1.0 a post's link
+  that another app (or a widget, Shortcuts, Spotlight, Handoff) hands to Plain loads its real
+  page. Owner: "Real page for outside links." Apple's rule for a default browser asks for the
+  destination itself, and the entitlement is not worth a test. If Apple turns out to be fine
+  with it (ask App Review, or see another default browser do it), Post View for outside links
+  can return: `PostViewRules.Navigation.isFromOutside` is the one switch. Nothing on such a page
+  offers Post View today (there is no "Show Post"); an offer in the pill, like Reader's, would
+  be the calm way back. docs/decisions.md, "Post View: a link from outside loads its page".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

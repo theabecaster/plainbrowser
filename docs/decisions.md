@@ -13606,13 +13606,16 @@ it, along with the name."
   build that cleared a group's rows there lost messages for good; a `group_meta` among them is
   ignored when it is opened and keeps nothing. It runs when the
   account is out of the group (`saveChain`), on delete, leave and decline here
-  (`clearConversation`), and on a delete made on another phone (`applyClear`): there up to the
-  deleted `seq` only, and whether or not the chat itself stays, so a name or photo given
-  before the delete goes even when a newer message keeps the chat, and one given after it
-  stands. A `group_meta` from before a delete that arrives late is ignored before anything is
+  (`clearConversation`), and on a delete made on another phone (`applyClear`). There: while
+  the chat stays visible (a newer message), up to the deleted `seq` only, so a name or photo
+  given before the delete goes and one given after it stands, as does a change this phone has
+  not sent yet (a queued repeat of a cleared word goes); when the delete leaves the chat
+  deleted here too, all of it, since a deleted chat keeps no name or photo. A `group_meta` from before a delete that arrives late is ignored before anything is
   kept for the history log, and its record is marked to leave the log. A photo this phone set
   whose change comes back below the group's word leaves no file, and the sweep removes any
-  picture file older than a minute that no row and no queued change names.
+  picture file older than a minute that no row and no queued change names. What names a file
+  is read in one snapshot and again right before each file is removed: a picture's file is
+  shared by its hash, by friends' photos too.
 - **A refused change says so at once.** The outbox drops a refused control and tells the change
   that waits, which is registered before its row can go out, so Info says "Couldn't change the
   photo." and never "still on its way" (final review, Neon 8).

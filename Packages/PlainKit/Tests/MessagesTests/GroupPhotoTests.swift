@@ -1453,47 +1453,94 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// Final review 6 (1b). A delete made on another phone clears up to its `seq` and no
-    /// further, also when it hides the chat: a newer message that waits, a newer name, and
-    /// this phone's own newer queued change are all kept.
-    @Test func final6_aDeleteFromAnotherPhoneKeepsWhatIsNewer() async throws {
+    /// Final review 6 (1b) and 7 (2, 3). A delete made on another phone, while the chat stays
+    /// visible here (a newer message), clears up to its `seq` and no further: a newer name, a
+    /// newer message that waits and this phone's own unsent change are kept; a queued repeat
+    /// of a word at or below it goes. When the delete leaves the chat deleted here too, the
+    /// chat keeps no name or photo at all, whatever their order, and none of this phone's
+    /// queued words; what waits for a key is still not touched.
+    @Test func final7_aDeleteFromAnotherPhoneIsBoundedWhileTheChatStaysAndCompleteWhenItGoes() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana"), ben = try await signUp("ben")
         let group = try await group(ana, ben)
         let conversation = try #require(ID16(uuidString: group))
-        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.3, blue: 0.6))
-        try await eventually("ben has the photo", seconds: 30) { await photo(ben, of: group) != nil }
+        let first = ProfilePhotoTests.photo(red: 0.3, blue: 0.6)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: first)
+        try await eventually("ben has the photo", seconds: 30) { await photo(ben, of: group) == first }
         let through = try await photoSeq(ben, group)
         try await ana.engine.renameGroup(conversationID: group, name: "Newer")
         try await eventually("ben has the newer name", seconds: 30) { await title(ben, group) == "Newer" }
-        // Ben's own newer change, still in his outbox, and a newer message that waits.
+        _ = await ana.send("a newer message", in: group)
+        let store = try #require(await ben.engine.store)
+        try await eventually("ben has the message", seconds: 30) {
+            (((try? await store.read { db in try db.int("SELECT last_seq FROM conversation WHERE server_id = ?", [group]) }) ?? 0) ?? 0) > Int64(through)
+        }
+        // In Ben's outbox: his own newer change, and a repeat of the photo the delete covers.
         await server.holdBundles(of: "ben", true)
         let jpeg = ProfilePhotoTests.photo(red: 0.8, blue: 0.1)
         let uploaded = try await ben.engine.uploadSealed(jpeg, conversation: conversation, kind: .image)
         try await post(ben, group, ref: uploaded.ref(w: 320, h: 320), hash: Crypto.sha256(jpeg), of: nil)
+        let again = try await ben.engine.uploadSealed(first, conversation: conversation, kind: .image)
+        try await post(ben, group, ref: again.ref(w: 320, h: 320), hash: Crypto.sha256(first), of: through)
         try await hold(ben, group, seq: Int64(through) + 50, queue: 902)
-        let store = try #require(await ben.engine.store)
-        // The delete, up to the photo: the photo goes, the newer name stands.
+        #expect(try await queuedWords(ben) == 2)
+        // The delete, up to the photo; the chat stays (the newer message).
         try await store.write { db in
             let row = try #require(try db.conversationRowID(conversation))
             _ = try MessagesEngine.applyClear(row, server: conversation, through: through, in: db)
         }
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3 AND state = 2") } == 0)
-        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND title = 'Newer' AND photo_seq = 0", [group]) } == 1)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND state = 0 AND title = 'Newer' AND photo_seq = 0", [group]) } == 1)
+        // The repeat of the cleared photo left the outbox; the unsent change stays.
         #expect(try await queuedWords(ben) == 1)
         #expect(try await waiting(ben, group) == 2)
-        // A delete that reaches the chat's last message hides it, and still keeps what is
-        // newer than itself: the queued change and the message that waits.
+        // A delete that reaches the chat's last message leaves it deleted here: no name, no
+        // photo word, none of this phone's queued words; the newer name's line is handed
+        // back to be forgotten in the history log.
         let last = try await store.read { db in try db.int("SELECT max(last_seq, ingest_seq) FROM conversation WHERE server_id = ?", [group]) } ?? 0
-        try await store.write { db in
+        let forgotten = try await store.write { db -> Int in
             let row = try #require(try db.conversationRowID(conversation))
-            _ = try MessagesEngine.applyClear(row, server: conversation, through: UInt64(last), in: db)
+            // As if the newer name's line sat above the delete's reach.
+            try db.execute(sql: "UPDATE message SET seq = ? WHERE conversation_id = ? AND kind = 3", arguments: [last + 10, row])
+            try db.execute(sql: "UPDATE conversation SET title_seq = ? WHERE id = ?", arguments: [last + 10, row])
+            return try MessagesEngine.applyClear(row, server: conversation, through: UInt64(last), in: db).count
         }
+        #expect(forgotten >= 1)
         #expect(try await store.read { db in try db.int("SELECT state FROM conversation WHERE server_id = ?", [group]) } == StoredConversationState.deleted.rawValue)
-        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND title IS NULL", [group]) } == 1)
-        #expect(try await queuedWords(ben) == 1)
+        #expect(try await store.read { db in
+            try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND title IS NULL AND title_seq = 0 AND photo_seq = 0 AND photo_hash IS NULL", [group])
+        } == 1)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM message") } == 0)
+        #expect(try await queuedWords(ben) == 0)
         #expect(try await waiting(ben, group) == 2)
         await server.holdBundles(of: "ben", false)
+        await stop(ana, ben)
+    }
+
+    /// Final review 7 (1). A picture's file is shared by its hash. One that a row names is
+    /// never swept, however old and even when it was marked for removal (a group that showed
+    /// the same picture left it); the mark is honoured only once nothing names the file.
+    @Test func final7_theSweepNeverRemovesAFileSomethingNames() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.52, green: 0.48)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        let store = try #require(await ben.engine.store)
+        let folder = try #require(await ben.engine.attachmentsDirectory())
+        let name = MessagesEngine.avatarFile(Crypto.sha256(jpeg))
+        let file = folder.appending(path: name)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: file.path)
+        try await store.write { db in try db.execute(sql: "INSERT OR IGNORE INTO file_removal (name) VALUES (?)", arguments: [name]) }
+        await ben.engine.sweepAttachmentFiles()
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(await photo(ben, of: group) == jpeg)
+        // Nothing names it any more: now it goes.
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: nil)
+        try await eventually("removed for ben", seconds: 30) { await photo(ben, of: group) == nil }
+        await ben.engine.sweepAttachmentFiles()
+        try await eventually("the file is gone", seconds: 30) { !FileManager.default.fileExists(atPath: file.path) }
         await stop(ana, ben)
     }
 

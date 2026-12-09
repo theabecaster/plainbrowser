@@ -160,7 +160,7 @@ extension MessagesEngine {
             let read: ProfileWire.Read
             do { read = try await api.call("GET", "/v1/account/profile", token: token) } catch {
                 handleSessionError(error, token: token)
-                Self.log.error("profile read failed: \(String(describing: error), privacy: .public)")
+                Self.logFailure("messages.profileRead", error)
                 return
             }
             guard self.session?.accountID == session.accountID, self.token == token else { return }
@@ -226,7 +226,7 @@ extension MessagesEngine {
         } catch {
             if error.code == "revision_conflict" { return .conflict }
             handleSessionError(error, token: token)
-            Self.log.error("profile write failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.profileWrite", error)
             return .failed
         }
     }

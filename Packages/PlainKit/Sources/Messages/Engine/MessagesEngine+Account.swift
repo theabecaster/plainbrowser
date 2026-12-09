@@ -863,7 +863,7 @@ extension MessagesEngine {
             }
         } catch {
             handleSessionError(error, token: token)
-            Self.log.error("prekey upkeep failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.prekeyUpkeep", error)
         }
     }
 
@@ -999,7 +999,7 @@ extension MessagesEngine {
             try savePendingSignOutIDs(ids)
             return true
         } catch {
-            Self.log.error("pending sign-out not kept: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.pendingSignOut", error)
             return false
         }
     }
@@ -1252,7 +1252,7 @@ extension MessagesEngine {
             let signed = try SignedDeviceList(signing: list, with: key)
             try await api.run("PUT", "/v1/account/devices", token: removal.token, body: Wire.ListRequest(list: Wire.SignedList(signed)))
         } catch {
-            Self.log.error("device removal at sign-out failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.signOutDeviceRemoval", error)
         }
     }
 

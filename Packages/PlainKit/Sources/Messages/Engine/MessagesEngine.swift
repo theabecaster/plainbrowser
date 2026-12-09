@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import PerfSignposts
 import PlainSQLite
 import os
 
@@ -97,6 +98,25 @@ enum ProfilePending: String, Codable, Sendable {
 /// database work runs on the SQLite layer's queues and the network on URLSession's.
 actor MessagesEngine: MessagesBackend {
     static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages")
+
+    /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
+    /// code in public: a database error's text can carry a row's content, so its description is
+    /// private. A database error goes through `WriteFailures`, the one point for failed writes.
+    nonisolated static func logFailure(_ site: StaticString, _ error: any Error) {
+        if error is DatabaseError {
+            WriteFailures.note(site, error)
+            return
+        }
+        let kind: String
+        switch error {
+        case APIError.transport: kind = "no answer"
+        case APIError.http(let status, let code, _, _): kind = "http \(status) \(code)"
+        default:
+            let e = error as NSError
+            kind = "\(e.domain) \(e.code)"
+        }
+        log.error("\(site, privacy: .public) failed: \(kind, privacy: .public) \(String(describing: error), privacy: .private)")
+    }
 
     let config: MessagesEngineConfiguration
     let api: MessagesAPI
@@ -484,7 +504,7 @@ actor MessagesEngine: MessagesBackend {
             own = OwnIdentity(account: account, device: device, handle: session.handle)
             writeSessionFile(signedIn: true)
         } catch {
-            Self.log.error("store open failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.storeOpen", error)
             self.session?.enrolled = false
         }
     }
@@ -541,7 +561,7 @@ actor MessagesEngine: MessagesBackend {
         guard active, !updateRequired, let session, !session.invalid, !session.banned, let token, session.handle != nil else { return }
         if !session.enrolled || store == nil {
             do { try await runEnrollment(replaceKey: false) } catch {
-                Self.log.error("enroll failed: \(String(describing: error), privacy: .public)")
+                Self.logFailure("messages.enroll", error)
                 handleSessionError(error, token: token)
                 return
             }

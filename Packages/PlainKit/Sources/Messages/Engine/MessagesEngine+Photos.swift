@@ -160,7 +160,7 @@ extension MessagesEngine {
         } catch {
             // A request not yet accepted (`request_pending`), the day's quota, no network: the
             // name goes now and the photo at the next try (`checkProfilePhotos`).
-            Self.log.error("profile photo upload failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.profilePhotoUpload", error)
         }
         // Changed while it went up: decide again with the new one.
         guard photoForFriends()?.hash == photo.hash, let session else {
@@ -373,12 +373,12 @@ extension MessagesEngine {
             await sweepAttachmentFiles()
         } catch let error as APIError where error.isUnknownOutcome {
             // Tried again at the next check.
-            Self.log.error("profile photo fetch failed: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.profilePhotoFetch", error)
         } catch let error as APIError where error.status == 410 || error.status == 404 {
             await mark(4)
         } catch let error as APIError where error.status == 401 || error.status == 403 || error.status == 429 {
             // A session to renew, a wait: tried again at the next check.
-            Self.log.error("profile photo fetch refused: \(String(describing: error), privacy: .public)")
+            Self.logFailure("messages.profilePhotoFetchRefused", error)
         } catch is URLError {
             // No network, a timeout: tried again at the next check.
         } catch {

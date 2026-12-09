@@ -656,6 +656,8 @@ final class ConversationRowCell: UICollectionViewListCell {
     private let preview = UILabel()
     private let state = UIImageView()
     private let count = UILabel()
+    /// `@`: a group with an unread mention of the user or reply to them (group mentions).
+    private let mentionMark = UIImageView(image: UIImage(glyph: .mention))
     private let top = UIStackView()
 
     override init(frame: CGRect) {
@@ -691,7 +693,14 @@ final class ConversationRowCell: UICollectionViewListCell {
         top.addArrangedSubview(meta)
         top.spacing = Spacing.xs + Spacing.xxs
         top.alignment = .firstBaseline
-        let bottom = UIStackView(arrangedSubviews: [preview, count])
+        mentionMark.tintColor = Palette.accentOnPaper
+        mentionMark.contentMode = .center
+        mentionMark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        mentionMark.setContentHuggingPriority(.required, for: .horizontal)
+        mentionMark.setContentCompressionResistancePriority(.required, for: .horizontal)
+        mentionMark.isHidden = true
+        let bottom = UIStackView(arrangedSubviews: [preview, mentionMark, count])
         bottom.spacing = Spacing.s
         bottom.alignment = .top
         let text = UIStackView(arrangedSubviews: [top, bottom])
@@ -786,12 +795,14 @@ final class ConversationRowCell: UICollectionViewListCell {
         state.image = symbol.flatMap { UIImage(systemName: $0) }
         state.tintColor = tint
         state.isHidden = symbol == nil
-        // The dot says unread; the count shows from two on.
+        // The dot says unread; the count shows from two on; `@` says one of them is about the user.
+        mentionMark.isHidden = !(summary.hasUnreadMention && unread)
         count.isHidden = summary.unreadCount < 2
         count.text = summary.unreadCount > 99 ? "99+" : " \(summary.unreadCount) "
         isAccessibilityElement = true
         accessibilityLabel = [
-            summary.title, unread ? MessagesWording.unread : nil, preview.attributedText?.string ?? preview.text, time.text,
+            summary.title, unread ? MessagesWording.unread : nil, summary.hasUnreadMention && unread ? MessagesWording.mentionedYou : nil,
+            preview.attributedText?.string ?? preview.text, time.text,
             summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged),
             muted ? MessagesWording.muted : nil,
         ].compactMap { $0 }.joined(separator: ", ")

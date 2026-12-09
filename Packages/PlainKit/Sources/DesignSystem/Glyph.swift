@@ -113,6 +113,9 @@ public enum Glyph: String, CaseIterable, Sendable {
     case offline = "wifi.slash"
     /// A verified person, beside their name: accent. Means only this.
     case verified = "checkmark.seal.fill"
+    /// A group with an unread mention of the user or reply to them (the list row's mark;
+    /// group mentions).
+    case mention = "at"
 
     // MARK: Places and people
 

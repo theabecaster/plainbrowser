@@ -61,6 +61,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
+        /// Group mentions (group-mentions): the standard world with Run club muted and unread,
+        /// Ivy mentioning the user (the wash, the list's `@`) and Sam mentioning Noor; a mention
+        /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
+        /// arriving (`playMention`), for the frame strips.
+        case mentions
     }
 
     public private(set) var me: ChatPerson
@@ -117,6 +122,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
+        if scenario == .mentions { buildMentions() }
         loadPictures()
     }
 
@@ -134,6 +140,53 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if visible { markRead(conversation) }
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
+        if visible, mentionPlays, conversation == Conversation.runClub, mentionPlay == nil { playMention() }
+    }
+
+    // MARK: Mentions (the `mentions` scenario)
+
+    @ObservationIgnored private var mentionPlays = false
+    @ObservationIgnored private var mentionPlay: Task<Void, Never>?
+
+    private func mention(_ person: ChatPerson, in text: String, isMe: Bool = false) -> ChatMention? {
+        let range = (text as NSString).range(of: person.name)
+        guard range.location != NSNotFound else { return nil }
+        return ChatMention(person: person.id, handle: person.handle, range: range, name: person.name, isMe: isMe)
+    }
+
+    private func buildMentions() {
+        mentionPlays = true
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"] else { return }
+        let date = now.addingTimeInterval(-600)
+        var toMe = ChatMessage(id: Self.id(9400), sender: ivy, isOwn: false, text: "Abe, can you bring the map?", date: date)
+        toMe.mentions = [mention(me, in: toMe.text, isMe: true)].compactMap { $0 }
+        var toNoor = ChatMessage(id: Self.id(9401), sender: sam, isOwn: false, text: "Noor Haddad you in for the hills?", date: date.addingTimeInterval(60))
+        toNoor.mentions = [mention(noor, in: toNoor.text)].compactMap { $0 }
+        // Mira left the group: her mention is the sent words, plain.
+        let left = ChatMessage(id: Self.id(9402), sender: noor, isOwn: false, text: "Mira said she'd pace us", date: date.addingTimeInterval(120))
+        history[Conversation.runClub, default: []] += [toMe, toNoor, left]
+        refreshSummary(Conversation.runClub)
+        update(Conversation.runClub) {
+            $0.unreadCount = 3
+            $0.mutedUntil = .distantFuture
+            $0.hasUnreadMention = true
+        }
+    }
+
+    /// A mention of the user arriving in Run club once it opens (the frame strip).
+    private func playMention() {
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let noor = people["noor"] else { return }
+        let conversation = Conversation.runClub
+        mentionPlay = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            var arriving = ChatMessage(id: UUID(), sender: noor, isOwn: false, text: "Abe, bring the good coffee too", date: Date())
+            arriving.mentions = [self.mention(self.me, in: arriving.text, isMe: true)].compactMap { $0 }
+            self.history[conversation, default: []].append(arriving)
+            self.refreshSummary(conversation)
+        }
     }
 
     // MARK: Seen (the `seen` scenario)

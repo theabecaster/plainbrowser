@@ -27,10 +27,14 @@ protocol ConversationHost: AnyObject {
     /// The visit's hidden messages covered again (Hide Again, leaving, the background): a post
     /// opened from one of them closes (docs/state-rules.md, "Messages: hidden messages").
     func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>)
+    /// A mention in a bubble was tapped (group mentions): that person's card, or the user's own
+    /// Passport.
+    func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention)
 }
 
 extension ConversationHost {
     func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>) {}
+    func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {}
 }
 
 /// One conversation: the history as bubbles and cards, the composer riding the keyboard, and the
@@ -205,8 +209,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         header.setTrailingShown(false, animated: false)
         startHiddenObservers()
 
-        composer.onSend = { [weak self] text, card in self?.send(text, card: card) }
-        composer.onSendAttachments = { [weak self] text, attachments in self?.send(text, attachments: attachments) }
+        composer.onSend = { [weak self] message, card in self?.send(message, card: card) }
+        composer.onSendAttachments = { [weak self] message, attachments in self?.send(message, attachments: attachments) }
+        // The suggestions take a share of what the conversation shows between its header and
+        // the keyboard (design §3.2).
+        composer.mentionRoom = { [weak self] in
+            guard let self else { return .greatestFiniteMagnitude }
+            return max(0, self.composer.frame.maxY - self.collectionView.frame.minY - self.collectionView.adjustedContentInset.top)
+        }
         composer.onAttach = { [weak self] source in
             guard let self else { return }
             self.view.endEditing(true)
@@ -234,7 +244,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.cardProvider = { [weak self] url, textReady in
             await self?.model.card(for: url, textReady: textReady)
         }
-        composer.text = model.draft(in: conversationID)
+        updateMentionPeople()
+        composer.setText(model.draft(in: conversationID), mentions: model.draftMentions(in: conversationID), people: composer.mentionPeople)
 
         jumpButton.addAction(UIAction { [weak self] _ in self?.jumpToLatest() }, for: .touchUpInside)
         jumpButton.alpha = 0
@@ -337,7 +348,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard isViewLoaded, editingMessage == nil, draftTask == nil else { return }
         if summary?.isReadOnly == true { return dropDraft() }
         let saved = model.draft(in: conversationID)
-        if composer.text != saved { composer.text = saved }
+        if composer.text != saved {
+            composer.setText(saved, mentions: model.draftMentions(in: conversationID), people: composer.mentionPeople)
+        }
     }
 
     private var isInNavigation = false
@@ -386,6 +399,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
+        updateMentionPeople()
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
@@ -948,6 +962,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 guard let self, let cell, let message = cell.message else { return [] }
                 return self.accessibilityActions(for: message, links: cell.links)
             }
+            cell.onOpenMention = { [weak self] mention in self?.openPerson(mention) }
             if case .times = swipe { cell.setSwipe(reply: 0, armed: false, times: timesReveal) }
             if hiddenPicture != nil, cell.message?.id == hiddenPicture { cell.cardView.pictureView.alpha = 0 }
         }
@@ -1110,19 +1125,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if !model.draft(in: conversationID).isEmpty { model.setDraft("", in: conversationID) }
     }
 
-    private func send(_ text: String, card: PostCard?) {
+    private func send(_ message: ComposerMessage, card: PostCard?) {
         // The chat turned read-only between the tap and here: nothing goes (review N11).
         guard summary?.isReadOnly != true else { return dropDraft() }
+        let text = message.trimmed
         if let editingMessage {
             Signposts.signposter.emitEvent(Signposts.messagesEdit)
             // The field empties, then the draft that waited behind the edit comes back.
             composer.reset()
             cancelContext()
-            guard text != editingMessage.text else { return }
+            let before = editingMessage.shownComposerText
+            guard text != before.text.trimmingCharacters(in: .whitespacesAndNewlines) || message.mentions != before.mentions else { return }
             let draft = composer.text
             let visit = hiddenVisit.generation
             Task { [weak self] in
-                guard let self, await !self.model.edit(editingMessage.id, text: text, in: self.conversationID) else { return }
+                guard let self, await !self.model.edit(editingMessage.id, text: message.raw, mentions: message.mentions, in: self.conversationID)
+                else { return }
                 // Refused (too late, too long): the new text is not lost. The edit comes back
                 // with it, unless the field has moved on meanwhile; the failure line says why.
                 guard self.editingMessage == nil, self.replyingTo == nil, self.composer.text == draft else { return }
@@ -1131,8 +1149,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 guard visit == self.hiddenVisit.generation,
                       self.shownMessages().first(where: { $0.id == editingMessage.id }).map({ !$0.isCovered }) ?? false else { return }
                 self.editingMessage = editingMessage
-                self.composer.showEditing(editingMessage.text)
-                self.composer.text = text
+                self.composer.showEditing(editingMessage.shownText)
+                self.composer.setText(message.raw, mentions: message.mentions, people: self.composer.mentionPeople)
             }
             return
         }
@@ -1141,11 +1159,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         draftTask = nil
         sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
         // A link that became a card goes as the card alone when the text is only the link.
-        var body = text
+        var body = message.raw
+        var mentions = message.mentions
         if card != nil, let link = ChatMeasurer.links(in: text).first, link.range.length == (text as NSString).length {
             body = ""
+            mentions = []
         }
-        let sent = model.send(text: body, card: card, replyingTo: replyingTo?.id, in: conversationID)
+        if !mentions.isEmpty { Signposts.signposter.emitEvent(Signposts.messagesMentionPick, "sent \(mentions.count)") }
+        let sent = model.send(text: body, mentions: mentions, card: card, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.insert(sent)
         hiddenVisit.sent([sent])
         replyingTo = nil
@@ -1155,13 +1176,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     /// Photos and videos go as one message with the text as its caption; each file as its own.
-    private func send(_ text: String, attachments: [ChatAttachmentDraft]) {
+    private func send(_ message: ComposerMessage, attachments: [ChatAttachmentDraft]) {
         guard summary?.isReadOnly != true else { return dropDraft() }
         draftTask?.cancel()
         draftTask = nil
         Signposts.signposter.emitEvent(Signposts.messagesSendMedia, "\(attachments.count)")
         sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
-        let ids = model.send(text: text, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
+        let ids = model.send(text: message.raw, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
         hiddenVisit.sent(ids)
         replyingTo = nil
@@ -1178,7 +1199,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.messagesDraftSaveDelay)
             guard !Task.isCancelled, let self else { return }
-            self.model.setDraft(text, in: self.conversationID)
+            self.model.setDraft(self.composer.text, mentions: self.composer.mentions, in: self.conversationID)
             self.draftTask = nil
         }
     }
@@ -1187,7 +1208,32 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         draftTask?.cancel()
         draftTask = nil
         guard editingMessage == nil, isViewLoaded, summary?.isReadOnly != true else { return }
-        model.setDraft(composer.text, in: conversationID)
+        model.setDraft(composer.text, mentions: composer.mentions, in: conversationID)
+    }
+
+    // MARK: Mentions (docs/research/group-mentions-design.md)
+
+    /// The people `@` offers here: a group's members but the user and anyone blocked, those who
+    /// wrote last first. None in a DM.
+    private func updateMentionPeople() {
+        guard summary?.isGroup == true else {
+            if !composer.mentionPeople.isEmpty { composer.mentionPeople = [] }
+            return
+        }
+        let members = model.members(of: conversationID).filter { !$0.isMe && !$0.isBlocked }.map(\.person)
+        var writers: [UUID] = []
+        for message in shownMessages().reversed() where !message.isOwn && message.kind == .message && !writers.contains(message.sender.id) {
+            writers.append(message.sender.id)
+            if writers.count >= members.count { break }
+        }
+        let ordered = MentionSuggestions.ordered(members, recentWriters: writers)
+        if composer.mentionPeople != ordered { composer.mentionPeople = ordered }
+    }
+
+    /// A mention tapped (or VoiceOver's action): that person's card, the user's own Passport.
+    private func openPerson(_ mention: ChatMention) {
+        Signposts.signposter.emitEvent(Signposts.messagesMentionOpen, "\(mention.isMe ? "own" : "card")")
+        host?.conversation(self, openPerson: mention)
     }
 
     // MARK: Reply, edit, the rest of a message's actions
@@ -1198,7 +1244,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The reply takes the field back from the edit: the draft behind it returns.
             editingMessage = nil
             composer.clearContext()
-            composer.text = model.draft(in: conversationID)
+            composer.setText(model.draft(in: conversationID), mentions: model.draftMentions(in: conversationID), people: composer.mentionPeople)
         }
         replyingTo = message
         let quote = ChatQuote(of: message)
@@ -1211,8 +1257,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The draft is kept before the edit takes the field.
         saveDraftNow()
         editingMessage = message
-        composer.showEditing(message.text)
-        composer.text = message.text
+        // As shown: the people's current names, each a name again in the field (design §3.3).
+        let shown = message.shownComposerText
+        composer.showEditing(shown.text)
+        composer.setText(shown.text, mentions: shown.mentions, people: composer.mentionPeople)
         composer.textView.becomeFirstResponder()
     }
 
@@ -1221,7 +1269,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         replyingTo = nil
         editingMessage = nil
         composer.clearContext()
-        if wasEditing { composer.text = model.draft(in: conversationID) }
+        if wasEditing {
+            composer.setText(model.draft(in: conversationID), mentions: model.draftMentions(in: conversationID), people: composer.mentionPeople)
+        }
     }
 
     private func react(_ emoji: String, to message: ChatMessage) {
@@ -1628,6 +1678,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             tappedMedia(part, of: message, cell: cell)
         case .link(let url):
             host?.conversation(self, openLink: url)
+        case .mention(let mention):
+            openPerson(mention)
         case .bubble, .cover, .none:
             break
         }

@@ -53,6 +53,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
     /// as verified. Nil: the row offers Accept only.
     public var onCheckCode: ((ChatPerson) -> Void)?
+    /// A mention tapped in a group (group mentions): that person's card, from what this phone
+    /// knows, or the user's own Passport (`isMe`). Account id and username.
+    public var onOpenPerson: ((_ accountID: String, _ handle: String, _ isMe: Bool) -> Void)?
 
     private let model: any MessagesUIModel
     private let style: Style
@@ -125,7 +128,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// One quiet line near the bottom for a moment, on whatever is on top: a failure in a sheet
     /// (a rename in Info, a group being made) shows on that sheet, not behind it.
-    func say(_ text: String) {
+    public func say(_ text: String) {
         noticeToken += 1
         let token = noticeToken
         notice.text = text
@@ -298,6 +301,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     var conversationCanCheckCode: Bool { onCheckCode != nil }
 
     func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) { onCheckCode?(person) }
+
+    func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {
+        onOpenPerson?(mention.person.uuidString.lowercased(), mention.handle, mention.isMe)
+    }
 
     func conversationDidDeliverSend(_ conversation: ConversationViewController) {
         onSendDelivered?()

@@ -201,7 +201,7 @@ import Testing
         let p = try plan(await w.decide(w.push(sealed, k: "p", conversation: w.group)))
         #expect(!p.mentionsMe && !p.sound && p.passive && p.body == "Ana: pay now please")
         // Invisible words are never a range at all.
-        let hidden = try w.seal(Self.ranged("hi\u200B", [(w.me.id, 2, 1)]), from: w.ana, in: w.group, notify: .ping)
+        let hidden = try w.seal(Self.ranged("hi\\u200B", [(w.me.id, 2, 1)]), from: w.ana, in: w.group, notify: .ping)
         let h = try plan(await w.decide(w.push(hidden, k: "p", conversation: w.group)))
         #expect(!h.mentionsMe && !h.sound)
     }

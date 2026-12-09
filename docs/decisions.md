@@ -14530,3 +14530,58 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
   against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
   stream.
+
+## Messages: group mentions (2026-12-09, group-mentions lane)
+
+Owner, 2026-12-09: "in group chats I should be able to tag group members; see how iMessage does
+this and replicate, but fitted to our own style and feel." Design, sources and the three review
+rounds: docs/research/group-mentions-design.md.
+
+- **`@` opens the suggestions, never a bare name.** A name typed in a sentence stays a sentence;
+  iMessage's grey-name tap is hard to find. `@` at a word's start (never in an address) lists the
+  group's members but the user and anyone blocked, those who wrote last first, filtered by every
+  word of the name and the username without case or accents. Up to 4 rows, at most 40% of the
+  conversation's height, then it scrolls (`FixedChoices.messagesMentionRows`,
+  `messagesMentionListShare`). Hardware keys: ↑ ↓, Return or Tab picks, Escape closes it for that
+  `@`. VoiceOver hears "3 people".
+- **A pick is one unit.** The `@query` becomes the person's name and a space (one Undo step). The
+  name is an attribute on its characters in the field's text storage, unique per pick; any edit
+  that changes its words turns it back to plain text. Backspace at its end takes it whole; a caret
+  never rests inside it (an arrow crosses it, a tap goes to its nearer edge). Drafts keep their
+  names (`draft.mentions`); Edit loads the message as shown, its names as units.
+- **On the wire, ranges inside the encrypted body.** `mention_ranges` (UTF-16 offsets, as Signal
+  and Telegram count them, the unit of every text view Plain and a future Android build use) on
+  every message kind that has text, and on edits. The text always holds the words, so builds before
+  this one read the same sentence; they ignore the member.
+- **One accepted set.** The same function decides the app's ping, the NSE's ping, the notification
+  text and the bubble: ranges validated in a fixed order (bounds, grapheme edges, visible words, no
+  `https://` address, no overlap), plus an older sender's typed `@handle`s. A mention that alerts is
+  always a mention that shows.
+- **A mention alerts only when its words are the reader's name.** A range alerts its person only
+  when it covers their current shown name, bare username or `@username`, as the `@handle` rule
+  always required: hidden or unrelated words under a range never alert. Only such a named range is
+  drawn as the person's current name later (a rename shows); other words stay as sent, styled.
+- **Bubbles:** mentions semibold, in the accent on someone else's bubble (the own bubble keeps its
+  text color: Lagoon on ink fails contrast), with a soft accent wash when it is the user. No motion
+  of their own. A tap opens the person (one's own name: the Passport); VoiceOver has "Open Ana".
+- **The chat list:** a group with an unread mention of the user (or reply to them) shows `@` before
+  its count. No "Ana mentioned you" line: the mark says it.
+- **Notifications:** unchanged rules, widened check. A mention of you alerts in a muted group, as
+  `@username` already did; the body reads as the bubble ("Ana: Robin, are you in?"). In a DM no
+  mention pings any more (the message is already to you). The server's cap gains 10 an hour per
+  sender per conversation beside 3 a minute (`devices/bundles.go` `pingsPerHour`), so one member
+  breaks a mute for a reader at most 10 times a clock hour.
+- **What the server learns:** nothing new. The ranges are sealed; `ping` per recipient existed
+  and stays the server's only signal (without the filtering entitlement mute must be decided by the
+  server). It now also marks a mention in a caption.
+- **Old builds:** they show the words; a name mention reaches them as a quiet row (they cannot see
+  `@handle` in it). Accepted (owner decision D5 in the design).
+- **Not in v1:** `@everyone` (a one-tap way to break everyone's mute); a switch for mentions in
+  muted chats (D1, recommended none); mentions in quotes, edit history and the list's line (sent
+  words, plain).
+- **The tap's destination waits on comment-person:** until that lane merges, a tap on someone
+  else's mention opens the Passport's finder with their username (`MessagesEntry.find`, a lookup);
+  after it, one line in `BrowserViewController+Messages.swift` swaps it for
+  `PassportHost.commenterCard`, the person card opened from the phone's own lists.
+- **Signposts:** `messages.mention.suggest` (interval, keystroke to the list at rest),
+  `messages.mention.pick`, `messages.mention.open`; `messages.send` as before.

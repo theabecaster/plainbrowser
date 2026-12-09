@@ -446,9 +446,9 @@ extension MessagesEngine {
         let caption = try? await store.read { db -> (body: String?, mentions: String?)? in
             try Row.fetchOne(db, sql: "SELECT body, mentions FROM message WHERE id = ?", arguments: [message]).map { ($0["body"], $0["mentions"]) }
         }
-        let text: String? = caption??.body
+        let text: String? = caption?.body
         // The caption's mentions, still bound to the caption (an edit meanwhile replaced both).
-        let ranges = StoredMentions.ranges(caption??.mentions, for: text)
+        let ranges = StoredMentions.ranges(caption?.mentions, for: text)
         if refs.first?.kind == .file, let f = refs.first {
             body = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.file(Self.refMembers(f, includePicture: false), text: text, ranges: $0) }.body
         } else {

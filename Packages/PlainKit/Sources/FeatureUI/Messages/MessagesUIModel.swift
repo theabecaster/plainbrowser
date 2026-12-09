@@ -377,6 +377,19 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         }.text
     }
 
+    /// The text as shown and its mentions where they sit in it: what Edit puts in the field, so
+    /// every name is a name again (design §3.3, "Edit").
+    public var shownComposerText: (text: String, mentions: [ChatComposerMention]) {
+        guard !mentions.isEmpty else { return (text, []) }
+        let shown = MentionDisplay.make(text: text, ranges: mentionRanges) { range, _ in
+            mentions.first { $0.range.location == range.start && $0.person.uuidString.lowercased() == range.account.uuidString }?.name
+        }
+        let picks = shown.mentions.compactMap { span in
+            UUID(uuidString: span.account.uuidString).map { ChatComposerMention(person: $0, range: span.range) }
+        }
+        return (shown.text, picks)
+    }
+
     /// The mentions as `MessagesCore` ranges, in `text`.
     var mentionRanges: [MentionRange] {
         mentions.compactMap { m in ID16(uuidString: m.person.uuidString.lowercased()).map { MentionRange(account: $0, start: m.range.location, length: m.range.length) } }

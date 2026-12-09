@@ -717,6 +717,17 @@ final class ChatMessageCell: UICollectionViewCell {
         get {
             guard let message else { return nil }
             var actions = accessibilityActionsProvider?() ?? []
+            if let layout, let open = onOpenMention, !message.isCovered {
+                let text = (layout.attributedText?.string ?? "") as NSString
+                var seen = Set<UUID>()
+                for (range, mention) in layout.mentions where seen.insert(mention.person).inserted && NSMaxRange(range) <= text.length {
+                    let name = text.substring(with: range)
+                    actions.append(UIAccessibilityCustomAction(name: MessagesWording.openPerson(name)) { _ in
+                        open(mention)
+                        return true
+                    })
+                }
+            }
             // "Seen by": every name with its handle, the list a tap on the faces opens.
             if !message.seenBy.isEmpty {
                 let people = message.seenBy
@@ -755,7 +766,7 @@ final class ChatMessageCell: UICollectionViewCell {
     // MARK: Hit testing
 
     /// What a touch at `point` (in the cell) is on.
-    enum Part { case card, bubble, quote, footer, link(URL), media(ChatMediaView.Part), cover, none }
+    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, none }
 
     /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
     /// what a menu about the message points at.
@@ -782,7 +793,9 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         if !quoteText.isHidden, quoteAuthor.frame.union(quoteText.frame).insetBy(dx: -10, dy: -6).contains(inBody) { return .quote }
         if !textLabel.isHidden, textLabel.frame.insetBy(dx: -12, dy: -8).contains(inBody) {
-            if let url = link(at: body.convert(inBody, to: textLabel)) { return .link(url) }
+            let inText = body.convert(inBody, to: textLabel)
+            if let mention = mention(at: inText) { return .mention(mention) }
+            if let url = link(at: inText) { return .link(url) }
             return .bubble
         }
         return .none
@@ -806,7 +819,19 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// The link under a point in the text, found with TextKit at the tap (never while scrolling).
     private func link(at point: CGPoint) -> URL? {
-        guard let layout, !layout.links.isEmpty, let text = layout.attributedText else { return nil }
+        guard let layout, !layout.links.isEmpty, let character = character(at: point) else { return nil }
+        return layout.links.first { NSLocationInRange(character, $0.range) }?.url
+    }
+
+    /// The mention under a point in the text (group mentions): only on the name's own glyphs.
+    private func mention(at point: CGPoint) -> ChatMention? {
+        guard let layout, !layout.mentions.isEmpty, let character = character(at: point) else { return nil }
+        return layout.mentions.first { NSLocationInRange(character, $0.range) }?.mention
+    }
+
+    /// The character under a point in the text, when a glyph is there.
+    private func character(at point: CGPoint) -> Int? {
+        guard let layout, let text = layout.attributedText else { return nil }
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: textLabel.bounds.size)
@@ -816,9 +841,11 @@ final class ChatMessageCell: UICollectionViewCell {
         let glyph = manager.glyphIndex(for: point, in: container)
         guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -4, dy: -4).contains(point)
         else { return nil }
-        let character = manager.characterIndexForGlyph(at: glyph)
-        return layout.links.first { NSLocationInRange(character, $0.range) }?.url
+        return manager.characterIndexForGlyph(at: glyph)
     }
+
+    /// The mentions to open from VoiceOver, one action each ("Open Ana Martín").
+    var onOpenMention: ((ChatMention) -> Void)?
 
     /// The reactions' pill, where the message has one: it overlaps the bubble's foot, so a lifted
     /// message takes it whole (it was cut by the bubble's outline, design round 2026-12-06).

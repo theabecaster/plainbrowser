@@ -478,12 +478,18 @@ message; `quiet` to the author of a reacted-to message for a reaction that adds 
 every recipient of the original that got `normal` or `ping`.
 
 **When `ping` stands [recipient].** A recipient keeps `ping` only if (a) the header's reply target
-names the recipient's account, or (b) the body's `mentions` holds the recipient's account id
-**and** its `text` contains `@` followed by the recipient's current handle, matched ASCII
+names the recipient's account, or (b) in a group, one accepted set of mentions names it: the
+body's `mention_ranges` (§9 "Mention ranges") and, from a `text` body whose `mentions` holds the
+recipient's account id, each `@` + the recipient's current handle its `text` spells (matched ASCII
 case-insensitively, preceded by the start of the text or a character outside `[a-z0-9._]`, and
-followed by the end of the text or a character outside `[a-z0-9_]` (a trailing `.` ends the
-mention). Otherwise `ping` is treated as `normal`. The NSE runs the same rule with the handle from
-the snapshot's `self_handle`. A recipient never raises a value.
+followed by the end of the text or a character outside `[a-z0-9_]`; a trailing `.` ends the
+mention, a `.` followed by a letter or digit does not), validated together (supplied ranges first
+where they overlap, never inside an `https://` address), and one of them names the recipient with
+words that are its current shown name, its bare handle or `@` + its handle (without case, after
+NFC). In a DM no mention keeps `ping` (2026-12-09; before, a DM's `@handle` did). Otherwise
+`ping` is treated as `normal`. The NSE runs the same rule with the snapshot's `self_handle` and
+`self_name` and its conversation's kind. A recipient never raises a value
+(docs/research/group-mentions-design.md §4.3).
 
 **Required devices** of a `message` bundle at membership version `v`: every non-dormant device in
 the server's current list of every member at `v`, the sender's own devices included, minus the
@@ -653,7 +659,7 @@ so two clients never read one signed body two ways:
 
 | `t` | Members (all lengths in Unicode scalars unless bytes) | Rules |
 |---|---|---|
-| `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32) | |
+| `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32: since 2026-12-09 only those whose `@handle` the text spells), `mention_ranges` (optional, below) | |
 | `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000 | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built |
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | Photos and videos, in the order picked; `text` is the caption |
 | `file` | `file` (a file ref, below); optional `text` ≤ 4,000 | One document a message (2026-12-07). A build before `file` shows it as "This message needs a newer version of Plain." (the unknown-kind rule above): files never ride in `media`, whose items an older build would refuse as `malformed` |
@@ -667,6 +673,20 @@ so two clients never read one signed body two ways:
 | `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
 | `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay, so a recipient also drops one whose `sender_ts` is not above the last it took from that device in that conversation. **[app]** Sent only to the other members' devices (not the account's own), only in an accepted conversation that is not a request either way, never to or from a blocked account, never to an account whose key change waits, and only while Read Receipts is on; a recipient applies the same rules before showing it. A recipient ends "typing" 10 s after the last `on`, at a `message` envelope from that account, and when its stream ends. Every failure is dropped silently: no failure record, no resend request (decisions.md, "Messages: typing indicators") |
+
+**Mention ranges** (2026-12-09, group mentions; docs/research/group-mentions-design.md §4):
+`mention_ranges`, optional on `text`, `card`, `media` and `file` (beside their `text`) and on an
+`edit` of mode `text`, is a list of at most 32 objects `{"a": account id, "s": start, "l": length}`,
+offsets in UTF-16 code units of the body's `text` as sent. A recipient drops the whole list when
+it is not a list, holds more than 32 entries, or `text` is not already clean (compared scalar by
+scalar with its sanitized form); then each entry alone when `a` is not a lowercase id, `s` or `l`
+not an integer, `l` 0 or over 256, the range passes the text, either end is not a grapheme
+boundary, its words hold a line break or nothing visible, or it overlaps an `https://` address;
+then sorts by `s`, `l`, place, and drops each overlapping one already kept; then, for display,
+those naming a non-member at the envelope's version or the sender. A failure never makes the body
+`malformed` (the §9 JSON rules still apply to the whole body). An `edit` without the member means
+the new text has none. Builds before it ignore the member and show the text, which always holds
+the words.
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
 whole encrypted object, base64url), `size` (encrypted bytes), `type` (`image/heic`,

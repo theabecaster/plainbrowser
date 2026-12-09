@@ -160,6 +160,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     var summary: ChatSummary? { model.summary(conversationID) }
     var isGroup: Bool { summary?.isGroup ?? false }
+    /// The faces' move under way (`ConversationViewController+Seen`).
+    var activeSeenGlide: SeenGlide?
 
     // MARK: View
 

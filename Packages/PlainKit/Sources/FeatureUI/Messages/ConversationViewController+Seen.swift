@@ -46,6 +46,9 @@ extension ConversationViewController {
     /// heights are set and before the rows animate; `land` goes inside that animation and
     /// `finish` in its completion. `shift`: how far the content moved under the old faces.
     func startSeenGlide(from before: [UUID: SeenFace], shift: CGFloat) -> SeenGlide? {
+        // One move at a time: a read that lands while faces still glide puts them in place first.
+        activeSeenGlide?.finish()
+        activeSeenGlide = nil
         guard !Motion.prefersCrossfade, viewIfLoaded?.window != nil else { return nil }
         let after = seenFaces(rows)
         let glide = SeenGlide(collectionView: collectionView)
@@ -55,12 +58,14 @@ extension ConversationViewController {
                 guard new.message != old.message else { continue }
                 glide.move(old.person, from: start, to: new.frame)
             } else {
-                glide.leave(old.person, from: start)
+                // It fades with the row it stood under, which moves back by `shift`.
+                glide.leave(old.person, from: start, to: old.frame)
             }
         }
         for (id, new) in after where before[id] == nil { glide.arrive(id, at: new.message) }
         guard !glide.isEmpty else { return nil }
         glide.begin()
+        activeSeenGlide = glide
         return glide
     }
 }
@@ -70,7 +75,7 @@ extension ConversationViewController {
 @MainActor final class SeenGlide {
     private weak var collectionView: UICollectionView?
     private var moves: [(id: UUID, copy: ChatAvatarView, target: CGRect)] = []
-    private var leaves: [ChatAvatarView] = []
+    private var leaves: [(copy: ChatAvatarView, target: CGRect)] = []
     private var arrivals: [UUID: Set<UUID>] = [:]
     private var holders: [ChatSeenFacesView] = []
     private var interval: OSSignpostIntervalState?
@@ -85,8 +90,8 @@ extension ConversationViewController {
         moves.append((person.id, copy(person, at: start), target))
     }
 
-    func leave(_ person: ChatPerson, from start: CGRect) {
-        leaves.append(copy(person, at: start))
+    func leave(_ person: ChatPerson, from start: CGRect, to target: CGRect) {
+        leaves.append((copy(person, at: start), target))
     }
 
     func arrive(_ person: UUID, at message: UUID) {
@@ -123,10 +128,11 @@ extension ConversationViewController {
             }
         }
         for move in moves { move.copy.frame = move.target }
+        for leave in leaves { leave.copy.frame = leave.target }
         UIView.animate(
             withDuration: Motion.crossfadeDuration, delay: 0, options: [.overrideInheritedDuration, .overrideInheritedCurve, .beginFromCurrentState]
         ) {
-            for face in self.leaves { face.alpha = 0 }
+            for leave in self.leaves { leave.copy.alpha = 0 }
             for case let cell as ChatMessageCell in collectionView.visibleCells { cell.seenViewIfLoaded?.settleArrivals() }
         }
     }
@@ -138,7 +144,7 @@ extension ConversationViewController {
         }
         holders = []
         for move in moves { move.copy.removeFromSuperview() }
-        for face in leaves { face.removeFromSuperview() }
+        for leave in leaves { leave.copy.removeFromSuperview() }
         moves = []
         leaves = []
         if let interval { Signposts.signposter.endInterval(Signposts.messagesSeenMove, interval) }

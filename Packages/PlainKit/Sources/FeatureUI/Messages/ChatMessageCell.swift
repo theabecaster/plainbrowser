@@ -682,7 +682,7 @@ final class ChatMessageCell: UICollectionViewCell {
             guard let message else { return nil }
             var actions = accessibilityActionsProvider?() ?? []
             // "Seen by": every name with its handle, the list a tap on the faces opens.
-            if !message.seenBy.isEmpty, !message.isCovered {
+            if !message.seenBy.isEmpty {
                 let people = message.seenBy
                 actions.append(UIAccessibilityCustomAction(name: MessagesWording.seenByTitle) { _ in
                     UIAccessibility.post(notification: .announcement, argument: MessagesWording.seenByList(people))

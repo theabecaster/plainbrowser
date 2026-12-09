@@ -13541,15 +13541,23 @@ research it and use the same method." The research, with dated sources and what 
   accepted: a member who left and came back can show at a place from before they left on a new
   phone restored from the log, until they read again. Scoping receipts by membership version
   was tried and dropped: a phone that first reads a group stores every member with that
-  version as their join, so the check dropped every earlier receipt the log brought. An own message whose read came
-  first (the log can bring them in that order) is stored as Read, and a group `read` marks every
-  own message up to its position Read, named or not. Neon (Gemini) the same round: a face whose
-  place is an unsent or unsupported message shows nowhere rather than stepping back onto an
-  older message (so someone with Read Receipts off who unsends never shows a face); a message
-  behind a position already sent keeps its `delivered`; a reused row never shows old faces.
-  Known and accepted: a build
-  from before this change restoring the history log parks the targets that name other people's
-  messages; they never resolve and go after 61 days, as any parked effect.
+  version as their join, so the check dropped every earlier receipt the log brought. An own
+  message whose read came first (the log can bring them in that order) is stored as Read, and a
+  group `read` marks every own message up to its position Read, named or not. Neon (Gemini) the
+  same round: a face whose place is an unsent or unsupported message shows nowhere rather than
+  stepping back onto an older message (so someone with Read Receipts off who unsends never shows
+  a face); a message behind a position already sent keeps its `delivered`; a reused row never
+  shows old faces. Neon's "older pages copy faces onto their last message" does not apply: a
+  page always ends at the newest message (`loadEarlier` grows the limit). Known and accepted: a
+  build from before this change restoring the history log parks the targets that name other
+  people's messages; they never resolve and go after 61 days, as any parked effect.
+- **Review round 2.** Codex: effects parked for a message the log restores as an unsent place
+  now run there (an older build's read of it moves its reader there, as on the phone that saw
+  it), and a snapshot of an own message a read already covers is stored Read. Neon: a read is
+  not queued when nobody else is left to get it (everyone left or is blocked), and the position
+  is not taken as sent; a store that cannot be read retries instead of dropping the read; one
+  face move at a time; a face leaving rides with its row; covered messages keep the VoiceOver
+  "Seen by" action.
 - **Not changed.** Receipt retries on a write failure keep dev's behavior. The history log keeps
   group reads like any receipt, so a new phone gets the faces back.
 - **Cost.** Faces are placed when the page is read off the main thread (`placeFaces`: one

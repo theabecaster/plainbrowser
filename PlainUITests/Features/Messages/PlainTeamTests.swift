@@ -21,8 +21,12 @@ final class PlainTeamTests: XCTestCase {
         // The header's line is part of its title button's label.
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Automatic answers'")).firstMatch
             .waitFor(timeout: 5), "the header says answers are automatic")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Hi, I'm Abe, I made Plain.")).firstMatch.exists,
-                      "the welcome")
+        // The welcome is the first message: the chat opens at the newest, so it is further up.
+        let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
+        let welcome = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I made Plain.")).firstMatch
+        for _ in 0..<4 where !welcome.exists { messages.swipeDown() }
+        XCTAssertTrue(welcome.waitFor(timeout: 3), "the welcome")
+        for _ in 0..<4 { messages.swipeUp() }
         let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
         XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Abe'")).firstMatch.exists, "Abe's words carry his name")
         XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.exists, "automatic answers say so")

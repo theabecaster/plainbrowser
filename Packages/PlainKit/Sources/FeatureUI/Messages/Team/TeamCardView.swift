@@ -76,9 +76,10 @@ nonisolated enum TeamCardMetrics {
 
     static func consent(_ card: TeamConsentCard, width: CGFloat, fonts: ChatFonts) -> Consent {
         let inner = width - pad * 2
-        let title = CGRect(x: pad, y: pad, width: inner, height: ceil(titleFont(fonts).lineHeight))
+        // No title of its own: the bubble's line above it ("Answers with AI") is its title.
+        let title = CGRect(x: pad, y: pad, width: inner, height: 0)
         let text = TeamWording.consentBody(provider: card.provider)
-        let body = CGRect(x: pad, y: title.maxY + gap, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
+        let body = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
         let buttons = CGRect(x: pad, y: body.maxY + gap * 2, width: inner, height: buttonHeight(fonts))
         return Consent(height: buttons.maxY + pad, title: title, body: body, buttons: buttons)
     }
@@ -375,9 +376,7 @@ final class TeamConsentCardView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ card: TeamConsentCard, metrics: TeamCardMetrics.Consent, fonts: ChatFonts) {
-        title.font = TeamCardMetrics.titleFont(fonts)
-        title.text = TeamWording.consentTitle
-        title.frame = metrics.title
+        title.isHidden = true
         body.font = fonts.cardCaption
         body.text = TeamWording.consentBody(provider: card.provider)
         body.frame = metrics.body
@@ -403,7 +402,7 @@ final class TeamConsentCardView: UIView {
         }
         no.isEnabled = open
         yes.isEnabled = open
-        accessibilityElements = open ? [title, body, no, yes] : [title, body, state]
+        accessibilityElements = open ? [body, no, yes] : [body, state]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }

@@ -68,6 +68,9 @@ func grade(res *Result, row Row, h *assist.Help) {
 	if name := assist.UnknownControl(res.Text, h); name != "" {
 		res.Invented = name
 		res.Flags = append(res.Flags, "invented control "+name)
+	} else if name := assist.UnknownNavigation(res.Text, h); name != "" {
+		res.Invented = name
+		res.Flags = append(res.Flags, "invented place "+name)
 	}
 	res.Pass = len(res.Flags) == 0
 }

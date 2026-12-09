@@ -71,6 +71,13 @@ func (t *Team) loop(ctx context.Context, d time.Duration, wake chan struct{}, fn
 	}
 }
 
+// AssistAuthorizer is optional: whether the consent a question was answered
+// under still stands (not withdrawn, account not deleted), read inside the
+// transaction that writes the answer to the outbox.
+type AssistAuthorizer interface {
+	StillAuthorized(ctx context.Context, tx *sql.Tx, q AssistQuestion) (bool, error)
+}
+
 // AssistMaintainer is optional: the assistant's upkeep (its retention),
 // run at start and hourly whether or not questions come.
 type AssistMaintainer interface {
@@ -129,7 +136,23 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		return true
 	}
 	defer tx.Rollback()
-	if err == nil && out.Send && strings.TrimSpace(out.Text) != "" && t.now().Before(q.Expires) {
+	// The first write takes the database's write lock, so the authorization
+	// read below sees every revocation or deletion committed before it, and
+	// none can commit until this answer is written.
+	if _, err := tx.Exec(`UPDATE questions SET state = 'done', text = '' WHERE id = ?`, q.ID); err != nil {
+		t.fatal(fmt.Errorf("questions: %w", err))
+		return true
+	}
+	authorized := true
+	if az, ok := t.ai.(AssistAuthorizer); ok && err == nil && out.Send {
+		ok, aerr := az.StillAuthorized(ctx, tx, q)
+		if aerr != nil {
+			t.fatal(fmt.Errorf("questions: %w", aerr))
+			return true
+		}
+		authorized = ok
+	}
+	if err == nil && out.Send && authorized && strings.TrimSpace(out.Text) != "" && t.now().Before(q.Expires) {
 		a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": q.ID, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
 		if out.Place != "" {
 			a["place"] = out.Place
@@ -144,10 +167,6 @@ func (t *Team) answerOne(ctx context.Context) bool {
 			t.fatal(fmt.Errorf("questions: %w", err))
 			return true
 		}
-	}
-	if _, err := tx.Exec(`UPDATE questions SET state = 'done', text = '' WHERE id = ?`, q.ID); err != nil {
-		t.fatal(fmt.Errorf("questions: %w", err))
-		return true
 	}
 	if err := tx.Commit(); err != nil {
 		t.fatal(fmt.Errorf("questions: %w", err))

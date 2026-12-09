@@ -68,7 +68,8 @@ func TestReservationCoversBothAttempts(t *testing.T) {
 	if per < minIn+int64(MaxOutputTokens)*s.price.Out {
 		t.Fatalf("per attempt %d below the byte bound %d", per, minIn)
 	}
-	id, gotPer, err := s.reserve(context.Background(), "acct", req, c.Now())
+	consent(t, s, "acct", 1)
+	id, gotPer, err := s.reserve(context.Background(), question(c, "acct", "q"), req, c.Now())
 	if err != nil || id == 0 || gotPer != per {
 		t.Fatal(err)
 	}

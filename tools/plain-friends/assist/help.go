@@ -21,8 +21,10 @@ type Help struct {
 	Lines    map[string]map[string]string   // fixed line name → language → text
 	Strings  []string                       // optional: the build's control names
 
-	index *bm25Index
-	names map[string]bool // folded control names the build's help writes, for the path check
+	index     *bm25Index
+	names     map[string]bool // folded control names the build's help writes, for the path check
+	vocab     map[string]bool // help-eval.py's Index vocabulary, for small talk
+	vocabOnce sync.Once
 }
 
 // HelpArticle is one article of the bundle.

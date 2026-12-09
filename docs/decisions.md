@@ -14368,3 +14368,45 @@ thing", and "research how to do this properly and fix it properly"
   mid-way, upright, on its side, while the window turns, across leaving the app; real touches
   with no wait. Each run: the last intent won, button = state = screen, at rest and at every
   frame, and the page takes touches once Messages is gone.
+
+## A page that takes the screen closes Messages over it (2026-12-09, msg-button-taps)
+
+Owner, on TestFlight: "when I click a link and Messages was open in the browser before ... it
+stays on the Messages sheet; it should dismiss then and just show me the link I clicked in a tab."
+
+- **What was wrong.** A link tapped in a chat closed Messages itself (`messagesOpenLink`). Every
+  other way a page came to the screen did not look at Messages: a link from another app, a
+  widget, Shortcuts, Spotlight, Handoff or a notification (`arrivalTab`) closed sheets and the
+  switcher but loaded under the full-screen Messages; so did a link from Site Comments or a
+  card once no app took it (`openWebLink`), and New Tab or a search from outside (`perform`).
+- **Chosen: one rule at the doors a page comes through** (`messagesGiveWayToPage`), an intent to
+  the one state ("A control never stores the state it shows"). Where Messages covers the page
+  (its full-screen surface; the layout decides, never the device) it closes: the state says so,
+  the button with it, and the surface goes down as the page comes in, one move on the surface's
+  own spring (Reduce Motion: its fade). Where both show (the pane beside the page) Messages
+  stays and the page loads beside it; a pane that has the whole width gives the page back
+  beside it.
+- **The doors, and what each does now.**
+  - A link or a link card tapped in a chat (`messagesOpenLink`): as before, closes over the
+    page, stays beside it and makes way.
+  - A link from another app, a notification that targets a page, a widget, Siri, Shortcuts,
+    Spotlight, Handoff, a dropped link, a new window's page, a system search
+    (`tabForArrivingContent`, under `arrivalTab`, `showArrival`, `openInThisWindow`,
+    `perform(.search)`): gives the page back. An app that takes the link first opens no tab,
+    and Messages stays.
+  - A link in Site Comments or on a person's card, once no app takes it (`openWebLink`, sources
+    `.chat`, `.comments`): gives the page back. A comment's link opened from a chat already
+    closed Messages for the thread (`messagesOpenSiteComment`).
+  - New Tab, New Private Tab, Search and Show Tabs from outside (`perform`): give the browser
+    back first.
+  - A post card: the post viewer over the chat, which stays inside Messages by design
+    (`openPostViewer`); its Open as Tab and a card's zoom into a tab close Messages as part of
+    their own motion (`.placed`), as before.
+  - A tab opened behind the one on screen, and a tab that changes under Messages by itself (one
+    closed, a sync): never close Messages. Only a page someone asked to see does.
+- **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
+  again is the same chat where it was.
+- **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while
+  Messages arrives, three in a row, after Done, after fast taps) and
+  `testALinkFromOutsideGivesThePageBack` (a link from another app over a chat; reopening shows
+  the same chat), on a phone, the Duo closed and an iPad.

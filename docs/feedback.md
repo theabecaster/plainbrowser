@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A link opened while Messages was up stayed on Messages (owner, 2026-12-09):** fixed on branch
+  `msg-button-taps` (its last commits), for the next TestFlight once merged. A page that takes
+  the screen closes Messages where it covers the page; the pane beside the page stays
+  (docs/decisions.md, "A page that takes the screen closes Messages over it").
+
 - **Tapping the Messages button fast left the button on and nothing open (owner, 2026-12-09):**
   fixed on branch `msg-button-taps`, for the next TestFlight once merged. Messages open is one
   state per window; the button, the pane and the full-screen surface are drawn from it, and the

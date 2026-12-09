@@ -388,6 +388,47 @@ that adds their own device before the owner replaces the key. Friends see "Ana a
 The server's session check (auth spec) and that visible row are the defenses; the safety number
 (§13) is the proof.
 
+### 6A. Another device lets a new one in (2026-12-09, docs/research/key-recovery-design.md §4)
+
+A phone without the account key (another Apple Account, or iCloud Keychain off) gets it from a
+device of the account that has it, by a scan. The server relays bytes it cannot open (wire §4D).
+
+1. **The new device** (an unbound session) makes `join_id` (16 random bytes), a 32-byte secret
+   `S`, a one-time X25519 key `En`, and the device key `Dn` it will enroll with (kept with the
+   session, so enrollment reuses it). It registers `{join_id, kind, commit}`, `kind` 1 (iPhone) or
+   2 (iPad), `commit` = SHA-256(`label("plain.devicejoin.commit.v1")` ‖ `join_id` ‖ `En.pub` ‖
+   `Dn.pub` ‖ `kind`).
+2. **The code** is the text `plainjoin1:` and unpadded base64url of `account_id` (16) ‖ `join_id`
+   (16) ‖ `S` (32) ‖ `En.pub` (32) ‖ `Dn.pub` (32) ‖ `kind` (1), as a QR code read only by Plain's
+   scanner. `S` and `En` travel only through the camera. A new code replaces it 30 s before its 10
+   minutes end; the one replaced stays readable.
+3. **The old device** (bound, in the current list) refuses another account's code, reads the
+   join (`kind`, `commit`, `at_cap`), recomputes the commitment from the code it scanned and
+   refuses a mismatch, refuses at the device cap, asks ("Let another iPhone in?"), and after Face
+   ID or the passcode seals with HPKE PSK mode (RFC 9180): suite DHKEM(X25519, HKDF-SHA256),
+   HKDF-SHA256, ChaCha20-Poly1305; `psk` = `S`; `psk_id` = `label("plain.devicejoin.psk.v1")`;
+   `info` = `label("plain.devicejoin.v1")` ‖ `account_id` ‖ `join_id` ‖ `Dn.pub` ‖ `En.pub`; empty
+   AAD. The plaintext is the account key's seed (32) ‖ its accepted list's `version` (u64) ‖ that
+   list's `list_hash` (32). It answers once.
+4. **The new device** reads the answer (reading does not consume it), opens it, and requires the
+   seed's public key to sign the server's head list, and that head to be the sealed checkpoint or
+   a list chained after it link by link (`devices/history`), so a server replaying an older list
+   is refused. It keeps the seed **on this device only** (`local-account-key`, marked joined; never
+   in this Apple Account's iCloud Keychain) and enrolls with `POST /v1/devices` like any new
+   device. A failure ends the join as `failed` and shows a new code.
+5. **History stays with its key.** A device seeds the history log (`history_seed`) only under a
+   key it made or got from its own iCloud Keychain; under a joined key it uploads none of the
+   messages it held before.
+6. **Sign Out** of a device holding a joined key deletes it (after a question); a Start Fresh on
+   this device keeps its new key device-only too (marked made, with the key it replaced), and if
+   exactly the replaced key comes back through iCloud Keychain, writes its own back.
+
+The server can see that a join happened; it cannot open or forge an answer (no `S`, no `En`
+private key), pass off an older list (the checkpoint), or add a device (the list is signed by the
+account key). A photographed code is useless without `En`'s private half. Someone with only the
+email inbox can show a code, but gets the key only if the person scans it with their own device
+and allows it.
+
 ## 7. Prekeys
 
 ### Layout

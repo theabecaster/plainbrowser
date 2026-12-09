@@ -65,9 +65,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
   "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
   and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
-  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
-  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
-  device without the account key".
+  finishes by itself if it comes. Step 2 built on branch `new-device-journey` (2026-12-09):
+  Use Another Device (a scan from a signed-in device brings the key, only offered when a scan
+  can work), the Scan Code row on the old device, the tightened words, Start Fresh limited to 3 a
+  day with an email notice, the share sheet's setting-up line, the intro's code asked in place.
+  Still open: comments before setup is finished (step 1b's comments part), the empty chat's line
+  after Start Fresh. docs/research/new-device-keys.md, docs/research/key-recovery-design.md;
+  decisions "A new device without the account key", "A new device's journey".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot

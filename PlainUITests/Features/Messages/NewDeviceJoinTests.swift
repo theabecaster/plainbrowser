@@ -1,0 +1,237 @@
+import XCTest
+
+/// Use Another Device (docs/research/key-recovery-design.md §2, §4), on the scripted Passport
+/// (`-PlainPassport <scene>`) and the made-up Messages list (`-PlainMessagesDesign <scenario>`):
+/// the new device's card, its code, the scan landing; the old device's row and its question.
+@MainActor
+final class NewDeviceJoinTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// A scan can work: Use Another Device is the main button, Start Fresh the plain one; the code
+    /// opens with one line; Cancel closes it and the card is as it was.
+    func testUseAnotherDeviceShowsTheCodeAndCancelReturns() throws {
+        let app = launchPassport("setup-join")
+        let use = app.buttons["passportUseAnotherDevice"].firstMatch
+        XCTAssertTrue(use.waitFor(timeout: 10), "no Use Another Device on a phone a scan can reach")
+        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.exists, "Start Fresh is gone")
+        use.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitFor(timeout: 10), "no code")
+        XCTAssertTrue(app.staticTexts["Scan This Code"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["On your other device, open Messages and tap Scan Code."].firstMatch.exists)
+        app.buttons["joinCodeCancel"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitForNonExistence(timeout: 5), "Cancel did not close the code")
+        XCTAssertTrue(use.waitFor(timeout: 5), "the card lost its choice")
+        app.terminate()
+    }
+
+    /// No device can scan: Start Fresh is the main button, and nothing offers a scan.
+    func testWithNoDeviceToScanStartFreshLeads() throws {
+        let app = launchPassport("setup-missing")
+        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10))
+        XCTAssertFalse(app.buttons["passportUseAnotherDevice"].firstMatch.exists, "a scan offered where none can work")
+        app.terminate()
+    }
+
+    /// The other device has an older Plain: the code's line says to update it.
+    func testTheCodeAsksToUpdateTheOtherDevice() throws {
+        let app = launchPassport("join-code-update")
+        XCTAssertTrue(app.staticTexts["Update Plain on your other device, then tap Scan Code there."].firstMatch.waitFor(timeout: 10))
+        app.terminate()
+    }
+
+    /// The scan lands: "Bringing your messages", then the code closes and the card is gone.
+    func testTheScanLandsAndMessagesIsReady() throws {
+        let app = launchPassport("join-lands")
+        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitFor(timeout: 10), "no code")
+        XCTAssertTrue(app.descendants(matching: .any)["joinBringing"].firstMatch.waitFor(timeout: 10), "no Bringing your messages")
+        XCTAssertTrue(app.descendants(matching: .any)["joinCode"].firstMatch.waitForNonExistence(timeout: 10), "the code stayed")
+        XCTAssertTrue(app.descendants(matching: .any)["passportSetupMissing"].firstMatch.waitForNonExistence(timeout: 10), "the card stayed after the key came")
+        app.terminate()
+    }
+
+    /// Too many devices: Try Again, and Start Fresh under it (never a dead end).
+    func testTooManyDevicesStillOffersStartFresh() throws {
+        let app = launchPassport("setup-many")
+        XCTAssertTrue(app.buttons["passportSetupTryAgain"].firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.exists, "no way out at the device cap")
+        app.terminate()
+    }
+
+    /// Offline: the line says so and the buttons wait.
+    func testOfflineSaysSoAndTheButtonsWait() throws {
+        let app = launchPassport("setup-offline")
+        XCTAssertTrue(app.staticTexts["You're offline."].firstMatch.waitFor(timeout: 10))
+        XCTAssertFalse(app.buttons["passportStartFresh"].firstMatch.isEnabled, "Start Fresh works offline")
+        app.terminate()
+    }
+
+    /// The old device: the Scan Code row opens the scanner.
+    func testTheScanRowOpensTheScanner() throws {
+        let app = launchPassport("join-row")
+        let row = app.buttons["passportJoinScan"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "no Scan Code row")
+        XCTAssertTrue(app.staticTexts["Scan Code for New iPhone"].firstMatch.exists)
+        app.terminate()
+    }
+
+    /// The old device's question: Allow sends, says it is set up, and closes.
+    func testAllowSendsAndCloses() throws {
+        let app = launchPassport("join-allow", extra: ["-PlainJoinSkipAuth"])
+        XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitFor(timeout: 10), "no question")
+        XCTAssertTrue(app.staticTexts["Allow only if you're holding it."].firstMatch.exists)
+        app.buttons["joinAllow"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Your iPhone is set up."].firstMatch.waitFor(timeout: 10), "no done line")
+        XCTAssertTrue(app.staticTexts["Let another iPhone in?"].firstMatch.waitForNonExistence(timeout: 10), "the sheet stayed")
+        app.terminate()
+    }
+
+    /// A refused code is one line with OK.
+    func testARefusedCodeIsOneLineWithOK() throws {
+        let app = launchPassport("join-refused")
+        XCTAssertTrue(app.staticTexts["This code has expired."].firstMatch.waitFor(timeout: 10))
+        app.buttons["joinAllowOK"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["This code has expired."].firstMatch.waitForNonExistence(timeout: 5))
+        app.terminate()
+    }
+
+    /// The Messages list of a phone a scan can reach: Use Another Device, and Start Fresh under it.
+    func testTheListOffersUseAnotherDevice() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "setup-join", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "no Messages list")
+        XCTAssertTrue(app.buttons.matching(identifier: "messages.setup.useAnotherDevice").firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.buttons.matching(identifier: "messages.setup.startFresh").firstMatch.exists)
+        app.terminate()
+    }
+
+    // MARK: Pieces
+
+    private func launchPassport(_ scene: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", scene] + extra
+        app.launch()
+        return app
+    }
+}
+
+/// The screens of Use Another Device for the matrix and the frame strips (`PLAIN_CAPTURE=1`):
+/// `scripts/matrix.sh --quick --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3
+/// -only-testing:PlainUITests/NewDeviceJoinCaptureTests`.
+@MainActor
+final class NewDeviceJoinCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+    }
+
+    func testCapture1Card() throws {
+        for scene in ["setup-join", "setup-join-update", "setup-missing", "setup-offline", "setup-many", "join-row"] {
+            let app = launch(scene)
+            pause(4)
+            shot("jn-passport-\(scene)")
+            app.terminate()
+        }
+    }
+
+    func testCapture2Code() throws {
+        for scene in ["join-code", "join-code-update", "join-code-failed", "join-code-offline"] {
+            let app = launch(scene)
+            pause(4)
+            shot("jn-\(scene)")
+            app.terminate()
+        }
+    }
+
+    func testCapture3Allow() throws {
+        for scene in ["join-allow", "join-refused", "join-other", "join-unfinished"] {
+            let app = launch(scene)
+            pause(3)
+            shot("jn-\(scene)")
+            app.terminate()
+        }
+        // Allow, then sending, then done.
+        let app = launch("join-allow", extra: ["-PlainJoinSkipAuth"])
+        pause(3)
+        app.buttons["joinAllow"].firstMatch.tap()
+        pause(0.5)
+        shot("jn-join-sending")
+        pause(1.5)
+        shot("jn-join-done")
+        app.terminate()
+    }
+
+    func testCapture4List() throws {
+        for scenario in ["setup-join", "join-row"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
+            app.launch()
+            _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30)
+            let cancel = app.buttons["search.cancel"].firstMatch
+            if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+            pause(2)
+            shot("jn-list-\(scenario)")
+            app.terminate()
+        }
+    }
+
+    func testCapture5Intro() throws {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", "setup-join"]
+        app.launch()
+        _ = app.buttons["introMessagesContinue"].waitFor(timeout: 20)
+        pause(3)
+        shot("jn-intro-setup-join")
+        app.terminate()
+    }
+
+    /// Frame strips (lane motion rule): the code appearing, the scan landing (Bringing your
+    /// messages, then the code and the card going), and Allow's sending to done. At a tenth of
+    /// the speed.
+    func testCapture6Strips() throws {
+        var app = launch("setup-join", extra: ["-PlainAnimationSpeed", "0.1"])
+        pause(4)
+        app.buttons["passportUseAnotherDevice"].firstMatch.tap()
+        for frame in 0..<10 { shot(String(format: "jn-strip-code-%02d", frame), every: 0.25) }
+        app.terminate()
+
+        app = launch("join-lands", extra: ["-PlainAnimationSpeed", "0.1"])
+        pause(3.2)
+        for frame in 0..<16 { shot(String(format: "jn-strip-lands-%02d", frame), every: 0.5) }
+        app.terminate()
+
+        app = launch("join-allow", extra: ["-PlainJoinSkipAuth", "-PlainAnimationSpeed", "0.1"])
+        pause(3)
+        app.buttons["joinAllow"].firstMatch.tap()
+        for frame in 0..<12 { shot(String(format: "jn-strip-allow-%02d", frame), every: 0.3) }
+        app.terminate()
+    }
+
+    // MARK: Pieces
+
+    private func launch(_ scene: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", scene] + extra
+        app.launch()
+        return app
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func shot(_ name: String, every interval: TimeInterval = 0) {
+        if interval > 0 { pause(interval) }
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}

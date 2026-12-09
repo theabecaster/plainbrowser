@@ -1091,7 +1091,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
 | New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |
 | Add a Friend (New Message, under New Group) | New Message with nothing typed, and the Passport's flow is connected | `messages.new` ("addFriend") |
-| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4; docs/research/new-device-keys.md): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and one button: Start Fresh when the account key is not on this phone (the Passport opens with the confirmation up), Open Passport with too many devices. A spinner turns while it waits and while it asks, since it is still looking for the key. Add a Friend waits for it | `messages.setupBanner` |
+| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4; docs/research/new-device-keys.md): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and one button: Use Another Device when a scan can work (`can_join` ready or update; the Passport opens with the code), with Start Fresh plain under it; otherwise Start Fresh when the account key is not on this phone (the Passport opens with the confirmation up), Open Passport with too many devices. A spinner turns while it waits and while it asks, since it is still looking for the key. Add a Friend waits for it | `messages.setupBanner` |
 | Search row | The list has a conversation or a request | `messages.search` |
 | Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
 | Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
@@ -1205,3 +1205,14 @@ Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRul
 | Settings > AutoFill (row valued "1 address, 2 cards", empty with nothing saved) | Always | A switch |
 | Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed; with no passcode one line under it says "Set a passcode to save cards." (the section's only line) | A footer that explains (where cards live, what syncs, Face ID, the security code): Settings > AutoFill has none |
 | A card's row | Brand, last four, "Expires 03/29" or "Expired 03/24". A tap asks, then opens the card | The number in the list |
+
+### Use Another Device (2026-12-09, new-device-journey)
+
+| Control | Shows when | Notes |
+|---|---|---|
+| Use Another Device (Passport card, list's empty state, intro step) | the phone lacks the account key and the server says a scan can work (`can_join` ready or update) | the main button; Start Fresh plain under it. With `none` (no device left, a review account, an older server) it is not shown and Start Fresh leads |
+| The code screen's line | always one: where to go ("On your other device, open Messages and tap Scan Code."), or to update Plain there (`update`), or why it waits (offline, unreachable, too many codes, a scan that failed) | the code dims while it waits; Cancel always |
+| Scan Code for New iPhone/iPad (Passport row, list row) | this device is set up and another device of the account shows a live code | goes with the code (`join_ended`, its 10 minutes); opens the scanner |
+| Too many devices: Try Again, Start Fresh | at the device cap | Start Fresh makes a one-device list, so it is never blocked by the cap |
+| The card's buttons while offline or the server is unreachable | shown, dimmed | the line says why; setup resumes by itself |
+

@@ -380,7 +380,9 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 10 seconds,
    then shows "Looking for your messages" with Start Fresh, which replaces the key (protocol §6;
    docs/research/new-device-keys.md). The notes tell them to tap it: "If Messages says 'Looking
-   for your messages', tap Start Fresh." Plain Team takes the review account's new key by itself
+   for your messages', tap Start Fresh." A review account never sees Use Another Device (the
+   server answers `can_join` "none" for it, wire §4D), and its Start Freshes are not limited
+   per day and send no email. Plain Team takes the review account's new key by itself
    and says hello again under each new key (`tools/plain-friends`, `reviewTick`). Not tested end
    to end: that hello after a key change on the dev server (`PLAIN_FRIENDS_REVIEW_E2E`). Recommendations: run the reset before each submission; test a key replacement
    against the bot on the dev server once; if a rejection names it, add a second review account.

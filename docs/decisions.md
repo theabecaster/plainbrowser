@@ -14983,3 +14983,35 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
+
+Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
+2026-12-09: recovery is iCloud Keychain, a scan from another signed-in device, or Start Fresh;
+never a passkey, recovery code, PIN or server-held key; Read Receipts keep the normal default.
+
+- **Use Another Device** (protocol §6A, wire §4D): the new phone shows a QR code (the text
+  `plainjoin1:…`, read only by Plain's scanner: a custom URL scheme can be claimed by any app);
+  the account's other devices show "Scan Code for New iPhone" while the code is live; the scan
+  asks "Let another iPhone in?" / "Allow only if you're holding it." behind Face ID or the
+  passcode; the key travels sealed (HPKE PSK mode, the PSK only in the code) through a 10-minute
+  relay the server cannot open; the new phone checks the seed against the head list and the
+  sealed checkpoint, keeps it on this device only (never in another Apple Account's iCloud
+  Keychain), and enrolls. Reason: it is the only way, short of Start Fresh, for a phone on another
+  Apple Account, and it never gives the server anything it could open.
+- **Only when it can work** (owner): the card offers Use Another Device when the server's
+  `can_join` is `ready` (a device that can scan is signed in) or `update` (the line asks to update
+  Plain there); otherwise Start Fresh is the main button. Review accounts get `none`.
+- **History stays with its key**: a device seeds the history log only under a key it made or got
+  from its own iCloud Keychain, never under a joined one.
+- **Sign Out of a phone let in by a scan** asks first ("Messages and the key on this iPhone are
+  deleted."), then forgets the key.
+- **Start Fresh** (step 1b, server): 3 in 24 hours per account (review accounts exempt; checked
+  before the re-authentication is spent); ends every other session of the account; one text-only
+  email to the account's address (the lead's words; no link), counted against the email budget,
+  skipped and logged when it is spent. The confirmation: "Earlier messages stay on your other
+  devices, which are signed out. Friends see a new key."
+- **Strings** cut to one short title and at most one line (design lead), `JoinWording` and
+  `MessagesWording`.
+- Server: migration `0031_new_device_journey.sql` (`start_fresh_mail`, `device_joins`,
+  `devices.supports_joins`), additive and safe for the build serving during the deploy.

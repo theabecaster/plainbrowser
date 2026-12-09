@@ -706,6 +706,7 @@ Codex and Neon each reviewed the storage layer's diff adversarially, in parallel
 | Rename: returned early for a login that is gone; trusted the format mark alone (Neon, Codex) | Checks the item and its value first |
 | A caller's cancelled task still got an unlock and left the sheet up (Neon) | Cancellation takes the ask down and gets `.cancelled` |
 | `.full` before `.exists`; `saveState` offered what `add` would refuse; unexpected Keychain results read as empty; whole-store reads for one login; copies left by buffer growth and autorelease (Neon) | Each fixed |
+| Round 3: a caller cancelled after the yes but before the unlock was recorded still got one; cancellation was checked before passcode loss; short values were copied when bridged; the scripted ask read its answer before its hook (both) | The give-up flag is read on the queue and again before hand-over, and a late unlock is taken back; passcode loss first; the value's buffer is never copied and wipes itself. Fixed after the last round, so these four fixes were tested, not re-reviewed |
 
 Left as it is, with the reviewer's objection: a replace is conditional on the item's format, not
 on a per-write revision, so a same-format change that sync installs inside the one Keychain call

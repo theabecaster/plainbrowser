@@ -308,27 +308,19 @@ struct PassportHomeView: View {
                 .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: $confirmsDelete, titleVisibility: .visible) {
                     Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                 }
-                // An email account confirms with a fresh code (docs/messages-auth.md §4A).
-                .alert("Enter the code we just emailed you", isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0 { home.answerEmailCode(nil) } })) {
-                    TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
-                        .textContentType(.oneTimeCode)
-                        .keyboardType(.numberPad)
-                    if home.emailCodePurpose == .delete {
-                        Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
-                    } else {
-                        Button("Continue") { home.answerEmailCode(home.emailCodeText) }
-                    }
-                    Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
-                } message: {
-                    Text(home.emailCodePurpose == .delete ? "To delete your account, confirm it's you." : "To set up Messages on this \(deviceName), confirm it's you.")
-                }
             } footer: {
-                if let line = home.leaveLine { Text(line).foregroundStyle(Style.inkSecondary) }
+                if let line = home.leaveLine {
+                    Text(line).foregroundStyle(Style.inkSecondary).accessibilityIdentifier("passportLeaveLine")
+                }
             }
             .paperRows()
             .disabled(home.leaving != nil)
         }
         .tint(Style.ink)
+        // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
+        // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
+        // scrolled away would not show it at all (Set Up on This iPhone asks from the top).
+        .modifier(PassportEmailCodeAlert(home: home, deviceName: deviceName))
         .onGeometryChange(for: CGFloat.self) { PassportCardMetrics.width(in: $0.size.width) } action: { cardWidth = $0 }
         .paperSheet()
         .sheetTitle("Passport", onDone: onDone)
@@ -432,6 +424,37 @@ struct PassportHomeView: View {
             Text(title).foregroundStyle(Style.ink)
         } icon: {
             Image(systemName: systemImage).foregroundStyle(Style.accent)
+        }
+    }
+}
+
+/// An email account's fresh sign-in (docs/messages-auth.md §4A), for Delete Account and Set Up
+/// on This iPhone: the code, then the action. Put it on the screen, outside anything `.disabled`:
+/// an alert takes the enabled state of the view it hangs on. A code that didn't match, or not 6
+/// digits, is asked again with the reason as its message; Cancel always ends the step.
+struct PassportEmailCodeAlert: ViewModifier {
+    var home: PassportHomeModel
+    var deviceName: String
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Enter the code we just emailed you",
+            // Its buttons answer; a dismissal any other way (the Passport closing) is a Cancel.
+            isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0, home.asksForEmailCode { home.answerEmailCode(nil) } })
+        ) {
+            TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
+                .textContentType(.oneTimeCode)
+                .keyboardType(.numberPad)
+                .accessibilityIdentifier("passportEmailCode")
+            if home.emailCodePurpose == .delete {
+                Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
+            } else {
+                Button("Continue") { home.answerEmailCode(home.emailCodeText) }
+            }
+            Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
+        } message: {
+            Text(home.emailCodeHint ?? (home.emailCodePurpose == .delete
+                ? "To delete your account, confirm it's you." : "To set up Messages on this \(deviceName), confirm it's you."))
         }
     }
 }

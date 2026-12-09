@@ -5,6 +5,11 @@ import Foundation
 extension FixedChoices {
     // MARK: The code
 
+    /// A fresh sign-in's code alert asked again (a code that didn't match) waits this long after
+    /// the last one: the system alert's dismissal takes about 0.3 s, and an alert asked for while
+    /// the last is still leaving is not shown.
+    public static let passportCodeAskAgainAfter: Duration = .milliseconds(450)
+
     /// How long a card's one-time number stays live, from the moment it was drawn: long enough
     /// for a slow check, short enough that a posted screenshot soon does nothing.
     public static let metCodeLife: TimeInterval = 600

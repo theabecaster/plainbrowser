@@ -281,8 +281,13 @@ public final class PassportFixtureService: PassportService {
         public var takenHandles: Set<String> = ["ana", "ben", "leo", "admin"]
         /// Thrown by the next call of any kind, once.
         public var nextFailure: MessagesError?
+        /// Thrown by the next call whose name starts with the key, once (`emailReauthStart`,
+        /// `emailReauthFinish`, `deleteAccount`...): a failure at one step of a flow.
+        public var failOn: [String: MessagesError] = [:]
         /// Every call waits this long first (a slow network, for the captures).
         public var delay: Duration = .zero
+        /// The calls whose name starts with the key wait this long first: one slow step.
+        public var delayOn: [String: Duration] = [:]
         /// The sign-in is an existing account's: it comes back with its handle.
         public var existingHandle: String?
         /// People a check finds, by handle.
@@ -435,8 +440,14 @@ public final class PassportFixtureService: PassportService {
     private func step(_ name: String) async throws {
         calls.append(name)
         if script.delay > .zero { try? await Task.sleep(for: script.delay) }
+        if let key = script.delayOn.keys.sorted().first(where: { name.hasPrefix($0) }), let delay = script.delayOn[key] {
+            try? await Task.sleep(for: delay)
+        }
         if let failure = script.nextFailure {
             script.nextFailure = nil
+            throw failure
+        }
+        if let key = script.failOn.keys.sorted().first(where: { name.hasPrefix($0) }), let failure = script.failOn.removeValue(forKey: key) {
             throw failure
         }
     }

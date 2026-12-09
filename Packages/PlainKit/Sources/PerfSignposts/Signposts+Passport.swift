@@ -35,6 +35,9 @@ extension Signposts {
     public static let passportPhotoMenu: StaticString = "passport.photoMenu"
     /// Interval: Sign Out or Delete Account confirmed, until the signed-out screen.
     public static let passportLeave: StaticString = "passport.leave"
+    /// Event: the fresh sign-in's code alert answered (message: code or cancel), or Delete
+    /// Account stopped by Cancel or closing the Passport (message: cancel).
+    public static let passportCode: StaticString = "passport.code"
     /// Setting up a phone without the account key (review B3): Keep Waiting (event) and Set Up
     /// on This iPhone (interval, the fresh sign-in included).
     public static let passportSetUp: StaticString = "passport.setUp"

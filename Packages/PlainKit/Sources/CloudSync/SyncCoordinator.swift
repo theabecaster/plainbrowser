@@ -531,7 +531,7 @@ public actor SyncCoordinator {
                 try await write()
                 return
             } catch {
-                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) }
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) } else { WriteFailures.note("sync.applyFetched", error) }
             }
         }
         mustRefetch = true
@@ -569,6 +569,9 @@ public actor SyncCoordinator {
             try await database.markEverythingForSync(now: now())
         } catch {
             WriteFailures.note("sync.markEverything", error)
+            // The engine's state is not saved past this, so a quit before the retry lands
+            // fetches the reset again at the next launch and marks everything then.
+            mustRefetch = true
             Task {
                 try? await Task.sleep(for: FixedChoices.storeWriteRetryDelay)
                 guard await self.isRunning, let (_, database) = await self.database(for: zone) else { return }

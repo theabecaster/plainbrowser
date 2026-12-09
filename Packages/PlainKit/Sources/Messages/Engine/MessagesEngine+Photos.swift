@@ -522,10 +522,19 @@ extension MessagesEngine {
         guard let own else { return }
         var files = [String: ProfilePhotoFile]()
         if let directory = store?.directory?.appending(path: "Attachments") {
+            var missing: [String] = []
             for f in friends where f.file.hasPrefix("avatar-") && f.file.hasSuffix(".jpg") {
+                let url = directory.appending(path: f.file)
+                // A row that says the picture is here while its file is not (it should never
+                // be; a second line behind the sweep's own care): not shown, and fetched again.
+                guard FileManager.default.fileExists(atPath: url.path) else {
+                    missing.append(f.file)
+                    continue
+                }
                 let id = String(f.file.dropFirst("avatar-".count).dropLast(".jpg".count))
-                files[f.account.lowercased()] = ProfilePhotoFile(url: directory.appending(path: f.file), id: id)
+                files[f.account.lowercased()] = ProfilePhotoFile(url: url, id: id)
             }
+            if !missing.isEmpty { Task { await self.refetchPhotos(missing: missing) } }
         }
         if let url = ownPhotoURL, let photo = ownPhoto() {
             files[own.account.uuidString.lowercased()] = ProfilePhotoFile(url: url, id: Crypto.sha256(photo).hex)
@@ -533,6 +542,37 @@ extension MessagesEngine {
         guard files != photosPublished else { return }
         photosPublished = files
         emit(.photos(files))
+    }
+
+    /// Photos whose row says "here" and whose file is gone are made "to fetch" again (the state
+    /// a photo has before its first download: the row not yet stored, and on its way for its
+    /// friend or group), and fetched. While the server still has the copy the picture is back
+    /// in a moment; past that it fails like any fetch, and the friend shows their initial (a
+    /// group, none) until the photo is sent again.
+    func refetchPhotos(missing files: [String]) async {
+        guard let store, let directory = attachmentsDirectory() else { return }
+        let now = nowMs
+        let ids = await store.attempt("messages.refetchMissingPhotos") { db -> [Int64] in
+            var ids: [Int64] = []
+            for file in files where !FileManager.default.fileExists(atPath: directory.appending(path: file).path) {
+                for id in try Int64.fetchAll(db, sql: "SELECT id FROM attachment WHERE kind = 3 AND state = 2 AND file_name = ?", arguments: [file]) {
+                    try db.execute(sql: "UPDATE attachment SET state = 0, file_name = NULL, updated_at = ? WHERE id = ?", arguments: [Int64(now), id])
+                    for table in ["contact", "conversation"] {
+                        // What was already on its way gives way to this one.
+                        for old in try Int64.fetchAll(
+                            db, sql: "SELECT photo_pending_id FROM \(table) WHERE avatar_attachment_id = ? AND photo_pending_id IS NOT NULL AND photo_pending_id != ?",
+                            arguments: [id, id]
+                        ) {
+                            try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old])
+                        }
+                        try db.execute(sql: "UPDATE \(table) SET photo_pending_id = ?, avatar_attachment_id = NULL WHERE avatar_attachment_id = ?", arguments: [id, id])
+                    }
+                    ids.append(id)
+                }
+            }
+            return ids
+        } ?? []
+        for id in ids { await fetchProfilePhoto(id) }
     }
 
     // MARK: For the extensions (protocol §14)

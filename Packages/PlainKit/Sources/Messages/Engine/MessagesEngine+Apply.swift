@@ -763,49 +763,63 @@ extension MessagesEngine {
         }
     }
 
-    /// The files something still names, in one read (one snapshot of the store): every
-    /// attachment row's file, and the picture of a group photo this phone set whose change is
-    /// still in the outbox (it has no row yet, and stays while its change waits). Nil when the
-    /// store could not be read: nothing is then removed.
-    private func namedAttachmentFiles() async -> Set<String>? {
-        guard let store else { return nil }
-        return try? await store.read { db -> Set<String> in
-            var names = try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL")
-            for data in try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]) {
-                if let content = try? JSONDecoder().decode(OutboxContent.self, from: data), case .groupMeta(_, .photo(_, let hash, _))? = try? Body.parse(content.body) {
-                    names.insert(Self.avatarFile(hash))
-                }
+    /// The files something still names: every attachment row's file, and the picture of a
+    /// group photo this phone set whose change is still in the outbox (it has no row yet, and
+    /// stays while its change waits).
+    nonisolated static func namedAttachmentFiles(in db: Database) throws -> Set<String> {
+        var names = try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL")
+        for data in try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]) {
+            if let content = try? JSONDecoder().decode(OutboxContent.self, from: data), case .groupMeta(_, .photo(_, let hash, _))? = try? Body.parse(content.body) {
+                names.insert(avatarFile(hash))
             }
-            return names
+        }
+        return names
+    }
+
+    /// Removes one file of `Attachments/` if nothing names it, deciding and removing inside one
+    /// store write. A picture's file is shared by its hash (a friend's photo and a group's can
+    /// be the same file), and a photo's fetch stores the row that names its file in a store
+    /// write too: the store has one writer, so the fetch's row is either there when this
+    /// looks, and the file stays, or comes after the file went, and the fetch, which checks
+    /// its file once its row is stored, writes it again. A read before the removal could not
+    /// promise that (the row could be stored between the read and the unlink). The unlink is a
+    /// file operation inside a transaction, off the main thread. Returns whether the file is
+    /// gone (removed, or not there); nil when the write failed.
+    private func removeIfUnnamed(_ name: String, in directory: URL) async -> Bool? {
+        guard let store else { return nil }
+        let url = directory.appending(path: name)
+        return await store.attempt("messages.sweepFile") { db -> Bool in
+            guard try !Self.namedAttachmentFiles(in: db).contains(name) else { return false }
+            do {
+                try FileManager.default.removeItem(at: url)
+                return true
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+                // Gone means removed now or not there (ENOENT); any other failure keeps it.
+                return true
+            } catch {
+                return false
+            }
         }
     }
 
-    /// Unsend removes the picture's file with its row: files nothing names are deleted. What
-    /// names a file is read in one snapshot, and read again, fresh, right before each file is
-    /// removed: a picture's file is shared by its hash (a friend's photo and a group's can be
-    /// the same file), and between two reads it can pass from one that named it to another.
+    /// Unsend removes the picture's file with its row: files nothing names are deleted. A
+    /// read of what names a file picks the candidates; each is then checked again and removed
+    /// inside one store write (`removeIfUnnamed`).
     func sweepAttachmentFiles() async {
         guard let store, let directory = attachmentsFolder() else { return }
         // The files of rows that went (S12.5), at once: unsent words and pictures never wait.
-        if let marked = try? await store.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty {
+        if let marked = try? await store.read({ db in try String.fetchAll(db, sql: "SELECT name FROM file_removal") }), !marked.isEmpty,
+           let named = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) {
+            if let hook = sweepHook { await hook() }
             // A record goes only once its file is gone and no send's copy can still write it: a
             // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
             // between the copy and its own cleanup still finds the file at the next start; an
             // unlink that failed is tried again (security round 3, 2026-12-07).
             let copying = !copyingMessages.isEmpty || copiesStarting > 0
             var done: [String] = []
-            for name in marked where !name.contains("..") {
-                // Named again (or still): the file stays, and its mark waits.
-                guard let named = await namedAttachmentFiles(), !named.contains(name) else { continue }
-                // Gone means removed now or not there (ENOENT); any other failure keeps the record.
-                var removed = false
-                do {
-                    try FileManager.default.removeItem(at: directory.appending(path: name))
-                    removed = true
-                } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
-                    removed = true
-                } catch {}
-                if removed, !copying { done.append(name) }
+            // Named again (or still): the file stays, and its mark waits.
+            for name in marked where !name.contains("..") && !named.contains(name) {
+                if await removeIfUnnamed(name, in: directory) == true, !copying { done.append(name) }
             }
             if !done.isEmpty {
                 let removed = done
@@ -815,7 +829,7 @@ extension MessagesEngine {
                 }
             }
         }
-        guard let names = await namedAttachmentFiles() else { return }
+        guard let names = try? await store.read({ db in try Self.namedAttachmentFiles(in: db) }) else { return }
         let fm = FileManager.default
         // Names are relative to `Attachments/` ("Outgoing/<name>" for a file on its way up).
         let files = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0 != "Outgoing" }
@@ -827,9 +841,7 @@ extension MessagesEngine {
             // A file just written may not have its row yet (an upload or download in progress).
             let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
             guard Date().timeIntervalSince(written) > 60 else { continue }
-            // Still nothing names it, now.
-            guard let named = await namedAttachmentFiles(), !named.contains(file) else { continue }
-            try? fm.removeItem(at: url)
+            _ = await removeIfUnnamed(file, in: directory)
         }
     }
 

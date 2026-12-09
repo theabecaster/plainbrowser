@@ -140,7 +140,8 @@ extension MessagesEngine: HandoffOutbox {
             var handle = ""
             var contacts: [(account: String, handle: String, name: String, photo: String?)] = []
             var blocked: Set<String> = []
-            var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?)] = []
+            var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?, hides: Bool)] = []
+            var marked: [String: Set<String>] = [:]
         }
         guard let read = try? await store.read({ db -> Read in
             var out = Read()
@@ -156,11 +157,20 @@ extension MessagesEngine: HandoffOutbox {
                     """
             ).map { ($0["account_id"], $0["handle"] ?? "", $0["display_name"] ?? "", $0["file_name"]) }
             out.conversations = try Row.fetchAll(
-                db, sql: "SELECT server_id, kind, state, title, muted_until FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
-            ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"]) }
+                db, sql: "SELECT server_id, kind, state, title, muted_until, hides_media FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
+            ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"], ($0["hides_media"] as Int64) == 1) }
+            for row in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark") {
+                out.marked[row["conversation"], default: []].insert(row["message"])
+            }
             return out
-        }) else { return }
-        let inputs = SnapshotInputs(generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked)
+        }) else {
+            failClosed(files: files, own: own)
+            return
+        }
+        let inputs = SnapshotInputs(
+            generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked,
+            hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked
+        )
         guard inputs != snapshotInputs else { return }
 
         var contacts = [TrustSnapshot.Contact]()
@@ -184,10 +194,15 @@ extension MessagesEngine: HandoffOutbox {
             conversations.append(TrustSnapshot.Conversation(
                 id: id, kind: chain.kind, name: c.title, avatar: nil, membershipVersion: state.version, membershipHash: state.hash,
                 members: state.members, state: c.state == StoredConversationState.request.rawValue ? .request : .accepted,
-                mutedUntil: c.muted.map { $0 == Int64.max ? UInt64(Int64.max) : UInt64(max(0, $0)) }
+                mutedUntil: c.muted.map { $0 == Int64.max ? UInt64(Int64.max) : UInt64(max(0, $0)) },
+                hidesMedia: c.hides, hasHidden: read.marked[c.id] != nil,
+                hiddenMessages: Set((read.marked[c.id] ?? []).compactMap(ID16.init(uuidString:)))
             ))
         }
-        guard let selfList = await pin(of: own.account)?.head else { return }
+        guard let selfList = await pin(of: own.account)?.head else {
+            failClosed(files: files, own: own)
+            return
+        }
         // The snapshot key: 32 random bytes in the shared Keychain group, made once.
         var key = (try? config.secrets.read(.snapshotKey)).flatMap { $0 }
         if key == nil {
@@ -199,10 +214,13 @@ extension MessagesEngine: HandoffOutbox {
             generation: UInt64(max(0, read.generation)), generatedAt: nowMs, accountID: own.account, deviceID: own.device,
             selfHandle: read.handle, contacts: contacts, conversations: conversations, selfList: selfList
         )
-        guard let key, let bytes = snapshot.file(key: key) else { return }
         // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
         // and nothing of the old session is put back.
         guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
+        guard let key, let bytes = snapshot.file(key: key) else {
+            failClosed(files: files, own: own)
+            return
+        }
         do {
             try DurableFile.publish(bytes, at: files.trustSnapshot)
             snapshotInputs = inputs
@@ -211,6 +229,25 @@ extension MessagesEngine: HandoffOutbox {
             }
         } catch {
             Self.logFailure("messages.trustSnapshot", error)
+            failClosed(files: files, own: own)
+        }
+    }
+
+    /// A snapshot that could not be built or written (the store's read, this account's own key
+    /// data, the file key, the write): the file on disk goes, whatever changed, as it may let
+    /// through what is hidden now (a caption in a chat that turned on Hide Media, a message
+    /// marked hidden). Without it the extension removes its message rows and shows "New message"
+    /// for every push; the next write puts it back (Codex code rounds 9 and 10).
+    private func failClosed(files: MessagesSharedFiles, own: OwnIdentity) {
+        snapshotInputs = nil
+        // Signed out, or another sign-in, meanwhile: the sign-out deleted the file already.
+        guard self.own?.account == own.account, self.own?.device == own.device else { return }
+        do {
+            if FileManager.default.fileExists(atPath: files.trustSnapshot.path) {
+                try FileManager.default.removeItem(at: files.trustSnapshot)
+            }
+        } catch {
+            Self.logFailure("messages.trustSnapshotRemove", error)
         }
     }
 
@@ -295,4 +332,8 @@ struct SnapshotInputs: Equatable, Sendable {
     /// The conversations' ids, most recently active first.
     var order: [String]
     var blocked: Set<String>
+    /// Chats with Hide Media, and each chat's hidden messages: the extension's notifications
+    /// read them, so a change writes the snapshot again.
+    var hidden: Set<String> = []
+    var marked: [String: Set<String>] = [:]
 }

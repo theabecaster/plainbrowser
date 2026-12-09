@@ -21,6 +21,10 @@ extension MessagesEngine {
         /// never replaces a key someone on the account verified: that stays the record, and the
         /// device that took the new key holds it again when it reads the record.
         case trustAuto(String, key: String)
+        /// A chat's Hide Media (docs/decisions.md, "Hidden messages").
+        case hideMedia(String, Bool)
+        /// A message marked hidden, or unmarked: the chat's server id, the message's client id.
+        case hideMessage(String, String, Bool)
     }
 
     enum SettingsWire {
@@ -79,7 +83,30 @@ extension MessagesEngine {
             if let entry = trust[account] as? [String: Any], entry["verified"] as? Bool == true { break }
             trust[account] = ["key": key, "verified": false, "auto": true]
             record["trust"] = trust
+        case .hideMedia(let conversation, let on):
+            var chats = (record["hide_media"] as? [String]) ?? []
+            chats.removeAll { $0 == conversation }
+            if on { chats.append(conversation) }
+            record["hide_media"] = chats
+        case .hideMessage(let conversation, let message, let on):
+            var hidden = (record["hidden"] as? [String: Any]) ?? [:]
+            var marks = (hidden[conversation] as? [String]) ?? []
+            if on {
+                // Once is enough; past the record's limit a mark stays on the phone that made it
+                // (`local_only`, `keepOverflow`).
+                guard !marks.contains(message), Self.hiddenMarkCount(hidden) < FixedChoices.messagesHiddenSyncedMarks else { break }
+                marks.append(message)
+            } else {
+                marks.removeAll { $0 == message }
+            }
+            hidden[conversation] = marks.isEmpty ? nil : marks
+            record["hidden"] = hidden
         }
+    }
+
+    /// How many hidden marks a record holds, every chat's.
+    nonisolated static func hiddenMarkCount(_ hidden: [String: Any]) -> Int {
+        hidden.values.reduce(0) { $0 + (($1 as? [String])?.count ?? 0) }
     }
 
     nonisolated static func settingsJSON(_ data: Data?) -> [String: Any] {
@@ -101,11 +128,16 @@ extension MessagesEngine {
     /// A change made on this device: shown here at once, kept until the account has it. Both in
     /// one transaction: a change shown here is never missing from what goes to the account (which
     /// would bring the old value back at the next read), and one that could not be kept is not
-    /// shown. False when it could not be stored.
+    /// shown. False when it could not be stored: a Hide the store did not take stays covered
+    /// ahead (`MessagesService.settle`), an Unhide that failed ends there at once.
     @discardableResult
     func noteSettings(_ ops: [SettingsOp]) async -> Bool {
-        guard let store, !ops.isEmpty else { return true }
+        guard !ops.isEmpty else { return true }
+        // No store (signed out, or not open yet): nothing was kept, so nothing reports success.
+        guard let store else { return false }
         guard await store.attempt("messages.noteSettings", { db -> Void in try Self.keepSettings(ops, in: db) }) != nil else { return false }
+        // A hidden-messages change: the chat's open thread reads its messages again.
+        for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
         Task { await self.syncSettings() }
         return true
@@ -138,10 +170,62 @@ extension MessagesEngine {
                 }
             case .mark(let conversation, let on):
                 try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
+            case .hideMedia(let conversation, let on):
+                try db.execute(sql: "UPDATE conversation SET hides_media = ? WHERE server_id = ?", arguments: [on, conversation])
+            case .hideMessage(let conversation, let message, let on):
+                if on {
+                    try db.execute(sql: "INSERT OR IGNORE INTO hidden_mark (conversation, message) VALUES (?, ?)", arguments: [conversation, message])
+                } else {
+                    try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversation, message])
+                }
             case .clear, .trust, .trustAuto:
                 break
             }
         }
+    }
+
+    // MARK: Hidden messages
+
+    /// Hide Media for a chat: every photo, video, file and link in it is covered until shown.
+    func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool {
+        // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
+        guard let conversation = ID16(uuidString: conversationID) else { return false }
+        return await noteSettings([.hideMedia(conversation.uuidString, on)])
+    }
+
+    /// Marks a message hidden, or takes the mark away. Past the account record's limit a new mark
+    /// is kept on this phone only (`local_only`), never dropped.
+    func setHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async -> Bool {
+        guard let conversation = ID16(uuidString: rawConversation), let message = ID16(uuidString: rawMessage), let store else { return false }
+        let conversationID = conversation.uuidString, messageID = message.uuidString
+        if hidden {
+            var record = await knownSettings() ?? [:]
+            for op in await pendingSettings() { Self.apply(op, to: &record) }
+            if Self.hiddenMarkCount((record["hidden"] as? [String: Any]) ?? [:]) >= FixedChoices.messagesHiddenSyncedMarks {
+                let kept = await store.attempt("messages.hideLocalOnly") { db -> Void in
+                    try db.execute(
+                        sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [conversationID, messageID]
+                    )
+                } != nil
+                emit(.messagesChanged(conversationID: conversationID))
+                await publishAll()
+                return kept
+            }
+        } else {
+            let localOnly = (try? await store.read { db in
+                try db.int("SELECT local_only FROM hidden_mark WHERE conversation = ? AND message = ?", [conversationID, messageID])
+            }) ?? nil
+            if localOnly == 1 {
+                // This phone's own mark goes; the account's, if another phone marked it since, goes
+                // with the operation below (removing a mark the record lacks changes nothing).
+                let removed = await store.attempt("messages.unhideLocalOnly") { db -> Void in
+                    try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversationID, messageID])
+                } != nil
+                emit(.messagesChanged(conversationID: conversationID))
+                guard removed else { return false }
+            }
+        }
+        return await noteSettings([.hideMessage(conversationID, messageID, hidden)])
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) async {
@@ -212,6 +296,10 @@ extension MessagesEngine {
                 await adoptSettings(record, revision: revision)
                 return
             case .wrote(let record, let revision):
+                // A hide the full record could not take stays on this phone before it leaves the
+                // pending list (review round 1: the mirror would drop it). Not kept: everything
+                // stays pending and goes again (each operation is idempotent).
+                guard await keepOverflow(persisted, missingFrom: record) else { return }
                 // Only operations that were stored count; one added for an older device's switch
                 // was not. Only what was written leaves the pending list; a change made meanwhile
                 // stays.
@@ -325,7 +413,10 @@ extension MessagesEngine {
         guard let store else { return }
         if Self.generation(record) < (await knownGeneration()) { return }
         var shown = record
-        for op in await pendingSettings() { Self.apply(op, to: &shown) }
+        let pending = await pendingSettings()
+        for op in pending { Self.apply(op, to: &shown) }
+        // Not kept: the record is not applied, so mirroring it never drops a mark it lacks.
+        guard await keepOverflow(pending, missingFrom: shown) else { return }
         lastSettings = shown
         let data = Self.settingsData(shown)
         // Lost, the record is read again at the next settings sync.
@@ -344,11 +435,13 @@ extension MessagesEngine {
         let pins = (record["pins"] as? [String]) ?? []
         let marks = Set((record["unread_marks"] as? [String]) ?? [])
         let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
+        let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
+        let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
         let wasOn = await readReceiptsOn()
         let keys = accountDataKeys()
         // One transaction with the words' removal from the log and the `read` receipts that may
         // no longer go. Lost, the record applies again at the next settings sync.
-        let applied = await store.attempt("messages.applySettings") { db -> Bool in
+        let applied = await store.attempt("messages.applySettings") { db -> (forgot: Bool, hidden: Set<String>) in
             var forget = [ForgetTarget]()
             try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
             if !receipts { try Self.dropReadReceipts(in: db) }
@@ -360,14 +453,17 @@ extension MessagesEngine {
             for c in marks {
                 try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
             }
+            let hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
                 forget += try Self.applyClear(id, server: server, through: through, in: db)
             }
             try Self.noteForget(forget, keys: keys, in: db)
-            return !forget.isEmpty
+            return (!forget.isEmpty, hiddenChanged)
         }
-        if applied == true { Task { await self.flushHistory() } }
+        if applied?.forgot == true { Task { await self.flushHistory() } }
+        // A chat whose Hide Media or marks changed: its open thread reads its messages again.
+        for conversation in applied?.hidden ?? [] { emit(.messagesChanged(conversationID: conversation)) }
         if !cleared.isEmpty {
             await cancelOrphanedUploads()
             await sweepAttachmentFiles()
@@ -384,6 +480,57 @@ extension MessagesEngine {
             await reconcileTrust(a, key: key, verified: entry["verified"] as? Bool ?? false, auto: entry["auto"] as? Bool ?? false)
         }
         await publishAll()
+    }
+
+    /// Makes this phone's Hide Media and hidden marks the record's (with what is pending on top,
+    /// as the caller applied it). Marks kept on this phone only stay. Returns the chats whose
+    /// hidden state changed, for their threads to read again.
+    /// Hides among `ops` (the last word on each message) that `record` does not hold, because it
+    /// was full: kept on this phone only (`local_only`), so mirroring the record never shows a
+    /// message the user hid.
+    /// False when they could not be kept.
+    func keepOverflow(_ ops: [SettingsOp], missingFrom record: [String: Any]) async -> Bool {
+        var last: [String: (conversation: String, message: String, on: Bool)] = [:]
+        for op in ops {
+            if case .hideMessage(let c, let m, let on) = op { last[c + "/" + m] = (c, m, on) }
+        }
+        let hidden = (record["hidden"] as? [String: Any]) ?? [:]
+        let missing = last.values.filter { $0.on && !((hidden[$0.conversation] as? [String])?.contains($0.message) ?? false) }
+        guard !missing.isEmpty else { return true }
+        guard let store else { return false }
+        return await store.attempt("messages.keepOverflow") { db -> Void in
+            for mark in missing {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
+                )
+            }
+        } != nil
+    }
+
+    nonisolated static func applyHidden(hidesMedia: Set<String>, marks: [String: [String]], in db: Database) throws -> Set<String> {
+        var changed = Set<String>()
+        let before = try String.fetchSet(db, sql: "SELECT server_id FROM conversation WHERE hides_media = 1")
+        changed.formUnion(before.symmetricDifference(hidesMedia))
+        try db.execute(sql: "UPDATE conversation SET hides_media = 0 WHERE hides_media = 1")
+        for c in hidesMedia {
+            try db.execute(sql: "UPDATE conversation SET hides_media = 1 WHERE server_id = ?", arguments: [c])
+        }
+        var had = Set<String>()
+        for r in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark WHERE local_only = 0") {
+            had.insert((r["conversation"] as String) + "/" + (r["message"] as String))
+        }
+        var now = Set<String>()
+        for (c, ids) in marks { for m in ids { now.insert(c + "/" + m) } }
+        for key in had.symmetricDifference(now) { changed.insert(String(key.prefix { $0 != "/" })) }
+        try db.execute(sql: "DELETE FROM hidden_mark WHERE local_only = 0")
+        // A mark this phone kept alone that the account's record now holds is the account's: an
+        // Unhide then removes it everywhere.
+        for (c, ids) in marks {
+            for m in ids {
+                try db.execute(sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 0)", arguments: [c, m])
+            }
+        }
+        return changed
     }
 
     /// A chat deleted on another phone leaves the list, unless a message of this phone is still
@@ -482,6 +629,16 @@ extension MessagesEngine {
                 body: BodyEncoder.groupMeta(commit: hash, name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+        }
+    }
+}
+
+extension MessagesEngine.SettingsOp {
+    /// The chat a hidden-messages operation is about.
+    var hiddenConversation: String? {
+        switch self {
+        case .hideMedia(let c, _), .hideMessage(let c, _, _): c
+        default: nil
         }
     }
 }

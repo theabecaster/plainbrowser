@@ -234,6 +234,21 @@ final class MessagesStore: Sendable {
                 UPDATE conversation SET accept_refused = 1 WHERE state = 3;
                 """)
         }
+        m.registerMigration("m12.hidden") { db in
+            // Hidden messages (docs/decisions.md, "Hidden messages"): a chat's Hide Media, and the
+            // messages marked hidden, by the names the settings record uses (the chat's server id
+            // and the message's client id), so a mark can arrive before its message does.
+            // `local_only`: past the record's mark limit, kept on this phone only.
+            try db.execute(sql: """
+                ALTER TABLE conversation ADD COLUMN hides_media INTEGER NOT NULL DEFAULT 0;
+                CREATE TABLE hidden_mark (
+                  conversation TEXT NOT NULL,
+                  message TEXT NOT NULL,
+                  local_only INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (conversation, message)
+                ) WITHOUT ROWID;
+                """)
+        }
         return m
     }
 

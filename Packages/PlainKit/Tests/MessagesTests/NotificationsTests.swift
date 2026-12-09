@@ -37,7 +37,7 @@ import Testing
         let pushSecret: Data
         var fetched: [UInt64: Wire.EnvelopeRow] = [:]
 
-        init(groupMutedUntil: UInt64? = nil, dmMutedUntil: UInt64? = nil, anaBlocked: Bool = false) throws {
+        init(groupMutedUntil: UInt64? = nil, dmMutedUntil: UInt64? = nil, anaBlocked: Bool = false, dmHidesMedia: Bool = false, dmHasHidden: Bool = false) throws {
             folder = FileManager.default.temporaryDirectory.appending(path: "plain-notifications-" + UUID().uuidString)
             files = MessagesSharedFiles(container: folder)
             pushSecret = try PushSecret.ensure(in: secrets)
@@ -54,7 +54,8 @@ import Testing
                 ],
                 conversations: [
                     .init(id: dm, kind: .dm, name: nil, avatar: nil, membershipVersion: 1, membershipHash: hash,
-                          members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .admin)], state: .accepted, mutedUntil: dmMutedUntil),
+                          members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .admin)], state: .accepted, mutedUntil: dmMutedUntil,
+                          hidesMedia: dmHidesMedia, hasHidden: dmHasHidden),
                     .init(id: group, kind: .group, name: "Trip", avatar: nil, membershipVersion: 1, membershipHash: hash,
                           members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .member), Member(account: ben.id, role: .member)],
                           state: .accepted, mutedUntil: groupMutedUntil),
@@ -72,6 +73,17 @@ import Testing
         }
 
         /// The app writes the snapshot again without `conversation` (left, deleted).
+        /// The app writes the snapshot again with `change` made to `conversation`.
+        func change(_ conversation: ID16, _ change: (inout TrustSnapshot.Conversation) -> Void) throws {
+            let session = try #require(MessagesSessionFile.read(files.session))
+            var snapshot = try #require(files.snapshot(secrets: secrets, session: session))
+            let index = try #require(snapshot.conversations.firstIndex { $0.id == conversation })
+            change(&snapshot.conversations[index])
+            snapshot.generation += 1
+            let key = try #require(try secrets.read(.snapshotKey))
+            try DurableFile.publish(try #require(snapshot.file(key: key)), at: files.trustSnapshot)
+        }
+
         func drop(_ conversation: ID16) throws {
             let session = try #require(MessagesSessionFile.read(files.session))
             var snapshot = try #require(files.snapshot(secrets: secrets, session: session))
@@ -83,13 +95,13 @@ import Testing
 
         func seal(
             _ json: String, from sender: Account, in conversation: ID16, notify: Notify = .normal, class c: EnvelopeClass = .message,
-            reply: ReplyTarget? = nil, key: DeviceKey? = nil
+            reply: ReplyTarget? = nil, key: DeviceKey? = nil, clientID: ID16? = nil
         ) throws -> SealedEnvelope {
             let body = Data(json.utf8)
             let h = EnvelopeHeader(
                 envelopeClass: c, notify: notify, conversationID: conversation, membershipVersion: 1, membershipHash: hash,
                 senderAccount: sender.id, senderDevice: sender.device, recipientAccount: me.id, recipientDevice: me.device,
-                prekeyID: prekey.prekeyID, clientID: Identifiers.makeClientID(nowMs: NotificationsTests.now), senderTs: NotificationsTests.now,
+                prekeyID: prekey.prekeyID, clientID: clientID ?? Identifiers.makeClientID(nowMs: NotificationsTests.now), senderTs: NotificationsTests.now,
                 reply: reply, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
             )
             return try Envelope.seal(header: h, body: body, deviceKey: key ?? sender.deviceKey, recipientPrekey: prekey.publicKey)
@@ -326,6 +338,109 @@ import Testing
     @Test func aBlockedAskerShowsNothing() async throws {
         let w = try World(anaBlocked: true)
         #expect(await w.decide(try Self.requestPush(w, from: w.ana.id, handle: "ana", in: ID16.random())) == .nothing)
+    }
+
+    /// One rule judges a row against what its chat hides now: media made before Hide Media went
+    /// on, a message made before its Hide, a row rebuilt from a message that may be hidden. A row
+    /// made for the hiding (the kind only, "Hidden message") stays, and so does text under Hide
+    /// Media (code-8 follow-up: no clocks, the row says what it was made with).
+    @Test func aRowGoesOnlyWhenItShowsWhatItsChatHidesNow() {
+        typealias Made = NotificationRows.Made
+        typealias H = NotificationRows.Hiding
+        let m = ID16.random(), other = ID16.random()
+        let none = H(media: false, marks: [])
+        let media = H(media: true, marks: [])
+        let marked = H(media: false, marks: [m])
+        let photo = Made(messageID: m, carriesMedia: true)
+        #expect(!NotificationRows.reveals(photo, under: none))
+        #expect(NotificationRows.reveals(photo, under: media))
+        #expect(!NotificationRows.reveals(Made(messageID: m, carriesMedia: true, hidingMedia: true), under: media))
+        #expect(!NotificationRows.reveals(Made(messageID: m), under: media), "text under Hide Media")
+        #expect(NotificationRows.reveals(Made(messageID: m), under: marked))
+        #expect(!NotificationRows.reveals(Made(messageID: other), under: marked))
+        #expect(!NotificationRows.reveals(Made(messageID: m, hidden: true), under: marked))
+        #expect(NotificationRows.reveals(Made(rebuilt: true), under: H(media: false, marks: [], marked: true)))
+        #expect(!NotificationRows.reveals(Made(rebuilt: true), under: none))
+        // A row that cannot say what it shows: only from a chat that hides something.
+        #expect(NotificationRows.reveals(nil, under: media))
+        #expect(!NotificationRows.reveals(nil, under: none))
+        // A row that shows no message (a reply kept as a draft) never goes for it.
+        #expect(!NotificationRows.reveals(Made(), under: H(media: true, marks: [m])))
+    }
+
+    /// A sweep takes the rows that reveal, from the chats it judges, and leaves every other row:
+    /// another chat's, one with no chat (a generic row) and one that shows nothing hidden.
+    @Test func aSweepTakesOnlyTheRowsThatReveal() {
+        typealias Made = NotificationRows.Made
+        let a = ID16.random(), b = ID16.random(), m = ID16.random()
+        let rows = [
+            NotificationRows.Shown(identifier: "a-photo", conversation: a, made: Made(messageID: m, carriesMedia: true)),
+            NotificationRows.Shown(identifier: "a-text", conversation: a, made: Made(messageID: ID16.random())),
+            NotificationRows.Shown(identifier: "a-old", conversation: a, made: nil),
+            NotificationRows.Shown(identifier: "b-photo", conversation: b, made: Made(messageID: m, carriesMedia: true)),
+            NotificationRows.Shown(identifier: "generic", conversation: nil, made: nil),
+            NotificationRows.Shown(identifier: "unknown-chat", conversation: ID16.random(), made: nil),
+        ]
+        let chats = [a: NotificationRows.Hiding(media: true, marks: []), b: NotificationRows.Hiding(media: false, marks: [])]
+        #expect(Set(NotificationRows.revealing(rows, chats: chats)) == ["a-photo", "a-old"])
+    }
+
+    /// Codex code round 9: the extension's snapshot is the whole truth, and a chat it leaves out
+    /// (past its size limit) shows nothing; a row of such a chat that shows a message goes at the
+    /// extension's sweep, while the app's list (maybe still loading) leaves it.
+    @Test func aChatTheSnapshotLeavesOutLosesItsMessageRows() {
+        typealias Made = NotificationRows.Made
+        let known = ID16.random(), left = ID16.random()
+        let rows = [
+            NotificationRows.Shown(identifier: "left-text", conversation: left, made: Made(messageID: ID16.random())),
+            NotificationRows.Shown(identifier: "left-rebuilt", conversation: left, made: Made(rebuilt: true)),
+            NotificationRows.Shown(identifier: "left-old", conversation: left, made: nil),
+            NotificationRows.Shown(identifier: "left-draft", conversation: left, made: Made()),
+            NotificationRows.Shown(identifier: "known-text", conversation: known, made: Made(messageID: ID16.random())),
+            NotificationRows.Shown(identifier: "generic", conversation: nil, made: nil),
+        ]
+        let chats = [known: NotificationRows.Hiding(media: false, marks: [])]
+        #expect(Set(NotificationRows.revealing(rows, chats: chats, complete: true)) == ["left-text", "left-rebuilt", "left-old"])
+        #expect(NotificationRows.revealing(rows, chats: chats).isEmpty)
+    }
+
+    /// What a row was made with goes into its `userInfo` as property-list values and comes back
+    /// the same; a row without it, or with a broken one, says nothing (judged as unknown).
+    @Test func aRowSaysWhatItWasMadeWith() throws {
+        typealias Made = NotificationRows.Made
+        for made in [Made(messageID: ID16.random(), carriesMedia: true, hidingMedia: true, hidden: true), Made(rebuilt: true), Made()] {
+            let info: [AnyHashable: Any] = [Made.key: made.userInfo]
+            #expect(PropertyListSerialization.propertyList(made.userInfo, isValidFor: .binary))
+            #expect(Made(userInfo: info) == made)
+        }
+        #expect(Made(userInfo: [:]) == nil)
+        #expect(Made(userInfo: [Made.key: ["c": true]]) == nil)
+        #expect(Made(userInfo: [Made.key: ["c": true, "hm": false, "hd": false, "rb": false, "m": "not an id"]]) == nil)
+    }
+
+    /// The snapshot's flag alone (no ids) still counts as hiding: a rebuilt or unknown row goes.
+    @Test func aSnapshotChatThatOnlySaysItHasHiddenMessagesHides() {
+        let chat = TrustSnapshot.Conversation(
+            id: ID16.random(), kind: .dm, name: nil, avatar: nil, membershipVersion: 1,
+            membershipHash: Bytes32(Data(repeating: 0, count: 32))!, members: [], state: .accepted, mutedUntil: nil,
+            hasHidden: true
+        )
+        let hiding = NotificationRows.Hiding(chat)
+        #expect(hiding.any && hiding.marks.isEmpty)
+        #expect(NotificationRows.reveals(NotificationRows.Made(rebuilt: true), under: hiding))
+    }
+
+    /// The list carries each chat's marks, so a synced mark is seen where rows are cleared.
+    @Test func theListCarriesAChatsMarks() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c)
+        try await eventually("listed") {
+            await pair.ben.probe.conversations.first { $0.id == c }?.hiddenMessageIDs.map { $0.lowercased() } == [secret.lowercased()]
+        }
+        await pair.stop()
     }
 
     @Test func aRequestRowGoesOnlyOnceItsRequestIsAnswered() {

@@ -50,6 +50,12 @@ struct ChatInfoView: View {
     @State private var removing: ChatMember?
     @State private var renamedTo: String?
     @FocusState private var nameFocused: Bool
+    /// Hide Media as the user just set it, until the model says so (or the ask said no).
+    @State private var hidesMediaSet: Bool?
+    /// Bumped when the sheet goes or the app goes to the background: an ask to turn Hide Media
+    /// off that answers after is dropped.
+    @State private var hidesMediaAsk = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     private var summary: ChatSummary? { model.summary(conversation) }
 
@@ -102,15 +108,16 @@ struct ChatInfoView: View {
                 }
                 Section {
                     muteRow(summary)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
-                            if !summary.isGroup { onFold?(y) }
-                        }
+                    hideMediaRow(summary)
                 } footer: {
-                    if summary.isGroup {
-                        Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary)
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
-                                onFold?(y)
-                            }
+                    // What Hide Media covers is not in its name: the note says (design review 1).
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        if summary.isGroup { Text(MessagesWording.mutedGroupNote) }
+                        Text(MessagesWording.hideMediaNote)
+                    }
+                    .foregroundStyle(.secondary)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
+                        onFold?(y)
                     }
                 }
                 .paperRows()
@@ -249,6 +256,36 @@ struct ChatInfoView: View {
         // Done, Return and the sheet's close may each ask: the name goes once.
         renamedTo = trimmed
         model.rename(conversation, to: trimmed)
+    }
+
+    /// Hide Media (docs/state-rules.md, "Messages: hidden messages"): on at once; off only once
+    /// the device's owner is confirmed, as it shows what was covered.
+    private func hideMediaRow(_ summary: ChatSummary) -> some View {
+        Toggle(isOn: Binding(get: { hidesMediaSet ?? summary.hidesMedia }, set: { setHidesMedia($0) })) {
+            Label(MessagesWording.hideMedia, systemImage: "eye.slash").foregroundStyle(Style.ink)
+        }
+        .tint(Style.accent)
+        .onChange(of: summary.hidesMedia) { _, _ in hidesMediaSet = nil }
+        // Inactive is the ask itself (Face ID's sheet); only the background ends it.
+        .onChange(of: scenePhase) { _, phase in if phase == .background { hidesMediaAsk += 1 } }
+        .onDisappear { hidesMediaAsk += 1 }
+        .accessibilityIdentifier("chat.info.hideMedia")
+    }
+
+    private func setHidesMedia(_ on: Bool) {
+        if on {
+            Signposts.signposter.emitEvent(Signposts.messagesHiddenMedia, "on")
+            hidesMediaSet = true
+            model.setHidesMedia(true, for: conversation)
+            return
+        }
+        let ask = hidesMediaAsk
+        Task { @MainActor in
+            guard await HiddenMessages.confirmOwner(), ask == hidesMediaAsk else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesHiddenMedia, "off")
+            hidesMediaSet = false
+            model.setHidesMedia(false, for: conversation)
+        }
     }
 
     @ViewBuilder private func muteRow(_ summary: ChatSummary) -> some View {

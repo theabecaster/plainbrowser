@@ -143,6 +143,27 @@ import Testing
         #expect(engine.blockedIDs == [message.sender.accountID] && model.blocked)
     }
 
+    @Test func hiddenMessagesAreNeverChoicesNorContext() async throws {
+        let engine = FakeEngine()
+        let dm = try await ana(engine)
+        let first = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await first.load()
+        let hidden = try #require(first.candidates.last?.id)
+        engine.service.setHidden(true, messageID: hidden, conversationID: dm.id)
+        let thread = engine.thread(for: dm.id)
+        for _ in 0..<200 where thread.messages.first(where: { $0.id == hidden })?.isHidden != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // The sheet that was open lets it go; one opened now never lists it.
+        #expect(first.hiddenNow.contains(hidden.lowercased()))
+        first.dropHidden()
+        #expect(!first.candidates.contains { $0.id == hidden } && !first.selection.context.contains(hidden))
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        #expect(!model.candidates.contains { $0.id == hidden })
+        #expect(!model.selection.chosen.contains(hidden) && !model.selection.context.contains(hidden))
+    }
+
     @Test func overTheLimitOffersBlock() async throws {
         let engine = FakeEngine()
         engine.failure = MessagesError.rateLimited(retryAfter: 3600)

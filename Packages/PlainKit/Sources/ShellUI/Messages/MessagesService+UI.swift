@@ -70,6 +70,10 @@ final class MessagesServiceModel: MessagesUIModel {
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
+            row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            // A Hide set here that the line may not know of yet: no line until it does, rather
+            // than the words the Hide was for (its search reads the same).
+            if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
             row.isWaitingForAccept = summary.kind != .group && summary.isWaitingForAccept
             if summary.isReadOnly, summary.draft != nil {
                 // A chat that became read-only keeps no draft (review N11): the row never says
@@ -193,8 +197,26 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
-        thread(conversation).messages.compactMap(Self.message)
+        let messages = thread(conversation).messages.compactMap(Self.message)
+        let chat = Self.string(conversation)
+        let marks = service.hiddenAhead
+        // Hide Media set here, until every publication has it: a quote of a message outside the
+        // loaded window holds back, as its target can't be judged (the conversation judges the
+        // loaded ones, `HiddenVisit.apply`).
+        let quotesAhead = service.hidesMediaAhead[chat] == true
+        guard !marks.isEmpty || quotesAhead else { return messages }
+        let loaded = quotesAhead ? Set(messages.map(\.id)) : []
+        return messages.map { message in
+            var message = message
+            if let ahead = marks[Self.string(message.id)] { message.isHidden = ahead.hidden }
+            if let quote = message.quote,
+               (quotesAhead && !loaded.contains(quote.messageID)) || marks[Self.string(quote.messageID)]?.hidden == true {
+                message.quote?.isHidden = true
+            }
+            return message
+        }
     }
+
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
@@ -413,6 +435,14 @@ final class MessagesServiceModel: MessagesUIModel {
         service.setPinned(isPinned, conversationID: Self.string(conversation))
     }
 
+    func setHidesMedia(_ on: Bool, for conversation: UUID) {
+        service.setHidesMedia(on, conversationID: Self.string(conversation))
+    }
+
+    func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID) {
+        service.setHidden(hidden, messageID: Self.string(message), conversationID: Self.string(conversation))
+    }
+
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
@@ -521,7 +551,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 UUID(uuidString: reply.messageID).map {
                     ChatQuote(
                         messageID: $0, author: reply.sender.map { $0.isMe ? String(localized: "You") : person($0).name } ?? "",
-                        text: reply.text
+                        text: reply.text, isHidden: reply.isHidden
                     )
                 }
             },
@@ -530,6 +560,7 @@ final class MessagesServiceModel: MessagesUIModel {
         )
         message.notDeliveredTo = item.notDeliveredTo
         message.editHistory = item.editHistory
+        message.isHidden = item.isHidden
         switch item.content {
         case .text(let text):
             message.text = text

@@ -1,7 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
+import FeatureUI
 import Foundation
-import LocalAuthentication
 import PerfSignposts
 import UIKit
 
@@ -35,32 +35,15 @@ public final class PrivateLock {
     public private(set) var isUnlocking = false
     /// The windows whose screen shows private tabs while they are active.
     private var showing = Set<ObjectIdentifier>()
-    #if DEBUG
-    /// `-PlainPrivateLock faceID|touchID|opticID|none` (test runs): the lock behaves as on a
-    /// device with that enrolled and a passcode, and `-PlainPrivateLockAnswer fail|cancel|unlock`
-    /// is what the unlocks get, in turn, the last one for every later unlock (`cancel,unlock`: the
-    /// first ask is cancelled, the next one unlocks; none given: every unlock unlocks). The
-    /// simulator has no passcode.
-    private let debugBiometry: PrivateLockBiometry?
-    private var debugAnswers: [Outcome]
-    #endif
     private var observer: (any NSObjectProtocol)?
     private var returnObserver: (any NSObjectProtocol)?
 
-    init(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        #if DEBUG
-        func value(after flag: String) -> String? {
-            arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        }
-        debugBiometry = value(after: "-PlainPrivateLock").flatMap(PrivateLockBiometry.init(rawValue:))
-        debugAnswers = (value(after: "-PlainPrivateLockAnswer") ?? "").split(separator: ",").map { answer in
-            switch answer {
-            case "fail": .failed
-            case "cancel": .cancelled
-            default: .unlocked
-            }
-        }
-        #endif
+    /// The ask, shared with hidden messages (`DeviceOwner`; its Debug flags are the private
+    /// lock's `-PlainPrivateLock` and `-PlainPrivateLockAnswer`).
+    private let owner: DeviceOwner
+
+    init(owner: DeviceOwner = .shared) {
+        self.owner = owner
         observer = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -139,7 +122,7 @@ public final class PrivateLock {
             Signposts.signposter.emitEvent(Signposts.privateLock, "held by media")
             return
         }
-        let (canAuthenticate, biometry) = Self.authentication(debug: debugBiometryValue)
+        let (canAuthenticate, biometry) = owner.availability()
         guard PrivateLockRules.locks(hasPrivatePages: hasPrivatePages(), canAuthenticate: canAuthenticate) else { return }
         self.biometry = biometry
         Signposts.signposter.emitEvent(Signposts.privateLock, "\(reason)")
@@ -153,18 +136,11 @@ public final class PrivateLock {
         isUnlocking = true
         defer { isUnlocking = false }
         let asked = generation
-        let outcome: Outcome
-        #if DEBUG
-        if debugBiometry != nil {
-            try? await Task.sleep(for: .milliseconds(150))
-            outcome = debugAnswers.first ?? .unlocked
-            if debugAnswers.count > 1 { debugAnswers.removeFirst() }
-        } else {
-            outcome = await Self.evaluate()
+        let outcome: Outcome = switch await owner.ask(reason: PrivateLockRules.unlockReason) {
+        case .confirmed: .unlocked
+        case .cancelled: .cancelled
+        case .failed: .failed
         }
-        #else
-        outcome = await Self.evaluate()
-        #endif
         switch outcome {
         case .unlocked: Signposts.signposter.emitEvent(Signposts.privateLock, "unlocked")
         case .cancelled: Signposts.signposter.emitEvent(Signposts.privateLock, "cancelled")
@@ -180,48 +156,6 @@ public final class PrivateLock {
         guard locked != value else { return }
         locked = value
         NotificationCenter.default.post(name: Self.didChange, object: self)
-    }
-
-    private var debugBiometryValue: PrivateLockBiometry? {
-        #if DEBUG
-        debugBiometry
-        #else
-        nil
-        #endif
-    }
-
-    /// Whether the device can ask at all (a passcode is set), and what it asks with.
-    private static func authentication(debug: PrivateLockBiometry?) -> (Bool, PrivateLockBiometry) {
-        if let debug { return (true, debug) }
-        // A test run never asks for the owner's face or passcode: only `-PlainPrivateLock` locks.
-        if TestIsolation.isActive { return (false, .none) }
-        let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return (false, .none) }
-        // Enrolled and usable now; else the passcode asks and the button says "Unlock".
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return (true, .none) }
-        return switch context.biometryType {
-        case .faceID: (true, .faceID)
-        case .touchID: (true, .touchID)
-        case .opticID: (true, .opticID)
-        default: (true, .none)
-        }
-    }
-
-    private static func evaluate() async -> Outcome {
-        await withCheckedContinuation { continuation in
-            let context = LAContext()
-            context.localizedFallbackTitle = nil
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: PrivateLockRules.unlockReason) { success, error in
-                if success {
-                    continuation.resume(returning: .unlocked)
-                    return
-                }
-                switch (error as? LAError)?.code {
-                case .userCancel, .appCancel, .systemCancel, .userFallback: continuation.resume(returning: .cancelled)
-                default: continuation.resume(returning: .failed)
-                }
-            }
-        }
     }
 }
 #endif

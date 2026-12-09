@@ -48,15 +48,16 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// The window turns while the button is tapped: each run of taps starts upright and ends on
-    /// its side, or the other way.
+    /// The window turns while the button is tapped: the first run of taps starts upright and ends
+    /// on its side, the second the other way.
     func testFastTapsWhileTheWindowTurns() throws {
-        let script = "9@220;10@220;5@300;6@300"
+        // Two runs: an iPad takes its time to turn, and a test has two minutes.
+        let script = "9@220;6@300"
         let app = launch(["-PlainMessagesTaps", script])
         let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
         XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
         var sideways = false
-        for run in 1...4 {
+        for run in 1...2 {
             XCTAssertTrue(waitUntil(timeout: 40) { report.label == "run \(run)" || (report.value as? String)?.hasSuffix("done") == true },
                           "run \(run) starts")
             sideways.toggle()

@@ -686,6 +686,8 @@ extension BrowserViewController {
     /// The fallback it fills is the user's tab from then on: content is on its way, so its list
     /// has a tab even before the load commits (a lone fallback counts as no tabs).
     func tabForArrivingContent(private isPrivate: Bool) -> Tab {
+        // The page is what was asked for: Messages over it gives it back.
+        messagesGiveWayToPage()
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
             session.tabs.store.endFallback(current.id)
             return current

@@ -31,6 +31,8 @@ extension BrowserViewController {
         let root = navigationController ?? self
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
         if root.presentedViewController != nil { root.dismiss(animated: false) }
+        // New Tab, Search, Show Tabs from outside act on the browser: Messages over it goes.
+        messagesGiveWayToPage()
         switch command {
         case .focusSearch, .newTab, .newPrivateTab:
             // The window's fallback on screen is the new tab when it is of that mode

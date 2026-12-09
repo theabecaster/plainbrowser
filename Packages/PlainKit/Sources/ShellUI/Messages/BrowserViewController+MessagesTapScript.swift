@@ -2,11 +2,12 @@
 import BrowserCore
 import UIKit
 
-// `-PlainMessagesTaps "2@0;3@50;5@120;3@60d90"`, Debug builds: the bar's Messages button pressed by
+// `-PlainMessagesTaps "2@0;3@50;5@120;3@60d90;1@0l600"`, Debug builds: the bar's Messages button pressed by
 // the app itself, each run `count@gap` (gap in ms; 0: all in one turn of the run loop), for the
 // rapid-tap tests (owner, 2026-12-09: "if I press the message button fast I can end up having no
-// message tab open [while] the button shows open"). A run ending in `d<ms>` then asks for the
-// page back that long after its last tap, as Messages' Done and its pane's close button do.
+// message tab open [while] the button shows open"). After its taps a run may go on: `d<ms>` asks
+// for the page back that long later, as Messages' Done and its pane's close button do; `l<ms>`
+// taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it.
 // XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
 // transition at a chosen gap; the script can. After each run it waits for the motion to end,
 // writes what it sees, and closes Messages for the next run.
@@ -20,6 +21,7 @@ import UIKit
 //   shown:  Messages' view is where it belongs: not hidden, opaque, taking touches, at rest, the
 //           surface over the whole window to the point, the pane wholly inside it.
 //   page:   a touch on the page reaches the page.
+//   tabs:   how many regular tabs are open (a link opens one).
 //   form:   where Messages shows here (`pane` beside the page, `surface` over the window).
 //   chrome: the page's bar is on screen, opaque and in its place.
 //   gone:   nothing of Messages is left on screen or still moving.
@@ -29,13 +31,26 @@ import UIKit
 extension BrowserViewController {
     public func debugMessagesTaps(_ script: String?) {
         guard let script, !script.isEmpty else { return }
-        let runs: [(name: String, count: Int, gap: Int, done: Int?)] = script.split(separator: ";").compactMap { run in
+        // "3@60d40l200": 3 taps 60 ms apart, Done 40 ms later, a link 200 ms after that.
+        let runs: [(name: String, count: Int, gap: Int, then: [(op: Character, after: Int)])] = script.split(separator: ";").compactMap { run in
             let parts = run.split(separator: "@")
             guard parts.count == 2, let count = Int(parts[0]) else { return nil }
-            let timing = parts[1].split(separator: "d")
-            guard let first = timing.first, let gap = Int(first) else { return nil }
-            return (String(run), count, gap, timing.count > 1 ? Int(timing[1]) : nil)
+            var gap = "", then: [(op: Character, after: Int)] = [], op: Character?, number = ""
+            for character in parts[1] {
+                if character.isNumber {
+                    if op == nil { gap.append(character) } else { number.append(character) }
+                } else {
+                    if let op, let after = Int(number) { then.append((op, after)) }
+                    op = character
+                    number = ""
+                }
+            }
+            if let op, let after = Int(number) { then.append((op, after)) }
+            guard let gap = Int(gap) else { return nil }
+            return (String(run), count, gap, then)
         }
+        let arguments = ProcessInfo.processInfo.arguments
+        let link = arguments.firstIndex(of: "-PlainMessagesTapsLink").flatMap { URL(string: arguments[$0 + 1]) }
         let report = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         report.isAccessibilityElement = true
         report.accessibilityIdentifier = "debug.messagesTaps"
@@ -66,10 +81,19 @@ extension BrowserViewController {
                     want.toggle()
                     debugTapMessagesButton()
                 }
-                if let done = run.done {
-                    try? await Task.sleep(for: .milliseconds(done))
-                    want = false
-                    if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+                for step in run.then {
+                    try? await Task.sleep(for: .milliseconds(step.after))
+                    if step.op == "d" {
+                        want = false
+                        if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+                    } else if step.op == "l", let link {
+                        // A link tapped in the chat on screen, as its bubble sends it. Messages
+                        // closed, there is no chat to tap in.
+                        let chat = messagesShowsInPane ? sidePaneUI.controller?.messages : messagesUI.surface
+                        if isMessagesOpen { chat?.onOpenLink?(link) }
+                        // Over the page it gives the page back; beside it, it stays.
+                        if !messagesShowsInPane { want = false }
+                    }
                 }
                 try? await Task.sleep(for: .seconds(2))
                 watch.stop()
@@ -77,7 +101,7 @@ extension BrowserViewController {
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
                         + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) "
-                        + "form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
+                        + "tabs=\(session.tabs.userTabCount(private: false)) form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
                 )
                 report.accessibilityValue = lines.joined(separator: "\n")

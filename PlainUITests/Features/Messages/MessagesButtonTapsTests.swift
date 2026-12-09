@@ -131,6 +131,71 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// A link tapped in a chat (owner, 2026-12-09: "it stays on the Messages sheet; it should
+    /// dismiss then and just show me the link I clicked in a tab"). Where Messages covers the
+    /// page it closes and the page shows in a new tab; beside the page (the pane) it stays and the
+    /// page loads beside it. At rest, while Messages is still arriving, twice in a row, and
+    /// after Done. The button shows the state throughout.
+    func testALinkFromAChatGivesThePageBack() throws {
+        let script = "1@0l900;1@0l90;1@0l900l40l40;1@0d60l40;3@70l300"
+        let app = launch(["-PlainMessagesTaps", script, "-PlainMessagesTapsLink", "http://" + server.address("/a")])
+        let text = finish(app, runs: script)
+        check(text)
+        let lines = text.split(separator: "\n").filter { $0 != "done" }
+        func tabs(_ line: Substring) -> Int {
+            line.split(separator: " ").first { $0.hasPrefix("tabs=") }.flatMap { Int($0.dropFirst(5)) } ?? 0
+        }
+        // One tab at the start; each link tapped with Messages open opens one. Over the page the
+        // first link closes Messages, so the two after it have no chat to be tapped in; beside
+        // the page all three open. The fourth run's link comes after Done.
+        let wide = lines.first?.contains("form=pane") == true
+        XCTAssertEqual(lines.map(tabs), wide ? [2, 3, 6, 6, 7] : [2, 3, 4, 4, 5], "each link opened its tab: \(text)")
+        XCTAssertTrue(app.staticTexts["Page A"].waitFor(timeout: 10), "the link's page is on screen")
+        app.terminate()
+    }
+
+    /// A link from another app while Messages is open on a chat: over the page, Messages closes
+    /// and the page shows; beside the page it stays. Opened again, Messages is on the same chat.
+    func testALinkFromOutsideGivesThePageBack() throws {
+        let app = launch([])
+        let opener = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(opener.waitFor(timeout: 20), "the bar has Messages")
+        opener.tap()
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "Messages' list")
+        row.tap()
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(chat.waitFor(timeout: 10), "Messages is open on a chat")
+        pause(1.5)
+        let wide = app.descendants(matching: .any)["sidePane"].firstMatch.exists
+        var components = URLComponents(string: "\(Self.scheme)://open")!
+        components.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address("/a")), URLQueryItem(name: "from", value: "app")]
+        XCUIDevice.shared.system.open(components.url!)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if confirm.waitFor(timeout: 3) { confirm.tap() }
+        XCTAssertTrue(app.staticTexts["Page A"].waitFor(timeout: 15), "the link's page is on screen")
+        pause(1.5)
+        let button = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(button.waitFor(timeout: 5), "the bar is back")
+        if wide {
+            XCTAssertTrue(messagesOnScreen(app), "beside the page, Messages stays")
+            XCTAssertTrue(button.isSelected, "and the button says so")
+        } else {
+            XCTAssertFalse(messagesOnScreen(app), "over the page, Messages closed")
+            XCTAssertFalse(button.isSelected, "and the button says so")
+            button.tap()
+            XCTAssertTrue(chat.waitFor(timeout: 5), "opened again, Messages is on the same chat")
+        }
+        attachMainScreen("link-from-outside")
+        app.terminate()
+    }
+
+    private static let scheme: String = {
+        guard let scheme = Bundle(for: MessagesButtonTapsTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
+              scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }
+        return scheme
+    }()
+
     /// The frame strip of fast taps, the motion slowed to 15% so screenshots can follow it:
     /// three taps (open, turned around, open again), four (ends closed), and Done mid-way.
     /// On request only: `TEST_RUNNER_PLAIN_CAPTURE=1`.

@@ -177,6 +177,8 @@ extension BrowserViewController {
         case .chat, .comments, .otherApp, .system:
             if isShowingGallery { dismissGalleryFading() }
             endAddressEditing()
+            // The link's page takes the screen: Messages over it gives it back.
+            messagesGiveWayToPage()
             let previous = currentTab
             // After the tab on screen, in its mode and profile; with none (the start screen), a
             // tab of the window's mode.

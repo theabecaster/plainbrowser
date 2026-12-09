@@ -615,6 +615,29 @@ extension BrowserViewController {
         return true
     }
 
+    /// A page takes the screen because someone asked for it (a link tapped in a chat, in Site
+    /// Comments or on a card; a link from another app, a widget, Shortcuts, Spotlight, Handoff or
+    /// a notification; New Tab or a search from outside). Where Messages covers the page (its
+    /// full-screen surface: decided by the layout, `isMessagesSurfaceOpen`) it closes: the state
+    /// says so, the button with it, and the surface goes down as the page comes in, one move.
+    /// Where both show (the pane beside the page) Messages stays; a pane that has the whole width
+    /// gives the page back beside it. Owner, 2026-12-09: "it stays on the Messages sheet; it
+    /// should dismiss then and just show me the link I clicked in a tab."
+    ///
+    /// Not for a page that stays inside Messages (the post viewer over a chat), a tab opened
+    /// behind the one on screen, or a tab that changes under Messages by itself (one closed):
+    /// those never call this. Messages keeps its place: opened again, it is on the same chat,
+    /// where it was.
+    func messagesGiveWayToPage() {
+        // A card's zoom is already putting a page on screen.
+        guard messagesUI.zoom == nil else { return }
+        if isMessagesSurfaceOpen {
+            hideMessagesSurface(animated: true)
+        } else if isSidePaneShown {
+            showPageBesideSidePane()
+        }
+    }
+
     /// A link in a message: a new tab over Messages' place. On a phone Messages steps aside for
     /// it; beside the page (the pane) it stays.
     private func messagesOpenLink(_ url: URL) {

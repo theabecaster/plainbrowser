@@ -200,6 +200,10 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     /// items are: cards there are found and deleted by naming it, never by listing (below).
     let sharedGroup: String?
     private let passcode: @Sendable () -> Bool
+    /// A context for one Keychain call: unauthenticated, so the Keychain itself asks (`asks`), or
+    /// with the ask switched off. A new one each time in the app: a context that once passed the
+    /// ask would let later reads through without one.
+    private let makeContext: @Sendable (_ asks: Bool, _ reason: String?) -> LAContext
 
     public convenience init() {
         self.init(asks: true)
@@ -208,8 +212,10 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     init(
         asks: Bool, keychain: any AutoFillKeychain = SystemKeychain(), appGroup: String? = KeychainAutoFillStore.appGroup(),
         sharedGroup: String? = KeychainAutoFillStore.sharedGroup(),
+        context: @escaping @Sendable (_ asks: Bool, _ reason: String?) -> LAContext = KeychainAutoFillStore.freshContext,
         hasPasscode: @escaping @Sendable () -> Bool = { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
     ) {
+        makeContext = context
         self.asks = asks
         self.keychain = keychain
         self.appGroup = appGroup
@@ -233,6 +239,13 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         }
     }
 
+    static func freshContext(asks: Bool, reason: String?) -> LAContext {
+        let context = LAContext()
+        context.interactionNotAllowed = !asks
+        if let reason { context.localizedReason = reason }
+        return context
+    }
+
     static func check(_ status: OSStatus) throws {
         switch status {
         case errSecSuccess: return
@@ -252,10 +265,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         query[kSecMatchLimit] = kSecMatchLimitAll
         if data, !item.needsUserPresence {
             query[kSecReturnData] = true
-        } else {
-            let context = LAContext()
-            context.interactionNotAllowed = true
-            query[kSecUseAuthenticationContext] = context
+        } else if item.needsUserPresence {
+            query[kSecUseAuthenticationContext] = makeContext(false, nil)
         }
         let (status, out) = keychain.copyMatching(query)
         if status == errSecItemNotFound { return [] }
@@ -436,9 +447,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         var query = AutoFillKeychainItem.card.query(account: account, group: appGroup)
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        query[kSecUseAuthenticationContext] = context
+        query[kSecUseAuthenticationContext] = makeContext(false, nil)
         let status = keychain.copyMatching(query).status
         switch status {
         case errSecItemNotFound: return false
@@ -574,9 +583,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             let candidates: [(account: String, group: String?)] = record.journal == .replacing
                 ? [(second, appGroup), (account, appGroup)]
                 : appGroup.map { [(account, $0), (account, nil)] } ?? [(account, nil)]
-            let context = LAContext()
-            context.localizedReason = reason
-            context.interactionNotAllowed = !asks
+            let context = makeContext(asks, reason)
             var found: (data: Data, account: String, group: String?)?
             for candidate in candidates {
                 var query = AutoFillKeychainItem.card.query(account: candidate.account, group: candidate.group)

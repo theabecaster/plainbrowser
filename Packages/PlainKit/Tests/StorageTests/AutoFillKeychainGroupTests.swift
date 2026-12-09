@@ -194,7 +194,7 @@ struct AutoFillKeychainGroupTests {
     func store(appGroup: String? = Self.app) -> KeychainAutoFillStore {
         KeychainAutoFillStore(
             asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, sharedGroup: appGroup == nil ? nil : Self.shared,
-            hasPasscode: { true }
+            context: Contexts.shared.make, hasPasscode: { true }
         )
     }
 
@@ -563,7 +563,7 @@ struct AutoFillKeychainGroupTests {
         func make(_ keychain: FakeKeychain, appGroup: String?) -> KeychainAutoFillStore {
             KeychainAutoFillStore(
                 asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, sharedGroup: appGroup == nil ? nil : Self.shared,
-                hasPasscode: { true }
+                context: Contexts.shared.make, hasPasscode: { true }
             )
         }
         let clean = FakeKeychain()
@@ -716,7 +716,7 @@ struct AutoFillKeychainGroupTests {
     /// Puts the Keychain in `stop`, with `card` as the old card and `renamed` as the new one.
     func setUp(_ stop: Stop, _ keychain: FakeKeychain) async throws {
         let store = KeychainAutoFillStore(
-            asks: true, keychain: keychain.process(Self.appGroups), appGroup: Self.app, sharedGroup: Self.shared, hasPasscode: { true }
+            asks: true, keychain: keychain.process(Self.appGroups), appGroup: Self.app, sharedGroup: Self.shared, context: Contexts.shared.make, hasPasscode: { true }
         )
         try await store.save(card)
         let account = card.id.uuidString, second = KeychainAutoFillStore.replacing(account)
@@ -749,7 +749,7 @@ struct AutoFillKeychainGroupTests {
             let keychain = FakeKeychain()
             try await setUp(stop, keychain)
             let store = KeychainAutoFillStore(
-                asks: true, keychain: keychain.process(Self.appGroups), appGroup: Self.app, sharedGroup: Self.shared, hasPasscode: { true }
+                asks: true, keychain: keychain.process(Self.appGroups), appGroup: Self.app, sharedGroup: Self.shared, context: Contexts.shared.make, hasPasscode: { true }
             )
             let filled = try await invariant(store, keychain, "\(stop)")
             #expect(filled == [renamed], "\(stop)")
@@ -851,3 +851,17 @@ struct AutoFillKeychainGroupTests {
 }
 
 private final class BundleMarker {}
+
+/// Two contexts made once: the in-memory Keychain reads only whether the ask is switched off,
+/// and making an `LAContext` talks to the system each time (the matrices make thousands).
+final class Contexts: @unchecked Sendable {
+    static let shared = Contexts()
+    private let asking = LAContext()
+    private let silent: LAContext = {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return context
+    }()
+
+    func make(_ asks: Bool, _ reason: String?) -> LAContext { asks ? asking : silent }
+}

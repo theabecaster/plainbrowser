@@ -104,16 +104,13 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(app, "mm10-downloads")
 
         // A second tab, closed: Reopen Closed Tab applies.
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
+        tabsMenu(app, "menu.newTab")
         app.go(to: server.address("/b"), heading: "Page B")
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
+        tabsMenu(app, "menu.closeTab")
         pause(1.5)
         capture(app, "mm11-closed-tab")
 
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch.tap()
+        tabsMenu(app, "menu.newPrivateTab")
         pause(1)
         app.go(to: server.address("/c"), heading: "Page C")
         pause(1)
@@ -183,6 +180,15 @@ final class MoreMenuCaptureTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8) || app.buttons["addressPill"].waitFor(timeout: 4))
         return app
+    }
+
+    /// Picks `identifier` in the tabs menu, or closes the menu when it isn't there (a capture
+    /// walk goes on).
+    private func tabsMenu(_ app: XCUIApplication, _ identifier: String) {
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        let item = app.buttons[identifier].firstMatch
+        if item.waitFor(timeout: 3) { item.tap() } else { app.tapOutsideOverlay() }
+        pause(0.8)
     }
 
     private func openSheet(_ app: XCUIApplication) {

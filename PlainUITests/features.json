@@ -674,6 +674,7 @@
       ],
       "classes": [
         "MentionsTests",
+        "MentionsPerfTests",
         "GroupPhotoTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",

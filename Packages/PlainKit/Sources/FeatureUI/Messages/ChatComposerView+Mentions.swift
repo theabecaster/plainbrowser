@@ -221,10 +221,12 @@ extension ChatComposerView {
         Signposts.signposter.emitEvent(Signposts.messagesMentionPick, "\(how)")
         let name = MentionSuggestions.insertion(for: person)
         let token = UUID().uuidString
-        mentionTokens[token] = (person, name)
         let before = changeCount
         textView.replace(range, withText: name + " ")
+        // The token is known only once its characters carry it: a reconcile during the replace
+        // must not see a token with no run.
         let at = NSRange(location: query.range.location, length: (name as NSString).length)
+        mentionTokens[token] = (person, name)
         textView.textStorage.addAttribute(.plainMention, value: token, range: at)
         textView.selectedRange = NSRange(location: NSMaxRange(at) + 1, length: 0)
         lastCaret = textView.selectedRange.location

@@ -62,7 +62,7 @@ public enum MessageMentions {
     /// address, so an address stays whole and a mention that alerts is always one that shows.
     public static func accepted(_ ranges: [MentionRange], in text: String) -> [MentionRange] { valid(ranges, in: text) }
 
-    nonisolated(unsafe) private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     /// The web addresses in `text` (`http` and `https` only), as the conversation finds them.
     /// `explicit`: the words spell the scheme ("https://…"); a bare "robin.dev" is a link only

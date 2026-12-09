@@ -24,6 +24,8 @@ nonisolated enum MentionSuggestions {
         var i = caret
         var count = 0
         while i > 0 {
+            // A name already picked ends the look-back: what is before it is another sentence.
+            if taken.contains(where: { NSLocationInRange(i - 1, $0) }) { return nil }
             let r = ns.rangeOfComposedCharacterSequence(at: i - 1)
             let piece = ns.substring(with: r)
             if piece == "@" {

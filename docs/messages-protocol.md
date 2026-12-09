@@ -1423,6 +1423,7 @@ UTF-8 JSON:
 | `generation` | `u64`, higher on every write (storage's `trust_state.generation`) |
 | `generated_at` | ms |
 | `account_id`, `device_id`, `self_handle` | This device's identity and the account's current handle |
+| `self_name` (optional, 2026-12-09) | The account's current shown name, for the `ping` rule of mention ranges (§8); absent in an older file: only `@handle` and the bare handle then name the reader |
 | `contacts[]` | `account_id`, `handle`, `name`, `avatar` (file name, optional), `key_state` (`tofu`, `verified`, `changed`), `account_key`, `list` (`DL` and `sig`, base64), `list_version`, `removed[]` (device ids), `blocked` |
 | `conversations[]` | `id`, `kind`, `name`, `avatar`, `membership_version`, `membership_hash`, `members[]` (account id, role), `state` (`accepted`, `request`), `muted_until` |
 | `self_list` | This account's accepted list |

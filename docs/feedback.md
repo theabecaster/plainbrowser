@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
+  screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
+  was the system Paste button, shown when another app copied the link: the row sized its slot
+  from the button's size when the button was made, which the system reports as zero until it
+  has drawn its label, then clipped it, so only 4 pt of the capsule's right end showed (and only
+  that sliver took a tap). The slot now takes the button's size whenever the system reports
+  it, nothing clips it, the title truncates beside it, and at the accessibility text sizes the
+  button stops growing so the title keeps its room. Captures never showed it: test runs
+  hide the Paste button (their pasteboard is private); `-PlainFixtureForeignLink` now shows it.
+  docs/decisions.md, "Open Copied Link's Paste button is whole".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

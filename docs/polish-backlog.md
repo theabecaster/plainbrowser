@@ -21,6 +21,17 @@ New items go under "Open" or "New".
 
 ## New
 
+### Open Copied Link (2026-12-09, copied-link-row design round)
+
+- At the accessibility text sizes the title truncates beside Paste ("Open Copie…" at AX3, even
+  with the button capped at XXXL). A two-line title there would keep "Link"; other rows keep
+  one line, so it needs a rule for all of them, not this row alone.
+- Wording: "Open Copied Link" with a "Paste" button can read as two outcomes (paste into the
+  field vs open). Both open the link. The button is the system's (`UIPasteControl`, label only),
+  so the row's title is the place to make one story; left as shipped.
+- Device pass: the Paste button enabled (a link copied in another app), solid Lagoon with white
+  text, on the Duo's outer screen; the simulator captures show it dimmed (inert fixture).
+
 ### iCloud sync (2026-12-03, sync lane reviews)
 
 - After an account switch, history from before the switch is kept out of the new account's clears

@@ -14283,3 +14283,31 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## Open Copied Link's Paste button is whole (2026-12-09)
+
+- **The bug:** on the owner's Duo the copied link's row ended in "a weird cut out piece of a
+  circle". It was the system Paste button (`UIPasteControl`), shown when another app copied the
+  link. `UIPasteControl` reports no size (0 x 0) when it is made and gets one (66 x 34 pt at the
+  default text size) once the system has drawn its label. The row set its slot's width once, at
+  creation, from that empty size (0 + 8 pt) and clipped the slot, so 4 pt of the capsule's right
+  cap showed and the rest, with the word Paste, was cut away. Every phone and text size had it;
+  captures never did, because isolated runs hide the Paste button (their pasteboard is private).
+- **Chosen:** the slot wraps the button with Auto Layout (4 pt each side), so the size the system
+  reports, whenever it reports it, is the slot's; the button keeps its whole width (required
+  compression resistance) and the title truncates beside it; the row grows if the button is
+  taller than it; the slot is not clipped (the system also refuses a Paste button that is cut or
+  covered). The button stops growing at the largest non-accessibility text size
+  (`maximumContentSizeCategory`, the rule the page row's Copy button had): at AX3 it was 130 pt
+  wide and left the title "Open Co…"; the title keeps that room, and a tap on it opens the link
+  too. Nothing else changed: the Paste button still pastes with no alert, a tap on the row
+  still reads the pasteboard after the system asks, a link Plain copied still shows its address
+  and no button.
+- **Tests:** `CopiedLinkRowTests` stands in for the system's late size and checks the button is
+  whole, inside its slot and the row, and clear of the text, at five row widths and four sizes,
+  and that a reused row gives the slot back. `FocusCaptureTests.testCaptureCopiedLink` captures
+  the row (alone, first above recents, over a page, typing, a long known link) with
+  `-PlainFixtureForeignLink` (Debug builds in the simulator only), which shows the Paste button in
+  isolated runs, and checks the pixels of both of the capsule's ends against the paper. There the
+  button is drawn but takes no touch, and an isolated run refuses any paste, so a test never reads
+  the general pasteboard.

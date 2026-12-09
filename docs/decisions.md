@@ -14307,8 +14307,9 @@ with the page's tab strip, and its content started at 126 pt instead of 78.
      items, as the bar's own buttons do. Landscape Half (476 pt) and wider beside the page.
   3. Room for the two buttons only (landscape Narrow, 285 pt; upright, 250 pt): Full Width and ×
      on the status line just before the items, the picker on the row under them across the
-     header's whole width (233 pt: the selected word now shows at Narrow for Reader, Find and
-     History; "Messages" is too long and keeps the glyph).
+     header's whole width (268 pt in landscape: the selected word now shows there for Reader,
+     Find and History; "Messages" is too long and keeps the glyph; 233 pt upright, glyphs as
+     before).
   4. Not even that: under the items, as before. 5. The bar over the column (the whole width, a
      drag past the page's minimum): under the bar's row, as before.
 - **Why expand and × stay at the trailing end, just before the items,** rather than moving to the

@@ -816,6 +816,25 @@ final class ShareSheetTests: XCTestCase {
         }
     }
 
+    /// A send that did not go at an accessibility size on an SE: Try Again and Send Later from
+    /// Plain are on screen, under the card's body, never pushed off its foot.
+    func testTryAgainIsOnScreenAtLargeText() async throws {
+        let (sheet, source) = try await sheet(
+            .ready(Self.targets), size: CGSize(width: 375, height: 667), category: .accessibilityExtraLarge
+        )
+        source.failing = ["Ana Morales": .offline]
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        window?.layoutIfNeeded()
+        let bounds = sheet.view.bounds
+        for button in [sheet.retryButton, sheet.laterButton, sheet.cancelButton] {
+            let frame = button.convert(button.bounds, to: sheet.view)
+            XCTAssertTrue(bounds.contains(frame) && !frame.isEmpty, "\(button.accessibilityIdentifier ?? "") at \(frame), card \(sheet.card.frame), grid \(sheet.grid.frame), foot \(sheet.composer.frame)")
+        }
+        XCTAssertGreaterThanOrEqual(sheet.card.frame.minY, 0)
+    }
+
     /// The search field shows only past three rows of faces, and then stays while it has a query.
     func testSearchShowsPastThreeRows() async throws {
         let (few, _) = try await sheet(.ready(Self.targets))

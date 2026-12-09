@@ -351,11 +351,18 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         savesRow.spacing = Spacing.s
         savesRow.distribution = .fillEqually
         savesRow.isHidden = true
+        // As a toolbar's buttons: their words stop growing at the largest standard size, so at the
+        // accessibility sizes the two stay one row and the people keep the card; a long press
+        // shows each large with its name (the Large Content Viewer).
+        savesRow.maximumContentSizeCategory = .extraExtraExtraLarge
+        for (button, place) in [(readLaterButton, ShareSave.Place.readingList), (favoriteButton, .favorites)] {
+            LargeContent.show(button, title: Self.saveTitle(place), image: button.configuration?.image)
+        }
     }
 
-    /// Side by side; one under the other where two would not fit the width.
+    /// Side by side at every size (their words are capped).
     private func layoutSaves() {
-        savesRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+        savesRow.axis = .horizontal
     }
 
     /// The card's foot, pinned above the keyboard: Read Later and Add to Favorites while nobody

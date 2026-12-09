@@ -87,6 +87,9 @@ import PerfSignposts
     /// Bumped by every speak and silence: a speak waiting for the session is dropped when a
     /// newer one (or a silence) came meanwhile.
     private var speakGeneration = 0
+    /// Bumped when a page's sound takes the audio session: a session call queued before it is
+    /// dropped, so Listen never activates or deactivates the page's session after the hand-over.
+    private var ownership = 0
     private var observers: [any NSObjectProtocol] = []
     /// Where each page was left, newest last (regular pages only, this launch only).
     private var places: [(url: URL, index: Int, text: String)] = []
@@ -216,9 +219,13 @@ import PerfSignposts
     private func control(_ event: ListenRules.Event, _ name: String, _ source: String) {
         Signposts.signposter.emitEvent(Signposts.listenControl, "\(name, privacy: .public) \(source, privacy: .public)")
         let wasActive = rules.isActive
+        let url = page?.url
         apply(rules.handle(event))
-        // Forward past the last paragraph ends it.
-        if wasActive, !rules.isActive { finished("finished") }
+        // Forward past the last paragraph ends it: next time from the top.
+        if wasActive, !rules.isActive {
+            if let url { places.removeAll { $0.url == url } }
+            finished("finished")
+        }
     }
 
     // MARK: Running the rules' commands
@@ -233,7 +240,11 @@ import PerfSignposts
         observers.append(NotificationCenter.default.addObserver(forName: PageAudio.began, object: nil, queue: .main) { [weak self] note in
             // Listen's own post (it took the session) is not a page's sound.
             guard note.object == nil else { return }
-            MainActor.assumeIsolated { self?.audioEvent(nil) }
+            MainActor.assumeIsolated {
+                // Even after Listen ended: a deactivation still queued must not reach the page's sound.
+                self?.ownership += 1
+                self?.audioEvent(nil)
+            }
         })
         return parts
     }
@@ -249,8 +260,10 @@ import PerfSignposts
             case .activateSession:
                 let previous = sessionChain
                 let session = parts.session
-                sessionChain = Task {
+                let owner = ownership
+                sessionChain = Task { [weak self] in
                     _ = await previous?.value
+                    guard self?.ownership == owner else { return false }
                     return await session.activate()
                 }
                 // A soundtrack running (Passport's sign-up) hands the session over.
@@ -258,8 +271,10 @@ import PerfSignposts
             case .deactivateSession:
                 let previous = sessionChain
                 let session = parts.session
-                sessionChain = Task {
+                let owner = ownership
+                sessionChain = Task { [weak self] in
                     _ = await previous?.value
+                    guard self?.ownership == owner else { return false }
                     await session.deactivate()
                     return false
                 }
@@ -285,6 +300,7 @@ import PerfSignposts
             case .clearNowPlaying:
                 parts.nowPlaying.clear()
             case .releaseSession:
+                ownership += 1
                 parts.nowPlaying.release()
             }
         }

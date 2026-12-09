@@ -213,8 +213,9 @@ public struct ListenRules: Sendable, Equatable {
                 phase = .paused(.user)
                 return [.silence] + release + [.publish]
             case .preparing:
+                // A replaced page's session and commands go too.
                 pendingPause = .user
-                return [.publish]
+                return release + [.publish]
             case .paused(.interruption):
                 // A pause the system made becomes the user's: it never resumes by itself now.
                 phase = .paused(.user)

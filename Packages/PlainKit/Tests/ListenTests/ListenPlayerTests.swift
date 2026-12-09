@@ -230,6 +230,30 @@ import Testing
         #expect(session.calls == ["activate"], "never deactivated under the page's sound")
     }
 
+    @Test func aStopQueuedBeforeAPagesSoundNeverReachesIt() async {
+        let player = player()
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        player.stop()
+        // The page starts playing before the queued deactivation runs.
+        NotificationCenter.default.post(name: PageAudio.began, object: nil)
+        await settle(player)
+        #expect(session.calls == ["activate"])
+    }
+
+    @Test func forwardPastTheEndStartsOverNextTime() async {
+        let player = player()
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        speech.onEvent?(.began(2))
+        player.skipForward(from: "test")
+        #expect(player.face == .off)
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        #expect(speech.calls.last == "speak 0")
+        player.stop()
+    }
+
     @Test func aMediaResetGetsANewVoice() async {
         var made: [FakeSpeech] = []
         let session = session, nowPlaying = nowPlaying

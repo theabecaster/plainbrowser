@@ -38,7 +38,13 @@ type clock struct {
 	t  time.Time
 }
 
-func newClock() *clock { return &clock{t: time.Now()} }
+// newClock starts at noon UTC tomorrow: no test crosses a day or month by
+// accident, and every deadline the service derives from it is still ahead of
+// the wall clock that contexts use.
+func newClock() *clock {
+	y, m, d := time.Now().UTC().AddDate(0, 0, 1).Date()
+	return &clock{t: time.Date(y, m, d, 12, 0, 0, 0, time.UTC)}
+}
 
 func (c *clock) Now() time.Time {
 	c.mu.Lock()

@@ -255,7 +255,8 @@ func (s *Service) migrate(ctx context.Context) error {
 			state TEXT NOT NULL,
 			card_v INTEGER NOT NULL,
 			epoch INTEGER NOT NULL,
-			at INTEGER NOT NULL)`,
+			at INTEGER NOT NULL,
+			withdrawn_epoch INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS assist_turns (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			account TEXT NOT NULL,
@@ -279,6 +280,16 @@ func (s *Service) migrate(ctx context.Context) error {
 	}
 	for _, q := range stmts {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	// A table made before withdrawals were kept gets the column.
+	var has int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_consent') WHERE name = 'withdrawn_epoch'`).Scan(&has); err != nil {
+		return fmt.Errorf("assist: create tables: %w", err)
+	}
+	if has == 0 {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_consent ADD COLUMN withdrawn_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("assist: create tables: %w", err)
 		}
 	}
@@ -468,9 +479,19 @@ func (s *Service) consented(ctx context.Context, account, provider string, epoch
 	return ConsentCurrent(ctx, s.db, account, provider, epoch)
 }
 
-// SetConsent records a team_consent body. The newest epoch wins; an older one
-// is ignored. Anything but a yes for the same provider and epoch deletes the
-// person's AI thread at once.
+// SetConsent records a team_consent body. Epochs are per device (the
+// device's clock, ms), so they are compared only as follows:
+//   - a no or off always becomes the current record, whatever its epoch, and
+//     raises the account's last withdrawal epoch to at least its own; it
+//     deletes the AI thread and stops calls in flight;
+//   - a yes becomes current only when its epoch is above the current
+//     record's; a yes for another provider than the current one deletes the
+//     thread.
+//
+// A question is answered only under a current yes for its provider and when
+// its epoch is at least the last withdrawal epoch (ConsentCurrent): two
+// devices that said yes both work, and a withdrawal on any device stops every
+// older yes, failing closed when clocks disagree.
 func (s *Service) SetConsent(ctx context.Context, account string, c Consent) error {
 	if account == "" || c.Provider == "" || c.Epoch < 0 {
 		return fmt.Errorf("assist: bad consent")
@@ -483,25 +504,35 @@ func (s *Service) SetConsent(ctx context.Context, account string, c Consent) err
 	changed := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		var curProvider, curState string
-		var curEpoch int64
-		err := tx.QueryRowContext(ctx, `SELECT provider, state, epoch FROM assist_consent WHERE account = ?`, account).Scan(&curProvider, &curState, &curEpoch)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-		case err != nil:
+		var curEpoch, withdrawn int64
+		err := tx.QueryRowContext(ctx, `SELECT provider, state, epoch, withdrawn_epoch FROM assist_consent WHERE account = ?`, account).
+			Scan(&curProvider, &curState, &curEpoch, &withdrawn)
+		exists := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
-		case c.Epoch < curEpoch:
-			return nil // stale: a newer consent already arrived
 		}
-		keep := err == nil && c.State == ConsentYes && curState == ConsentYes && curProvider == c.Provider && curEpoch == c.Epoch
-		if !keep {
+		if c.State == ConsentYes {
+			if exists && c.Epoch <= curEpoch {
+				return nil // an older yes than the current record
+			}
+			if exists && curState == ConsentYes && curProvider != c.Provider {
+				changed = true // another provider: the old thread goes
+			}
+		} else {
 			changed = true
+			if c.Epoch > withdrawn {
+				withdrawn = c.Epoch
+			}
+		}
+		if changed {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM assist_turns WHERE account = ?`, account); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_consent (account, provider, state, card_v, epoch, at) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(account) DO UPDATE SET provider = excluded.provider, state = excluded.state, card_v = excluded.card_v, epoch = excluded.epoch, at = excluded.at`,
-			account, c.Provider, c.State, c.CardV, c.Epoch, s.now().Unix()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_consent (account, provider, state, card_v, epoch, at, withdrawn_epoch) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(account) DO UPDATE SET provider = excluded.provider, state = excluded.state, card_v = excluded.card_v, epoch = excluded.epoch,
+			at = excluded.at, withdrawn_epoch = excluded.withdrawn_epoch`,
+			account, c.Provider, c.State, c.CardV, c.Epoch, s.now().Unix(), withdrawn); err != nil {
 			return err
 		}
 		return nil
@@ -532,12 +563,15 @@ func (s *Service) ForgetAccount(ctx context.Context, account string) error {
 	return err
 }
 
-// thread returns the person's AI thread for the current epoch, oldest first:
+// thread returns the person's AI thread since the last withdrawal, oldest first:
 // at most MaxThreadTurns turns and MaxThreadTokens estimated tokens, the
 // newest kept.
 func (s *Service) thread(ctx context.Context, account string, epoch int64, now time.Time) ([]Turn, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT role, text FROM assist_turns WHERE account = ? AND epoch = ? AND at > ? ORDER BY id DESC LIMIT ?`,
-		account, epoch, now.Add(-ThreadLifetime).Unix(), MaxThreadTurns)
+	// Every device's turns since the last withdrawal (a withdrawal deletes
+	// the thread), so epoch only bounds from below.
+	rows, err := s.db.QueryContext(ctx, `SELECT role, text FROM assist_turns WHERE account = ? AND epoch >= COALESCE((SELECT withdrawn_epoch FROM assist_consent WHERE account = ?), 0)
+		AND at > ? ORDER BY id DESC LIMIT ?`,
+		account, account, now.Add(-ThreadLifetime).Unix(), MaxThreadTurns)
 	if err != nil {
 		return nil, err
 	}
@@ -597,23 +631,24 @@ type Querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// ConsentCurrent reports whether account still has a yes for provider and
-// epoch: the claim a question was answered under. A forgotten (deleted)
+// ConsentCurrent reports whether a question with this provider and epoch may
+// be answered: the account's current record is a yes for provider, and epoch
+// is at least the account's last withdrawal epoch (see SetConsent). A forgotten (deleted)
 // account has no consent row, so it is false. The bot core calls it inside
 // the transaction that writes the answer to its outbox, after that
 // transaction's first write, so a revocation or deletion committed during
 // the call stops the answer (see StillAuthorized).
 func ConsentCurrent(ctx context.Context, q Querier, account, provider string, epoch int64) (bool, error) {
 	var p, state string
-	var e int64
-	err := q.QueryRowContext(ctx, `SELECT provider, state, epoch FROM assist_consent WHERE account = ?`, account).Scan(&p, &state, &e)
+	var withdrawn int64
+	err := q.QueryRowContext(ctx, `SELECT provider, state, withdrawn_epoch FROM assist_consent WHERE account = ?`, account).Scan(&p, &state, &withdrawn)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return state == ConsentYes && p == provider && e == epoch, nil
+	return state == ConsentYes && p == provider && epoch >= withdrawn, nil
 }
 
 // StillAuthorized is ConsentCurrent for a Question.

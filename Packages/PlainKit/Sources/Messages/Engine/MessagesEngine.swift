@@ -241,6 +241,8 @@ actor MessagesEngine: MessagesBackend {
     var photoUploading = false
     /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
+    /// The order `publishAll` calls began in (`PublishOrder`).
+    var publishOrder = PublishOrder()
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.
@@ -698,5 +700,26 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         guard let session, session.enrolled, !session.invalid else { return nil }
         return token
+    }
+}
+
+/// Which of several overlapping `publishAll` calls may send its lists: each takes a turn when
+/// it begins (before it reads the store), and one sends only if no call that began after it has
+/// sent already. A later call that never sends (its read failed) holds nothing back.
+struct PublishOrder: Sendable {
+    private var begun: UInt64 = 0
+    private var sent: UInt64 = 0
+
+    /// A call begins: its turn.
+    mutating func begin() -> UInt64 {
+        begun &+= 1
+        return begun
+    }
+
+    /// Whether the call with `turn` may send its lists now. True marks them as sent.
+    mutating func take(_ turn: UInt64) -> Bool {
+        guard turn > sent else { return false }
+        sent = turn
+        return true
     }
 }

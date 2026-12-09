@@ -58,6 +58,13 @@ extension MessagesEngine {
     /// Reads and publishes every list. One read transaction; called after any change.
     func publishAll() async {
         guard let store, let own else { return }
+        // Two of these can overlap (this suspends between its read and its lists going out).
+        // The one that began later read the store later, so an earlier one's lists never go
+        // out after its lists did: an older list landing last left a photo just fetched, or a
+        // name just changed, unseen until the next change (the cause of the profile photo
+        // tests' timeouts under load). A later one that could not read sends nothing and
+        // holds nothing back.
+        let turn = publishOrder.begin()
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -268,6 +275,8 @@ extension MessagesEngine {
         // The extension's snapshot first: once the list says a chat hides more and its delivered
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
+        // Signed out meanwhile: nothing of that account goes out.
+        guard self.store === store, self.own?.account == own.account, publishOrder.take(turn) else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))

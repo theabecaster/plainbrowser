@@ -34,9 +34,15 @@ final class FakeKeychain: Sendable {
         /// Fails deletes in this group (every group when nil).
         var failDelete: OSStatus?
         var failDeleteGroup: String?
+        /// Fails updates (the summary's rewrite in place).
+        var failUpdate: OSStatus?
         var calls: [String] = []
         /// The person says no to Face ID.
         var denyAsk = false
+        /// As a phone does (the owner's Touch ID phone, 2026-12-09): listing a guarded item, even
+        /// by attributes, needs the ask, so with the ask switched off it is refused. False models a
+        /// Keychain that lists guarded items by attributes freely (the simulator; maybe some phones).
+        var guardedListingNeedsAsk = true
         /// Writes (add, update, delete) since `arm()`; the one at `faultAt` fails, and every one
         /// from `crashAt` on fails (the process died there; what follows never reaches the Keychain).
         var writes = 0
@@ -82,7 +88,7 @@ final class FakeKeychain: Sendable {
                 let wantsData = query[kSecReturnData] as? Bool == true
                 let all = (query[kSecMatchLimit] as? String) == (kSecMatchLimitAll as String)
                 let picked = all ? found : [found[0]]
-                if wantsData, picked.contains(where: \.guarded) {
+                if picked.contains(where: \.guarded), wantsData || state.guardedListingNeedsAsk {
                     if (query[kSecUseAuthenticationContext] as? LAContext)?.interactionNotAllowed == true {
                         return (errSecInteractionNotAllowed, nil)
                     }
@@ -111,13 +117,14 @@ final class FakeKeychain: Sendable {
                 guard let service = attributes[kSecAttrService] as? String, let account = attributes[kSecAttrAccount] as? String,
                       let data = attributes[kSecValueData] as? Data
                 else { return errSecParam }
-                if let fail = state.failAdd, state.failAddAccount == nil || state.failAddAccount == account { return fail }
                 let group = attributes[kSecAttrAccessGroup] as? String ?? groups[0]
                 guard groups.contains(group) else { return errSecMissingEntitlement }
                 let sync = attributes[kSecAttrSynchronizable] as? Bool ?? false
+                // An add that finds the item answers "duplicate" whatever else is wrong.
                 if state.items.contains(where: { $0.service == service && $0.account == account && $0.group == group && $0.synchronizable == sync }) {
                     return errSecDuplicateItem
                 }
+                if let fail = state.failAdd, state.failAddAccount == nil || state.failAddAccount == account { return fail }
                 let guarded = attributes[kSecAttrAccessControl] != nil
                 if guarded, attributes[kSecAttrAccessible] != nil { return errSecParam }
                 state.clock += 1
@@ -134,6 +141,7 @@ final class FakeKeychain: Sendable {
             keychain.state.withLock { state in
                 state.calls.append("update")
                 if let fault = state.write() { return fault }
+                if let fail = state.failUpdate { return fail }
                 let found = state.items.indices.filter { matches(state.items[$0], query) }
                 guard !found.isEmpty else { return errSecItemNotFound }
                 for index in found {
@@ -183,7 +191,10 @@ struct AutoFillKeychainGroupTests {
 
     /// The store as this build makes it.
     func store(appGroup: String? = Self.app) -> KeychainAutoFillStore {
-        KeychainAutoFillStore(asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, hasPasscode: { true })
+        KeychainAutoFillStore(
+            asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, sharedGroup: appGroup == nil ? nil : Self.shared,
+            hasPasscode: { true }
+        )
     }
 
     /// Writes as builds before 2026-12-09 did: no group, so the default (shared) one.
@@ -518,7 +529,10 @@ struct AutoFillKeychainGroupTests {
     ) async throws {
         #expect(renamed.summary != card.summary)
         func make(_ keychain: FakeKeychain, appGroup: String?) -> KeychainAutoFillStore {
-            KeychainAutoFillStore(asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, hasPasscode: { true })
+            KeychainAutoFillStore(
+                asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, sharedGroup: appGroup == nil ? nil : Self.shared,
+                hasPasscode: { true }
+            )
         }
         let clean = FakeKeychain()
         try await setup(make(clean, appGroup: Self.app), make(clean, appGroup: nil))
@@ -547,7 +561,8 @@ struct AutoFillKeychainGroupTests {
     }
 
     /// After the relaunch and one listing: every listed card fills, and its summary then matches
-    /// its number, with one ask each; no number in any group is left without a summary. Returns what each
+    /// its number, with one ask each; a number without a summary is swept (where guarded items can
+    /// be listed) or never fills. Returns what each
     /// listed card filled with.
     func invariant(_ store: KeychainAutoFillStore, _ keychain: FakeKeychain, _ step: String) async throws -> [PaymentCard] {
         let listed = try await store.cards()
@@ -555,7 +570,20 @@ struct AutoFillKeychainGroupTests {
         let numbers = Set(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map {
             $0.account.hasSuffix(suffix) ? String($0.account.dropLast(suffix.count)) : $0.account
         })
-        #expect(numbers.isSubset(of: Set(listed.map(\.id.uuidString))), "a number without a summary: \(step)")
+        let orphans = numbers.subtracting(listed.map(\.id.uuidString))
+        if keychain.state.withLock({ $0.guardedListingNeedsAsk }) {
+            // The sweep can't list guarded items here: a number without a summary stays, and never
+            // fills, without an ask.
+            for orphan in orphans {
+                let asked = keychain.asks
+                await #expect(throws: AutoFillStoreError.notFound, "a number without a summary filled: \(step)") {
+                    try await store.card(UUID(uuidString: orphan)!, reason: "Fill")
+                }
+                #expect(keychain.asks == asked, "\(step)")
+            }
+        } else {
+            #expect(orphans.isEmpty, "a number without a summary: \(step)")
+        }
         var filled: [PaymentCard] = []
         for summary in listed {
             let asked = keychain.asks
@@ -624,11 +652,10 @@ struct AutoFillKeychainGroupTests {
             state.failAdd = nil
         }
         #expect(try await store.cards() == [card.summary])
-        // The fill's writes: the number put back under its account (0), the second account
-        // deleted (1), the summary updated in place (2). Fail that update once.
-        keychain.set { $0.faultAt = $0.writes + 2 }
+        // The summary is rewritten in place: that update fails.
+        keychain.set { $0.failUpdate = errSecIO }
         await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store.card(card.id, reason: "Fill") }
-        keychain.set { $0.faultAt = nil }
+        keychain.set { $0.failUpdate = nil }
         #expect(try await store.cards() == [card.summary])
         #expect(try await store.card(card.id, reason: "Fill") == renamed)
         #expect(try await store.cards() == [renamed.summary])
@@ -693,7 +720,48 @@ struct AutoFillKeychainGroupTests {
         }
     }
 
+    // MARK: A phone that won't list guarded items (the owner's Touch ID phone, cfaf9dd34)
+
+    @Test func anEarlierBuildsCardFillsWithOneAskWhereGuardedItemsCantBeListed() async throws {
+        try await oldBuild.save(card)
+        let store = store()
+        #expect(try await store.cards() == [card.summary])
+        #expect(keychain.asks == 0)
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(keychain.asks == 1)
+        #expect(groups(.card) == [Self.app])
+        #expect(groups(.cardSummary) == [Self.app])
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(keychain.asks == 2)
+    }
+
+    @Test func savingAndEditingACardNeverListsGuardedItems() async throws {
+        let store = store()
+        try await store.save(card)
+        try await store.save(renamed)
+        try await oldBuild.save(PaymentCard(number: "4242424242424242", expiryMonth: 1, expiryYear: 2031, holderName: "Old"))
+        try await store.deleteCard(card.id)
+        #expect(keychain.asks == 0)
+        #expect(groups(.card) == [Self.shared])
+    }
+
+    @Test func aSweepThatCantListGuardedItemsDeletesNothingAndNeverAsks() async throws {
+        try await store().save(card)
+        keychain.set { state in state.items.removeAll { $0.service == AutoFillKeychainItem.cardSummary.service } }
+        #expect(try await store().cards().isEmpty)
+        #expect(keychain.asks == 0)
+        #expect(groups(.card) == [Self.app])
+        // The number left without a summary never fills.
+        await #expect(throws: AutoFillStoreError.notFound) { try await store().card(card.id, reason: "Fill") }
+        #expect(keychain.asks == 0)
+    }
+
+    @Test func theSharedGroupIsTheInfoPlistGroupOnlyWithATeam() {
+        #expect(KeychainAutoFillStore.sharedGroup(bundle: Bundle(for: BundleMarker.self)) == nil)
+    }
+
     @Test func theSweepNeverAsksAndRemovesNumbersWithoutASummaryInEveryGroup() async throws {
+        keychain.set { $0.guardedListingNeedsAsk = false }
         // A live earlier-build card (number and summary in the shared group), and two numbers left
         // with no summary: one in the shared group, one in the app's.
         let live = PaymentCard(number: "5555555555554444", expiryMonth: 11, expiryYear: 2030, holderName: "Grace Hopper")
@@ -714,6 +782,7 @@ struct AutoFillKeychainGroupTests {
     }
 
     @Test func theSweepWorksWithoutATeam() async throws {
+        keychain.set { $0.guardedListingNeedsAsk = false }
         try await oldBuild.save(card)
         keychain.set { state in state.items.removeAll { $0.service == AutoFillKeychainItem.cardSummary.service } }
         #expect(try await store(appGroup: nil).cards().isEmpty)

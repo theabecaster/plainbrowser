@@ -86,8 +86,24 @@ extension BrowserViewController {
                 label.font = .preferredFont(forTextStyle: .caption2)
                 label.text = report
                 label.accessibilityIdentifier = "autoFill.probe"
-                label.frame = CGRect(x: 16, y: 80, width: 300, height: 160)
+                label.frame = CGRect(x: 16, y: 80, width: 300, height: 260)
                 view.addSubview(label)
+                // The half a person drives: an earlier build's test card, filled through the real
+                // ask (Face ID, Touch ID or the passcode). The answer replaces the button's title.
+                let fill = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Fill test card") { action in
+                    guard let button = action.sender as? UIButton else { return }
+                    button.isEnabled = false
+                    Task {
+                        let line = await KeychainAutoFillStore.probeFillOldCard()
+                        button.configuration?.title = line
+                        button.accessibilityValue = line
+                        button.isEnabled = true
+                    }
+                })
+                fill.accessibilityIdentifier = "autoFill.probe.fillOldCard"
+                fill.titleLabel?.numberOfLines = 0
+                fill.frame = CGRect(x: 16, y: 350, width: 300, height: 60)
+                view.addSubview(fill)
             }
         }
         #endif
@@ -371,7 +387,9 @@ extension BrowserViewController {
                     Signposts.signposter.endInterval(Signposts.autoFillTap, interval, "failed")
                     guard let self else { return }
                     Haptic.failed.play(in: view)
-                    noteInAutoFillBar(AutoFillRules.notConfirmedMessage)
+                    // Only a failed ask is about the person; anything else is Plain's to say.
+                    let refused = (error as? AutoFillStoreError) == .notAuthenticated
+                    noteInAutoFillBar(refused ? AutoFillRules.notConfirmedMessage : AutoFillRules.cardFailedMessage)
                 }
             }
         case .addCard:

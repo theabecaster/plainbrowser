@@ -76,6 +76,15 @@ extension KeychainAutoFillStore {
         return appGroup(shared: shared, bundleID: bundleID)
     }
 
+    /// The group the app shares with its extensions, as the Info.plist names it: the default
+    /// group, where an item written with no group (every earlier build's) is. Nil without a team.
+    static func sharedGroup(bundle: Bundle = .main) -> String? {
+        guard let shared = bundle.object(forInfoDictionaryKey: "PlainKeychainGroup") as? String, let bundleID = bundle.bundleIdentifier,
+              appGroup(shared: shared, bundleID: bundleID) != nil
+        else { return nil }
+        return shared
+    }
+
     /// A team prefix is ten capital letters and digits; anything else is a build without one.
     static func appGroup(shared: String, bundleID: String) -> String? {
         let team = shared.prefix { $0 != "." }

@@ -77,7 +77,10 @@ public final class AutoFillSettingsModel {
             await load()
             return nil
         } catch {
-            errorMessage = "Couldn’t confirm it’s you."
+            // Only a failed ask is about the person (no method named: right with Face ID, Touch
+            // ID, Optic ID or the passcode); anything else is Plain's to say.
+            let refused = (error as? AutoFillStoreError) == .notAuthenticated
+            errorMessage = refused ? "Couldn’t confirm it’s you." : "Couldn’t open this card. Try again."
             Haptic.failed.play()
             return nil
         }

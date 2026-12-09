@@ -95,8 +95,12 @@ public enum AutoFillRules {
     public static let scanCardTitle = "Scan Card"
     public static let addCardTitle = "Add Card"
 
-    /// The Keychain refused: Face ID, Touch ID and the passcode all failed.
+    /// The Keychain refused: Face ID, Touch ID or Optic ID and the passcode all failed. Names no
+    /// method, so it is right on every device.
     public static let notConfirmedMessage = "Couldn’t confirm it’s you. Card not filled."
+    /// Anything else went wrong reading the card (nobody was asked, or the Keychain failed):
+    /// saying "couldn't confirm it's you" then would blame the person.
+    public static let cardFailedMessage = "Couldn’t fill this card. Try again."
     /// The card is gone from the Keychain (the passcode was turned off and on again).
     public static let cardGoneMessage = "This card is no longer saved."
     /// The page changed under the suggestion.

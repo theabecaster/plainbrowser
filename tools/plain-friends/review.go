@@ -184,7 +184,7 @@ func (f *Friend) welcome(ctx context.Context, id proto.ID, mark string) error {
 		if _, err := f.createDM(ctx, id); err != nil {
 			// Not made (or made by them first, which the queue will bring):
 			// forget the local copy and try again on the next tick.
-			delete(f.st.Convs, dm)
+			f.st.dropConv(dm)
 			return err
 		}
 		f.logf("opened the DM %s", dm)

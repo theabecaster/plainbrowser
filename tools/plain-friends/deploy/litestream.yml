@@ -1,0 +1,21 @@
+# Litestream 0.3 replicates the bot's SQLite file to a private bucket,
+# encrypted with age (docs/research/team-friend-design.md §8.2). Every value
+# comes from the service's variables; none is in this file.
+dbs:
+  - path: ${PLAIN_TEAM_DB}
+    replicas:
+      - type: s3
+        bucket: ${PLAIN_TEAM_BUCKET_NAME}
+        path: plain-team
+        endpoint: ${PLAIN_TEAM_BUCKET_ENDPOINT}
+        region: ${PLAIN_TEAM_BUCKET_REGION}
+        access-key-id: ${PLAIN_TEAM_BUCKET_ACCESS_KEY_ID}
+        secret-access-key: ${PLAIN_TEAM_BUCKET_SECRET_ACCESS_KEY}
+        force-path-style: true
+        sync-interval: 1s
+        retention: 168h
+        age:
+          identities:
+            - ${PLAIN_TEAM_AGE_IDENTITY}
+          recipients:
+            - ${PLAIN_TEAM_AGE_RECIPIENT}

@@ -25,7 +25,12 @@ func (f *Friend) signIn(ctx context.Context) error {
 		return nil
 	}
 	var out *api.SignedIn
-	if f.cfg.Review != nil {
+	if f.team != nil {
+		var err error
+		if out, err = f.c.TeamSignIn(ctx, f.team.cfg.AccountID, f.keys.deviceID, f.team.cfg.Secret); err != nil {
+			return fmt.Errorf("team sign-in: %w", err)
+		}
+	} else if f.cfg.Review != nil {
 		var err error
 		if out, err = f.reviewSignIn(ctx); err != nil {
 			return fmt.Errorf("review sign-in: %w", err)
@@ -79,6 +84,13 @@ func (f *Friend) ready(ctx context.Context) error {
 	if f.st.AccountKeySeed == nil {
 		return errors.New("the account has keys this friend does not hold (state lost): use another name, or delete the account")
 	}
+	if f.keys != nil {
+		// Team mode: the device comes from a sealed seed, so a lost volume
+		// signs in as the same device, with the same prekeys (§7.3).
+		if bound, err := f.bindOwnDevice(ctx, *devs.List); err != nil || bound {
+			return err
+		}
+	}
 	return f.enroll(ctx, *devs.List)
 }
 
@@ -106,6 +118,7 @@ func (f *Friend) publishIdentity(ctx context.Context) error {
 	}
 	pin, _ := proto.NewPin(signed)
 	f.st.Pins[f.st.AccountID] = pin
+	f.st.touchPin(f.st.AccountID)
 	f.st.Bound = true
 	f.markUploaded()
 	f.logf("published identity, device %s", f.st.DeviceID)
@@ -151,6 +164,7 @@ func (f *Friend) enroll(ctx context.Context, cur proto.SignedList) error {
 		return err
 	}
 	f.st.Pins[f.st.AccountID] = pin
+	f.st.touchPin(f.st.AccountID)
 	f.st.Bound = true
 	f.markUploaded()
 	f.logf("enrolled device %s (list v%d)", f.st.DeviceID, next.Version)
@@ -160,21 +174,31 @@ func (f *Friend) enroll(ctx context.Context, cur proto.SignedList) error {
 func (f *Friend) newDevice() {
 	f.st.DeviceID = proto.NewV4()
 	f.st.DeviceKeySeed = seed()
+	if f.keys != nil {
+		f.st.DeviceID, f.st.DeviceKeySeed = f.keys.deviceID, f.keys.deviceSeed
+	}
 	f.st.Prekeys = nil
 	f.st.LastQ = 0 // a new device has a new queue, numbered from 1
 	f.rx.acked = 0
+	f.saved = nil
 }
 
 // makePrekeys signs n more consecutive 7-day windows after the last one
 // held (the first starts now) and keeps their private keys.
 func (f *Friend) makePrekeys(n int) ([]proto.SignedPrekey, error) {
 	start := uint64(time.Now().UnixMilli())
+	if f.keys != nil {
+		start -= start % proto.PrekeyWindow // derived windows lie on a fixed grid
+	}
 	if k := len(f.st.Prekeys); k > 0 && f.st.Prekeys[k-1].NotAfter > start {
 		start = f.st.Prekeys[k-1].NotAfter
 	}
 	var out []proto.SignedPrekey
 	for i := 0; i < n; i++ {
 		priv, err := newX25519()
+		if f.keys != nil {
+			priv, err = f.keys.prekey(start / proto.PrekeyWindow)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -227,7 +251,14 @@ func (f *Friend) topUp(ctx context.Context) error {
 	for len(pending) > 0 {
 		n := min(len(pending), 10)
 		if err := f.c.UploadPrekeys(ctx, pending[:n]); err != nil {
-			return fmt.Errorf("upload prekeys: %w", err)
+			var e *api.Error
+			if f.keys == nil || !errors.As(err, &e) || api.Transient(err) {
+				return fmt.Errorf("upload prekeys: %w", err)
+			}
+			// Team mode, after a lost volume: the server holds these windows
+			// already, signed under an earlier list version. Their key pairs
+			// are the derived ones, so rows sealed to them still open.
+			f.logf("upload prekeys refused (%v): the server holds these windows; keeping its copies", err)
 		}
 		for _, i := range idx[:n] {
 			f.st.Prekeys[i].Uploaded = true
@@ -250,6 +281,9 @@ func (f *Friend) prekeyPriv(id proto.ID) []byte {
 		if p.ID == id {
 			return p.Priv
 		}
+	}
+	if f.keys != nil {
+		return f.keys.find(id, time.Now())
 	}
 	return nil
 }

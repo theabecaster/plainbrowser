@@ -8,7 +8,8 @@ import Foundation
 /// The `team` member of a `text` body from Plain Team.
 public struct TeamMark: Sendable, Hashable, Codable {
     public enum By: String, Sendable, Codable { case assistant, owner }
-    public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed }
+    /// `notice`: a fixed line from Plain Team itself (a daily limit reached), shown as automatic.
+    public enum Kind: String, Sendable, Codable { case welcome, answer, reply, fixed, notice }
 
     public var by: By
     public var kind: Kind

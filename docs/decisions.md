@@ -15047,3 +15047,47 @@ Design: `docs/research/team-friend-design.md` (owner decisions at its top, the b
   the side of asking).
 - **The safety line's path** is the real one: "tap their name at the top of the chat to Report or
   Block them" (§11 named a chat menu that does not exist).
+
+## Plain Team's bot: its own binary, SQLite state, derived keys, Resend mail (2026-12-09, team-friend-bot)
+
+The production bot for Plain Team (`docs/research/team-friend-design.md` §7 to §9, §18) is team
+mode of `tools/plain-friends`, built as its own binary (`go build -tags plainteam,assist -o
+plain-team .`), because the `private-tuning` hooks have not landed on dev (§14). It shares the
+test friends' protocol code; only its `main` differs (`team_main.go`, build tag).
+
+- **SQLite, through `database/sql` with `modernc.org/sqlite`** (new dependency, BSD-3-Clause,
+  pure Go): the test friends rewrite one JSON file on every change, which does not scale to
+  thousands of chats; the bot needs transactions for its outbox, reports, mail queue and
+  limits; and pure Go means no cgo in the container. The assist package shares the same
+  `*sql.DB`. The protocol state is written by what changed (each touched conversation, pin,
+  device key and replay record), with a FATAL stop on a failed save, as before.
+- **Litestream 0.3.13** (Apache-2.0), in the container only, not linked: the smallest way to
+  make one SQLite file survive a lost volume. Version 0.3 because 0.5 removed `age` encryption
+  (it refuses the block at start). The bot does not read Litestream's replicated position;
+  instead it acknowledges queue rows only once their save is 3 s old (`PLAIN_TEAM_ACK_LAG`),
+  three sync intervals. Not a confirmation, an approximation, said in the deploy steps.
+- **Keys from sealed seeds:** account key, device key and prekeys come from three 32-byte
+  variables; the device id is derived from the device seed, and each prekey from the prekey
+  seed and its 7-day window on a fixed grid (`HKDF-SHA256(seed, "plain.team.prekey.v1/<w>")`).
+  A lost volume signs in as the same device with the same keys, and rows sealed to an old
+  prekey still open (never past protocol §7 rule 6's hard limit). A prekey upload refused
+  because the server holds the window already (signed under an earlier list version) is kept
+  as the server's copy: same key pair.
+- **Outbox:** every message the bot sends is a row with a fixed dedup key and client id,
+  written before the first try; the sealed bundle is saved before it is posted, so a retry
+  after a crash posts the same bytes (`duplicate`); `id_reused` counts as sent. Answers,
+  replies and "fixed" lines go before welcomes; at most 20 welcomes a minute.
+- **Answers are `team_a` control bodies to the asking device only** (lead, 2026-12-09, §18).
+- **Refusals over the report limits** (5 a day per person, 100 a day, 1,000 open) are text
+  messages from the assistant, `team` member `{"v":1,"by":"assistant","kind":"notice",
+  "in_reply_to":<report id>}`, so older builds show them too. `kind: notice` is new: the app
+  lane must treat it as an automatic line. To confirm with the lead.
+- **Mail:** Resend's HTTP API with one Idempotency-Key per mail; the daily share
+  (`PLAIN_TEAM_MAIL_DAILY`, 2) sends the day's first report at once and keeps one for the 14:00
+  UTC digest; retries with backoff for 3 days, then the mail is named, with its text, in the
+  next digest. A digest that could not go puts its reports back for the next one. Reports from
+  the review account are not sent at once (§9.3 asked for it): the bot does not know that
+  account; they wait for the digest like any other.
+- **Suggested groups:** subjects sharing at least 60 % of the longer subject's words (folded,
+  stop words out, plural trimmed), filed within 14 days of each other, linked transitively;
+  only `feedback group confirm` makes a group.

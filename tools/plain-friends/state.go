@@ -4,6 +4,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -104,6 +105,10 @@ type State struct {
 	GroupMade bool     `json:",omitempty"`
 
 	path string
+	// db, when set, holds the state in SQLite (store.go, team mode) in
+	// place of the JSON file; dirty names what changed since the last save.
+	db    *sql.DB
+	dirty dirtySet
 }
 
 func (s *State) accountKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(s.AccountKeySeed) }
@@ -173,8 +178,11 @@ func (s *State) init() {
 	}
 }
 
-// save writes the state by durable rename.
+// save writes the state by durable rename (or, in SQLite, what changed).
 func (s *State) save() error {
+	if s.db != nil {
+		return s.saveDB()
+	}
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err

@@ -125,6 +125,7 @@ one line on it, so the reviewer knows what to expect.
 | 4.5.4 push: never required, never marketing | Asked after sign-up. Pushes carry only ciphertext | Done |
 | 2.3 accurate metadata | Screenshots from the real app. No other platforms named (2.3.10) | Done |
 | 3.1 payments | None | Done |
+| 2.5.4 background modes used only for their purpose | `audio`: a page's sound and video (picture in picture, AirPlay, the lock screen) and Listen to Page (the system's voice reading an article, with Now Playing), both started by the user and audible. `remote-notification` and `fetch`: iCloud sync and Messages' prekeys. No silent audio keeps the app alive | Done |
 | 2.5.5 works on an IPv6-only network (App Review's NAT64) | The app reaches its server and sites by host name through URLSession and WebKit. No IP address literals in the app's code | Done |
 | Built with a current Xcode (26 or later since 2026-04-28) | Xcode 26.6 on the build Macs | Done |
 

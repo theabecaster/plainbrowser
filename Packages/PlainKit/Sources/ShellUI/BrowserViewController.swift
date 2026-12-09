@@ -93,6 +93,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
     let summaryUI = SummaryUIState()
+    /// Listen to Page in this window: the tab it reads and the pill's menu (`+Listen`).
+    let listenUI = ListenUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
@@ -349,6 +351,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Which private sites were told a feature is off ends with the private session.
         session.privateSessionDidEnd = { [weak self] in self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory() }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
+        wireListen()
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
@@ -2224,6 +2227,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         var rows: [PageSheetModel.Row] = []
         // Send in Plain: the page to a conversation, above what keeps the page.
         if let send = sendInPlainMenuItem(rules) { rows.append(.action(send)) }
+        // Listen to Page, or its controls while this page is read (`+Listen`).
+        if let listen = listenSheetRow(for: tab, rules: rules) { rows.append(listen) }
         switch keep.count {
         case 0: break
         case 1:

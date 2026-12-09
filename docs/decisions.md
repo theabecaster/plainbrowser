@@ -13428,6 +13428,80 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
   intro or tip (owner: "no update intro needed").
 
+## Listen to Page (2026-12-09, listen-to-page lane)
+
+Owner: "implement it" (docs/research/feature-gap-audit.md, section 3, row 4). Safari, Edge,
+Samsung and Opera read a page aloud. Plain reads the article Reader extracts, with the system's
+voices, on the phone.
+
+- **Where it starts: a page sheet row, on the pages Reader can read** (`ControlRules.listenToPage`).
+  The tiles are full (Find, Reader, Summarize or Translate, Share) and Listen is used less than
+  they are, so it is a row under Send in Plain with the `headphones` glyph. It shows where
+  Reader would (loaded and readerable, or the reader open), never while loading, on PDFs, error
+  pages or a post frame. Not in Page Appearance (that menu is about colors) and not as a reader
+  toolbar button (the reader has none, and Listen should not need the reader open).
+- **The control: a glyph in the pill, not a player bar.** While Listen reads, `headphones` sits at
+  the resting pill's leading end (before Site Comments and Page Appearance), on a filled disc in the
+  accent while speaking and bare in the ink while paused (shape, not only color, says which:
+  the design round found color alone too weak in dark mode). Its tap opens the controls as a menu: the page's title;
+  Previous Paragraph, Pause or Play, Next Paragraph in one palette row that keeps the menu open (Pause turns into Play
+  in place); Speed; Stop Listening. A bar over the page would cover content on the SE and the
+  Duo's outer screen and fight the bar's collapse; the pill is already on every layout (phone
+  bar, top bar, skinny bar, Duo inner and outer). It shows on every page of the window while the
+  voice reads, as the voice goes on over every page. It never yields to the host: it is the one
+  way to the voice in the window. While the page itself is read, the page sheet's row is the same
+  controls, subtitled "Playing" or "Paused"; its Pause and skips keep the menu and the sheet
+  open, as the pill's do (Speed and Stop close them).
+- **Skips move by paragraph.** A sentence is too short to aim at by ear and a minute is
+  meaningless in text. Back restarts the paragraph, a second Back within its first sentence goes
+  to the one before, as a podcast's previous track does. The lock screen's next and previous
+  track are the same skips; its 15-second skips and scrubber are off (seconds are estimates).
+- **Speed from a fixed set: 0.75×, 1×, 1.25×, 1.5×, 2×** (`FixedChoices.listenSpeeds`), Podcasts'
+  steps, remembered for every page (one person reads at one pace). The rate behind each step was
+  measured, as the voice's rate is not linear (`FixedChoices.listenRates`).
+- **The voice: the system's, in the page's language.** The language is the text's own
+  (`NLLanguageRecognizer` over the first 2,000 characters, at 60% confidence or more), else the
+  page's `<html lang>`, else the tab's detected language, else the system's. The page's region is
+  kept when it is the same language ("en-GB"). Among the installed voices of that language:
+  the page's region (else the user's), then the system's default voice, then the best quality.
+  Novelty and Personal Voices are never picked. Nothing to download, nothing leaves the phone.
+- **Audio: playback, spoken audio, not mixed.** Heard with the ringer off and the screen locked
+  (`UIBackgroundModes` already has `audio` for web media, so nothing new is asked of App Review).
+  The user's music pauses as for a podcast and is told it may resume when Listen stops. A call or
+  Siri pauses it; it resumes only when the system says to (iOS 27's resumption recommendation),
+  never after the user paused. Headphones pulled pause it for good, as in every audio app. A page
+  that starts playing sound pauses it. Pause and resume start the sentence over (the synthesizer
+  cannot resume mid-word after a session loss).
+- **A page's sound takes the session from Listen, with one known window.** When a page starts
+  playing, the shell revokes Listen's claim on the session (`SystemListenSession.revoke`): a
+  queued activate or deactivate checks its ticket on the session's queue and does nothing. A
+  deactivate already past that check when the page starts can still end the page's session. That
+  gap is inside a wider one Plain cannot close: WebKit starts the page's sound before the shell
+  hears of it. Holding the claim's lock across `setActive` would not close it (the page started
+  before the revoke) and would make the main thread wait on audio work, so it is not done. The
+  device pass checks how often a page's video stops as Listen ends (docs/feedback.md).
+- **Now Playing and remote commands.** The lock screen, Control Center and AirPods show the
+  page's title and site, the estimated time, and play, pause, the paragraph skips and the speed.
+  **Private tabs show "Private Page" and no site**, and a private page's place is never kept.
+- **It stops when its tab closes or leaves the page** (a new address, the fragment aside), and
+  when the window goes. It keeps reading across tab switches: the glyph follows the user.
+- **It goes on where it was left.** The place of the last 20 regular pages is kept in memory for
+  the launch, found again by its sentence when the page changed. Reaching the end forgets it.
+- **No cost until used.** No synthesizer, audio session, Now Playing or voice list exists before
+  the first Listen (`ListenPlayer.shared` is made then; the chrome reads `ifMade`). The text is
+  extracted by the reader's script, then cut into sentences and the voice picked off the main
+  thread. The soundtrack (intro, update intros, Passport) never fights it: a run that begins while
+  Listen holds the session starts silent (`PageAudio.isSpeaking`), and one already playing hands
+  the session over when Listen starts (`PageAudio.began`).
+- **Left out.** Highlighting or scrolling to the spoken sentence in Reader: the reader view runs
+  with JavaScript off (a security choice) and has no anchors per sentence, so it would need a new
+  bridge into it for a nicety. A sleep timer, voice choice and per-site speed: one right default
+  each (Podcasts-style speeds, the system's voice for the language), and Settings > Accessibility
+  > Spoken Content has the voices.
+- **Signposts:** `listen.start` (interval to the first word: spoken, empty, failed, replaced,
+  stopped), `listen.control` (which control, from the pill, the sheet or the lock screen),
+  `listen.end` (why), `listen.audio` (interruptions, routes), `listen.glyph` (in, out, the face).
+
 ## Share sheet: Read Later and Add to Favorites (2026-12-09, share-saves)
 
 The feature gap audit (docs/research/feature-gap-audit.md, section 2 "Share sheet, signed out" and
@@ -13561,6 +13635,10 @@ Plain runs) and `ShareSheetTests`.
   is the page sheet's), the gallery's profile button (its name is text that grows with the
   gallery bar, and a tap opens its menu of profiles).
 - **Not checked:** the Duo's system vertical bar (no Duo while this landed).
+- **Listen to Page's glyph (2026-12-09, listen-to-page):** shows in the viewer as its state,
+  "Playing" (the filled disc) or "Paused" (the bare headphones). Its tap opens the controls, so an
+  action's name ("Pause") would promise what lifting on it does not do. Its hold is its own, as
+  Page Appearance's.
 
 ## Add to Home Screen: the system's action in the share sheet (2026-12-09, shell-fixes)
 

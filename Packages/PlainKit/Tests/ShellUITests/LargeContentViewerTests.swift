@@ -90,6 +90,12 @@ struct LargeContentViewerTests {
         expectViewer(pill.messagesButton, "Messages")
         pill.setComments(true)
         expectViewer(pill.commentsButton, "Site Comments")
+        pill.setListen(.playing, menu: nil)
+        expectViewer(pill.listenButton, "Playing")
+        #expect(pill.listenButton?.largeContentImage == UIImage(glyph: .listenPlaying), "the disc while it speaks")
+        pill.setListen(.paused, menu: nil)
+        expectViewer(pill.listenButton, "Paused")
+        #expect(pill.listenButton?.largeContentImage == UIImage(glyph: .listen), "the bare headphones paused")
     }
 
     @Test func theFieldsGlyphsShowInTheViewer() {

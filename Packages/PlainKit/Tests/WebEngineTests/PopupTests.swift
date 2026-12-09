@@ -241,6 +241,16 @@ struct PopupTests {
         #expect(!popups.popupsAllowed(forSite: "elsewhere.example"))
     }
 
+    @Test func aPopupKeepsItsNoOpenerAndNoReferrerWhereverTheyAre() {
+        #expect(HeldPopup.protections(in: "") == "")
+        #expect(HeldPopup.protections(in: "width=200,height=100") == "")
+        #expect(HeldPopup.protections(in: "noopener") == "noopener")
+        #expect(HeldPopup.protections(in: "NoReferrer") == "noopener,noreferrer")
+        #expect(HeldPopup.protections(in: "noopener=0, noreferrer=no") == "")
+        #expect(HeldPopup.protections(in: String(repeating: "width=1,", count: 65) + "noreferrer") == "noopener,noreferrer")
+        #expect(HeldPopup.protections(in: String(repeating: "x", count: HeldPopup.featuresReadLimit + 1)) == "noopener,noreferrer")
+    }
+
     @Test func aReportOfAnotherSchemeIsIgnored() async throws {
         let harness = try await harness()
         defer { harness.cleanUp() }

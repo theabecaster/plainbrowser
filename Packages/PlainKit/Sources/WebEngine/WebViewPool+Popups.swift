@@ -128,7 +128,8 @@ extension WebViewPool {
             let opened = slot.popups.openedWhileOpening
             slot.popups.opening = nil
             slot.popups.openedWhileOpening = false
-            if next.fallBack, !opened, case .failure = result, let tab = slot.tab {
+            // Not for a page that has gone meanwhile: its address is not the new page's to open.
+            if next.fallBack, !opened, next.document == slot.popups.document, case .failure = result, let tab = slot.tab {
                 host?.tab(tab, open: popup.url, placement: .newTab)
             }
             openNext(in: slot)

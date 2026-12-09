@@ -117,14 +117,20 @@ enum PopupWatch {
             if (event.isTrusted || tapped()) return;
             const target = event.target;
             const link = target && target.closest ? target.closest('a[href]') : null;
-            if (!link || (link.target || '').toLowerCase() !== '_blank' || link.hasAttribute('download')) return;
-            const url = resolve(link.href);
-            // As the link would have: no opener unless it asks for one (a `_blank` link's
-            // default), no referrer when it says so.
-            const rel = (link.rel || '').toLowerCase().split(/\\s+/);
-            const features = [rel.includes('opener') && !rel.includes('noopener') ? '' : 'noopener',
-              rel.includes('noreferrer') ? 'noreferrer' : ''].filter(Boolean).join(',');
-            setTimeout(() => { if (!event.defaultPrevented && url) post(url, '', features); }, 0);
+            if (!link) return;
+            // Read once every listener has run, as the browser read the link when it refused it:
+            // a handler may change its address, target or rel, or cancel the click.
+            setTimeout(() => {
+              if (event.defaultPrevented) return;
+              if ((link.target || '').toLowerCase() !== '_blank' || link.hasAttribute('download')) return;
+              const url = resolve(link.href);
+              // As the link would have: no opener unless it asks for one (a `_blank` link's
+              // default), no referrer when it says so.
+              const rel = (link.rel || '').toLowerCase().split(/\\s+/);
+              const features = [rel.includes('opener') && !rel.includes('noopener') ? '' : 'noopener',
+                rel.includes('noreferrer') ? 'noreferrer' : ''].filter(Boolean).join(',');
+              if (url) post(url, '', features);
+            }, 0);
           }, true);
         })();
         """
@@ -132,10 +138,31 @@ enum PopupWatch {
 
 /// A pop-up the browser refused, as the page asked for it. Its window name is not kept: Plain
 /// opens it as a new window (`_blank`) whatever the page named, so a report can never load over
-/// the page or one of its frames.
+/// the page or one of its frames. Of its features only `noopener` and `noreferrer` are kept
+/// (a tab has no size or position), read from the whole string.
 struct HeldPopup {
     let url: URL
     let features: String
+
+    /// The longest feature string read; a longer one keeps both protections, as if it named them.
+    static let featuresReadLimit = 4_096
+
+    /// `noopener` and/or `noreferrer`, as `window.open` would read them from `features`: a name
+    /// alone, or with a value other than `0`, `no` or `false` (case aside).
+    static func protections(in features: String) -> String {
+        guard features.utf16.count <= featuresReadLimit else { return "noopener,noreferrer" }
+        var opener = false, referrer = false
+        let separators = CharacterSet(charactersIn: ",").union(.whitespacesAndNewlines)
+        for part in features.components(separatedBy: separators) where !part.isEmpty {
+            let pair = part.split(separator: "=", maxSplits: 1).map { $0.lowercased() }
+            let value = pair.count > 1 ? pair[1] : ""
+            guard !["0", "no", "false"].contains(value) else { continue }
+            if pair[0] == "noopener" { opener = true }
+            if pair[0] == "noreferrer" { referrer = true }
+        }
+        // `noreferrer` implies `noopener`, as in the HTML standard.
+        return [opener || referrer ? "noopener" : nil, referrer ? "noreferrer" : nil].compactMap(\.self).joined(separator: ",")
+    }
     /// The frame that asked: the pop-up opens from it, so `window.opener` is the frame's window.
     let frame: WKFrameInfo
 
@@ -147,7 +174,7 @@ struct HeldPopup {
               let scheme = url.scheme?.lowercased(), ["http", "https", "blob"].contains(scheme)
         else { return nil }
         self.url = url
-        features = (body["features"] as? String).map { String($0.prefix(512)) } ?? ""
+        features = Self.protections(in: body["features"] as? String ?? "")
         self.frame = frame
     }
 }

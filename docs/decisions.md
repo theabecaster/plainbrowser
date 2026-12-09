@@ -2096,9 +2096,9 @@ interrupted from where it is on screen, and nothing animates without a reason.
 - **The page sheet** is built from the same `UIAction`s the page menu had (rules, titles,
   identifiers), so ControlRules still decides every item; the long press on the pill opens it
   too, so there is one page menu.
-- **Not built: inline completion in the field.** Setting the field's text while the keyboard
-  types desynchronised UIKit's input under fast typing (letters went missing in a UI test). The
-  top hit already sits nearest the field; revisit with `UITextInput` marked-text APIs.
+- **Not built then: inline completion in the field.** Setting the field's text while the keyboard
+  types desynchronised UIKit's input under fast typing (letters went missing in a UI test). Built
+  on 2026-12-09 without touching the text: see "Inline completion in the address field".
 - **Not built: a blocked-trackers card.** WebKit has no public count of what a content rule list
   blocked (`_WKContentRuleListAction` is private); a page-script matcher would run on every page
   and count loads it saw, not loads blocked (docs/research/address-focus.md). Later answered by
@@ -13428,6 +13428,80 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
   intro or tip (owner: "no update intro needed").
 
+## Listen to Page (2026-12-09, listen-to-page lane)
+
+Owner: "implement it" (docs/research/feature-gap-audit.md, section 3, row 4). Safari, Edge,
+Samsung and Opera read a page aloud. Plain reads the article Reader extracts, with the system's
+voices, on the phone.
+
+- **Where it starts: a page sheet row, on the pages Reader can read** (`ControlRules.listenToPage`).
+  The tiles are full (Find, Reader, Summarize or Translate, Share) and Listen is used less than
+  they are, so it is a row under Send in Plain with the `headphones` glyph. It shows where
+  Reader would (loaded and readerable, or the reader open), never while loading, on PDFs, error
+  pages or a post frame. Not in Page Appearance (that menu is about colors) and not as a reader
+  toolbar button (the reader has none, and Listen should not need the reader open).
+- **The control: a glyph in the pill, not a player bar.** While Listen reads, `headphones` sits at
+  the resting pill's leading end (before Site Comments and Page Appearance), on a filled disc in the
+  accent while speaking and bare in the ink while paused (shape, not only color, says which:
+  the design round found color alone too weak in dark mode). Its tap opens the controls as a menu: the page's title;
+  Previous Paragraph, Pause or Play, Next Paragraph in one palette row that keeps the menu open (Pause turns into Play
+  in place); Speed; Stop Listening. A bar over the page would cover content on the SE and the
+  Duo's outer screen and fight the bar's collapse; the pill is already on every layout (phone
+  bar, top bar, skinny bar, Duo inner and outer). It shows on every page of the window while the
+  voice reads, as the voice goes on over every page. It never yields to the host: it is the one
+  way to the voice in the window. While the page itself is read, the page sheet's row is the same
+  controls, subtitled "Playing" or "Paused"; its Pause and skips keep the menu and the sheet
+  open, as the pill's do (Speed and Stop close them).
+- **Skips move by paragraph.** A sentence is too short to aim at by ear and a minute is
+  meaningless in text. Back restarts the paragraph, a second Back within its first sentence goes
+  to the one before, as a podcast's previous track does. The lock screen's next and previous
+  track are the same skips; its 15-second skips and scrubber are off (seconds are estimates).
+- **Speed from a fixed set: 0.75×, 1×, 1.25×, 1.5×, 2×** (`FixedChoices.listenSpeeds`), Podcasts'
+  steps, remembered for every page (one person reads at one pace). The rate behind each step was
+  measured, as the voice's rate is not linear (`FixedChoices.listenRates`).
+- **The voice: the system's, in the page's language.** The language is the text's own
+  (`NLLanguageRecognizer` over the first 2,000 characters, at 60% confidence or more), else the
+  page's `<html lang>`, else the tab's detected language, else the system's. The page's region is
+  kept when it is the same language ("en-GB"). Among the installed voices of that language:
+  the page's region (else the user's), then the system's default voice, then the best quality.
+  Novelty and Personal Voices are never picked. Nothing to download, nothing leaves the phone.
+- **Audio: playback, spoken audio, not mixed.** Heard with the ringer off and the screen locked
+  (`UIBackgroundModes` already has `audio` for web media, so nothing new is asked of App Review).
+  The user's music pauses as for a podcast and is told it may resume when Listen stops. A call or
+  Siri pauses it; it resumes only when the system says to (iOS 27's resumption recommendation),
+  never after the user paused. Headphones pulled pause it for good, as in every audio app. A page
+  that starts playing sound pauses it. Pause and resume start the sentence over (the synthesizer
+  cannot resume mid-word after a session loss).
+- **A page's sound takes the session from Listen, with one known window.** When a page starts
+  playing, the shell revokes Listen's claim on the session (`SystemListenSession.revoke`): a
+  queued activate or deactivate checks its ticket on the session's queue and does nothing. A
+  deactivate already past that check when the page starts can still end the page's session. That
+  gap is inside a wider one Plain cannot close: WebKit starts the page's sound before the shell
+  hears of it. Holding the claim's lock across `setActive` would not close it (the page started
+  before the revoke) and would make the main thread wait on audio work, so it is not done. The
+  device pass checks how often a page's video stops as Listen ends (docs/feedback.md).
+- **Now Playing and remote commands.** The lock screen, Control Center and AirPods show the
+  page's title and site, the estimated time, and play, pause, the paragraph skips and the speed.
+  **Private tabs show "Private Page" and no site**, and a private page's place is never kept.
+- **It stops when its tab closes or leaves the page** (a new address, the fragment aside), and
+  when the window goes. It keeps reading across tab switches: the glyph follows the user.
+- **It goes on where it was left.** The place of the last 20 regular pages is kept in memory for
+  the launch, found again by its sentence when the page changed. Reaching the end forgets it.
+- **No cost until used.** No synthesizer, audio session, Now Playing or voice list exists before
+  the first Listen (`ListenPlayer.shared` is made then; the chrome reads `ifMade`). The text is
+  extracted by the reader's script, then cut into sentences and the voice picked off the main
+  thread. The soundtrack (intro, update intros, Passport) never fights it: a run that begins while
+  Listen holds the session starts silent (`PageAudio.isSpeaking`), and one already playing hands
+  the session over when Listen starts (`PageAudio.began`).
+- **Left out.** Highlighting or scrolling to the spoken sentence in Reader: the reader view runs
+  with JavaScript off (a security choice) and has no anchors per sentence, so it would need a new
+  bridge into it for a nicety. A sleep timer, voice choice and per-site speed: one right default
+  each (Podcasts-style speeds, the system's voice for the language), and Settings > Accessibility
+  > Spoken Content has the voices.
+- **Signposts:** `listen.start` (interval to the first word: spoken, empty, failed, replaced,
+  stopped), `listen.control` (which control, from the pill, the sheet or the lock screen),
+  `listen.end` (why), `listen.audio` (interruptions, routes), `listen.glyph` (in, out, the face).
+
 ## Share sheet: Read Later and Add to Favorites (2026-12-09, share-saves)
 
 The feature gap audit (docs/research/feature-gap-audit.md, section 2 "Share sheet, signed out" and
@@ -13564,3 +13638,357 @@ research it and use the same method." The research, with dated sources and what 
   query, a binary search per member). Rows measure the strip once (`ChatMeasurer`); a cell reuses
   its face views. `apply` reconfigures only rows whose faces changed. Signposts:
   `messages.seen.list`, `messages.seen.move`, `messages.seen.send`.
+
+## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit's row 7 (a default zoom for every site, as Safari and Chrome on
+  Android have). Owner: "implement whatever is most user friendly; if it is fine how it is, leave
+  it." The proposal weighed: a site with no remembered zoom starts from the system text size when
+  the phone is at an accessibility size, with no setting; the site's own zoom still wins.
+- **Chosen: leave it.** A site starts at 100%; a zoom set from the page sheet, ⌘+ or ⌘− is
+  remembered for that site (`WebViewPool.applyRememberedZoom`, `FixedChoices.pageZoomSteps`).
+- **Why not follow the text size:**
+  - `WKWebView.pageZoom` scales the whole layout, not the text: the page lays out in a viewport
+    narrower by the same factor. The first accessibility size makes body text about 165% (17 to
+    28 pt), the largest about 310%. At 175% a 393 pt iPhone lays pages out at about 225 CSS px,
+    well under the 320 px most sites are made for: columns overflow, text runs off the side and
+    the page scrolls sideways (captured on an iPhone 17 simulator at the accessibility text size
+    Large: Wikipedia, BBC News and Hacker News at 100%, 175% and 250%; at 175% and 250% each
+    page's text runs off the right edge). A cap low enough to keep layouts (about 120%) gives a person at an
+    accessibility size almost nothing.
+  - Pages that already follow Dynamic Type would be scaled twice. WebKit sizes the
+    `-apple-system-body` family of fonts from the phone's text size (Plain's own reader does this,
+    `Reader/Resources/Reader/reader.css`), and Plain cannot tell such a page from the outside
+    before it lays out.
+  - WebKit has no public text-only zoom (Chrome on Android follows the system font size with a
+    text scale that keeps the layout's width; iOS gives a third-party browser no such call).
+  - Safari on iOS does not follow the text size either: its default zoom is a setting, which
+    Plain does not add (docs/ui-reference.md, Settings).
+- **What a person at a large text size has:** the reader, which follows Dynamic Type; the page
+  sheet's Zoom row and ⌘+ / ⌘−, remembered per site; pinch zoom (WebKit). Revisit if WebKit ships
+  a public text zoom.
+
+## Large Content Viewer: every fixed-size glyph in the chrome (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit, section 2: no bar button set `showsLargeContentViewer`
+  (it defaults to NO), so a long press at the accessibility text sizes showed nothing on Back,
+  Forward, Messages, Tabs, New Tab or More, on the phone bar and the top bar. The pill's Reload,
+  Page Appearance and Copy Link, and the close buttons of the strip, cards and side pane, had
+  none either.
+- **Chosen:** every glyph that keeps its size at every text size shows the viewer, with its name
+  and its current symbol (`DesignSystem/LargeContent.swift`, one helper for all of them): the bar's
+  six buttons and the sidebar toggle (Show Sidebar, Hide Sidebar or Tabs, as it reads); the pill's
+  Reload or Stop, Page Appearance (its moon, sun or slashed circle), Messages and Site Comments;
+  the field's Copy Link (Copied while it says so), Dictate or Stop Dictation, and Browse; the side
+  pane's Hide Side Pane and Show Page or Full Width. The bar keeps its one interaction on the row;
+  each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
+- **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
+  lets go without acting (Messages).
+- **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
+  first, then the menu.** The `UILargeContentViewerInteraction` header asks for this ("so that a
+  user can read text in the large content viewer first"). UIKit already orders it so for a
+  button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
+  menu opens about a second into the hold, with the viewer gone (screen captures every half
+  second, `build/shell-fixes-proof/large-content/`). Nothing in Plain changes that timing.
+  `LargeContentViewerTests` (UI) holds each one and checks the menu opens and nothing acts by
+  mistake.
+- **Page Appearance's hold is its own:** the pill's long press (the page sheet, on wide windows)
+  now skips that glyph as it skips Reload, Messages and Site Comments, so the viewer is not drawn
+  over a sheet opening under it.
+- **No viewer on a card's or the strip's close button.** A hold there belongs to the tab: its
+  context menu (Copy Link, Share, Close Tab) whose words grow with the text size. With the viewer
+  on the card's ×, a 2.5 s hold showed neither the viewer nor the menu, and lifting closed the
+  tab (captured, `card-close-before-decision/`). The tab's menu wins; `LargeContentViewerTests`
+  checks it still opens from the ×. Known weak spot (Codex design round): at the largest sizes
+  Close Tab sits below Copy Link and Share and the menu scrolls to it. The strip's × also follows
+  the text size (caption2), which the viewer is not for.
+- **Not given the viewer:** the address text (it grows to the pill's cap and a hold on the pill
+  is the page sheet's), the gallery's profile button (its name is text that grows with the
+  gallery bar, and a tap opens its menu of profiles).
+- **Not checked:** the Duo's system vertical bar (no Duo while this landed).
+- **Listen to Page's glyph (2026-12-09, listen-to-page):** shows in the viewer as its state,
+  "Playing" (the filled disc) or "Paused" (the bare headphones). Its tap opens the controls, so an
+  action's name ("Pause") would promise what lifting on it does not do. Its hold is its own, as
+  Page Appearance's.
+
+## Add to Home Screen: the system's action in the share sheet (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit, row 3: Safari, Chrome, Edge, Firefox and DuckDuckGo offer Add
+  to Home Screen in a page's share sheet; Plain's sheet had only the address.
+- **Chosen: `SFAddToHomeScreenActivityItem` beside the page's item** (SafariServices, iOS 17.4;
+  checked in the iOS 27.2 SDK header). `HomeScreenItem` gives the address, the name (the page's
+  title, else its site without "www.") and the site's icon from Plain's own store (its
+  apple-touch-icon where it has one, at the largest size Plain keeps,
+  `FixedChoices.faviconStoredPixelSize`), read only when the sheet asks for it. Without an icon
+  iOS draws a letter.
+- **Why not the tab's `WKWebView` in the sheet's items** (Apple's other way, which lets WebKit
+  read the page's manifest): it hands a pool-owned web view to a system sheet that keeps it for as
+  long as it likes, and the pool owns every web view (AGENTS.md). The manifest route
+  (`SFAddToHomeScreenInfo`) needs BrowserEngineKit.
+- **What iOS 27 does with it:** the confirmation shows the name, the address and "Open as Web
+  App", on by default. On, the icon opens the page as a web app of its own, outside Plain and
+  Safari, with its own data (seen on the iPhone 17 simulator). Off, iOS says the icon opens "from
+  your default browser": Plain where Plain is the default browser, which the TestFlight build can
+  be (it has the web-browser entitlement). Plain adds no choice of its own over the system's.
+- **Not verified:** whether a device build without that entitlement (Plain Dev) is offered the
+  action. Apple documents the item for web browsers; the simulator, which does not check
+  entitlements, offered it.
+- **Never in a private tab:** an icon on the Home Screen is a lasting trace of the private page,
+  and its tap opens the page outside the private tab. Also not offered before the first tab
+  exists, or for an address that is not http or https.
+- **Not changed:** the share sheet from a post (Post View) keeps the post's own items.
+- Proof: `build/shell-fixes-proof/home-screen/`. Tests: `HomeScreenItemTests` (unit), and
+  `HomeScreenTests` (UI, simulator only, as it changes the Home Screen).
+
+## Phone numbers and addresses in pages (2026-12-09, web-content-fixes)
+
+Owner: make phone numbers and addresses tappable, as Safari does, without turning plain numbers
+into links (feature-gap audit, section 3, row 9).
+
+- **What becomes tappable:** phone numbers, addresses, dates and times, and flight numbers
+  (`EngineChoices.dataDetectorTypes`). A tap or a long press shows the system's own menu (Call,
+  Message, Add to Contacts; Maps; Create Event; the flight's status). Plain's link menu is
+  untouched: WebKit gives a detected item its own menu, and real links still get Plain's (checked
+  in `WebContentTests`).
+- **Left out:** shipment tracking numbers. Their all-digit forms (FedEx's 12 and 15 digits,
+  USPS's 20 to 22) are what order, invoice and account numbers look like, so those would turn into
+  links. Also left out: bare web addresses in text (a site links its own, and a detected one can
+  split a page's own link) and Look Up suggestions (they underline ordinary words).
+- **A page decides for itself:** `<meta name="format-detection" content="telephone=no">` turns it
+  off there, as in Safari.
+- **Cost:** WebKit runs detection in the web content process after the page loads, off Plain's
+  main thread; the setting adds no work to Plain's own code. The lead's simulator A/B measures
+  page loads. The link preview's web view sets no detectors (nothing in a preview is tapped).
+
+## The image menu (2026-12-09, web-content-fixes)
+
+Owner: add Share, Open Image in New Tab, and Copy Subject / Look Up where a public API allows them,
+under docs/ui-reference.md's menu rules (feature-gap audit, section 3, row 10).
+
+- **A picture that is no link gets WebKit's own picture menu**: Share, Save to Photos, Copy, Copy
+  Subject and Look Up. That is the menu Safari shows. Plain can't change it: WebKit asks the app's
+  `WKUIDelegate` for a menu only for links (`WKContextMenuElementInfo` carries a link address and
+  nothing else); a lone picture never reaches Plain (checked in the iOS 27.2 simulator: the
+  delegate is not called). Changing that menu needs WebKit's private delegate, which Plain does
+  not use. So **Open Image in New Tab is not offered**: no public API reaches that menu.
+- **A linked picture keeps Plain's menu**: the link's items first (Open, Copy Link, Share,
+  Download File), then Save Image and Copy Image. Where the device found something in the picture,
+  WebKit's own Copy Subject and Look Up join as the last section, taken from the menu WebKit
+  would have shown (`LinkMenu.imageIntelligence`), with Apple's titles and run by WebKit: Plain
+  runs no analysis. WebKit leaves Look Up untitled when it found nothing (the simulator does), so
+  only titled, visible ones count. No second Share (the link's Share is the one people expect),
+  and no Open Image in New Tab: the linked picture's menu already has eight items.
+
+## Calendar, contact and AR files (2026-12-09, web-content-fixes)
+
+Owner: `.ics` opens Add to Calendar, `.vcf` the new-contact sheet, `.usdz` AR Quick Look, the way
+Wallet passes go to Wallet; the person confirms in the system sheet; no permission prompt beyond
+what the sheet needs (feature-gap audit, section 3, row 8).
+
+- **The same path as Wallet passes:** a main-frame response that is one of these files downloads
+  (`NavigationRules.responseDecision`, `SystemFileRules`), detected by its type or, under a generic
+  type (`application/octet-stream`, `text/plain`), by its file name. Its Downloads row is dropped
+  while it is read; the file is read off the main thread (`SystemFileReader`, signpost
+  `systemFile.read`), and only the sheet runs on the main thread. A tab opened only for the file
+  closes after the sheet, as for a pass.
+- **Calendar:** one event per file (`CalendarFile`, BrowserCore): title, start and end, all-day,
+  time zone (IANA, Windows and Outlook names), place, notes, link, alarms and a simple repeat
+  rule. The sheet is EventKitUI's `EKEventEditViewController`, which since iOS 17 runs out of
+  process and needs no calendar access, so there is no prompt; the event is added only when the
+  person taps Add. A file Plain can't show faithfully (two or more events, a cancellation,
+  exceptions or extra dates, an unknown time zone, a repeat rule the sheet can't hold, such as
+  every second week on days other than the start's, whose dates depend on the week's first day)
+  is saved as a normal download: never an event that is wrong. So is a file that is broken or
+  unclear: a date that doesn't exist (February 30, 25 o'clock, a time daylight saving skips), an
+  end before the start, an end and a length both, an all-day length with hours, a start, end or
+  repeat rule given twice, a line that can't be read (a parameter given twice among them), a
+  component closed out of order, a file cut short, a duration outside RFC 5545's grammar or past
+  100 years, an empty day list, a repeat
+  whose UNTIL is a date on a timed event (or the reverse), an alert whose trigger can't be read, a
+  reply or counter-proposal (METHOD other than PUBLISH or REQUEST), more than
+  `calendarAlarmsMax` (20) alerts in all, and a zone the file defines itself (VTIMEZONE) in a way
+  that disagrees with the system's zone of that name: the system's winter and summer offsets must
+  be among the file's, and both must have daylight saving or neither (only a daylight part that
+  repeats counts: Brazil's ended in 2019). Plain doesn't run the file's own transition dates
+  (docs/feedback.md, Open). A time in UTC shows in the device's zone; a repeating
+  one keeps UTC, so each repeat is the moment the file means. Days and weeks in a duration are
+  calendar days in the event's zone, so a one-day event stays one day across daylight saving.
+  Alerts: "1 day before" a single event is the same clock time the day before; on a repeating
+  event it is 24 hours before each repeat, as Calendar's own alerts are. An alert at a set moment
+  stays one alert at that moment, even on a repeating event. An alert that repeats ("again 5
+  minutes later, twice") is added as each of its alerts, at most `calendarAlarmRepeatsMax` (10).
+  An all-day event's "before the end" counts from the end of its last day. An email or program
+  alert can't be a Calendar alert: that alert is left out, and the event is the same.
+- **Contact:** one card per file, read by `CNContactVCardSerialization`; the sheet is
+  `CNContactViewController(forNewContact:)`, which adds nothing until Done. Two or more cards are
+  saved as a download.
+- **3D model:** `.usdz` and `.reality` (a zip whose first entry is a USD file) open in Quick Look,
+  which shows the model and, on a device with AR, the AR view. The file stays until the sheet
+  closes, then is deleted.
+- **Not linked at launch:** EventKit, EventKitUI, Contacts and ContactsUI are opened only when a
+  file arrives (`CalendarKit`, `ContactsKit`, `dlopen` and the Objective-C runtime, as PassKit is),
+  so launch pays nothing; `scripts/check.sh` blocks importing them. Quick Look is already linked.
+- **Limits:** `FixedChoices.calendarFileMaxBytes` (1 MB), `contactFileMaxBytes` (5 MB),
+  `arModelMaxBytes` (200 MB). Past a limit, or when the sheet can't show, the file is saved as a
+  normal download. A file is read at most one byte past its limit, whatever its size says.
+- **File names:** the name a server sends is made one safe name (no `/`, no control characters,
+  no leading dots, at most 200 bytes) before it is joined to a fresh folder of the download's own;
+  `../../x.ics` is
+  saved as `_.._x.ics` inside it. A file a sheet was showing is deleted when the sheet closes; one
+  left by a scene that went away is removed with the rest of the staging folder at the next launch
+  (`DownloadCoordinator.load`).
+- **Testing:** detection, the reader, the calendar parser and every fallback are unit-tested; the
+  UI tests open the real Add to Calendar sheet, the real new-contact sheet and Quick Look with a
+  real model in the simulator (`WebContentTests`). The simulator's Quick Look shows the model's
+  file card, not the 3D view; the 3D and AR views are checked on a device.
+- **Signposts:** `systemFile.load` (the frameworks), `systemFile.read`, `systemFile.show`.
+
+## Link tracking parameters (2026-12-09, web-content-fixes)
+
+Owner: strip known tracking parameters from links the person copies or shares; strip them from
+navigations only where it is safe; one list with its source; no setting (feature-gap audit,
+section 3, row 5).
+
+- **One list:** `FixedChoices+LinkTracking.swift`, from Brave's query filter (which Firefox's and
+  DuckDuckGo's lists match closely) and Firefox's Copy Clean Link list. Ad click identifiers
+  (`gclid`, `fbclid`, `msclkid` and 10 more) are tied to the person who clicked an ad. Email and
+  affiliate identifiers (`mc_eid`, `_hsenc`, `_branch_match_id` and 17 more) name the reader.
+  Campaign tags (Google Analytics' twelve `utm_` names, listed one by one, plus Matomo's, Piwik's,
+  Adobe's, Mailchimp's campaign and `_gl`) say where a link came from. Share ids (`si` on YouTube
+  and Spotify, `igsh` on Instagram) name who pressed Share and go only on those sites. `mkt_tok`
+  stays: Marketo's unsubscribe pages need it.
+- **Exactly the listed names** (after decoding `%5F` and the like): a site's own `GCLID`, or a
+  map's `utm_zone` (a Universal Transverse Mercator zone), stays.
+- **Never changed:** a signed address (`signature`, `sig`, `X-Amz-Signature`, `X-Goog-Signature`,
+  `oauth_signature`, `hmac`, `token`, `Key-Pair-Id`, in any case: `linkSignatureParameters`),
+  since its signature covers the query as written; a relative address; anything not http or https.
+- **Clean copy and share:** every Copy Link and Share Plain offers (the link menu, the page sheet's
+  Copy Link and Share, the address field's Copy, the tab gallery, Post View, a message card's Copy
+  Link) removes all four kinds. Only those names go: every other parameter keeps its value, order
+  and encoding; an address with nothing to remove is unchanged.
+- **Navigations: ad click identifiers only, and only loads Plain starts itself:** a link another
+  app opens in Plain (as Safari does for links from Mail and Messages), and an address pasted or
+  typed into the field (a search is never changed). Email and affiliate identifiers stay: an
+  unsubscribe or preference page (HubSpot, Mailchimp, MailerLite) and a Branch deep link need
+  them. Campaign tags stay: sites read them for their own counts, and they don't identify anyone.
+- **Not stripped from a page's own links or redirects.** Rewriting a tap inside a page would change
+  the request the site made: a universal link's handoff, a redirect that checks its own address,
+  a sign-in flow's state. So taps, redirects and the search engine's own result links load as the
+  page wrote them. A link the person then copies or shares is still clean.
+- **Signpost:** `linkTracking.removed` (where: copy, share, open), only when something was removed.
+## Inline completion in the address field (2026-12-09, inline-completion lane)
+
+Typing "git" draws "hub.com" selected after the caret, as Safari, Chrome, Firefox, Edge and Brave
+do; Return goes to github.com. No setting.
+
+- **Drawn, never typed.** The field's text stays exactly what the user typed; the rest is a label
+  right after it in the selection's colors, with the caret hidden (`AddressField`). Setting the
+  text while the keyboard types is what lost letters in 2026-11-27's attempt, and marked text
+  would fight a real input method, so neither is used. Return, Right Arrow, End and Tab read the
+  completion from memory; only Right Arrow, End and Tab make it text (the caret at its end).
+- **From the rows, so the two agree.** `InlineCompletion.make` takes the address bar's own rows:
+  the top page row (the top hit: favorites, then the reading list, then frecency, with the site
+  root while the text is a host) or, when no page row starts like the text, the first open tab
+  that does. Its row moves nearest the field (a tab row too), so what Return opens is the row
+  under the field and the text in it. Return loads it in the same tab, like any typed address
+  ("Return still loads what was typed"), and teaches the typed text that page as a picked row does.
+  The drawn text and the page agree letter for letter: a scheme or `www.` the user typed must be
+  the page's, and past the host the typed letters must match the page's case (only the host
+  ignores case), so Return, Right Arrow then Return, and the row open one page.
+- **Hosts first.** While the text is still a host only a site's root completes; a path completes
+  only once the typed text reaches past the host. A text that is already a row's whole address
+  completes nothing. A deep page picked before for this text (adaptive history) stays the top row
+  and nothing is completed, rather than the field and the row disagreeing.
+- **Never a search, never private.** Never into a query string, never to a results page of the
+  catalog's engines, the one in use or the user's own custom engine even while another is chosen
+  (`completionEngines`, `isResultsPage` by the template up to `%s`, or by its host's fixed
+  parts when the query sits in the host; a custom template the user replaced is forgotten with
+  it), never from
+  the engine's suggestions (only page rows count), never for text with a space. A private field
+  completes from history and favorites but never from its open tabs: a page seen only in a
+  private tab is never completed (private tabs write no history).
+- **Only right after a keystroke at the end.** One character inserted at the end of the text, or
+  over a selection that ran to the end (the first letter over the page's selected address). Not
+  after Paste (the edit menu, the shortcuts bar, ⌘V), dictation (`textInputMode` "dictation"), a
+  deletion or Plain changing the text. UIKit does not say where a change comes from: the keyboard
+  reaches the delegate through the field editor, not the field's `insertText` (tried, measured in
+  the UI tests). So the one-character rule is the guard that holds: a paste, drop or dictated
+  phrase of two or more characters never completes. A one-character paste whose item arrives
+  later can complete; Backspace takes it away, as after typing. Accepted.
+  Nothing while an input method has marked text (Japanese, Chinese, Korean): those
+  keystrokes are the method's.
+  A character typed along the completion narrows it at once, before its rows arrive, so it
+  never blinks. One Backspace takes it away; the same text is not completed again until the
+  user types another character. Escape and Forward Delete take it away too (a second Escape
+  closes the field). A caret moved, a selection made or Browse for Me armed takes it away.
+- **Where it can't be drawn, it isn't there.** Text laid out from the other end (right-to-left
+  scripts, a right-aligned field) or scrolled, or with no room after it, gets no completion: the
+  top row still offers the page. Right-to-left letters are refused up front too. A completion
+  that stops fitting (the window narrowed, the text scrolled) goes at once, and Return and
+  Backspace never act on one that can't be seen.
+- **VoiceOver** hears the whole address once per new completion, at low priority, after the
+  letter it echoes; narrowing says nothing new.
+- **Perf.** The completion is a few string comparisons on rows already in memory, inside
+  `search.suggestions`; the label is laid out in the same pass as the rows.
+- **From the first letter** (`FixedChoices.inlineCompletionMinLength`, 1), as the others do.
+- **Left out:** Firefox's completion of a deep adaptive page and Chrome's "typed before" filter;
+  completing to the next path segment only; a tap on the drawn text to take it (a tap at the end
+  keeps it; Right Arrow and Return take it). UI tests that typed a strict prefix of a page they
+  had just visited ("/a" after "/article") now use another page, as a person would hit Backspace.
+
+## The page sheet, simplified (2026-12-09, more-menu)
+
+Owner, 2026-12-09: "I think the menu when I press the three dots is getting a bit complicated;
+find ways to simplify it without getting rid of features; needs to be checked and fixed in all
+screens and phones we support", and "if something is redundant or makes more sense somewhere
+else move it". Research and captures: `build/more-menu-proof/` (design.md, research.md, the
+before and after contact sheets, counts.md).
+
+- **Problem:** More (the page sheet, Plain's own sheet, not a UIMenu) had grown to up to twelve
+  blocks in five styles: the address row, tiles, a Send in Plain row, the keep chips (Favorite,
+  Read Later, Hide Items, Site Settings), the zoom stepper, a Site Comments row, Save PDF, the
+  pane rows, Downloads, Other Windows, the tab chips (New Tab, New Private Tab, Reopen Tab,
+  Archive) and the places. On an ordinary page in a production build (Messages wired, so Site
+  Comments shows) a phone showed seven blocks, signed in on an article eight, and Listen to Page
+  (in flight) would make nine.
+- **Chosen:** one order on every screen and state, each block only where something in it
+  applies, never moved (state rules §4, "The sheet's rules"): address row; tiles (unchanged);
+  **page chips** (Favorite, Read Later, Send, Comments: Send in Plain and Site Comments leave
+  their full rows); **page rows** (Listen to Page's slot, Site Settings, Save PDF to Files);
+  **window chips** on wide screens (Other Pane or Swap and Close Pane, Side Pane, Other Windows:
+  three rows become one card); Leave Private (private tabs); Downloads; **places** (New Tab where
+  the bar has no "+", History, Reading List, Favorites, Settings).
+  - **Site Settings holds everything Plain remembers per site.** Zoom moves in as its first row
+    (`preferredElementSize = .medium`, `.keepsMenuPresented`; the sheet redraws the open menu
+    with `updateVisibleMenu`, so the percent changes in place) and Hide Distracting Items /
+    Hidden Items move in from the keep row. Zoom and hidden items are per-site memory like Desktop
+    Site, blocking, cookie banners and Page Appearance; Orion's website menu and Arc's page panel
+    put the zoom percent with the site's toggles, Safari keeps per-site choices in Website
+    Settings. One more tap for Zoom and Hide Items; ⌘+ ⌘− ⌘0 are unchanged.
+  - **New Private Tab, Reopen Closed Tab and Archived Tabs leave the sheet** for the tabs they
+    act on: the tabs menu (long press), the switcher (its Private side and "+", its More menu,
+    its archive notice) and the start screen's shortcuts, which are the visible way when nothing
+    is open; Reopen also the close toast and ⌘⇧T. Safari 27 (Tabs long press), Orion (+ long
+    press) and Arc keep these out of the page menu too. One more tap from a page (Tabs, then the
+    switcher's item) or one long press. This reverses "in More's top section, one visible tap
+    away" (owner, 2026-11-26); the rule's purpose, never only behind a long press, still holds
+    through the switcher. Leave Private stays (owner D2 = B: the way out where the strip and the
+    sidebar have none), as a row so the places keep one row on the SE. New Tab stays on the
+    phone, whose bar has no "+".
+- **Kept as it was:** the address row, the tiles and their four-tile rule, the hand-over of Hide
+  Items' pick bar, every accessibility identifier of an item that stayed (Send in Plain, Site
+  Comments, Site Settings, the zoom items, the pane items keep theirs), the keyboard shortcuts.
+- **Listen to Page (merged from dev the same day):** the first page row, above Site Settings; a row,
+  not a tile (rule 5: a tile only for something used more than Find, Reader or Share), shown
+  only on a page with readable text, its controls in the same row while it plays. Its controls
+  keep the menu open and are redrawn by Listen itself; the sheet redraws only Zoom's menu after
+  a step (`PageSheetModel.redrawsInPlace`).
+- **Accessibility:** the address row's icons (Back, Forward, Copy Link, Reload) now show in the
+  large content viewer on a long press at the accessibility sizes, as the tiles and chips did.
+  VoiceOver keeps the full names ("Send in Plain", "Site Comments", "Hide Side Pane").
+- **Changed identifiers** (other lanes' UI tests): `more.newPrivateTab`, `more.reopenClosedTab`
+  and `more.archivedTabs` are gone (use the tabs menu's `menu.newPrivateTab`,
+  `menu.reopenClosedTab`, `menu.archivedTabs`, helper `XCUIApplication.pickInTabsMenu`);
+  `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
+  `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
+  label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.

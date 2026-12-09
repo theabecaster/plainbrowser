@@ -113,7 +113,9 @@ extension BrowserViewController {
         if source == "indicator" {
             return UIMenu(title: scope.map { "\(title) · \($0)" } ?? title, image: UIImage(systemName: current.symbol), children: children)
         }
-        return UIMenu(title: title, subtitle: scope, image: UIImage(systemName: current.symbol), children: children)
+        // In Site Settings, under the site's name, "Appearance" says the same: "Page Appearance"
+        // was hyphenated there on the narrower phones (menu rows are about 250 pt wide).
+        return UIMenu(title: String(localized: "Appearance"), subtitle: scope, image: UIImage(systemName: current.symbol), children: children)
     }
 
     /// A pick from the menu (docs/decisions.md, "Page appearance"): the first pick ever becomes

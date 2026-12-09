@@ -46,6 +46,8 @@ final class AddressFocusState {
     /// The open tabs the rows showed for the typed text (nil before typing): a fold that lands
     /// with other matches puts the rows right.
     var shownTabMatches: [OpenTabSearch.Candidate]?
+    /// The field's inline completion, made once the pill is wired (`installInlineCompletion`).
+    var completion: InlineCompletionController?
 }
 
 // MARK: - The focused field's content
@@ -180,8 +182,10 @@ extension BrowserViewController {
                 return true
             }
             focusUI.copiedLink.markUsed()
-            // A pasted address, as a typed one: corrected if its site can't be found.
-            load(url, kind: .typed, typed: url.absoluteString)
+            // A pasted address, as a typed one: corrected if its site can't be found, and without
+            // its click identifiers (`LinkTracking`).
+            let clean = LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+            load(clean, kind: .typed, typed: clean.absoluteString)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")
             endAddressEditing()
@@ -197,8 +201,10 @@ extension BrowserViewController {
     /// Copies the page's address (the page sheet, the pill's menu), or `address`: the one the
     /// field shows (its Copy button), even if the page moved on behind the sheet.
     func copyPageAddress(_ address: URL? = nil) {
-        guard let url = address ?? pageAddress else { return Haptic.nothingThere.play() }
+        guard let address = address ?? pageAddress else { return Haptic.nothingThere.play() }
         Signposts.signposter.emitEvent(Signposts.copyLink)
+        // Without its tracking parameters (`LinkTracking`): a copy goes to other people.
+        let url = LinkTracking.cleanedNoting(address, for: .sharing, at: "copy")
         UIPasteboard.plain.url = url
         focusUI.copiedLink.noteCopied(url)
         Haptic.success.play()

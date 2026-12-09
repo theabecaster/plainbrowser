@@ -135,7 +135,8 @@ final class DarkPagesUITests: XCTestCase {
         app.buttons["more"].tap()
         let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
         if site.waitFor(timeout: 2) { site.tap() }
-        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page Appearance'")).firstMatch
+        // Captioned "Appearance" there, under the site's name (`menu.pageAppearance`).
+        let menu = app.buttons["menu.pageAppearance"].firstMatch
         XCTAssertTrue(menu.waitFor(timeout: 3), "Site Settings offers Page Appearance")
         menu.tap()
         let item = app.buttons["pageAppearance.\(appearance)"]
@@ -360,7 +361,7 @@ final class DarkPagesUITests: XCTestCase {
         chooseAppearance(app, "Light")
         choosePageDefault(app, "Dark")
         continueAfterFailure = true
-        var pages = [("/light-sticky-glass", "glass"), ("/light-sticky", "solid"), ("/light-sticky-theme", "theme"),
+        var pages = [("/light-sticky-glass", "glass"), ("/sticky-solid", "solid"), ("/light-sticky-theme", "theme"),
                      ("/light-theme", "theme-plain"), ("/dark-header", "made-dark")].map { (server.address($0.0), $0.1) }
         if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" {
             pages.insert(("https://developer.apple.com/design/human-interface-guidelines/tab-bars", "live"), at: 0)
@@ -465,7 +466,7 @@ final class DarkPagesUITests: XCTestCase {
         // The page paints; brightness comes from a screenshot, with no state to wait on.
         pause(1)
         print("status-area: bfcache first \(statusAreaBrightness(app))")
-        app.go(to: server.address("/light-sticky"), heading: "Sticky Nav", timeout: 15)
+        app.go(to: server.address("/sticky-solid"), heading: "Sticky Nav", timeout: 15)
         // The same heading as the first page: give the second time to replace it.
         pause(2)
         choosePageDefault(app, "Dark")

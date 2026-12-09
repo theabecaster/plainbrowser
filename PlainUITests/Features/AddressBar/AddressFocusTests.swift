@@ -133,10 +133,7 @@ final class AddressFocusTests: XCTestCase {
     func testPrivateTabShowsNoHistory() throws {
         let app = try launch(["-PlainSeedHistory"])
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
-        app.buttons["more"].tap()
-        let privateTab = app.buttons["more.newPrivateTab"]
-        XCTAssertTrue(privateTab.waitFor(timeout: 3))
-        privateTab.tap()
+        app.pickInTabsMenu("menu.newPrivateTab")
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 3))
         // Proves no history rows appear: nothing to wait for.

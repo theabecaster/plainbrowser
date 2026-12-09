@@ -76,8 +76,9 @@ if ! python3 scripts/lib/check_select.py --lint; then
 fi
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
-# loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`).
-lazy_frameworks=(PassKit)
+# loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`,
+# `CalendarKit`, `ContactsKit`).
+lazy_frameworks=(PassKit EventKit EventKitUI Contacts ContactsUI)
 lazy_dirs=($ROOT/Packages/PlainKit/Sources $ROOT/Plain $ROOT/PlainShare $ROOT/PlainWidgets $ROOT/PlainNotifications)
 for framework in $lazy_frameworks; do
   # Any form: `@preconcurrency import X`, `public import X`, `import class X.Y`.

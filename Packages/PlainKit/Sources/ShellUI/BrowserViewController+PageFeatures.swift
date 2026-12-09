@@ -4,6 +4,7 @@ import DesignSystem
 import FeatureUI
 import LinkPresentation
 import PerfSignposts
+import SafariServices
 import UIKit
 import WebEngine
 import WebKit
@@ -16,29 +17,34 @@ extension DownloadCoordinator: DownloadListSource {}
 // MARK: - Page features: zoom, PDF, downloads
 
 extension BrowserViewController {
-    /// Zoom as one row of the page sheet: − (Zoom Out), the percentage (back to 100%), + (Zoom
-    /// In) (docs/ui-reference.md, page menu). Remembered per site by the engine. The sheet stays
-    /// up and shows the new percentage after each step: a tick per step, a light tap at 100% (the
-    /// detent, as a slider's), in the action that redraws it.
+    /// Zoom, the first row of the page sheet's Site Settings: − (Zoom Out), the percentage (back
+    /// to 100%), + (Zoom In), side by side (docs/ui-reference.md, page sheet). Remembered per site
+    /// by the engine. Each step keeps the menu open and the sheet redraws it with the new
+    /// percentage (`PageSheetController`): a tick per step, a light tap at 100% (the detent, as a
+    /// slider's).
     func zoomActions(for tab: Tab) -> [UIAction] {
         let zoomOut = UIAction(
             // The magnifier says zoom without a word beside it (clarity audit 21).
-            title: "Zoom Out", image: UIImage(systemName: "minus.magnifyingglass"), attributes: tab.canZoomOut ? [] : [.disabled]
+            title: "Zoom Out", image: UIImage(systemName: "minus.magnifyingglass"),
+            attributes: tab.canZoomOut ? [.keepsMenuPresented] : [.disabled, .keepsMenuPresented]
         ) { [weak tab] _ in
             tab?.zoomOut()
             Self.playZoomStep(tab)
         }
         zoomOut.accessibilityIdentifier = "menu.zoomOut"
+        // Never dimmed: the percent always reads in ink. At 100% it has nothing to reset.
         let percent = UIAction(
-            title: "\(tab.zoomPercent)%", attributes: tab.zoomPercent == 100 ? [.disabled] : []
+            title: "\(tab.zoomPercent)%", image: UIImage(systemName: "textformat.size"), attributes: [.keepsMenuPresented]
         ) { [weak tab] _ in
-            tab?.resetZoom()
+            guard let tab, tab.zoomPercent != 100 else { return }
+            tab.resetZoom()
             Self.playZoomStep(tab)
         }
         percent.accessibilityIdentifier = "menu.zoomReset"
         percent.accessibilityLabel = tab.zoomPercent == 100 ? "Zoom, 100%" : "Zoom, \(tab.zoomPercent)%, Actual Size"
         let zoomIn = UIAction(
-            title: "Zoom In", image: UIImage(systemName: "plus.magnifyingglass"), attributes: tab.canZoomIn ? [] : [.disabled]
+            title: "Zoom In", image: UIImage(systemName: "plus.magnifyingglass"),
+            attributes: tab.canZoomIn ? [.keepsMenuPresented] : [.disabled, .keepsMenuPresented]
         ) { [weak tab] _ in
             tab?.zoomIn()
             Self.playZoomStep(tab)
@@ -271,8 +277,8 @@ extension BrowserViewController {
     public func downloadDidStart(_ download: Download) {
         Task { [weak download] in
             try? await Task.sleep(for: FixedChoices.hapticDownloadStartDelay)
-            // A Wallet pass answers with its sheet instead.
-            if download?.state == .inProgress, download?.isWalletPass == false { Haptic.tap.play() }
+            // A Wallet pass, a calendar file, a card or a model answers with its sheet instead.
+            if download?.state == .inProgress, download?.isWalletPass == false, download?.systemFile == nil { Haptic.tap.play() }
         }
     }
 
@@ -300,7 +306,7 @@ extension BrowserViewController {
             showToastWhenFree { [weak self] in
                 self?.tabsUI.toast.show(name: name, outcome: "didn't download", button: "Show", haptic: .failed) { [weak self] in self?.showDownloads() }
             }
-        case .inProgress, .cancelled, .inWallet:
+        case .inProgress, .cancelled, .inWallet, .handedOff:
             break
         }
     }
@@ -334,6 +340,53 @@ nonisolated final class PageShareItem: NSObject, UIActivityItemSource {
         metadata.url = url
         metadata.title = title
         return metadata
+    }
+}
+
+/// Add to Home Screen in the share sheet, as Safari and Chrome have it: the system's own action,
+/// which asks for the name and whether the icon opens the page as a web app of its own (on by
+/// default) or in the default browser, then puts the icon on the Home Screen (docs/decisions.md,
+/// "Add to Home Screen"). The tab's web view is never handed to the sheet: the pool owns every
+/// web view. Not offered in a private tab (`make`).
+nonisolated final class HomeScreenItem: NSObject, SFAddToHomeScreenActivityItem {
+    let url: URL
+    let title: String
+    let iconItemProvider: NSItemProvider?
+
+    private init(url: URL, title: String, icon: NSItemProvider?) {
+        self.url = url
+        self.title = title
+        self.iconItemProvider = icon
+        super.init()
+    }
+
+    /// The item for a page, or nil where the sheet offers no Add to Home Screen: a private tab (an
+    /// icon on the Home Screen is a lasting trace of the private page, and its tap opens the page
+    /// outside the private tab, in a web app or the default browser that keep their own data), or
+    /// an address that is not a web page (the system takes http and https only). The name
+    /// is the page's title, else its site. `icon` loads the site's icon when the sheet asks for it;
+    /// nil, the system draws its own.
+    static func make(
+        url: URL, title: String?, isPrivate: Bool, icon: (@MainActor @Sendable () async -> UIImage?)?
+    ) -> HomeScreenItem? {
+        guard !isPrivate, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host(), !host.isEmpty else { return nil }
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = trimmed.isEmpty ? (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) : trimmed
+        return HomeScreenItem(url: url, title: name, icon: icon.map(Self.iconProvider))
+    }
+
+    /// Loads the icon only if the sheet asks for it (its confirmation), off the sheet's way in.
+    private static func iconProvider(_ load: @escaping @MainActor @Sendable () async -> UIImage?) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerObject(ofClass: UIImage.self, visibility: .all) { completion in
+            Task { @MainActor in
+                let image = await load()
+                completion(image, image == nil ? CocoaError(.fileReadNoSuchFile) : nil)
+            }
+            return nil
+        }
+        return provider
     }
 }
 

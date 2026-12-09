@@ -553,7 +553,8 @@ extension BrowserViewController {
         guard let url = viewerUI.tab?.url ?? viewerUI.content?.url else { return }
         Signposts.signposter.emitEvent(Signposts.postViewerMenu, "share")
         let title = viewerUI.tab.flatMap { $0.title.isEmpty ? nil : $0.title }
-        let sheet = UIActivityViewController(activityItems: [PageShareItem(url: url, title: title)], applicationActivities: nil)
+        let item = PageShareItem(url: LinkTracking.cleanedNoting(url, for: .sharing, at: "share"), title: title)
+        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceItem = source
         present(sheet, animated: true)
     }
@@ -561,7 +562,7 @@ extension BrowserViewController {
     private func copyPostViewerLink() {
         guard let url = viewerUI.tab?.url ?? viewerUI.content?.url else { return }
         Signposts.signposter.emitEvent(Signposts.postViewerMenu, "copy")
-        UIPasteboard.plain.url = url
+        UIPasteboard.plain.url = LinkTracking.cleanedNoting(url, for: .sharing, at: "copy")
         Haptic.success.play(in: view)
         UIAccessibility.post(notification: .announcement, argument: String(localized: "Link copied"))
     }

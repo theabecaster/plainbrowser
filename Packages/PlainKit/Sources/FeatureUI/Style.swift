@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import DesignSystem
 import PerfSignposts
 import SwiftUI
@@ -24,7 +25,10 @@ enum Style {
 @MainActor
 func copyLink(_ url: URL) {
     Signposts.signposter.emitEvent(Signposts.copyLink, "sheet")
-    UIPasteboard.plain.url = url
+    // Without its tracking parameters (`LinkTracking`): a copy goes to other people.
+    let clean = LinkTracking.cleaned(url, for: .sharing)
+    if clean != url { Signposts.signposter.emitEvent(Signposts.linkTrackingRemoved, "copy") }
+    UIPasteboard.plain.url = clean
     Haptic.success.play()
 }
 

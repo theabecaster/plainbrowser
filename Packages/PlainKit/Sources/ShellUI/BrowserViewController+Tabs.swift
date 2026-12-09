@@ -118,25 +118,20 @@ extension BrowserViewController {
         return sections
     }
 
-    /// The tabs menu's other items for More's top section, in every state where they apply
-    /// (docs/state-rules.md §4): one visible tap away, not only behind the long press.
-    func tabItemsForMore(_ rules: ControlRules) -> [UIMenuElement] {
-        let opensPrivate = rules.moreNewTabOpensPrivate
-        // On every private tab, a page too: "Leave Private" (owner D2 = B), as the start screen.
-        let newTab = UIAction(
-            title: opensPrivate ? "New Private Tab" : "Leave Private",
-            image: UIImage(systemName: opensPrivate ? "hand.raised" : "hand.raised.slash")
-        ) { [weak self] _ in
-            if opensPrivate { self?.openNewTab(private: true) } else { self?.leavePrivate() }
+    /// Leave Private, in the page sheet on every private tab, a page too (owner D2 = B): an empty
+    /// regular tab shows with its field (the regular fallback when it is the tab seen last), an
+    /// empty private tab left goes with no trace, a private page stays in its list. New Private
+    /// Tab, Reopen Closed Tab and Archived Tabs live with the tabs they act on: the switcher, the
+    /// tabs menu and the start screen (docs/decisions.md, "The page sheet, simplified").
+    func leavePrivateAction() -> UIAction {
+        let action = UIAction(title: "Leave Private", image: UIImage(systemName: "hand.raised.slash")) { [weak self] _ in
+            self?.leavePrivate()
         }
-        newTab.accessibilityIdentifier = opensPrivate ? "more.newPrivateTab" : "more.leavePrivate"
-        var items: [UIMenuElement] = [newTab]
-        if rules.moreReopenClosedTab { items.append(reopenClosedTabAction(identifier: "more.reopenClosedTab")) }
-        if rules.moreArchivedTabs { items.append(archivedTabsAction(identifier: "more.archivedTabs")) }
-        return items
+        action.accessibilityIdentifier = "more.leavePrivate"
+        return action
     }
 
-    /// New Tab, first among the page sheet's tab chips, where the bar has no "+" (the phone bar,
+    /// New Tab, first among the page sheet's places, where the bar has no "+" (the phone bar,
     /// `ControlRules.moreNewTab`): a tab of the kind on screen, as the bar's "+" opens on the Duo.
     func newTabItemForMore(_ rules: ControlRules) -> [UIAction] {
         guard rules.moreNewTab else { return [] }
@@ -149,19 +144,19 @@ extension BrowserViewController {
         return [newTab]
     }
 
-    private func reopenClosedTabAction(identifier: String = "menu.reopenClosedTab") -> UIAction {
+    private func reopenClosedTabAction() -> UIAction {
         let action = UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
             self?.reopenLastClosed(source: "menu")
         }
-        action.accessibilityIdentifier = identifier
+        action.accessibilityIdentifier = "menu.reopenClosedTab"
         return action
     }
 
-    private func archivedTabsAction(identifier: String = "menu.archivedTabs") -> UIAction {
+    private func archivedTabsAction() -> UIAction {
         let action = UIAction(title: "Archived Tabs", image: UIImage(systemName: "archivebox")) { [weak self] _ in
             self?.showArchive()
         }
-        action.accessibilityIdentifier = identifier
+        action.accessibilityIdentifier = "menu.archivedTabs"
         if !sheets.isReady { action.attributes = .disabled }
         return action
     }

@@ -48,6 +48,8 @@
         "Packages/PlainKit/Sources/FeatureUI/Pasteboard.swift",
         "Packages/PlainKit/Sources/BrowserCore/AddressBarInput.swift",
         "Packages/PlainKit/Sources/BrowserCore/AddressBarSuggestions.swift",
+        "Packages/PlainKit/Sources/BrowserCore/InlineCompletion.swift",
+        "Packages/PlainKit/Sources/ShellUI/InlineCompletionController.swift",
         "Packages/PlainKit/Sources/BrowserCore/AddressFieldIntent.swift",
         "Packages/PlainKit/Sources/BrowserCore/PillLead.swift",
         "Packages/PlainKit/Sources/BrowserCore/SuggestionPolicy.swift",
@@ -62,12 +64,14 @@
         "AddressFocusTests",
         "TypeInPlaceTests",
         "SuggestionTests",
+        "InlineCompletionTests",
         "ShellTests/testTypeAndGo",
         "ShellTests/testSuggestionTap",
         "PillReloadTests",
         "PillFitCaptureTests",
         "UrlFitCaptureTests",
-        "PillCommentsCaptureTests"
+        "PillCommentsCaptureTests",
+        "LargeContentViewerTests"
       ]
     },
     "search-sheet": {
@@ -109,7 +113,8 @@
         "HapticsTests",
         "WindowControlsTests",
         "TopBarOrderTests",
-        "StickyHeaderTests"
+        "StickyHeaderTests",
+        "LargeContentViewerTests"
       ]
     },
     "tabs": {
@@ -350,6 +355,17 @@
         "GestureTests/testPinchInOnTheReaderSummarizesIt"
       ]
     },
+    "listen": {
+      "about": "Listen to Page: the page sheet's row, the pill's glyph and its controls.",
+      "paths": [
+        "Packages/PlainKit/Sources/Listen/**",
+        "Packages/PlainKit/Sources/BrowserCore/Listen/**",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Listen.swift"
+      ],
+      "classes": [
+        "ListenUITests"
+      ]
+    },
     "downloads": {
       "about": "Downloads.",
       "paths": [
@@ -364,6 +380,26 @@
         "DownloadsTests",
         "WalletPassTests",
         "HapticsTests/testSmallDownloadSucceedsOnceWithItsToast"
+      ]
+    },
+    "web-content": {
+      "about": "What pages hand to iOS: tappable phone numbers and addresses, the image menu, calendar, contact and AR files, link tracking parameters.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/EngineChoices+DataDetectors.swift",
+        "Packages/PlainKit/Sources/WebEngine/SystemFiles.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SystemFiles.swift",
+        "Packages/PlainKit/Sources/BrowserCore/CalendarFile.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+SystemFiles.swift",
+        "Packages/PlainKit/Sources/BrowserCore/LinkTracking.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+LinkTracking.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkTracking+Signposts.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenu.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenuRules.swift",
+        "PlainUITests/Support/SystemTestFiles.swift"
+      ],
+      "classes": [
+        "WebContentTests",
+        "IframeLinkMenuTests"
       ]
     },
     "blocking": {
@@ -463,8 +499,10 @@
       ],
       "classes": [
         "PageFeatureTests",
+        "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
-        "SummaryTests/testForeignArticleOffersTranslateNotSummarize"
+        "SummaryTests/testForeignArticleOffersTranslateNotSummarize",
+        "HomeScreenTests"
       ]
     },
     "hide-items": {

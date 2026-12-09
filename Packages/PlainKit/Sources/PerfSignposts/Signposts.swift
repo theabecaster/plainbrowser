@@ -104,6 +104,9 @@ public enum Signposts {
     public static let searchSheetDrag: StaticString = "urlBar.sheetDrag"
     /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm").
     public static let fieldOption: StaticString = "urlBar.fieldOption"
+    /// Event: the address field's inline completion was used: "accept" (Right Arrow, End or Tab),
+    /// "dismiss" (Escape or Forward Delete), "backspace" (taken away), "return" (Return opened it).
+    public static let inlineCompletion: StaticString = "urlBar.completion"
     /// The part of `urlBar.ready` before the keyboard starts rising: a tap on the URL pill to
     /// `keyboardWillShow` (the shell's work, the commit of that frame and the keyboard's setup).
     /// The rest of `urlBar.ready` is the system keyboard's own rise. Reported beside `focusMs`.
@@ -565,6 +568,19 @@ public enum Signposts {
     public static let walletRead: StaticString = "wallet.read"
     /// Event: the system's Add to Wallet sheet shown for a pass a page sent.
     public static let walletShow: StaticString = "wallet.show"
+    /// Interval: EventKit or Contacts (with their UI frameworks) loaded, off the main thread, the
+    /// first time a page sends a calendar file or a contact card (once per process each); the
+    /// message is the kind and "loaded" or "missing".
+    public static let systemFileLoad: StaticString = "systemFile.load"
+    /// Interval: a downloaded calendar file, contact card or 3D model read off the main thread;
+    /// the message is the kind and "read" or "unreadable".
+    public static let systemFileRead: StaticString = "systemFile.read"
+    /// Event: the system's sheet shown for a file a page sent (Add to Calendar, New Contact, AR
+    /// Quick Look); the message is the kind.
+    public static let systemFileShow: StaticString = "systemFile.show"
+    /// Event: tracking parameters removed from a link; the message is where ("copy", "share",
+    /// "open": a link from another app or the address field).
+    public static let linkTrackingRemoved: StaticString = "linkTracking.removed"
     /// Event: a tab's web content process terminated.
     public static let tabCrash: StaticString = "tab.crash"
     /// Event: a page's passkey request failed because Plain can't use passkeys yet (no

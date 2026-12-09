@@ -189,3 +189,33 @@ extension XCUIApplication {
                       "page \"\(heading)\" did not show", file: file, line: line)
     }
 }
+
+// MARK: - The tabs menu and Site Settings
+
+@MainActor
+extension XCUIApplication {
+    /// Picks `identifier` in the tabs menu (a long press on Tabs): New Private Tab, Reopen Closed
+    /// Tab and Archived Tabs live there and in the switcher, not in the page sheet
+    /// (docs/decisions.md, "The page sheet, simplified").
+    func pickInTabsMenu(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        let tabs = buttons["tabs"].firstMatch
+        XCTAssertTrue(tabs.waitFor(timeout: 3), "Tabs is on the bar", file: file, line: line)
+        tabs.press(forDuration: 1.0)
+        let item = buttons[identifier].firstMatch
+        XCTAssertTrue(item.waitFor(timeout: 3), "\"\(identifier)\" is in the tabs menu", file: file, line: line)
+        item.tap()
+    }
+
+    /// Opens the page sheet's Site Settings (More, then Site Settings): Zoom, Hide Distracting
+    /// Items and the site's other remembered choices are in it.
+    func openSiteSettings(file: StaticString = #filePath, line: UInt = #line) {
+        let row = buttons["menu.siteSettings"].firstMatch
+        if !row.exists {
+            let more = buttons["more"].firstMatch
+            XCTAssertTrue(more.waitFor(timeout: 3), "More is on the bar", file: file, line: line)
+            more.tap()
+        }
+        XCTAssertTrue(row.waitFor(timeout: 3), "Site Settings is in the page sheet", file: file, line: line)
+        row.tap()
+    }
+}

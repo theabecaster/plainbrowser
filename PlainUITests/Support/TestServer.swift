@@ -28,6 +28,10 @@ import UIKit
 /// - `/camera`: asks for the camera and microphone as it loads (a video call's first page).
 /// - `/photo`: a picture (`/sunset.svg`) to long-press for Save Image.
 /// - `/framed-photo`: the same linked picture inside an iframe (`/photo-frame`).
+/// - `/picture`: a picture that is no link (the image menu's own Open and Share).
+/// - `/details`: a phone number, an address, a date, a flight and an order number in text.
+/// - `/special`: links to a calendar file, a contact card, a 3D model and a two-event calendar.
+/// - `/echo?...`: shows its query as the server got it (link tracking parameters).
 /// - `/photo-decoy`: a linked picture whose page dispatches a press of its own after each real
 ///   one, to hide the image items if dispatched presses counted.
 /// - `/login`: a sign-in form with the `autocomplete` hints AutoFill reads.
@@ -310,6 +314,18 @@ final class TestServer: @unchecked Sendable {
         case "broken.pkpass":
             // A pass's type with bytes no reader takes: saved as a download, with its toast.
             type = "application/vnd.apple.pkpass"
+        case "invite.ics":
+            type = "text/calendar"
+            body = SystemTestFiles.event
+        case "two.ics":
+            type = "text/calendar"
+            body = SystemTestFiles.twoEvents
+        case "ada.vcf":
+            type = "text/vcard"
+            body = SystemTestFiles.card
+        case "chair.usdz":
+            type = "model/vnd.usdz+zip"
+            body = SystemTestFiles.model
         case "installer.dmg": type = "application/x-apple-diskimage"
         case "package.pkg": type = "application/octet-stream"
         case "report.pdf":
@@ -443,6 +459,11 @@ final class TestServer: @unchecked Sendable {
     }
 
     private func page(for path: String, userAgent: String) -> (String, String) {
+        // `/echo?...`: the query as the server got it (link tracking parameters).
+        if path.hasPrefix("/echo") {
+            let query = path.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
+            return ("200 OK", html("Plain Echo", "<h1>Echo</h1><p id=\"query\">query=\(query)</p>"))
+        }
         // Query strings don't change the page (tests use long tracking addresses).
         let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
         // `/tab<n>`: a page in its own strong color with a big number, so frames of the switcher's
@@ -583,6 +604,24 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"blob\" download=\"blob-notes.txt\" href=\"#\">Blob link</a></p>"
                 + "<p><a download=\"data-notes.txt\" href=\"data:text/plain;charset=utf-8,Made%20from%20a%20data%20URL.\">Data link</a></p>"
                 + script))
+        case "/details":
+            // Phone numbers, addresses, dates and flights become tappable; an order number not.
+            return ("200 OK", html("Plain Details", "<h1>Details</h1>"
+                + "<p>Call us at (415) 555-0132.</p>"
+                + "<p>Visit 1 Infinite Loop, Cupertino, CA 95014.</p>"
+                + "<p>Join us on March 3, 2027 at 3 PM.</p>"
+                + "<p>Flight UA 857 lands at noon.</p>"
+                + "<p>Order number 784512369021</p>"
+                + "<p><a href=\"/a\">A plain link</a></p>"))
+        case "/picture":
+            return ("200 OK", html("Plain Picture", "<h1>Picture</h1>"
+                + "<img src=\"/sunset.svg\" alt=\"Lone sunset\" style=\"width:100%;height:260px;border-radius:8px\">"))
+        case "/special":
+            return ("200 OK", html("Plain Special", "<h1>Special Files</h1>"
+                + "<p><a href=\"/dl/invite.ics\">Add to Calendar</a></p>"
+                + "<p><a href=\"/dl/ada.vcf\">Add Contact</a></p>"
+                + "<p><a href=\"/dl/chair.usdz\">View in AR</a></p>"
+                + "<p><a href=\"/dl/two.ics\">Two events</a></p>"))
         case "/wallet":
             return ("200 OK", html("Plain Wallet", "<h1>Wallet</h1>"
                 + "<p><a href=\"/dl/ticket.pkpass\">Add to Apple Wallet</a></p>"
@@ -686,11 +725,13 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", styled("Plain Light Theme", "body{margin:0;background:#fff;color:#1d1d1f}main{padding:0 16px}",
                                      "<main><h1>Light Theme</h1>" + paragraphs.joined() + "</main>",
                                      head: "<meta name=\"theme-color\" content=\"#ffffff\">"))
-        case "/light-sticky", "/light-sticky-glass", "/light-sticky-theme":
+        case "/light-sticky", "/sticky-solid", "/light-sticky-glass", "/light-sticky-theme":
             // A light-only page with a white sticky header, solid or translucent glass (a
             // documentation site's local nav). Darkened by Page Appearance, the status area above
             // the header must follow its converted color, not its own white.
-            let glass = path != "/light-sticky"
+            // "/sticky-solid": the solid page under an address no other one starts with, for a
+            // test that types it after the glass one (the field would complete "-glass").
+            let glass = path != "/light-sticky" && path != "/sticky-solid"
             let ground = glass ? "background:rgba(255,255,255,.72);-webkit-backdrop-filter:saturate(180%) blur(20px)" : "background:#fff"
             let header = "<header style=\"position:sticky;top:0;height:52px;\(ground);border-bottom:1px solid #d2d2d7;"
                 + "color:#1d1d1f;font-weight:600;display:flex;align-items:center;padding:0 16px;z-index:2\">Sticky Nav</header>"

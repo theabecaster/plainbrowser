@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -248,17 +249,16 @@ func (f *Friend) topUp(ctx context.Context) error {
 			idx = append(idx, i)
 		}
 	}
+	if f.keys != nil {
+		if err := f.uploadEach(ctx, idx); err != nil {
+			return err
+		}
+		return f.st.save()
+	}
 	for len(pending) > 0 {
 		n := min(len(pending), 10)
 		if err := f.c.UploadPrekeys(ctx, pending[:n]); err != nil {
-			var e *api.Error
-			if f.keys == nil || !errors.As(err, &e) || api.Transient(err) {
-				return fmt.Errorf("upload prekeys: %w", err)
-			}
-			// Team mode, after a lost volume: the server holds these windows
-			// already, signed under an earlier list version. Their key pairs
-			// are the derived ones, so rows sealed to them still open.
-			f.logf("upload prekeys refused (%v): the server holds these windows; keeping its copies", err)
+			return fmt.Errorf("upload prekeys: %w", err)
 		}
 		for _, i := range idx[:n] {
 			f.st.Prekeys[i].Uploaded = true
@@ -267,6 +267,73 @@ func (f *Friend) topUp(ctx context.Context) error {
 		pending, idx = pending[n:], idx[n:]
 	}
 	return f.st.save()
+}
+
+// uploadEach is team mode's upload: one window at a time, so one refusal
+// never hides another window's result. A window is marked uploaded only
+// when the server took it, or refused it as overlapping a window it holds
+// (400 bad_window: after a lost volume, the same derived key signed under
+// an earlier list version) and the server's own copy, which the devices
+// read shows for the current and next windows, is that same key. Any
+// other answer, an auth error above all, is returned.
+func (f *Friend) uploadEach(ctx context.Context, idx []int) error {
+	var held map[uint64][]byte // not_before -> the server's prekey key
+	for _, i := range idx {
+		p := &f.st.Prekeys[i]
+		err := f.c.UploadPrekeys(ctx, []proto.SignedPrekey{p.Signed})
+		switch {
+		case err == nil:
+			p.Uploaded = true
+			continue
+		case api.Code(err) != "bad_window":
+			return fmt.Errorf("upload prekey %d: %w", p.NotBefore, err)
+		}
+		if held == nil {
+			if held, err = f.serverPrekeys(ctx); err != nil {
+				return fmt.Errorf("upload prekey %d: refused as overlapping, and the server's copy can't be read: %w", p.NotBefore, err)
+			}
+		}
+		pub, shown := held[p.NotBefore]
+		mine, kerr := f.keys.prekey(p.NotBefore / proto.PrekeyWindow)
+		if kerr != nil {
+			return kerr
+		}
+		switch {
+		case !shown:
+			// A later window the devices read does not show: left unconfirmed,
+			// and tried again at the next upkeep, until it is current or next.
+			f.logf("prekey window %d: refused as overlapping; confirmed once the server shows it", p.NotBefore)
+		case !bytes.Equal(pub, mine.PublicKey().Bytes()):
+			return fmt.Errorf("upload prekey %d: the server holds another key for this window; rows sealed to it can't be opened", p.NotBefore)
+		default:
+			p.Uploaded = true
+			f.logf("prekey window %d: the server holds it already (the same derived key)", p.NotBefore)
+		}
+	}
+	return nil
+}
+
+// serverPrekeys are the prekeys the server shows for this device (the
+// current and the next window), by not_before.
+func (f *Friend) serverPrekeys(ctx context.Context) (map[uint64][]byte, error) {
+	d, err := f.c.Devices(ctx, f.st.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uint64][]byte{}
+	for _, dev := range d.Devices {
+		if dev.DeviceID != f.st.DeviceID {
+			continue
+		}
+		for _, sp := range dev.Prekeys {
+			p, err := proto.ParsePrekey(sp.PK)
+			if err != nil {
+				return nil, err
+			}
+			out[p.NotBefore] = p.Pub
+		}
+	}
+	return out, nil
 }
 
 // markUploaded records that enrollment published every held prekey.

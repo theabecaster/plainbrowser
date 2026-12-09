@@ -39,6 +39,7 @@ type outboxRow struct {
 	Expires  int64 // unix ms, 0: none
 	Tries    int
 	Created  int64
+	Wall     int64 // the real clock when written (the replica gate)
 }
 
 // enqueue writes a row; a row with the same key is kept as it is.
@@ -50,9 +51,9 @@ func (t *Team) enqueue(r outboxRow) error {
 	if !r.Device.IsZero() {
 		dev = r.Device.String()
 	}
-	_, err := t.db.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT (key) DO NOTHING`,
-		r.Key, r.ClientID.String(), r.Account.String(), dev, r.Kind, r.Lane, r.Body, t.ms(), r.Expires)
+	_, err := t.db.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?) ON CONFLICT (key) DO NOTHING`,
+		r.Key, r.ClientID.String(), r.Account.String(), dev, r.Kind, r.Lane, r.Body, t.ms(), r.Expires, time.Now().UnixMilli())
 	return err
 }
 
@@ -63,7 +64,7 @@ func (t *Team) hasOutbox(key string) bool {
 }
 
 func (t *Team) loadOutbox(where string, args ...any) ([]outboxRow, error) {
-	rows, err := t.db.Query(`SELECT key, client_id, account, device, kind, lane, body, bundle, expires, tries, created FROM outbox `+where, args...)
+	rows, err := t.db.Query(`SELECT key, client_id, account, device, kind, lane, body, bundle, expires, tries, created, wall FROM outbox `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func (t *Team) loadOutbox(where string, args ...any) ([]outboxRow, error) {
 		var r outboxRow
 		var client, account, dev string
 		var bundle []byte
-		if err := rows.Scan(&r.Key, &client, &account, &dev, &r.Kind, &r.Lane, &r.Body, &bundle, &r.Expires, &r.Tries, &r.Created); err != nil {
+		if err := rows.Scan(&r.Key, &client, &account, &dev, &r.Kind, &r.Lane, &r.Body, &bundle, &r.Expires, &r.Tries, &r.Created, &r.Wall); err != nil {
 			return nil, err
 		}
 		r.ClientID, _ = proto.ParseID(client)
@@ -87,21 +88,41 @@ func (t *Team) loadOutbox(where string, args ...any) ([]outboxRow, error) {
 	return out, rows.Err()
 }
 
+// outboxSlice is the longest one outbox pass holds the receive loop; a
+// send that has started may take up to sendTimeout.
+const (
+	outboxSlice = 2 * time.Second
+	sendTimeout = 15 * time.Second
+)
+
 // runOutbox sends what is due: lane 0 first; welcomes only when no lane 0
-// row is due, within 20 a minute.
+// row is due, within 20 a minute. It runs on the receive loop, which owns
+// the protocol state, so it yields as soon as a queue row is waiting and
+// after outboxSlice. With replication on, a row goes only once the replica
+// holds it, so a restore can never forget a message that went (and send
+// it again under another id); answers are the exception: they live 5 s,
+// and the app drops a second answer to the same question.
 func (t *Team) runOutbox(ctx context.Context, f *Friend) {
 	now := t.now()
 	if now.Before(t.outboxAt) {
 		return
 	}
+	start := time.Now()
 	due, err := t.loadOutbox(`WHERE state = 'pending' AND next_at <= ? ORDER BY lane, created LIMIT 20`, now.UnixMilli())
 	if err != nil {
 		f.logf("outbox: %v", err)
 		return
 	}
+	var confirmed int64
+	if t.gate != nil {
+		confirmed = t.gate.Confirmed().UnixMilli()
+	}
 	for _, r := range due {
-		if ctx.Err() != nil || fatal.isStopping() {
+		if ctx.Err() != nil || fatal.isStopping() || f.rowsWaiting() || time.Since(start) > outboxSlice {
 			return
+		}
+		if t.gate != nil && r.Kind != "answer" && r.Wall > confirmed {
+			continue // not in the replica yet
 		}
 		if r.Lane == laneGreet {
 			keep := t.greetSent[:0]
@@ -122,13 +143,9 @@ func (t *Team) runOutbox(ctx context.Context, f *Friend) {
 	}
 }
 
-// sendKey sends one row now (an answer, right after it was written).
-func (t *Team) sendKey(ctx context.Context, f *Friend, key string) {
-	rows, err := t.loadOutbox(`WHERE key = ? AND state = 'pending'`, key)
-	if err != nil || len(rows) == 0 {
-		return
-	}
-	t.sendRow(ctx, f, rows[0])
+// rowsWaiting reports whether the event stream holds a row to take.
+func (f *Friend) rowsWaiting() bool {
+	return f.rx.sc != nil && len(f.rx.sc.events) > 0
 }
 
 // finish records a row's end: sent (with its seq), skipped or failed.
@@ -165,6 +182,13 @@ func (t *Team) sendRow(ctx context.Context, f *Friend, r outboxRow) bool {
 		t.finish(f, r.Key, "skipped", 0, "expired")
 		return false
 	}
+	limit := sendTimeout
+	if r.Expires != 0 {
+		// An answer's delivery ends with its question's deadline.
+		limit = min(limit, time.Duration(r.Expires-t.now().UnixMilli())*time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	dm := proto.DMConversationID(f.st.AccountID, r.Account)
 	if r.Kind == "welcome" {
 		if t.wrote(r.Account) {

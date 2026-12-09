@@ -77,12 +77,12 @@ type Friend struct {
 	// seenRow, when set, sees every processed queue row (tests).
 	seenRow func(api.Row)
 	// Team mode (team.go): Plain Team in production. keys derives the
-	// device and its prekeys from sealed seeds; ackLag holds an
-	// acknowledgement until its rows' commit is that old (replication).
-	team   *Team
-	keys   *teamKeys
-	ackLag time.Duration
-	saved  []savedQ
+	// device and its prekeys from sealed seeds; gate holds an
+	// acknowledgement until the replica has its rows' commit (saved).
+	team  *Team
+	keys  *teamKeys
+	gate  *replicaGate
+	saved []savedQ
 }
 
 func (f *Friend) logf(format string, args ...any) { f.log.Printf(format, args...) }

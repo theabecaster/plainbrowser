@@ -15068,16 +15068,22 @@ test friends' protocol code; only its `main` differs (`team_main.go`, build tag)
   device key and replay record), with a FATAL stop on a failed save, as before.
 - **Litestream 0.3.13** (Apache-2.0), in the container only, not linked: the smallest way to
   make one SQLite file survive a lost volume. Version 0.3 because 0.5 removed `age` encryption
-  (it refuses the block at start). The bot does not read Litestream's replicated position;
-  instead it acknowledges queue rows only once their save is 3 s old (`PLAIN_TEAM_ACK_LAG`),
-  three sync intervals. Not a confirmation, an approximation, said in the deploy steps.
+  (it refuses the block at start). Litestream 0.3 keeps no file with the replica's position but
+  serves it as metrics (`litestream_replica_wal_index`, `_offset`, `litestream_sync_count`) on a
+  local address; the bot reads those and the shadow WAL's end on the volume, and treats a commit
+  as replicated once the replica reaches the shadow WAL's end as of the second sync after the
+  commit (`team_replica.go`). Queue acknowledgements, welcomes, replies, "fixed" lines and the
+  operator's "accepted" wait for it (review round 1). Its limit: it trusts Litestream's gauges;
+  if the metrics cannot be read nothing is acknowledged.
 - **Keys from sealed seeds:** account key, device key and prekeys come from three 32-byte
   variables; the device id is derived from the device seed, and each prekey from the prekey
   seed and its 7-day window on a fixed grid (`HKDF-SHA256(seed, "plain.team.prekey.v1/<w>")`).
   A lost volume signs in as the same device with the same keys, and rows sealed to an old
   prekey still open (never past protocol §7 rule 6's hard limit). A prekey upload refused
   because the server holds the window already (signed under an earlier list version) is kept
-  as the server's copy: same key pair.
+  as the server's copy only when the devices read shows that window with the same key (the
+  current and next windows); later ones stay unconfirmed and are tried again at each upkeep.
+  Windows go one per request; any other refusal, an auth error above all, is returned.
 - **Outbox:** every message the bot sends is a row with a fixed dedup key and client id,
   written before the first try; the sealed bundle is saved before it is posted, so a retry
   after a crash posts the same bytes (`duplicate`); `id_reused` counts as sent. Answers,
@@ -15089,8 +15095,21 @@ test friends' protocol code; only its `main` differs (`team_main.go`, build tag)
   lane must treat it as an automatic line. To confirm with the lead.
 - **Mail:** Resend's HTTP API with one Idempotency-Key per mail; the daily share
   (`PLAIN_TEAM_MAIL_DAILY`, 2) sends the day's first report at once and keeps one for the 14:00
-  UTC digest; retries with backoff for 3 days, then the mail is named, with its text, in the
-  next digest. A digest that could not go puts its reports back for the next one. Reports from
+  UTC digest. Every attempt is counted in the share before it is made. Resend keeps a key 24
+  hours and stores no refused request, so a refused attempt (4xx) gives its place back and is
+  retried for 3 days, then "could not be mailed"; an attempt with no clear answer (none, 5xx, a
+  409 while another runs, a crash mid-attempt) is retried only within 23 hours of the first,
+  then named in the next digest as "may have been sent". Both list the text. A digest records
+  which mails it holds; a deletion withdraws an unsent digest holding the person's words and the
+  next one is made under a new key (new bytes, new key).
+- **Work off the receive loop** (review round 1): the assistant's calls and the mail run in
+  workers with durable claims (questions `asking`, mail `sending`); the outbox needs the
+  protocol state, which has one owner, so it runs on the loop in slices of at most 2 s, yields
+  to any waiting queue row, and bounds each send (15 s, an answer by its question's deadline).
+  A question's one deadline is its expiry, never past the server's row time plus 5 s.
+- **A typed body's work comes first:** the envelope's replay record and seq are kept only after
+  its handler's work is saved, so a handler that must run again (a consent the assistant could
+  not save) sees the envelope again. Reports from
   the review account are not sent at once (§9.3 asked for it): the bot does not know that
   account; they wait for the digest like any other.
 - **Suggested groups:** subjects sharing at least 60 % of the longer subject's words (folded,

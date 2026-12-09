@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -12,7 +13,12 @@ func TestDryRunEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	help, err := assist.LoadSeedFile("../../../../docs/research/team-friend-help-seed.txt", 1)
+	// The help the app ships, with its phrase lists: the eval's safety rows rely on them.
+	data, err := os.ReadFile("../../../../Packages/PlainKit/Sources/FeatureUI/Resources/help.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	help, err := assist.ParseHelpJSON(data)
 	if err != nil {
 		t.Fatal(err)
 	}

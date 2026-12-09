@@ -1,0 +1,156 @@
+package main
+
+// Work beside the receive loop (review round 1): a slow provider or mail
+// service must never hold the queue, so a question waiting for its answer,
+// or the day's mail, never delays a consent change or another person's
+// question. The assistant's calls and the mail run in workers that touch
+// only the database and their own service; each claims its row durably
+// (questions "asking", mail "sending") before the call. Sending messages
+// needs the friend's protocol state, which has one owner, the receive
+// loop: the outbox runs there between rows, a bounded slice at a time,
+// and yields as soon as a queue row is waiting (team_outbox.go).
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"plainbrowser.com/plain-friends/proto"
+)
+
+// questionWorkers is how many questions are with the assistant at once
+// (the assistant keeps its own cap of two provider calls).
+const questionWorkers = 2
+
+// fatal hands a worker's failed save to the receive loop, which stops the
+// process the way a failed state save does (fatal.go).
+func (t *Team) fatal(err error) {
+	t.log.Printf("FATAL: %v", err)
+	select {
+	case t.fatalCh <- err:
+	default:
+	}
+}
+
+// startWorkers starts the mail worker, the question workers and the
+// assistant's upkeep; they end with ctx.
+func (t *Team) startWorkers(ctx context.Context) error {
+	if _, err := t.db.Exec(`DELETE FROM questions WHERE state = 'asking'`); err != nil {
+		return err // a question cut short by a restart is long past its 5 s
+	}
+	if err := t.recoverMail(); err != nil {
+		return err
+	}
+	go t.loop(ctx, time.Second, nil, t.runMail)
+	for range questionWorkers {
+		go t.loop(ctx, 250*time.Millisecond, t.asked, func(ctx context.Context) {
+			for ctx.Err() == nil && t.answerOne(ctx) {
+			}
+		})
+	}
+	go t.loop(ctx, time.Minute, nil, t.maintain)
+	return nil
+}
+
+// loop runs fn now, then every d or when wake fires, until ctx ends.
+func (t *Team) loop(ctx context.Context, d time.Duration, wake chan struct{}, fn func(context.Context)) {
+	for {
+		if fatal.isStopping() {
+			return
+		}
+		fn(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		case <-time.After(d):
+		}
+	}
+}
+
+// AssistMaintainer is optional: the assistant's upkeep (its retention),
+// run at start and hourly whether or not questions come.
+type AssistMaintainer interface {
+	Maintain(ctx context.Context) error
+}
+
+func (t *Team) maintain(ctx context.Context) {
+	m, ok := t.ai.(AssistMaintainer)
+	if !ok || time.Since(t.maintained) < time.Hour {
+		return
+	}
+	t.maintained = time.Now()
+	if err := m.Maintain(ctx); err != nil {
+		t.log.Printf("assistant upkeep: %v", err)
+	}
+}
+
+// answerOne takes one waiting question, asks the assistant within the
+// question's deadline, and writes the answer to the outbox; it reports
+// whether it took one. The question's words are emptied once answered.
+func (t *Team) answerOne(ctx context.Context) bool {
+	if t.ai == nil || t.cfg.AIOff {
+		return false
+	}
+	now := t.ms()
+	if _, err := t.db.Exec(`DELETE FROM questions WHERE (state = 'pending' AND deadline <= ?) OR (state = 'done' AND deadline < ?)`,
+		now, now-time.Minute.Milliseconds()); err != nil {
+		t.fatal(fmt.Errorf("questions: %w", err))
+		return false
+	}
+	var q AssistQuestion
+	var deadline int64
+	err := t.db.QueryRow(`UPDATE questions SET state = 'asking' WHERE id = (SELECT id FROM questions WHERE state = 'pending'
+		ORDER BY deadline LIMIT 1) RETURNING id, account, device, text, lang, provider, build, epoch, deadline`).
+		Scan(&q.ID, &q.Account, &q.Device, &q.Text, &q.Lang, &q.Provider, &q.Build, &q.Epoch, &deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		t.fatal(fmt.Errorf("questions: %w", err))
+		return false
+	}
+	q.Expires = time.UnixMilli(deadline)
+	actx, cancel := context.WithTimeout(ctx, q.Expires.Sub(t.now()))
+	out, err := t.ai.Handle(actx, q)
+	cancel()
+	if err != nil {
+		t.log.Printf("team_q %s: no answer", q.ID) // the assistant's error text stays out of the log
+	}
+	if !out.Deadline.IsZero() && out.Deadline.Before(q.Expires) {
+		q.Expires = out.Deadline // the assistant's one deadline also bounds delivery
+	}
+	tx, terr := t.db.Begin()
+	if terr != nil {
+		t.fatal(fmt.Errorf("questions: %w", terr))
+		return true
+	}
+	defer tx.Rollback()
+	if err == nil && out.Send && strings.TrimSpace(out.Text) != "" && t.now().Before(q.Expires) {
+		a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": q.ID, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
+		if out.Place != "" {
+			a["place"] = out.Place
+		}
+		if out.Offer != "" {
+			a["offer"] = out.Offer
+		}
+		if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
+			VALUES (?, ?, ?, ?, 'answer', ?, ?, 'pending', ?, ?, ?) ON CONFLICT (key) DO NOTHING`,
+			"answer-"+q.ID, proto.NewV7(time.Now()).String(), q.Account, q.Device, laneNow, mustJSON(a), t.ms(), deadline,
+			time.Now().UnixMilli()); err != nil {
+			t.fatal(fmt.Errorf("questions: %w", err))
+			return true
+		}
+	}
+	if _, err := tx.Exec(`UPDATE questions SET state = 'done', text = '' WHERE id = ?`, q.ID); err != nil {
+		t.fatal(fmt.Errorf("questions: %w", err))
+		return true
+	}
+	if err := tx.Commit(); err != nil {
+		t.fatal(fmt.Errorf("questions: %w", err))
+	}
+	return true
+}

@@ -290,12 +290,14 @@ filed within 14 days of each other (from the last 28 days). A suggestion is only
 Sends the text (1 to 4,000 characters, base64url so it passes a no-shell word rule) to the
 person who filed the report, as Abe's own words (`"by": "owner"`, `kind` `reply`, `in_reply_to`
 the report's id). `--place` is a help catalog id (`settings.autofill`); the app shows its card
-only if its build knows the id, and the text alone must read right without it. "accepted" means
-the reply is committed to the bot's file (and, with replication on, shipped within about a
-second); the bot sends it on its next pass.
+only if its build knows the id, and the text alone must read right without it. The reply is
+committed to the bot's file at once (`queued`: true). `accepted` is true only once Litestream's
+replica holds it (the command waits up to 30 s; at once without replication); the bot sends it
+only then. `accepted` false means it is saved here and goes once the replica catches up: do not
+send it again (`status` shows the replica).
 
 ```json
-{"v": 1, "now": "…", "ok": true, "accepted": true, "report": 12, "outbox": "reply-4"}
+{"v": 1, "now": "…", "ok": true, "accepted": true, "queued": true, "report": 12, "outbox": "reply-4"}
 ```
 
 ### `plain-team feedback close <num> [--fixed-in <build>] [--version <name>] --json`
@@ -307,7 +309,7 @@ true, once per person and build: "That bug is fixed in Plain <version>." (`--ver
 only once its own build is at least that one. Running it again sends nothing new.
 
 ```json
-{"v": 1, "now": "…", "ok": true, "closed": [12, 15], "fixed_messages": ["fixed-2612150900-<account>"]}
+{"v": 1, "now": "…", "ok": true, "accepted": true, "closed": [12, 15], "fixed_messages": ["fixed-2612150900-<account>"]}
 ```
 
 ### `plain-team feedback group confirm <num> <num>… --json`
@@ -329,8 +331,13 @@ group gets one "fixed" line per person.
  "last_sent_at": "…", "last_report_at": "…",
  "queues": {"outbox_now": 0, "outbox_welcomes": 0, "outbox_failed": 0, "mail_ready": 0,
             "mail_waiting_digest": 1, "mail_failed": 0, "reports_open": 4},
- "mail_sent_today": 1, "mail_daily": 2, "ai_off": false, "ai": {…} | null}
+ "mail_sent_today": 1, "mail_daily": 2, "ai_off": false, "ai": {…} | null,
+ "replica": {"in_step": true, "error": null} | null}
 ```
+
+`replica` is null without replication; `in_step` false (the replica has not taken what was
+committed 5 s before the command, or Litestream's metrics cannot be read) also makes `healthy`
+false. `mail_sent_today` counts attempts, including ones that may or may not have gone.
 
 `healthy` is a heartbeat under 3 minutes old with the event stream connected. `outbox_now` is
 answers, replies and "fixed" lines waiting; `outbox_welcomes` the welcomes (20 a minute at

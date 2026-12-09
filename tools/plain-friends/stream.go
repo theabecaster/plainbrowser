@@ -550,7 +550,7 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 			f.saveFailed(err)
 			return errRowLater{fmt.Errorf("save: %w", err)}
 		}
-		if f.ackLag > 0 {
+		if f.gate != nil {
 			f.saved = append(f.saved, savedQ{prev: before, q: done, at: time.Now()})
 		}
 	}
@@ -591,21 +591,22 @@ func (f *Friend) ackPending(ctx context.Context) error {
 }
 
 // savedQ is one cursor save: the cursor before and after it, and when
-// (team mode's acknowledgement lag).
+// (team mode's replica gate).
 type savedQ struct {
 	prev, q int64
 	at      time.Time
 }
 
 // ackable is how far the friend may acknowledge now: the saved cursor, or
-// with ackLag, the cursor before the oldest save younger than ackLag, so
-// a commit the replica may not hold yet is never acknowledged (team mode,
-// §8.2). Saves from before this process started count as old.
+// with the replica gate (team mode, §8.2), the cursor before the oldest
+// save the replica does not hold yet. At start the whole saved cursor
+// waits for the replica too (team.go, newTeamFriend).
 func (f *Friend) ackable(now time.Time) int64 {
-	if f.ackLag <= 0 {
+	if f.gate == nil {
 		return f.st.LastQ
 	}
-	for len(f.saved) > 0 && now.Sub(f.saved[0].at) >= f.ackLag {
+	conf := f.gate.Confirmed()
+	for len(f.saved) > 0 && !f.saved[0].at.After(conf) {
 		f.saved = f.saved[1:]
 	}
 	if len(f.saved) == 0 {

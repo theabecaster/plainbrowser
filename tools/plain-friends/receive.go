@@ -16,6 +16,10 @@ type Incoming struct {
 	Header *proto.Header
 	Body   *proto.Body
 	Raw    []byte // the body's exact bytes (team mode reads its own kinds)
+	// commit records the envelope as taken: its replay record and the
+	// conversation's seq. Team mode calls it only after its handler's work
+	// is saved, so a handler that must run again sees the envelope again.
+	commit func()
 }
 
 // errSkip is a row the friend records as processed without acting on it
@@ -37,8 +41,15 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 			return err
 		}
 		if f.team != nil {
-			return f.team.onEnvelope(ctx, f, in)
+			err := f.team.onEnvelope(ctx, f, in)
+			var later errRowLater
+			if errors.As(err, &later) {
+				return err // not taken: the row and the envelope come again
+			}
+			in.commit()
+			return err
 		}
+		in.commit()
 		f.onEnvelope(ctx, in)
 	case "team_greet":
 		if f.team != nil {
@@ -166,10 +177,15 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 	if body.T == "group_meta" && !bytes.Equal(body.Commit, h.MembershipHash) {
 		return nil, skip("malformed: group_meta names another commit")
 	}
-	f.st.Replay[rk] = int64(now)
-	f.st.touchReplay(rk)
-	cs.LastSeq = r.Seq
-	return &Incoming{Row: r, Header: h, Body: body, Raw: o.Body}, nil
+	seq := r.Seq
+	commit := func() {
+		f.st.Replay[rk] = int64(now)
+		f.st.touchReplay(rk)
+		if c := f.conv(h.ConversationID); seq > c.LastSeq {
+			c.LastSeq = seq
+		}
+	}
+	return &Incoming{Row: r, Header: h, Body: body, Raw: o.Body, commit: commit}, nil
 }
 
 // pruneReplay drops replay records past 61 days (protocol §11).

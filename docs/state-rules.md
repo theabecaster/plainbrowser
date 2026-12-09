@@ -723,6 +723,7 @@ Rules: docs/decisions.md, "Messages: group photos". Code: `GroupPhotoControl`,
 | The picked photo (for Remove Photo, the photo that goes), dimmed, with a spinner | From Choose in the crop circle (or Remove Photo) until the group has the change or it failed | Afterwards |
 | The photo menu, enabled | No change is on its way | While one is (one at a time) |
 | "You're offline. The photo didn't change." / "Couldn't change the photo." | Under the picture after a change that could not be sent, until the next try or the sheet closes | A toast or an alert |
+| "The photo changes once it's sent." | Under the picture when a change is still on its way after 20 s, until the next try or the sheet closes | When it failed or landed |
 | The Group Name row (Info) | A group, to any current member | A DM; a group that takes no changes |
 | "… changed the group photo." / "… removed the group photo." | Once in the conversation, where it happened; several in a row by one person as one line | For the same photo sent again; as unread; as the list's preview |
 | Add People, Remove, admin marks | Admins only, as before | |

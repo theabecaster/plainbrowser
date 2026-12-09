@@ -13462,15 +13462,19 @@ it, along with the name."
   stand (one body never carries both, so neither can carry a stale copy of the other). The photo
   shown stays until the new one is fetched, opened and found to hash to `photo_hash`; a ref that
   delivers another picture is dropped.
-- **A repeat is ordered where its change was.** A photo sent again (below) carries `of`, the
-  `seq` of the change it repeats, and is ordered at `min(of, seq)`. So a repeat held back in an
-  outbox that arrives after someone removed or replaced the photo undoes nothing (Codex round 1:
-  ordered by its own `seq` it brought the old photo back for everyone, with a line), while a
-  phone with no word yet (added later, new) takes it. Whoever adds a member to a group whose
-  newest word is "no photo" says that again too, so a late repeat of an older photo is not the
-  newest word the new member holds. A repeat never makes a line. Limit: a member with a changed
-  app could send a "repeat" of a picture nobody set, which only phones with no word yet would
-  take; a member can change the photo for everyone anyway, and the next real change ends it.
+- **A repeat is a claim, taken only where it can do no harm.** A photo sent again (below)
+  carries `of`, the `seq` of the change it repeats, and is ordered at `min(of, seq)`. Nobody can
+  check `of`, so a phone takes a repeat in three cases only: it holds no word about the photo
+  (added later, new, or it missed the change); the sender is an admin and the repeat is newer
+  than the word held (an admin can remove everyone anyway); or it names the very word held, and
+  then only brings a ref for a picture the phone lacks (the picture is checked against the hash
+  held). A change at the same order takes the place of a word a repeat brought. So a repeat held
+  back in an outbox never brings a removed photo back (Codex round 1), and a member who is no
+  admin can never replace a change a phone saw (Codex round 2: an `of` above the truth did).
+  Whoever adds a member to a group whose newest word is "no photo" says that again too. A repeat
+  never makes a line. Limit: a phone with no word takes the first repeat any member sends, so
+  a member with a changed app can show a just-added person a picture the others do not have,
+  until the next change; an admin's repeat with a higher `of` also wins there.
 - **It outlives the server's 30 days: members keep it, senders re-upload.** A member keeps the
   photo it fetched (`conversation.avatar_attachment_id`, an attachment row of kind 3, with the
   ref it fetched or uploaded itself: the only one it knows opens to that picture). It is sent
@@ -13509,26 +13513,44 @@ it, along with the name."
 - **A change shows once the group has it.** Nothing changes on the phone that makes the change
   until the change comes back from the server at its `seq`, as on every other phone: the photo
   goes up, its `group_meta` is posted, and Info shows the picked photo dimmed with a spinner
-  meanwhile. Offline, refused, or no answer in 20 s (`messagesGroupPhotoWait`): the change is
-  taken out of the outbox and Info says "You're offline. The photo didn't change." It is never
-  sent later behind the person's back. (Codex round 1: the first build set it here at once and
-  left the `group_meta` queued, so a phone could show a photo nobody else got.) Remove Photo
-  works the same way. One change at a time: the menu waits. A rename still queues, as before.
+  meanwhile. Three ends, each said once under the picture: it landed (nothing is said); no
+  connection at the start, nothing was sent ("You're offline. The photo didn't change."); the
+  server refused it ("Couldn't change the photo."); or it is still on its way after 20 s
+  (`messagesGroupPhotoWait`): it stays in the outbox, and Info says "The photo changes once it's
+  sent." Codex round 1: the first build set it here at once, so a phone could show a photo
+  nobody else got. Round 2: the second build took a slow change out of the outbox and said it
+  had failed, which was a guess (the server may have had it). Remove Photo works the same way.
+  One change at a time: the menu waits. A rename still queues, as before.
 - **A phone that missed it asks.** A phone that ran a build from before group photos refused
   the changes that came then, and nothing would send them again for weeks. After the update it
-  asks each of its groups with no word about a photo, once (`group_meta` with `want_photo`,
-  which older builds refuse like the photo itself); a keeper answers with a repeat, at most
-  once a minute for a group (`messagesGroupPhotoAnswerEvery`).
+  asks each of its groups with no word about a photo (`group_meta` with `want_photo`, which
+  older builds refuse like the photo itself), at a connect check, at most 3 times for a group
+  (`messagesGroupPhotoAsks`: a group that never had a photo has nothing to answer with); a
+  keeper answers with a repeat, at most once a minute for a group
+  (`messagesGroupPhotoAnswerEvery`), and an ask inside that minute is answered when it ends.
 - **Deleting the chat drops its photo.** The picture's row, with the key of the server's copy,
   goes with the messages, and a deleted chat takes no photo. When a message brings the group
-  back, it asks for the photo as above.
+  back, it asks for the photo as above. The same on the account's other phones, which hear of
+  the deletion through `sync` or the settings record (second review, Neon: they kept it). A
+  group that comes back another way (history, an accept) asks at the next connect check.
+- **Only its own upload is taken from its own file.** The phone that set a photo keeps the
+  picture under its name and does not download its own upload when the change comes back. Any
+  other ref is downloaded and opened, even when a file of that name is here already: a member
+  could name a picture this phone holds beside a ref that holds nothing, and this phone, as a
+  keeper, would have sent that ref on to everyone added later (second review, Neon).
+- **A refused change says so at once.** The outbox drops a refused control; it now also tells
+  the waiting change, so Info says "Couldn't change the photo." without the 20 s wait. The
+  wait only reads the store, and ends when the account signs out. `want_photo` is not kept in
+  the history log (it changes nothing). The change's state in Info is kept per group, not in
+  the view: Info closed and opened again still waits for the one change.
 - **Mixed builds on one account.** An old phone refuses a member's rename from its queue, but
   takes it from the account's history log when a newer phone of the same account recorded it
   (the log's reader does not ask for an admin). So "older builds keep the old name" holds for
   an account whose phones are all old; the photo is refused on both paths (`name` is required).
 - **Only the newest list is published.** `publishAll` suspends between its read and sending its
   lists, so two that overlapped could send the older read last: a photo fetched and stored stayed
-  unseen until the next change. Each call now takes a number and only the newest sends. This was
+  unseen until the next change. Each call now takes a number, and lists never go out after a
+  newer call's did (a newer call that could not read sends nothing and holds nothing back). This was
   the cause of the profile photo tests' timeouts under load (2 of 4 runs of the photo suites
   failed before, 0 of 6 after).
 - **Left out:** a photo at New Group (set it in Info); an update intro (owner: none); showing who

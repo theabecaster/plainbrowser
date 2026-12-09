@@ -40,9 +40,10 @@ then. Read this before every Messages release; remove an entry only when its fix
   engine harness's server refuses a removed member's post before any member sees it, so no
   engine test injects a signed photo or name from a removed member at a later `seq`
   (`SealOpenTests.groupMetaNamesItsOwnCommitAndNeedsAMember` covers the verdict).
-- **A photo change that was already on its way when Info gave up can still land:** the wait ends
-  at 20 s and the item leaves the outbox; a post in flight at that instant may be taken by the
-  server, and the photo then changes with its line after Info said it did not.
+- **A member with a changed app can show a just-added person a wrong group photo:** a phone
+  with no word about the photo takes the first repeat any member sends (it cannot check which
+  change a repeat repeats). The others are not affected, and the next change ends it. Closing
+  it needs the change itself to travel, signed, to people added later.
 - **No photo at group creation:** New Group asks for people and a name; the photo is set in Info.
 - **A group photo can't be reported as a picture:** Report on the chat reports the group and the
   messages chosen; reports carry no profile or group photos (they carry message envelopes).

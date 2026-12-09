@@ -13940,24 +13940,39 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
   so no entitlement, capability or profile changes, for Plain or Plain Dev, and the default group
   stays the shared one, so no other item moves. The team prefix is read from `PlainKeychainGroup`
   in the Info.plist; a build signed with no team has none and keeps the old behavior.
-- **The move, once.** A little after launch (`autoFillMoveDelay`, 10 s), or before the first
-  AutoFill call if that comes sooner, on the store's queue: each address and card summary outside
-  the app's group is read, added to the app's group with the same data, accessibility and sync
-  flag, and the old copy deleted only after the add went through. An account in both groups (a
-  move cut short by a crash, or an older build on another device that edited the old copy) shows
-  once in every list: the copy changed last; the move then keeps that one and deletes the other.
-  A failed add or delete is logged through `WriteFailures` (site and `OSStatus` only) and leaves
-  the old copy, which still lists and fills; the next launch tries again. A locked phone can't
-  list addresses: the next AutoFill call tries then.
+- **The move.** A little after launch (`autoFillMoveDelay`, 10 s), or before the first AutoFill
+  call if that comes sooner, on the store's queue. For each address and card summary with a copy
+  outside the app's group, the copy the user wants is written to the app's group with the same
+  data, accessibility and sync flag, plus a move mark in `kSecAttrGeneric` (a hash of the data
+  and the old copy's first-saved date; iCloud Keychain syncs it, earlier builds never touch it).
+  Each old copy is deleted only after that write went through, and only if it still holds what
+  was listed (one that iCloud Keychain changed meanwhile waits for the next pass; the check and
+  the delete are two calls, so the remaining window is one Keychain call).
+- **Which copy wins when an account is in two groups** (a pass cut short, or an earlier build on
+  another device that edited the old copy): same data, the app's; the app's copy is a moved copy
+  nobody edited since (its data still matches its mark), the other one, since its different data
+  can only be a later edit, even one dated before the move that synced in after it; both edited,
+  the one changed last. Reads use the same rule, so every list shows each account once, in
+  first-saved order (the mark keeps it: the Keychain's own dates are whole seconds and restart at
+  the move).
+- **Retries.** A pass that could not finish (a refused add or delete, logged through
+  `WriteFailures`: site and `OSStatus` only) runs again before the next AutoFill call, at most
+  `autoFillMoveTries` (3) times a launch, then at the next launch. A locked phone is not a
+  failure: it tries again later. A read that finds a copy outside the app's group (iCloud
+  Keychain brought one from an earlier build after launch) starts a pass right after it.
 - **Cards move at their next fill, never at launch.** Reading a card's data is what asks for Face
   ID, and an attribute update of an access-controlled item may ask too, so the launch move never
   touches a card's data. When the user taps a saved card, the one read the fill already needs
-  (one ask) finds the old copy; the same bytes are added to the app's group with the same
-  `.userPresence` access control (adding asks nothing) and the old copy deleted. A card already in
-  the app's group loses any old copy at the next launch, by attributes alone. Until a card is
-  used it stays where it was, still behind the Keychain's own ask.
-- **Writes and deletes.** Saving updates or adds the app's copy, then deletes any other copy;
-  deleting removes every copy in every group. Lists count an account once, so the limits hold.
+  (one ask) returns the copy and its group; an old copy's same bytes are added to the app's group
+  with the same `.userPresence` access control (adding asks nothing) and the old copy deleted. A
+  card already in the app's group loses any other copy at the next pass or fill, by attributes
+  alone. Until a card is used it stays where it was, still behind the Keychain's own ask.
+- **Writes and deletes.** Saving an address or summary updates or adds the app's copy, then
+  deletes any other copy. Saving a card deletes only the app's own copy before the add (as
+  before: an update would ask), so a failed add never loses an earlier build's copy; other copies
+  go after the add. Deleting removes every copy in every group. Lists count an account once, so
+  the limits hold.
+- **The hardware probe moves only its own items** (`moveScope`), never the phone owner's.
 - **Unchanged:** the security code is never stored, cards stay behind `.userPresence` and
   `WhenPasscodeSetThisDeviceOnly`, addresses still sync, isolated test runs never touch the
   Keychain.

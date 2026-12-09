@@ -35,6 +35,7 @@ final class AutoFillDeviceTests: XCTestCase {
             // An earlier build's card stays where it was until a fill reads it (no ask at launch),
             // and its old copy goes once a copy is in the app's group.
             XCTAssertTrue(report.contains("old card: shared, after its copy: app"), report)
+            XCTAssertTrue(report.contains("old summary: app"), report)
         }
         XCTAssertTrue(report.contains("app group: set"), report)
         XCTAssertTrue(report.contains("card removed: yes"), report)

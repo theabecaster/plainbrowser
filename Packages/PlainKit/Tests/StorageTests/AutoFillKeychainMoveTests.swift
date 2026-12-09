@@ -22,6 +22,7 @@ final class FakeKeychain: Sendable {
         var data: Data
         var created: Date
         var modified: Date
+        var generic: Data?
     }
 
     struct State {
@@ -32,6 +33,14 @@ final class FakeKeychain: Sendable {
         var failDelete: OSStatus?
         var failUpdate: OSStatus?
         var calls: [String] = []
+        /// Seconds each write moves the clock: 0 for writes within one second (the Keychain's
+        /// dates are in whole seconds).
+        var tick: TimeInterval = 1
+        /// A locked phone: `WhenUnlocked` items can't be read or written.
+        var locked = false
+        /// Runs before each call, by name ("copy", "add", "update", "delete"): what iCloud
+        /// Keychain does meanwhile.
+        var meanwhile: (@Sendable (String, inout State) -> Void)?
     }
 
     let state = Mutex(State())
@@ -64,6 +73,8 @@ final class FakeKeychain: Sendable {
         func copyMatching(_ query: [CFString: Any]) -> (status: OSStatus, result: CFTypeRef?) {
             keychain.state.withLock { state in
                 state.calls.append("copy")
+                state.meanwhile?("copy", &state)
+                if state.locked { return (errSecInteractionNotAllowed, nil) }
                 let found = state.items.filter { matches($0, query) }
                 guard !found.isEmpty else { return (errSecItemNotFound, nil) }
                 let wantsData = query[kSecReturnData] as? Bool == true
@@ -83,6 +94,7 @@ final class FakeKeychain: Sendable {
                         kSecAttrCreationDate: item.created, kSecAttrModificationDate: item.modified,
                     ]
                     if wantsData { row[kSecValueData] = item.data }
+                    if let generic = item.generic { row[kSecAttrGeneric] = generic }
                     return row
                 }
                 return (errSecSuccess, (all ? rows as NSArray : rows[0] as NSDictionary) as CFTypeRef)
@@ -92,6 +104,8 @@ final class FakeKeychain: Sendable {
         func add(_ attributes: [CFString: Any]) -> OSStatus {
             keychain.state.withLock { state in
                 state.calls.append("add")
+                state.meanwhile?("add", &state)
+                if state.locked { return errSecInteractionNotAllowed }
                 if let fail = state.failAdd { return fail }
                 let group = attributes[kSecAttrAccessGroup] as? String ?? groups[0]
                 guard groups.contains(group) else { return errSecMissingEntitlement }
@@ -103,11 +117,12 @@ final class FakeKeychain: Sendable {
                     return errSecDuplicateItem
                 }
                 let guarded = attributes[kSecAttrAccessControl] != nil
-                state.clock += 1
+                if guarded, attributes[kSecAttrAccessible] != nil { return errSecParam }
+                state.clock += state.tick
                 state.items.append(Item(
                     service: service, account: account, group: group, synchronizable: sync,
                     accessible: attributes[kSecAttrAccessible] as? String ?? (guarded ? "guarded" : "ak"), guarded: guarded,
-                    data: data, created: state.clock, modified: state.clock
+                    data: data, created: state.clock, modified: state.clock, generic: attributes[kSecAttrGeneric] as? Data
                 ))
                 return errSecSuccess
             }
@@ -116,14 +131,17 @@ final class FakeKeychain: Sendable {
         func update(_ query: [CFString: Any], _ changes: [CFString: Any]) -> OSStatus {
             keychain.state.withLock { state in
                 state.calls.append("update")
+                state.meanwhile?("update", &state)
+                if state.locked { return errSecInteractionNotAllowed }
                 if let fail = state.failUpdate { return fail }
                 let found = state.items.indices.filter { matches(state.items[$0], query) }
                 guard !found.isEmpty else { return errSecItemNotFound }
-                state.clock += 1
+                state.clock += state.tick
                 for index in found {
                     if state.items[index].guarded { state.asks += 1 }
                     if let data = changes[kSecValueData] as? Data { state.items[index].data = data }
                     if let accessible = changes[kSecAttrAccessible] as? String { state.items[index].accessible = accessible }
+                    if let generic = changes[kSecAttrGeneric] as? Data { state.items[index].generic = generic }
                     state.items[index].modified = state.clock
                 }
                 return errSecSuccess
@@ -133,6 +151,7 @@ final class FakeKeychain: Sendable {
         func delete(_ query: [CFString: Any]) -> OSStatus {
             keychain.state.withLock { state in
                 state.calls.append("delete")
+                state.meanwhile?("delete", &state)
                 if let fail = state.failDelete { return fail }
                 let before = state.items.count
                 state.items.removeAll { matches($0, query) }
@@ -213,7 +232,7 @@ struct AutoFillKeychainMoveTests {
         await store.move()
         #expect(keychain.items.isEmpty)
         #expect(!keychain.calls.contains("add") && !keychain.calls.contains("delete"))
-        #expect(store.hasMoved)
+        #expect(store.moveState.done)
         // Only the app's group already: nothing is written.
         try? await store.save(address)
         let before = keychain.calls.count
@@ -257,7 +276,7 @@ struct AutoFillKeychainMoveTests {
         let store = store()
         #expect(try await store.addresses() == [address])
         #expect(groups(.address) == [Self.app])
-        #expect(store.hasMoved)
+        #expect(store.moveState.done)
     }
 
     @Test func aMoveCutShortShowsOnceAndFinishes() async throws {
@@ -396,6 +415,144 @@ struct AutoFillKeychainMoveTests {
         keychain.set { $0.failDelete = nil }
         #expect(try await store.addresses().count == FixedChoices.autoFillAddressLimit)
         await #expect(throws: AutoFillStoreError.full) { try await store.save(AutoFillAddress(givenName: "One more")) }
+    }
+
+    @Test func anEditMadeBeforeTheMoveThatArrivesAfterItWins() async throws {
+        // Another device on an earlier build edits the address while offline; this phone moves the
+        // old version, and the move is cut short before the old copy goes. Then the edit arrives,
+        // dated before the move.
+        try await oldBuild.save(address)
+        let editedAt = try #require(keychain.items.first).modified + 0.5
+        keychain.set { $0.failDelete = errSecIO }
+        let store = store()
+        await store.move()
+        keychain.set { $0.failDelete = nil }
+        var edited = address
+        edited.city = "London"
+        let encoded = try JSONEncoder().encode(edited)
+        keychain.set { state in
+            let at = state.items.firstIndex { $0.group == Self.shared }!
+            state.items[at].data = encoded
+            state.items[at].modified = editedAt
+        }
+        #expect(try await store.addresses() == [edited])
+        await store.move()
+        #expect(groups(.address) == [Self.app])
+        #expect(try await store.addresses() == [edited])
+    }
+
+    @Test func anOldCopyChangedDuringTheMoveIsNotDeleted() async throws {
+        try await oldBuild.save(address)
+        var edited = address
+        edited.city = "London"
+        let encoded = try JSONEncoder().encode(edited)
+        let original = try #require(keychain.items.first).data
+        // iCloud Keychain changes the old copy right after the move copied it.
+        keychain.set { state in
+            state.meanwhile = { name, state in
+                guard name == "add", let at = state.items.firstIndex(where: { $0.group == Self.shared && $0.data == original }) else { return }
+                state.items[at].data = encoded
+                state.clock += 1
+                state.items[at].modified = state.clock
+            }
+        }
+        let store = store()
+        await store.move()
+        keychain.set { $0.meanwhile = nil }
+        #expect(groups(.address) == [Self.app, Self.shared])
+        #expect(store.moveState.failed == 1)
+        #expect(try await store.addresses() == [edited])
+        // The next pass (here, before that call) finished it with the newer data.
+        #expect(groups(.address) == [Self.app])
+        #expect(try await store.addresses() == [edited])
+    }
+
+    @Test func anAddressSyncedAfterTheMoveMovesAtTheNextCall() async throws {
+        let store = store()
+        #expect(try await store.addresses().isEmpty)
+        #expect(store.moveState.done)
+        // An earlier build on another device adds one; iCloud Keychain brings it in.
+        try await oldBuild.save(address)
+        #expect(try await store.addresses() == [address])
+        _ = try await store.cards()
+        #expect(groups(.address) == [Self.app])
+        #expect(extensionSees().isEmpty)
+    }
+
+    @Test func aFailingPassRetriesOnTheNextCallsThenWaitsForTheNextLaunch() async throws {
+        try await oldBuild.save(address)
+        keychain.set { $0.failAdd = errSecIO }
+        let before = keychain.calls.filter { $0 == "add" }.count
+        let store = store()
+        for _ in 0..<5 { _ = try await store.addresses() }
+        #expect(store.moveState.failed == FixedChoices.autoFillMoveTries)
+        #expect(keychain.calls.filter { $0 == "add" }.count - before == FixedChoices.autoFillMoveTries)
+        #expect(try await store.addresses() == [address])
+    }
+
+    @Test func aLockedPhoneIsNotAFailureAndTheMoveRunsOnceUnlocked() async throws {
+        try await oldBuild.save(address)
+        keychain.set { $0.locked = true }
+        let store = store()
+        await store.move()
+        #expect(!store.moveState.done)
+        #expect(store.moveState.failed == 0)
+        keychain.set { $0.locked = false }
+        #expect(try await store.addresses() == [address])
+        #expect(groups(.address) == [Self.app])
+    }
+
+    @Test func movedAddressesKeepTheirOrderWithinOneSecond() async throws {
+        let names = ["Ada", "Grace", "Hedy", "Joan"]
+        for name in names { try await oldBuild.save(AutoFillAddress(givenName: name)) }
+        keychain.set { $0.tick = 0 }
+        let store = store()
+        await store.move()
+        #expect(groups(.address) == Array(repeating: Self.app, count: names.count))
+        #expect(try await store.addresses().map(\.givenName) == names)
+    }
+
+    @Test func savingAnOldCardThatFailsKeepsTheOldCard() async throws {
+        try await oldBuild.save(card)
+        let store = store()
+        await store.move()
+        keychain.set { $0.failAdd = errSecIO }
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store.save(renamed) }
+        keychain.set { $0.failAdd = nil }
+        #expect(groups(.card) == [Self.shared])
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+    }
+
+    @Test func aCardReadFromTheAppsGroupDropsItsOldCopy() async throws {
+        try await oldBuild.save(card)
+        keychain.set { state in
+            var mine = state.items.first { $0.service == AutoFillKeychainItem.card.service }!
+            mine.group = Self.app
+            state.items.append(mine)
+            state.failDelete = errSecIO
+        }
+        let store = store()
+        await store.move()
+        keychain.set { $0.failDelete = nil }
+        #expect(groups(.card) == [Self.app, Self.shared])
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(keychain.asks == 1)
+        #expect(groups(.card) == [Self.app])
+    }
+
+    @Test func aScopedStoreMovesOnlyItsOwnItems() async throws {
+        let other = AutoFillAddress(givenName: "Not the probe's")
+        try await oldBuild.save(address)
+        try await oldBuild.save(other)
+        let store = KeychainAutoFillStore(
+            asks: false, keychain: keychain.process(Self.appGroups), appGroup: Self.app, moveScope: [address.id.uuidString]
+        ) { true }
+        await store.move()
+        _ = try await store.addresses()
+        #expect(keychain.items.first { $0.account == address.id.uuidString }?.group == Self.app)
+        #expect(keychain.items.first { $0.account == other.id.uuidString }?.group == Self.shared)
     }
 
     @Test func withoutATeamItemsGoWhereTheyAlwaysWent() async throws {

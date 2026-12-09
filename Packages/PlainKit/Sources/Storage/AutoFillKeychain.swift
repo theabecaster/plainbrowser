@@ -1,4 +1,5 @@
 #if canImport(Security) && canImport(LocalAuthentication)
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -13,6 +14,29 @@ protocol AutoFillKeychain: Sendable {
     func delete(_ query: [CFString: Any]) -> OSStatus
 }
 
+/// What a moved copy carries in `kSecAttrGeneric` (which iCloud Keychain syncs and earlier builds
+/// never touch): a hash of the data it was given, and the old copy's creation date. A copy whose
+/// data still hashes to its mark was never edited since the move; one that doesn't was. The date
+/// keeps the list's order (the Keychain's own dates are in whole seconds and restart at the move).
+struct AutoFillMoveMark: Codable, Sendable, Equatable {
+    var hash: Data
+    var created: Double
+
+    init(data: Data, created: Date) {
+        hash = Data(SHA256.hash(data: data))
+        self.created = created.timeIntervalSince1970
+    }
+
+    init?(_ generic: Data?) {
+        guard let generic, let mark = try? JSONDecoder().decode(AutoFillMoveMark.self, from: generic) else { return nil }
+        self = mark
+    }
+
+    var encoded: Data { (try? JSONEncoder().encode(self)) ?? Data() }
+
+    func matches(_ data: Data?) -> Bool { data.map { Data(SHA256.hash(data: $0)) == hash } ?? false }
+}
+
 /// One AutoFill item as the Keychain lists it: which group it is in, and (for items without an
 /// access control) its data.
 struct AutoFillKeychainRow: Sendable, Equatable {
@@ -23,14 +47,17 @@ struct AutoFillKeychainRow: Sendable, Equatable {
     var accessible: String?
     var created: Date
     var modified: Date
+    /// `kSecAttrGeneric`: the move mark of a moved copy (`AutoFillMoveMark`).
+    var generic: Data?
 
-    init(account: String, group: String?, data: Data?, accessible: String?, created: Date, modified: Date) {
+    init(account: String, group: String?, data: Data?, accessible: String?, created: Date, modified: Date, generic: Data? = nil) {
         self.account = account
         self.group = group
         self.data = data
         self.accessible = accessible
         self.created = created
         self.modified = modified
+        self.generic = generic
     }
 
     init?(_ row: [CFString: Any]) {
@@ -39,31 +66,45 @@ struct AutoFillKeychainRow: Sendable, Equatable {
         self.init(
             account: account, group: row[kSecAttrAccessGroup] as? String, data: row[kSecValueData] as? Data,
             accessible: row[kSecAttrAccessible] as? String, created: created,
-            modified: row[kSecAttrModificationDate] as? Date ?? created
+            modified: row[kSecAttrModificationDate] as? Date ?? created, generic: row[kSecAttrGeneric] as? Data
         )
     }
 
-    /// One row per account, oldest first. An account in two groups (a move cut short, or an
-    /// earlier build on another device that edited the old copy) shows once: the copy changed
-    /// last, and on a tie the one in the app's own group. It sorts by the older copy's date, so
-    /// the list keeps its order while an item moves.
+    var mark: AutoFillMoveMark? { AutoFillMoveMark(generic) }
+
+    /// When the item was first saved, by any build: the mark's date for a moved copy.
+    var firstSaved: Date { mark.map { Date(timeIntervalSince1970: $0.created) } ?? created }
+
+    /// Which copy of one account holds what the user wants, the app's own copy (`mine`, if any)
+    /// against the others:
+    /// - Among the others, the one changed last.
+    /// - Same data: the app's copy.
+    /// - The app's copy is a moved copy nobody edited since (its data matches its mark): the other
+    ///   one. Its data differs, so it changed after the move or reached this phone after it (an
+    ///   earlier build on another device edited it); the move's own date says nothing about edits.
+    /// - Both were edited: the one changed last; a tie goes to the app's copy.
+    /// Copies with no data (cards, listed by attributes) leave the app's copy in place.
+    static func winner(mine: AutoFillKeychainRow?, others: [AutoFillKeychainRow]) -> AutoFillKeychainRow? {
+        let other = others.max { $0.modified < $1.modified }
+        guard let mine else { return other }
+        guard let other, let theirs = other.data, let ours = mine.data, theirs != ours else { return mine }
+        if mine.mark?.matches(ours) == true { return other }
+        return other.modified > mine.modified ? other : mine
+    }
+
+    /// One row per account, oldest first (by `firstSaved`, the oldest copy's). An account in two
+    /// groups (a move cut short, or an earlier build on another device that edited the old copy)
+    /// shows once: `winner`.
     static func current(_ rows: [AutoFillKeychainRow], appGroup: String?) -> [AutoFillKeychainRow] {
-        var chosen: [String: AutoFillKeychainRow] = [:]
-        var first: [String: Date] = [:]
-        for row in rows {
-            first[row.account] = min(first[row.account] ?? row.created, row.created)
-            guard let other = chosen[row.account] else {
-                chosen[row.account] = row
-                continue
-            }
-            if row.modified > other.modified || (row.modified == other.modified && row.group == appGroup) {
-                chosen[row.account] = row
-            }
+        let byAccount = Dictionary(grouping: rows, by: \.account)
+        return byAccount.compactMap { _, copies -> (Date, AutoFillKeychainRow)? in
+            let mine = appGroup == nil ? nil : copies.first { $0.group == appGroup }
+            let others = copies.filter { mine == nil || $0 != mine }
+            guard let chosen = winner(mine: mine, others: others) else { return nil }
+            return (copies.map(\.firstSaved).min() ?? chosen.firstSaved, chosen)
         }
-        return chosen.values.sorted {
-            let a = first[$0.account] ?? $0.created, b = first[$1.account] ?? $1.created
-            return a == b ? $0.account < $1.account : a < b
-        }
+        .sorted { $0.0 == $1.0 ? $0.1.account < $1.1.account : $0.0 < $1.0 }
+        .map(\.1)
     }
 }
 

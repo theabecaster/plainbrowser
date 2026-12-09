@@ -90,7 +90,7 @@ struct BannedAppealSection: View {
             WaitingLine(since: since, justSent: notices.justSent.contains(ban.id)) { notices.settledSent(ban.id) }
         case .answered(let appeal):
             VStack(spacing: Spacing.xs) {
-                Text(NoticeWording.kept).foregroundStyle(Style.ink)
+                Text(NoticeWording.kept).foregroundStyle(Style.ink).accessibilityIdentifier("notice.answered")
                 if let line = NoticeWording.answer(appeal.answer) { Text(line).foregroundStyle(Style.ink) }
                 if let note = appeal.note, !note.isEmpty {
                     Text("“\(note)”").foregroundStyle(Style.inkSecondary).accessibilityIdentifier("notice.note")
@@ -98,7 +98,6 @@ struct BannedAppealSection: View {
                 SupportLink(url: supportURL)
             }
             .font(.subheadline)
-            .accessibilityIdentifier("notice.answered")
         default:
             link
         }

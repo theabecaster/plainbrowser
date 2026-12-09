@@ -238,6 +238,8 @@ struct NoticeStandingView: View {
             case .answered(let appeal):
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text(NoticeWording.kept).font(.subheadline).foregroundStyle(Style.ink)
+                        // On the line, not the stack: a stack's identifier would name its link too.
+                        .accessibilityIdentifier("notice.answered")
                     if let line = NoticeWording.answer(appeal.answer) {
                         Text(line).font(.subheadline).foregroundStyle(Style.ink)
                     }
@@ -247,7 +249,6 @@ struct NoticeStandingView: View {
                     }
                     SupportLink(url: environment.supportURL)
                 }
-                .accessibilityIdentifier("notice.answered")
             case .reversed(let restored):
                 if notice.kind == .ban {
                     Text(NoticeWording.accountOpen).font(.subheadline).foregroundStyle(Style.ink)

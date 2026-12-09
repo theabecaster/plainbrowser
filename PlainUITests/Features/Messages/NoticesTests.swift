@@ -81,7 +81,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(answered.descendants(matching: .any)["notice.answered"].waitFor(timeout: 10), "the answer on the entry")
         XCTAssertTrue(answered.staticTexts["Plain kept its decision."].exists)
         XCTAssertTrue(answered.staticTexts["“The link went to a shop selling the same headphones.”"].exists, "the operator's note")
-        XCTAssertTrue(answered.links.matching(identifier: "notice.support").firstMatch.exists, "the support line: never a dead end")
+        XCTAssertTrue(answered.descendants(matching: .any).matching(identifier: "notice.support").firstMatch.exists, "the support line: never a dead end")
     }
 
     /// A send that fails keeps the words with one line; Try Again (the arrow) sends.

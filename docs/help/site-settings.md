@@ -1,0 +1,13 @@
+---
+title: Site Settings: what Plain remembers for a site
+keys: { en: [site settings, this site, per site, website settings, site preferences, remember for site], es: [ajustes del sitio, configuración del sitio] }
+place: page.siteSettings
+kind: howto
+since: 2612091530
+changed: {}
+---
+Open More, then Site Settings. It holds what Plain remembers for this site: Zoom, Hide Distracting Items, Desktop Site, Content Blocking, Cookie Banner Blocking, Appearance, Pop-ups and the permissions it asked for.
+
+Each choice is for this site only. Clear History and Data forgets them all.
+<!-- es -->
+Abre More y luego Site Settings. Ahí está lo que Plain recuerda de este sitio: Zoom, Desktop Site, Content Blocking, Appearance y más.

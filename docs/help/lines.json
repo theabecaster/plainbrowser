@@ -1,0 +1,42 @@
+{
+ "en": {
+  "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself.",
+  "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line where you live. If someone in a chat is hurting you, open that chat's menu to Report or Block them.",
+  "offTopic": "I only help with Plain. Anything there?",
+  "notSure": "Not sure. I can pass it to Abe.",
+  "mightBe": "This might be it:",
+  "which": "{a}, or {b}?",
+  "sorry": "Sorry about that.",
+  "stillWrong": "Still wrong? Send it to Abe.",
+  "thanks": "Any time.",
+  "hello": "Hi. Ask me anything about Plain.",
+  "who": "I'm Plain's automatic help. I answer from Plain's help and can open things for you; Abe reads what you send him.",
+  "person": "No, I answer automatically. When you need a person, I'll pass it to Abe, and his replies show his name.",
+  "rough": "Sorry it's been rough. What were you trying to do?",
+  "passOn": "I'll pass it to Abe.",
+  "sent": "Sent. Abe reads these himself.",
+  "tooMany": "You've sent a lot today. Try again tomorrow.",
+  "tooManyAll": "Abe has a lot to read today. Try again tomorrow.",
+  "cantReach": "Plain Team can't be reached safely. Update Plain."
+ },
+ "es": {
+  "welcome": "Hi, I'm Abe, I made Plain. Questions here get an automatic answer. If something's broken, tap Send to Abe and I'll read it myself.",
+  "safety": "Siento mucho que estés pasando por esto. Si estás en peligro, llama ahora al número de emergencias de tu país o a una línea de crisis de donde vives. Si alguien en un chat te está haciendo daño, abre el menú de ese chat para Report o Block.",
+  "offTopic": "Solo ayudo con Plain. ¿Algo de Plain?",
+  "notSure": "No estoy seguro. Puedo pasárselo a Abe.",
+  "mightBe": "Quizá sea esto:",
+  "which": "¿{a} o {b}?",
+  "sorry": "Lo siento.",
+  "stillWrong": "¿Sigue mal? Envíaselo a Abe.",
+  "thanks": "Cuando quieras.",
+  "hello": "Hola. Pregúntame lo que quieras sobre Plain.",
+  "who": "Soy la ayuda automática de Plain. Respondo con la ayuda de Plain y puedo abrirte las cosas; Abe lee lo que le envías.",
+  "person": "No, respondo automáticamente. Si necesitas a una persona, se lo paso a Abe, y sus respuestas llevan su nombre.",
+  "rough": "Siento que esté siendo difícil. ¿Qué intentabas hacer?",
+  "passOn": "Se lo paso a Abe.",
+  "sent": "Enviado. Abe los lee él mismo.",
+  "tooMany": "Hoy has enviado muchos. Inténtalo mañana.",
+  "tooManyAll": "Abe tiene mucho que leer hoy. Inténtalo mañana.",
+  "cantReach": "No se puede contactar con Plain Team de forma segura. Actualiza Plain."
+ }
+}

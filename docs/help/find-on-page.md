@@ -1,0 +1,11 @@
+---
+title: Find words on a page
+keys: { en: [find, find on page, search in page, search this page, find text, ctrl f, find word], es: [buscar en la página, buscar texto, encontrar palabra] }
+place: page.find
+kind: howto
+since: 2612091530
+changed: {}
+---
+Open More and tap Find on Page, then type. The arrows go from one match to the next. It works in Reader too.
+<!-- es -->
+Abre More y toca Find on Page, y escribe. Las flechas van de una coincidencia a la siguiente.

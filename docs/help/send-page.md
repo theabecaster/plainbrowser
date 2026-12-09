@@ -1,0 +1,13 @@
+---
+title: Send a page to a friend in Plain
+keys: { en: [send page, send to friend, share with friend, send link to friend, send in plain, message a link], es: [enviar página, mandar a un amigo, enviar enlace] }
+place: page.send
+kind: howto
+since: 2612091530
+changed: {}
+---
+Open More and tap Send. Pick one or more friends, add a message if you like, then Send.
+
+It shows once you're signed in to Messages and have a chat, and never in private tabs. Each friend gets it in your chat with them.
+<!-- es -->
+Abre More y toca Send. Elige a uno o más amigos, añade un mensaje si quieres y toca Send.

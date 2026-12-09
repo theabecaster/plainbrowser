@@ -1,0 +1,41 @@
+# Plain Team's help never holds anything internal (docs/research/team-friend-design.md §5.1, §5.4).
+# One Python regular expression per line; scripts/help-lint.py checks every article's English and
+# Spanish text. (?i) makes a line case-insensitive. Lines starting with # are notes.
+# File names and paths
+\b[\w-]+\.(swift|go|md|py|sh|json|plist|sql)\b
+/v1/
+\bPLAIN_
+# Branches and the repository
+(?i)\borigin/
+\bdev\b
+\bmain\b
+(?i)\bbranch(es)?\b
+(?i)\bcommit(s|ted)?\b
+(?i)\bpull request\b
+# How Plain runs
+(?i)\bdatabase\b
+(?i)\bmigrations?\b
+(?i)\bqueues?\b
+(?i)\bendpoints?\b
+(?i)\bRailway\b
+(?i)\bResend\b
+(?i)\bSQLite\b
+(?i)\bCloudKit\b
+(?i)\bWebKit\b
+(?i)\bWKWebView\b
+(?i)\bAPI\b
+(?i)\bserver logs?\b
+(?i)\bplain-(server|mod|team|friends)\b
+(?i)\bFixedChoices\b
+(?i)\bHelpPlace\b
+# Moderation and limits tuning: no number next to report, ban or limit
+(?i)\b\d[\d,.]*\s+(reports?|bans?|limits?)\b
+(?i)\b(reports?|bans?|limits?)\s+(of\s+|at\s+)?\d
+(?i)\bthreshold\b
+# Plans and unfinished work
+\bTODO\b
+(?i)\bplanned\b
+(?i)\bcoming soon\b
+(?i)\broadmap\b
+(?i)\bnext version\b
+(?i)\bwill be fixed\b

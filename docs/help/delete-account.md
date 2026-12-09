@@ -1,0 +1,13 @@
+---
+title: Delete your account
+keys: { en: [delete account, close account, remove account, delete my data, delete passport, erase account], es: [borrar cuenta, borro mi cuenta, eliminar cuenta, cerrar cuenta, borrar mis datos] }
+place: passport.deleteAccount
+kind: howto
+since: 2612091530
+changed: {}
+---
+In your Passport, at the bottom: Delete Account. It asks before it deletes anything, and checks it's you.
+
+Your Passport, username and messages are deleted; friends keep their copies. Your browsing on this iPhone stays.
+<!-- es -->
+En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada.

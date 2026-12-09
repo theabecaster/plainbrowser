@@ -1,4 +1,7 @@
-# Site Comments word filter (docs/research/site-comments.md §10).
+# Site Comments word filter: the built-in list (docs/research/site-comments.md
+# §10). Production replaces it with a private list (PLAIN_BLOCKED_WORDS;
+# docs/research/private-tuning-design.md). This one is a small generic
+# default for dev, tests and self-hosters.
 #
 # Source: "List of Dirty, Naughty, Obscene, and Otherwise Bad Words" (LDNOOBW),
 # https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words,
@@ -8,12 +11,10 @@
 # beside this file. Changes: trimmed, lowercased, sorted and deduplicated.
 #
 # Trimming rule: keep slurs, hate terms, sexually explicit terms and strong
-# profanity. Drop every entry with a common innocent meaning or use, so it
-# would refuse normal comments: anatomy and medical terms, names, places,
-# brands and titles, everyday words (English and Spanish), mild profanity
-# ("hell", "damn"), crime and news vocabulary that people discuss, and short
-# phrases that occur in ordinary sentences. 471 lines in the source, 467
-# distinct, 249 kept.
+# profanity, and drop every entry with a common innocent meaning or use
+# (2026-12-06: 249 of the source's 467 distinct entries). Then, 2026-12-09,
+# a subset of 25 of those: the most common strong profanity, sexual terms
+# and slurs, English and Spanish.
 #
 # One entry a line; a line starting with # is a comment. Owner-maintained.
 # Matching is by whole words (filter.go): body and entries are folded
@@ -21,253 +22,28 @@
 # not a letter or digit. An entry matches equal words in a row, the last one
 # maybe plural, or its words run together; never part of a word. Keep the
 # list sorted (LC_ALL=C sort) and free of duplicates; a test checks both.
-
-2 girls 1 cup
-2g1c
-acrotomophilia
-alabama hot pocket
-anilingus
-arsehole
 asshole
-assmunch
-auto erotic
-autoerotic
-baby batter
-ball gag
-ball gravy
-ball licking
-ball sack
-ball sucking
-bangbros
-bangbus
-bbw
-bdsm
-beaner
-beaners
-beastiality
-beaver cleaver
-beaver lips
-bestiality
-big breasts
-big knockers
-big tits
-bimbos
-birdlock
 bitch
-bitches
-black cock
-blonde action
-blonde on blonde action
-blow job
-blow your load
 blowjob
-blue waffle
-blumpkin
-bollera
-booty call
-brown showers
-brunette action
 bukkake
-bulldyke
-bullet vibe
-busty
-camel toe
-camgirl
-camslut
-camwhore
-carpet muncher
-carpetmuncher
-chocolate rosebuds
-chupapollas
-cleveland steamer
-clit
-clover clamps
-clusterfuck
-concha de tu madre
-coprolagnia
-coprophilia
-cornhole
-creampie
 cumshot
-cumshots
-cunnilingus
 cunt
-darkie
-deepthroat
 dildo
-dirty sanchez
-doggie style
-doggiestyle
-doggy style
-doggystyle
-dolcett
-dominatrix
-dommes
-donkey punch
-double dong
-double penetration
-dp action
-dry hump
-eat my ass
-ecchi
 fag
 faggot
-felch
-fellatio
-feltch
-female squirting
-femdom
-figging
-fingerbang
-fisting
-follador
-follar
-foot fetish
-footjob
-frotting
 fuck
-fuckin
 fucking
-fucktards
-fudge packer
-fudgepacker
-futanari
-g-spot
-gang bang
 gangbang
-giant cock
-gilipollas
-girls gone wild
-goatcx
-goatse
-gokkun
-golden shower
-goo girl
-goodpoop
-goregasm
-group sex
-hacer una paja
-hand job
 handjob
-hentai
 hija de puta
-hijaputa
 hijo de puta
-hijoputa
-honkey
-hot carl
-jack off
-jail bait
-jailbait
-jerk off
-jigaboo
-jiggaboo
-jiggerboo
-jilipollas
-jizz
-juggs
 kike
-kinbaku
-kinkster
-knobbing
-lemon party
-livesex
-male squirting
-mariconazo
-maricón
-masturbate
-masturbating
-masturbation
-menage a trois
-milf
 motherfucker
-mr hands
-muff diver
-muffdiving
-nambla
-nawashi
-nig nog
-nigga
 nigger
-nimphomania
-nutten
-nympho
-nymphomania
-omorashi
-one cup two girls
-one guy one jar
-orgasm
-paki
-pedobear
 pendejo
-phone sex
-pikey
-piss pig
-pisspig
-pole smoker
-ponyplay
-poontang
-poop chute
-poopchute
-prince albert piercing
-pthc
-punany
 pussy
 puta
-queaf
-queef
-raghead
-raging boner
-reverse cowgirl
-rimjob
-rimming
-rosy palm and her 5 sisters
-rusty trombone
-schlong
-sexcam
-sexo oral
-shaved beaver
-shaved pussy
-shemale
-shibari
-slanteye
 slut
-sodomize
-soplagaitas
-soplapollas
 spic
-splooge
-splooge moose
-spooge
-strapon
-style doggy
-suicide girls
-tetas grandes
-throating
-thumbzilla
-tits
-titties
-titty
-tosser
-towelhead
-tranny
-tribadism
-tub girl
-tubgirl
 twat
-two girls one cup
-upskirt
-urethra play
-urophilia
-verga
-vorarephilia
-voyeurweb
-wank
-wetback
-white power
 whore
-worldsex
-wrinkled starfish
-yellow showers
-yiffy
-zoophilia

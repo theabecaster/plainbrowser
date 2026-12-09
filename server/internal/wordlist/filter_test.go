@@ -5,15 +5,15 @@ import (
 	"testing"
 )
 
-// The built-in list loads: 249 entries, sorted, and it passes every check
+// The built-in list loads: 25 entries, sorted, and it passes every check
 // a configured list passes (Check: none folds to nothing or duplicates
 // another once folded, every entry is refused in its three forms, no
 // innocent sentence is refused). The test names no entry, so the list stays
 // in one file.
 func TestBuiltinListPassesCheck(t *testing.T) {
 	entries := Builtin()
-	if len(entries) != 249 {
-		t.Fatalf("entries: %d, want 249", len(entries))
+	if len(entries) != 25 {
+		t.Fatalf("entries: %d, want 25", len(entries))
 	}
 	if !slices.IsSorted(entries) {
 		t.Fatal("blocked-words.txt is not sorted (LC_ALL=C sort)")

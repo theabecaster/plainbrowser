@@ -11,5 +11,6 @@ List of Dirty, Naughty, Obscene, and Otherwise Bad Words (files `en` and `es`)
   License:     CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)
   Attribution: (c) 2012-2020 Shutterstock, Inc.
   Changes:     trimmed to slurs, hate terms, sexually explicit terms and strong profanity
-               (entries with a common innocent meaning or use removed), lowercased, sorted
-               and deduplicated. The trimming rule is in blocked-words.txt's header.
+               (entries with a common innocent meaning or use removed), then to a subset of
+               25 common entries; lowercased, sorted and deduplicated. The trimming rule is in
+               blocked-words.txt's header.

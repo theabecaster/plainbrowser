@@ -426,7 +426,8 @@ extension MessagesEngine {
         // Accepted ones by server time, so a phone whose clock is off never drops a running one
         // (code review B2 #7); own ones not yet accepted by this phone's time.
         let recent = Int64(serverNow) - Int64(6 * MessagesRules.hourMs)
-        let recentLocal = Int64(nowMs) - Int64(6 * MessagesRules.hourMs)
+        let localNow = nowMs
+        let recentLocal = Int64(localNow) - Int64(6 * MessagesRules.hourMs)
         return (try? await store.read { db -> [CountdownReminderInput] in
             let conversations = try Row.fetchAll(
                 db,
@@ -455,7 +456,7 @@ extension MessagesEngine {
                     var folded = read.state
                     if folded == nil, read.origin == nil, !read.unsent, read.sender == own.account,
                        try db.int("SELECT state FROM message WHERE id = ?", [messageID]) == StoredMessageState.queued.rawValue {
-                        let age = nowMs > read.sentAtMs ? nowMs - read.sentAtMs : 0
+                        let age = localNow > read.sentAtMs ? localNow - read.sentAtMs : 0
                         let at = serverNow > age ? serverNow - age : 0
                         folded = CountdownTimeline.fold(.init(seq: 0, at: at, durationS: read.durationS, sender: own.account), events: [])
                         provisional = true
@@ -501,7 +502,7 @@ extension MessagesEngine {
                     input.messageID = read.client.uuidString
                     input.startServerMs = read.origin?.at ?? 0
                     input.provisional = provisional
-                    input.muted = ((c["muted_until"] as Int64?) ?? 0) > Int64(nowMs)
+                    input.muted = ((c["muted_until"] as Int64?) ?? 0) > Int64(localNow)
                     out.append(input)
                 }
             }

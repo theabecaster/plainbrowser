@@ -173,7 +173,7 @@ emoji reactions, so a stray 😂 never wipes an answer (one reaction per person 
 9:20 PM · Ana, Leo in". The history never jumps.
 
 **The sender's menu on the bubble** (the message menu): while it runs, **+5 Min** (up to 3 times)
-and **Cancel Countdown**; from zero until it settles, **Nudge**, which puts "@Ana @Leo " (everyone
+and **Cancel Countdown**; from zero until it settles, **Nudge**, which puts "@Sam @Kai " (everyone
 who answered Late or nothing) into the composer for the sender to finish and send. The sender's
 own reminder at zero carries the same as a button: "Now · Ana, Leo in", **Nudge**, which sends
 "👋 @Sam @Kai" to the Late and silent ones without opening Plain (counts as of the last time Plain
@@ -192,7 +192,8 @@ ran). Undo Send stays as for any message.
 | After | The bubble settles; the app ends its Live Activity when it next runs (if it never does, iOS removes it after 8 h on the Dynamic Island, 12 h on the Lock Screen) | The server sends the end 15 min after zero |
 
 At most two alerts reach a person per countdown: the message, and the reminder they asked for.
-Tier B adds the activity's start, which lights the screen once without sound.
+Tier B adds the activity's start, which lights the screen once (no sound requested; whether that
+is silent is P1).
 
 ### 4.3 "Playful, a bit annoying": where the line is
 

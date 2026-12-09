@@ -34,7 +34,10 @@ final class PopupNoticeTests: XCTestCase {
     private func reveal(_ row: XCUIElement, in app: XCUIApplication) -> Bool {
         for _ in 0..<4 {
             if row.waitFor(timeout: 1), row.isHittable { return true }
-            app.buttons["menu.desktopSite"].swipeUp()
+            // Any row of the menu on screen carries the scroll.
+            let rows = ["menu.desktopSite", "menu.blocking", "menu.cookieBanners", "menu.zoomReset"].map { app.buttons[$0] }
+            guard let handle = rows.first(where: { $0.exists && $0.isHittable }) else { return false }
+            handle.swipeUp()
         }
         return row.exists && row.isHittable
     }

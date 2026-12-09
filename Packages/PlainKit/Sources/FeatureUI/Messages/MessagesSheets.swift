@@ -109,15 +109,15 @@ struct ChatInfoView: View {
                 Section {
                     muteRow(summary)
                     hideMediaRow(summary)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
-                            if !summary.isGroup { onFold?(y) }
-                        }
                 } footer: {
-                    if summary.isGroup {
-                        Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary)
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
-                                onFold?(y)
-                            }
+                    // What Hide Media covers is not in its name: the note says (design review 1).
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        if summary.isGroup { Text(MessagesWording.mutedGroupNote) }
+                        Text(MessagesWording.hideMediaNote)
+                    }
+                    .foregroundStyle(.secondary)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { y in
+                        onFold?(y)
                     }
                 }
                 .paperRows()

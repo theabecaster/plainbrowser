@@ -60,19 +60,23 @@ extension ConversationViewController {
         guard isViewLoaded else { return }
         // The rows themselves cover now, on screen or not, so a cell filled in before the new
         // layout comes (a scroll) shows the cover too; a reply quoting one reads "Hidden message".
-        var changed = false
+        var changed: [Int] = []
         for index in rows.indices {
             guard case .bubble(_, let bubble) = rows[index].row else { continue }
             if ids.contains(bubble.message.id), rows[index].cover == nil {
                 rows[index] = rows[index].coveredInPlace()
                 if animated { coverMoves[bubble.message.id] = true }
-                changed = true
+                changed.append(index)
             } else if let quote = bubble.message.quote, ids.contains(quote.messageID), !quote.isHidden {
                 rows[index] = rows[index].quoteCoveredInPlace()
-                changed = true
+                changed.append(index)
             }
         }
-        if changed { reconfigureVisible() }
+        if !changed.isEmpty {
+            reconfigureVisible()
+            // A cell UIKit keeps off screen covers too, so no scroll brings the message back.
+            reconfigureKept(changed)
+        }
         if animated { animateNextLayout = true }
     }
 
@@ -117,7 +121,7 @@ extension ConversationViewController {
     /// Unhide: a lasting change, so it always asks, even with the visit's shows granted.
     func unhide(_ message: ChatMessage) {
         let id = message.id
-        withOwner(always: true) { [weak self] in
+        withOwner(always: true, reason: MessagesWording.unhideReason) { [weak self] in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.messagesHiddenUnhide)
             let covered = self.hiddenVisit.isCovered(message, hidesMedia: self.hidesMedia)
@@ -148,7 +152,7 @@ extension ConversationViewController {
     /// Runs `granted` once the device's owner is confirmed: at once while the visit may show
     /// (unless `always`), or with no passcode to ask for. An answer that comes after the visit
     /// ended, or after the screen left, is dropped. Cancel says nothing; a failure buzzes.
-    private func withOwner(always: Bool, granted: @escaping @MainActor () -> Void) {
+    private func withOwner(always: Bool, reason: String = MessagesWording.showReason, granted: @escaping @MainActor () -> Void) {
         guard !hiddenAsking else { return }
         if hiddenVisit.mayShow, !always { return granted() }
         let owner = DeviceOwner.shared
@@ -160,7 +164,7 @@ extension ConversationViewController {
         let generation = hiddenVisit.generation
         let interval = Signposts.signposter.beginInterval(Signposts.messagesHiddenAsk)
         Task { [weak self] in
-            let outcome = await owner.ask(reason: MessagesWording.showReason)
+            let outcome = await owner.ask(reason: reason)
             Signposts.signposter.endInterval(Signposts.messagesHiddenAsk, interval, "\(String(describing: outcome))")
             guard let self else { return }
             self.hiddenAsking = false
@@ -260,6 +264,8 @@ extension ConversationViewController {
         let showAll = UIAction(title: MessagesWording.showAll, image: UIImage(systemName: "eye")) { [weak self] _ in
             self?.showAllHidden()
         }
+        // Next to Unhide, which lasts: this one does not (design review 1).
+        showAll.subtitle = MessagesWording.untilYouLeave
         showAll.accessibilityIdentifier = "chat.menu.showAll"
         actions.append(showAll)
         if let unhide = unhideAction(for: message) { actions.append(unhide) }
@@ -291,6 +297,8 @@ extension ConversationViewController {
         let unhide = UIAction(title: MessagesWording.unhide, image: UIImage(systemName: "eye")) { [weak self] _ in
             self?.unhide(message)
         }
+        // It lasts, unlike Show All (design review 2).
+        unhide.subtitle = MessagesWording.onAllYourDevices
         unhide.accessibilityIdentifier = "chat.menu.unhide"
         return unhide
     }

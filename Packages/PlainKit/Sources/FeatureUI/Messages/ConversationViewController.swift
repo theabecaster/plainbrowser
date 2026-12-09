@@ -196,7 +196,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }, for: .touchUpInside)
         header.setTitleView(titleButton)
         // Hide Again: there while this visit shows hidden messages (`updateHideAgain`).
-        header.setTrailing(symbol: "eye.slash", label: MessagesWording.hideAgain, identifier: "chat.hideAgain") { [weak self] in
+        // Words, not the cover's glyph: the glyph would read as a state (design review 1).
+        header.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.hideAgain") { [weak self] in
             self?.endHiddenVisit("hideAgain")
         }
         header.setTrailingShown(false, animated: false)
@@ -543,6 +544,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         } else if newIDs == oldIDs {
             layout.setHeights(heights, width: width)
+            // Rows that changed shape (a cover closing or opening) in cells UIKit keeps off
+            // screen take the new one before a scroll brings them back (`reconfigureKept`).
+            reconfigureKept(new.indices.lazy.filter { old[$0].height != new[$0].height || old[$0].cover != new[$0].cover })
             // A key change accepted: its card folds into one line and what is below follows it.
             // The same for an accepted request: what waited goes, its clocks leave and the rows
             // close up.
@@ -832,6 +836,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             if settlingCovers { cell.endCoverNow() }
         }
+    }
+
+    /// Rows changed in place that are not on screen. UIKit may still hold a cell for one (a
+    /// prefetched cell, or one that just left the screen) and bring it back as it was, without
+    /// asking for it again: after Hide Again, a shown message, or a cover the size of one. The
+    /// visible cells are the caller's.
+    func reconfigureKept(_ indices: some Sequence<Int>) {
+        let visible = Set(collectionView.indexPathsForVisibleItems)
+        let kept = indices.compactMap { index -> IndexPath? in
+            let path = IndexPath(item: index, section: 0)
+            return rows.indices.contains(index) && !visible.contains(path) ? path : nil
+        }
+        guard !kept.isEmpty else { return }
+        UIView.performWithoutAnimation { collectionView.reconfigureItems(at: kept) }
     }
 
     private var mediaContext: ChatMediaContext {

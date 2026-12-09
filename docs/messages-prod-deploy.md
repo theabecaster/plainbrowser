@@ -54,6 +54,8 @@ breaks. `plain-server check-config` runs that check alone (section 9).
 | `PLAIN_DB_VOLUME_BYTES` | The Postgres volume size in bytes (required; the `disk` check) |
 | `PLAIN_BLOCKED_WORDS` | The Site Comments word list, private: base64 of the gzip of the list (required; section 10). `builtin` runs the public built-in list. Malformed or unset: the deploy stops before migrating |
 | `PLAIN_REPORT_ALERT_EMAIL` | Optional. The operator's address for report alerts and the daily digest (moderation §6.1a). Unset: no email, one start log line says so. It must receive mail; see `docs/moderation-cli.md`, "Receiving mail at plainbrowser.com" |
+| `PLAIN_MOD_NOTICES` | Moderation notices (docs/research/mod-notices-design.md §12): `off` (default: the app's four notices routes answer 404, nothing is sent), `routes` (the routes answer; R1 to R3), `all` (also the account push and the ban emails; R4, only after the privacy sentence about that email is published). Decisions are recorded whatever it says |
+| `PLAIN_OPERATOR` | Optional, for `plain-server` commands: who decides, recorded on every decision and appeal answer (`decided_by`, `answered_by`). Unset: `owner` |
 | `GET_PLAIN_URL` | The public TestFlight link (later the App Store link). Unset: `/get` says Plain isn't available yet |
 | `RAILWAY_HEALTHCHECK_TIMEOUT_SEC` | Unset (300) |
 

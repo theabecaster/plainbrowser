@@ -7,7 +7,7 @@ appeal".
 
 Related lanes, not repeated here: `report-alerts` (operator email alerts, auto-hold, rule 11,
 `--json`, `docs/moderation-cli.md`, migration `0030`) and `mod-tui` (`tools/plain-mod`). This
-lane adds the affected person's side and the operator commands it needs. Its migration is `0031`.
+lane adds the affected person's side and the operator commands it needs. Its migration is `0032` (`0031` is reserved for `new-device-journey`).
 
 ## 1. What exists (origin/dev ec890a58)
 
@@ -265,7 +265,7 @@ the `comments` commands: `report-alerts`' contract and `mod-tui` must follow.
 
 ## 6. Server
 
-**Tables (migration `0031_mod_events.sql`, additive; `report-alerts` holds `0030`).**
+**Tables (migration `0032_mod_notices.sql`, additive; `report-alerts` holds `0030`, `new-device-journey` `0031`).**
 
 ```
 mod_events
@@ -622,7 +622,7 @@ suspend or end accounts that break these terms or the law." with:
 
 Not started: the lead reads this design first (owner, 2026-12-09).
 
-1. **Server; the app routes behind the flag.** Migration `0031` and the backfill; events from
+1. **Server; the app routes behind the flag.** Migration `0032` and the backfill; events from
    hold, automatic hold, remove, ban; reversals; `--silent`, `unsilence`, `--mistake`;
    `--account` and `--rev`; the no-op `ban` on a banned account and the refused second removal;
    the four routes; `report_holds`; deletion; retention; `status` and `notices backfill`
@@ -788,7 +788,31 @@ contract, none in the approach. **The fixes below have not been reviewed again.*
 | Upholding a hidden comment's appeal dropped the operator's answer | Fixed: no answer or note there; the removal is the answer (§5) |
 | Minor: outbox lock order, lingering `report_holds`, where a ban's `basis` comes from, the email row's key, `auto` after a removal | Fixed (§5, §6) |
 
-## 15. Sources
+## 15. As built (2026-12-09, server step 1 and the server halves of steps 4 and 5)
+
+Where the build differs from the text above, and why:
+
+- `PLAIN_MOD_NOTICES` takes `off` (default), `routes` or `all`: one variable for R1 to R3
+  (routes) and R4 (push and email), so the push and email never start before the email privacy
+  sentence is published.
+- `report_holds` keys on `(report_id, event_id)` with a cascade from the decision, not an
+  `owner` text. `mod_outbox` has one push row per decision revision (the sender fans out to the
+  account's signed-in devices at send time) instead of one per device; its unique key is
+  `(event_id, rev, channel)`. `mod_appeals` has `alerted_at` for the operator's alert mail.
+- The reporter's entry (step 5) is a `mod_events` row of kind `report` with `outcome` `acted` or
+  `no_action`, state `closed`, quiet; `Notice` gains `outcome`. It holds the report's site for a
+  comment report, nothing for a Messages report.
+- `--mistake` retracts only while no app ever acknowledged any revision of the decision
+  (`seen_rev = 0`), not only the current one: a person who saw "Comment Hidden" is told of the
+  reversal.
+- The comment commands now write the author's account id into `ops_log` (ids only), so
+  `account history`'s 12-month counts and `Repeat` count holds and removals.
+- Appeals reach the operator by email only (owner, 2026-12-09: no push to his phone): the report
+  alert mail and the daily digest, by decision id, kind, age and handle.
+- A hidden decision whose comment row is gone (its thread expired) no longer counts as a
+  standing restriction for retention.
+
+## 16. Sources
 
 - DSA text: https://eur-lex.europa.eu/eli/reg/2022/2065/oj (Official Journal, 2022-10-27).
   Recitals 8, 13, 14, 54, 55: https://www.eu-digital-services-act.com (read 2026-12-09).

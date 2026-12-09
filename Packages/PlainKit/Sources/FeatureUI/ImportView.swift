@@ -123,8 +123,6 @@ public struct ImportView: View {
         if model.offersSystemImport {
             Section {
                 action("Choose Browser or File…", id: "import.chooseBrowser") { model.chooseFromBrowser() }
-            } footer: {
-                SettingsFooter(Wording.importBrowserFooter)
             }
         } else {
             Section {
@@ -146,8 +144,6 @@ public struct ImportView: View {
             }
             Section {
                 action("Choose File…", id: "import.chooseFile") { model.chooseFiles() }
-            } footer: {
-                SettingsFooter(Wording.importFilesFooter)
             }
         }
         if shownPhase == .reading, model.showsProgress {
@@ -196,7 +192,8 @@ public struct ImportView: View {
                 }
             }
         } footer: {
-            SettingsFooter(model.summaryFooter)
+            // Where the pages go, when that isn't this window's own list.
+            if !model.summaryFooter.isEmpty { SettingsFooter(model.summaryFooter) }
         }
         Section {
             if shownPhase == .importing {

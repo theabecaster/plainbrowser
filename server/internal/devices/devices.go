@@ -59,6 +59,9 @@ type Service struct {
 	Stream        StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
+	// ReportStored is called after a report commits (the alert job's
+	// wake). It must not block. Nil: nothing.
+	ReportStored func()
 }
 
 var b64 = base64.RawURLEncoding.Strict()

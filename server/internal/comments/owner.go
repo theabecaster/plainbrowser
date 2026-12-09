@@ -3,6 +3,7 @@ package comments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,6 +76,103 @@ func Hold(ctx context.Context, pool db.Beginner, id ids.ID) error {
 		}
 		return setState(ctx, tx, c, root, "held")
 	})
+}
+
+// HoldRule is the automatic hold (moderation §5.5): a visible comment is
+// held once Reporters counted accounts have an open report of it. A
+// reporter counts when its account is active, not banned, at least MinAge
+// old when it reported, and not blocked by the comment's author (a
+// person the author blocked is in a quarrel with them, not a neutral
+// reader). At most PerDay automatic holds a UTC day. Reporters 0: off.
+type HoldRule struct {
+	Reporters int
+	MinAge    time.Duration
+	PerDay    int
+}
+
+// AutoHoldCommand is the ops_log command of an automatic hold. Its note is
+// the comment id, then why.
+const AutoHoldCommand = "comments auto-hold"
+
+// counted is the rule's test of one open report r (with its reporter's
+// account a) of a comment whose author is c.account_id.
+const counted = ` r.state = 'open' AND a.state = 'active' AND a.banned_at IS NULL
+	AND a.created_at <= r.created_at - $2::interval
+	AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker = c.account_id AND b.blocked = r.reporter) `
+
+func interval(d time.Duration) string { return fmt.Sprintf("%d seconds", int64(d/time.Second)) }
+
+// countedReporters counts the reporters of a comment the rule counts.
+func countedReporters(ctx context.Context, q db.Querier, c *row, minAge time.Duration) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(DISTINCT r.reporter) FROM comment_reports r JOIN accounts a ON a.id = r.reporter
+		JOIN comments c ON c.id = r.comment_id WHERE r.comment_id = $1 AND`+counted, c.ID, interval(minAge)).Scan(&n)
+	return n, err
+}
+
+// AutoHold holds a visible comment that the rule's count of reporters
+// reached, and writes why in ops_log, in one transaction under the
+// comment's locks. It reports whether it held the comment. A comment
+// that is not visible, or a day that used its holds, is left alone.
+func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, now time.Time) (bool, error) {
+	if rule.Reporters < 2 {
+		return false, nil
+	}
+	held := false
+	err := move(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+		held = false
+		if c.State != "visible" || c.Account == nil {
+			return nil
+		}
+		n, err := countedReporters(ctx, tx, c, rule.MinAge)
+		if err != nil || n < rule.Reporters {
+			return err
+		}
+		// The day's cap, counted from the log under a lock of its own, so
+		// two holds at once cannot both take the last one.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('plain-auto-hold'))`); err != nil {
+			return err
+		}
+		day := now.UTC().Truncate(24 * time.Hour)
+		var today int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM ops_log WHERE command = $1 AND at >= $2`, AutoHoldCommand, day).Scan(&today); err != nil {
+			return err
+		}
+		if rule.PerDay > 0 && today >= rule.PerDay {
+			return nil
+		}
+		if err := setState(ctx, tx, c, root, "held"); err != nil {
+			return err
+		}
+		why := fmt.Sprintf("%s: %d reporters (accounts %d+ days old, active, not banned, not blocked by the author)",
+			c.ID, n, int(rule.MinAge/(24*time.Hour)))
+		if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, note) VALUES ($1, $2, $3)`, now, AutoHoldCommand, why); err != nil {
+			return err
+		}
+		held = true
+		return nil
+	})
+	if errors.Is(err, ErrNoComment) {
+		return false, nil
+	}
+	return held, err
+}
+
+// AutoHoldDue lists the visible comments the rule's count of reporters
+// reached, oldest report first: the candidates for AutoHold (the alert
+// job's sweep). Reports the rule does not count never fill the list.
+func AutoHoldDue(ctx context.Context, q db.Querier, rule HoldRule) ([]ids.ID, error) {
+	if rule.Reporters < 2 {
+		return nil, nil
+	}
+	rows, err := q.Query(ctx, `SELECT r.comment_id FROM comment_reports r JOIN accounts a ON a.id = r.reporter
+		JOIN comments c ON c.id = r.comment_id WHERE c.state = 'visible' AND`+counted+`
+		GROUP BY r.comment_id HAVING count(DISTINCT r.reporter) >= $1
+		ORDER BY min(r.created_at), r.comment_id LIMIT 100`, rule.Reporters, interval(rule.MinAge))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 }
 
 // Remove moves a comment to removed, for good, and closes its reports.

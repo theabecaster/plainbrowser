@@ -119,7 +119,7 @@ func TestPostRules(t *testing.T) {
 	e.want(e.tryPost(ana, host, "the first"), 201, "")
 
 	// The word filter, by whole words, after width, case, accents and
-	// punctuation are folded away (wordfilter_test.go has the rules).
+	// punctuation are folded away (wordlist/filter_test.go has the rules).
 	e.app.Cmts.SetBlockedWords([]string{"Zz-Bad Token"})
 	e.want(e.tryPost(ana, host, "you ZZ-bad ＴＯＫＥＮ!"), 422, "blocked_text")
 	e.want(e.tryPost(ana, host, "you zz b.a.d tokens"), 422, "blocked_text")

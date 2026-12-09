@@ -11,6 +11,134 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Message or Unblock as things stand, with Report… and Block in its •••; one's own opens one's
   Passport; signed out, the sign-in first. Opening it sends nothing. docs/decisions.md, "Site
   Comments: a tap on a person".
+- **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
+  there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
+  don't remove features, just think about it and clean it up; seems a bit complex right now."
+  Built on branch `settings-clean`, for the next TestFlight once merged: the person leads
+  Settings (their picture, name and @username; signed out, "Messages" and the sign-in page's
+  line), and a tap opens the same Passport Messages opens. The eleven one-row cards are six
+  grouped cards (how you browse, how it looks, what Plain keeps, About, then Clear History and
+  Data alone at the end), each row with its glyph; Page Appearance's "Off" reads "Original".
+  Nothing was removed and nothing takes a tap more. docs/ui-reference.md, "Settings"; decision:
+  "Settings, simplified: the person first, rows in cards".
+
+- **Holding a message in a group makes the person's profile picture disappear; review that whole
+  UI (owner, 2026-12-09, TestFlight):** fixed on branch `msg-hold-menu`, for the next TestFlight
+  once merged. The hold lifted the whole row, cut to the bubble's outline, so everything else in
+  the row went the moment the press was felt, half a second before the blur: the sender's face
+  and name, the state under the message, the faces of who read it. After the menu closed the
+  row stood for about 0.7 s with bare text (no bubble, no face) until the system gave it back.
+  Now only the message lifts; the rest of the row stays and blurs with the conversation, and is
+  there when the blur clears. What the review found (file and line on dev 0e2eb38b), all fixed
+  here:
+  1. `ConversationViewController.swift:1585`: the preview's view was the cell's whole
+     `contentView` with the bubble as its visible path. Fix: the message's own parts live in
+     `ChatMessageCell.liftView`, and that view is what lifts; the face, name, footer, seen faces
+     and earlier versions are outside it.
+  2. Same line, on the way back: the row showed text with no bubble, face or name for about
+     0.7 s after the blur cleared (the system returns the lifted view only when it reports the
+     close over). Fixed by 1: the row keeps everything but the message, and the message lands
+     on it.
+  3. `ConversationViewController.swift:1555` and `:1562`: the message came back to whatever
+     row sat at the index path the menu opened on. Fix: the row is found by the message's id.
+  4. `ConversationViewController.swift:635` and `:700`: a message that arrived (or a row that
+     went) while the menu was up reloaded the list, which hands the lifted row's cell to
+     another message under the menu. Fix: no row comes or goes from the press until the system
+     reports the menu's close over; those rows show then (`rowsAfterMenu`). Hide covers the
+     waiting rows too. Changes in place
+     (a reaction, who read it) still show at once.
+  5. `ConversationViewController.swift:1574`: text with no bubble (emoji alone) lifted as a
+     square with a shadow around it. Fix: no shadow path where there is no plate.
+  6. No signpost on the hold (AGENTS.md). Added: `messages.menu.lift`, `messages.menu.drop`.
+  Found and not fixed, each needs its own lane:
+  7. On the Duo's outer screen (simulator), a hold with the keyboard down brings the keyboard
+     up over the menu and the held message; with the keyboard up it steps aside as designed.
+     dev does the same (`build/msg-hold-menu-proof/matrix/duo-outer-keyboard-over-menu.png`);
+     no field reports the focus while the menu is up, so the cause is not known yet. To check
+     on a Duo first: the simulator may be alone in this.
+  8. A reaction picked from the menu, Undo Send's row and the keyboard's return show about
+     0.7 s after the blur clears: the system keeps the lifted message until it reports the
+     close over (`messages.menu.drop`, 0.97 s). As on dev. Sooner needs a close that does not
+     fly the message back, or a preview of Plain's own.
+  Left as it is, on purpose: the system places the lifted message beside its menu (a few points
+  to the side, more near the screen's edges, a message taller than the screen scaled to fit),
+  plays the lift's haptic and crossfades under Reduce Motion; Plain adds nothing to those. The
+  menu's items and order did not change (docs/state-rules.md). docs/decisions.md, "A held
+  message lifts by itself".
+
+- **Signing in on another phone read as stuck (owner, 2026-12-09: "I must be able to log in
+  from another device like this and the keys thing needs to fix itself… we can't release like
+  this"; later "it seemed kind of stuck; this whole experience needs to be improved"):** step 1
+  built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
+  "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
+  and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
+  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
+  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
+  device without the account key".
+- **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
+  screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
+  was the system Paste button, shown when another app copied the link: the row sized its slot
+  from the button's size when the button was made, which the system reports as zero until it
+  has drawn its label, then clipped it, so only 4 pt of the capsule's right end showed (and only
+  that sliver took a tap). The slot now takes the button's size whenever the system reports
+  it, nothing clips it, the title truncates beside it, and at the accessibility text sizes the
+  button stops growing so the title keeps its room. Captures never showed it: test runs
+  hide the Paste button (their pasteboard is private); `-PlainFixtureForeignLink` now shows it.
+  docs/decisions.md, "Open Copied Link's Paste button is whole".
+- **Settings > AutoFill is too wordy (owner, on the Duo, 2026-12-09):** "the UI in the AutoFill
+  screen is too wordy, find a more elegant way… it's info the user isn't even asking about at the
+  moment, might create doubt" and "I don't like the hints under the sections, just provide the
+  feature; if the user wants all that info they can go to the privacy policy or whatever." Built
+  on branch `autofill-quiet`, for the next TestFlight once merged: Settings > AutoFill and its
+  editors have no footers; the one line left is "Set a passcode to save cards.", only on a device
+  with no passcode; the card editor says only what is wrong with what was typed. The same rule
+  took the hints off the rest of Settings (Search Engine, Tab Layout, Archive Tabs, Appearance, Page
+  Appearance, AutoFill's row, Privacy Report and its report, App Icon, Import, Clear History and
+  Data). Left: Tab Layout's "This screen is too narrow for a tab list." on a narrow screen, the
+  custom engine's "%s" line, Import's Safari step and destination, About's license. The AutoFill
+  editors keep each field's name above a filled field. The rule is in
+  docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
+- **Post View for links from outside Plain may come back (2026-12-09):** for 1.0 a post's link
+  that another app (or a widget, Shortcuts, Spotlight, Handoff) hands to Plain loads its real
+  page. Owner: "Real page for outside links." Apple's rule for a default browser asks for the
+  destination itself, and the entitlement is not worth a test. If Apple turns out to be fine
+  with it (ask App Review, or see another default browser do it), Post View for outside links
+  can return: `PostViewRules.Navigation.isFromOutside` is the one switch. Nothing on such a page
+  offers Post View today (there is no "Show Post"); an offer in the pill, like Reader's, would
+  be the calm way back. docs/decisions.md, "Post View: a link from outside loads its page".
+- **Delete Account on the Passport: a more elegant style (2026-12-09):** built on branch
+  `delete-account-style` (on top of `delete-account-fix`), for the next TestFlight once merged.
+  Sign Out keeps its card; Delete Account is now quiet red words under it, no fill or card, the
+  last thing on the screen and set apart so it is never hit by mistake. Its confirmation is
+  unchanged. docs/decisions.md, "Delete Account as quiet red words".
+- **Delete Account stuck at the code (2026-12-09, release blocker, App Review account):** fixed
+  on branch `delete-account-fix`, for the next TestFlight once merged. The code alert came up
+  with its field and buttons disabled on every email account. Now the code, Delete Account and
+  Cancel always work, a wrong code is asked again, and closing the Passport stops it at any
+  step. docs/decisions.md, "Delete Account: the code step could not be answered".
+- **The side pane's top wastes a row on the Duo's inner screen (owner, 2026-12-09):** built on
+  branch `side-pane-top`, for the next TestFlight once merged. In landscape with the pane at Half
+  or wider its header (picker, Full Width, ×) is on the address bar's row, ending 16 pt before
+  the clock and battery, and its content starts 48 pt higher. At Narrow (30%) and upright the
+  whole header does not fit beside them and stays under them, as before. Device check: inner
+  screen, pane at Half on Messages, then Narrow, then upright. docs/decisions.md, "The side
+  pane's header on the status line".
+
+- **A picture can't be pasted into a message (TestFlight friend, 2026-12-09):** built on branch
+  `paste-image`, for the next TestFlight once merged. Paste in a chat's field now takes photos
+  and videos (from Photos, Safari, a screenshot's Copy; several at once): they wait in the
+  tray as picked ones do, and words pasted beside them go into the field. ⌘V and, on an iPad, a
+  drop do the same. docs/decisions.md, "Messages: pasting photos into the composer".
+
+- **The share extension is bulky; sending should come first (owner, 2026-12-09):** "the share
+  extension UI can be made more elegant; the buttons are huge right now and the share in Plain
+  Messages should be the top priority". Built on branch `share-sheet-design`, pushed, not merged.
+  "Plain" in another app's share sheet is now a paper card at the screen's foot over the dimmed
+  app, as tall as what it holds: the link as one compact line, the people filling the card (56 pt
+  faces, four to a phone's row), search only past three rows of them; Read Later and Add to
+  Favorites are two quiet capsules at the card's foot, and that place becomes the note with Send
+  inside it once someone is picked. Outcomes show in place by symbol and motion. Every feature
+  kept. docs/decisions.md, "Share sheet: a card sized to its content".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for
@@ -131,7 +259,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   batch again before the 15 s rest.
 - **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
   on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
-  gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
+  gets implemented properly then". It no longer gates 1.0 (owner, 2026-12-09: "I think we can
+  release now and quickly release hotfixes after"): 1.0 goes to App Review without it, and it
+  ships in the first update after Apple grants it. The checklist (what to switch on, which
   paths change, what to test): docs/research/messages-notifications.md §13, "When the filtering
   entitlement arrives (N86APMPNY9): checklist".
 - **Reactions quote the message like iMessage (2026-12-07):** partly done. Owner: "make

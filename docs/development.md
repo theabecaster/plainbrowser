@@ -461,17 +461,19 @@ runs only: no drag lift under the menu).
 
 ## TestFlight
 
-Every TestFlight build keeps version 0.1.0 with a new build number: a new version would put each build through a full Beta App Review, while builds of a known version pass at once (owner, 2026-12-07). The App Store version is 1.0.0, set by hand.
+Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). The version is `1.0` since 2026-12-09, the App Store version's string (it was 0.1.0 for every build before). Change it only when App Store Connect closes a version: once 1.0 is approved, it takes no more builds of 1.0 or lower, so the next build needs `1.0.1` (a hotfix) or `1.1`, with a matching App Store version.
 
-Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, `main`, and a TestFlight build, quickly.
+Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; `main` moves only for an App Store release candidate (owner, 2026-12-09).
 
-`scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--dry-run]` ships the current checkout:
+`scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--app-store] [--dry-run]` ships the current checkout:
 
 1. It archives a Release build on this Mac (or on Xcode Cloud, see below) and uploads it with the App Store Connect API key.
 2. It waits until App Store Connect marks the build `VALID` (up to 45 minutes).
 3. It sets "What to Test" from the notes file.
 4. For an external group, it submits the build to Beta App Review and waits for approval (up to 2 hours).
 5. It adds the build to the group.
+
+`--app-store` also puts the build on the App Store version: after step 2 it finds the iOS version whose string is `MARKETING_VERSION`, refuses unless that version is open for edits (Prepare for Submission, or rejected) and the build's own version matches, replaces the build that was there, and reads it back. It never submits for review and never releases; the owner does both in App Store Connect (`docs/app-store-submission.md`, "The 1.0 build"). With `--dry-run` it prints the version and the build it has now.
 
 It reads `ASC_KEY_ID`, `ASC_ISS`, `ASC_KEY`, `TESTFLIGHT_APP_ID` and `TESTFLIGHT_GROUP_ID` from the environment or `scripts/local.env` (see `scripts/local.env.example`). `--dry-run` checks the key, app and group with read-only calls. `scripts/asc.mjs METHOD PATH [BODY]` makes one App Store Connect API call for anything else.
 

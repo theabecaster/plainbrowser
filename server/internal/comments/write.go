@@ -175,7 +175,13 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if err := writable(mode); err != nil {
 			return err
 		}
-		// Filters.
+		// Filters. The word filter's refusals are counted (after the
+		// rollback, below), and an account past the day's limit is
+		// refused before the filter runs, so a list cannot be read out
+		// by probing it word by word.
+		if err := ratelimit.Check(ctx, tx, now, limBlockedText, idKey(sess.Account)); err != nil {
+			return err
+		}
 		if s.blockedWord(body) {
 			return errBlockedText
 		}
@@ -275,10 +281,43 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if db.IsUnique(err, "comments_pkey") {
 			return errIDReused // another account took the id meanwhile
 		}
+		if errors.Is(err, errBlockedText) {
+			return s.countBlockedText(ctx, sess.Account)
+		}
 		return err
 	}
 	httpx.WriteJSON(w, http.StatusCreated, out)
 	return nil
+}
+
+// limBlockedText is the probing limit (docs/research/private-tuning-design.md
+// §2): an account's blocked_text refusals in a UTC day. Past it, posting
+// answers 429 rate_limited until the next day, which the app shows as "You
+// can post again in …". A person rarely trips the filter this often.
+var limBlockedText = ratelimit.Rule{Bucket: "comment_blocked", Limit: 10, Window: 24 * time.Hour}
+
+// countBlockedText counts a blocked_text refusal in its own committed
+// statement, after the post's transaction rolled back (so it holds no second
+// connection, as auth's failure counters), and independent of the request's
+// cancellation. The count is a reservation (one statement looks and
+// counts), so concurrent refusals never answer blocked_text more than the
+// limit allows: past it, the refusal answers the limit's 429 instead. A
+// refusal that cannot be counted answers a server error, never
+// blocked_text: an uncounted refusal would be a free probe.
+func (s *Service) countBlockedText(ctx context.Context, account ids.ID) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := ratelimit.Reserve(ctx, s.Pool, s.now(), limBlockedText, idKey(account))
+	var limited *httpx.Error
+	switch {
+	case err == nil:
+		return errBlockedText
+	case errors.As(err, &limited):
+		return limited
+	default:
+		s.Log.Error("blocked_text count failed", "bucket", limBlockedText.Bucket)
+		return httpx.ErrInternal
+	}
 }
 
 func pathID(r *http.Request) (ids.ID, error) {
@@ -478,8 +517,8 @@ func (s *Service) HandleUnlike(w http.ResponseWriter, r *http.Request) error {
 
 // HandleReport is POST /v1/comments/{id}/report (§10). One report per
 // reporter per comment: a repeat, with any report_id, answers the first
-// and changes nothing. A report never hides anything by itself. It works
-// in every mode.
+// and changes nothing. One report never hides anything by itself; the
+// automatic hold needs several (moderation §5.5). It works in every mode.
 func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -567,10 +606,23 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// After the commit, the owner push. A failure never fails the report.
-	if stored && s.OwnerPush != nil {
-		if err := s.OwnerPush(context.WithoutCancel(ctx)); err != nil {
-			s.Log.Error("comment report", "kind", "owner_push")
+	// After the commit: the automatic hold, the owner push and the alert
+	// job's wake. A failure never fails the report; the alert job tries
+	// the hold again within a minute.
+	if stored {
+		bg := context.WithoutCancel(ctx)
+		hctx, cancel := context.WithTimeout(bg, 5*time.Second)
+		if _, err := AutoHold(hctx, s.Pool, id, s.Hold, s.now()); err != nil {
+			s.Log.Error("comment report", "kind", "auto_hold")
+		}
+		cancel()
+		if s.OwnerPush != nil {
+			if err := s.OwnerPush(bg); err != nil {
+				s.Log.Error("comment report", "kind", "owner_push")
+			}
+		}
+		if s.ReportStored != nil {
+			s.ReportStored()
 		}
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"report_id": answer, "status": "received"})
@@ -656,3 +708,6 @@ func (s *Service) HandleLiked(w http.ResponseWriter, r *http.Request) error {
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
+
+// idKey is an account id as a rate_limits key.
+func idKey(id ids.ID) []byte { return id[:] }

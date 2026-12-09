@@ -103,6 +103,9 @@ public final class PassportHost {
     private var emailDraft: PassportFlow.EmailDraft?
 
     public var isInstalled: Bool { service != nil }
+    /// The account the Passport shows, for Settings' first row: the same one, so the row and the
+    /// Passport never disagree. Nil until installed.
+    public var installedService: (any PassportService)? { service }
 
     /// - Parameter presenter: the view controller the Passport's sheet goes over (the window's
     ///   root); asked each time, so it follows the active window.
@@ -293,8 +296,13 @@ public final class PassportHost {
     /// `motion-return`, `motion-out`, `motion-ended`),
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
     /// installed by the shell), and People Nearby's states on a scripted radio: `nearby-ask`,
-    /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`.
+    /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`, and
+    /// Delete Account's fresh sign-in: `delete-email` (code 123456), `delete-review` (an App
+    /// Review account: no email, its fixed code 731942), `delete-apple`, `delete-slow` (every call
+    /// takes 5 s), `delete-offline` (the code can't be sent). `setup-list`: a phone without the
+    /// account key, installed but not shown, for the Messages list's Start Fresh to open.
     public static let debugArgument = "-PlainPassport"
+    public static let listDebugScenario = "setup-list"
 
     public static var debugScenario: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -330,6 +338,16 @@ public final class PassportHost {
         case "deleted": service.show(.signedOut, end: .accountDeleted)
         default: break
         }
+        // Delete Account's fresh sign-in, by the account's kind.
+        if name.hasPrefix("delete-") {
+            if name != "delete-apple" { service.show(service.account, method: .email) }
+            switch name {
+            case "delete-review": service.script.emailCode = "731942"
+            case "delete-slow": service.script.delay = .seconds(5)
+            case "delete-offline": service.script.failOn["emailReauthStart"] = .offline
+            default: break
+            }
+        }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
@@ -342,6 +360,8 @@ public final class PassportHost {
         // Site Comments' scripted thread (`-PlainTestComments`) over this Passport: installed, not
         // shown; a tap on a commenter opens their card.
         if name == "comments" { return }
+        // The Messages list opens it (its Start Fresh).
+        if name == Self.listDebugScenario { return }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }

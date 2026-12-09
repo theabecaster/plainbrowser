@@ -156,16 +156,16 @@ private struct PassportEntryHost: UIViewControllerRepresentable {
 // MARK: - Home
 
 /// The signed-in Passport: the card (tap to flip), who scanned it, then rows on the thing they
-/// act on. Destructive rows are last.
+/// act on. Sign Out is the last row; Delete Account, quiet red words apart from it, ends the screen.
 struct PassportHomeView: View {
     @Bindable var coordinator: PassportCoordinator
     var onDone: () -> Void
 
     @State private var showsBack = false
     @State private var tilt = PassportTilt()
-    @State private var confirmsSignOut = false
-    @State private var confirmsDelete = false
-    @State private var confirmsSetUp = false
+    /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
+    /// beside Start Fresh's confirmation or the code alert (`ask(_:)`).
+    @State private var confirming: PassportLeaveConfirmation?
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -177,6 +177,19 @@ struct PassportHomeView: View {
 
     var body: some View {
         List {
+            // A phone without the account key (docs/research/new-device-keys.md §3): what is
+            // happening and the one action, first on the screen, above the card, so it is never
+            // under the fold or mistaken for one more row.
+            if let setup = home.setup {
+                Section {
+                    setupRows(setup)
+                } footer: {
+                    if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
+                }
+                .paperRows()
+                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
+            }
+
             Section {
                 VStack(spacing: Spacing.m) {
                     // Signed out, the account goes before the screen does: the card it had stays
@@ -198,18 +211,6 @@ struct PassportHomeView: View {
                 .listRowInsets(EdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-            }
-
-            // A phone without the account key (review B3): the wait, then the choice, in words a
-            // first-time user follows. Never a silent "setting up".
-            if let setup = home.setup {
-                Section {
-                    setupRows(setup)
-                } footer: {
-                    if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
-                }
-                .paperRows()
-                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
             }
 
             // The card's text is a fixed object's; at the accessibility sizes these rows say it
@@ -286,7 +287,7 @@ struct PassportHomeView: View {
             }
 
             Section {
-                Button { confirmsSignOut = true } label: {
+                Button { ask(.signOut) } label: {
                     HStack {
                         Text("Sign Out")
                         Spacer()
@@ -294,41 +295,76 @@ struct PassportHomeView: View {
                     }
                 }
                 .accessibilityIdentifier("passportSignOut")
-                .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: $confirmsSignOut, titleVisibility: .visible) {
-                    Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
-                }
-                Button { confirmsDelete = true } label: {
-                    HStack {
-                        Text("Delete Account").foregroundStyle(Style.destructive)
-                        Spacer()
-                        if home.leaving == .delete { ProgressView() }
-                    }
-                }
-                .accessibilityIdentifier("passportDelete")
-                .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: $confirmsDelete, titleVisibility: .visible) {
-                    Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
-                }
-                // An email account confirms with a fresh code (docs/messages-auth.md §4A).
-                .alert("Enter the code we just emailed you", isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0 { home.answerEmailCode(nil) } })) {
-                    TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
-                        .textContentType(.oneTimeCode)
-                        .keyboardType(.numberPad)
-                    if home.emailCodePurpose == .delete {
-                        Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
-                    } else {
-                        Button("Continue") { home.answerEmailCode(home.emailCodeText) }
-                    }
-                    Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
-                } message: {
-                    Text(home.emailCodePurpose == .delete ? "To delete your account, confirm it's you." : "To set up Messages on this \(deviceName), confirm it's you.")
-                }
             } footer: {
-                if let line = home.leaveLine { Text(line).foregroundStyle(Style.inkSecondary) }
+                // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
+                // can be red"): quiet red words, last on the screen and apart from Sign Out,
+                // centered under the cards, as the card at the top is. Never in a menu: App Store
+                // 5.1.1(v) asks for it in the app, where people look for it. In the footer, not a
+                // row: a row's button takes taps across the row's whole width; here only the words
+                // and their margin do.
+                VStack(spacing: Spacing.xs) {
+                    Button { ask(.delete) } label: {
+                        Text("Delete Account")
+                            // The wait shows beside the words, so they never move.
+                            .overlay(alignment: .leading) {
+                                if home.leaving == .delete {
+                                    ProgressView().controlSize(.small).fixedSize()
+                                        .alignmentGuide(.leading) { $0[.trailing] + Spacing.s }
+                                }
+                            }
+                    }
+                    .buttonStyle(QuietDestructiveButtonStyle())
+                    .accessibilityLabel(Text("Delete Account"))
+                    .accessibilityIdentifier("passportDelete")
+                    if let line = home.leaveLine {
+                        Text(line)
+                            .font(.footnote)
+                            .foregroundStyle(Style.inkSecondary)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("passportLeaveLine")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                // Apart from Sign Out, so a tap meant for it never lands here.
+                .padding(.top, Spacing.xl * 2)
+                .padding(.bottom, Spacing.l)
             }
             .paperRows()
-            .disabled(home.leaving != nil)
+            // Start Fresh running holds the fresh sign-in and its code alert: no Delete Account
+            // or Sign Out meanwhile.
+            .disabled(home.leaving != nil || home.isSettingUpAgain)
+        }
+        // Every question lives on the screen, never on a row that comes and goes or is disabled
+        // (an alert or dialog takes the enabled state of the view it hangs on): Sign Out's and
+        // Delete Account's confirmations, Start Fresh's (asked from here or from outside, the
+        // Messages list), and the code alert below. Only one is ever up.
+        .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
+        }
+        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
+            Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
+        }
+        .task(id: home.wantsStartFresh) {
+            guard home.wantsStartFresh else { return }
+            // The sheet's own arrival first.
+            try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
+            guard !Task.isCancelled else { return }
+            home.showStartFreshIfWanted(othersAsk: confirming != nil)
+        }
+        .onChange(of: home.setup) { _, setup in if setup != .keyMissing { home.startFreshSettled() } }
+        .confirmationDialog(
+            MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
+        ) {
+            Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(MessagesWording.startFreshWarning(isPad: isPad))
         }
         .tint(Style.ink)
+        // On the screen, never on a row: the Delete Account row is disabled while it runs, and an
+        // alert hung on it came up with its field and buttons dead (owner, 2026-12-09). A row
+        // scrolled away would not show it at all (Start Fresh asks from the top).
+        .modifier(PassportEmailCodeAlert(home: home, deviceName: deviceName))
         .onGeometryChange(for: CGFloat.self) { PassportCardMetrics.width(in: $0.size.width) } action: { cardWidth = $0 }
         .paperSheet()
         .sheetTitle("Passport", onDone: onDone)
@@ -381,37 +417,38 @@ struct PassportHomeView: View {
         return name.isEmpty ? ((home.account ?? leavingAccount)?.handle ?? "") : name
     }
 
-    private var deviceName: String {
-        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// Sign Out or Delete Account tapped: its confirmation, unless another question is up or one
+    /// of them, or Start Fresh, is running.
+    private func ask(_ confirmation: PassportLeaveConfirmation) {
+        guard confirming == nil, !home.asksStartFresh, !home.asksForEmailCode, home.leaving == nil, !home.isSettingUpAgain else { return }
+        confirming = confirmation
     }
 
-    /// The setup rows (review B3, N4): what is happening in words a first-time person follows,
-    /// then the choice when the key did not come, or Try Again with too many devices.
+    private func confirmationBinding(_ confirmation: PassportLeaveConfirmation) -> Binding<Bool> {
+        Binding(get: { confirming == confirmation }, set: { if !$0, confirming == confirmation { confirming = nil } })
+    }
+    private var deviceName: String { isPad ? "iPad" : "iPhone" }
+
+    /// The setup rows (docs/research/new-device-keys.md §3): what is happening in words a
+    /// first-time person follows; Start Fresh, the one filled button, when the key is not here;
+    /// or Try Again with too many devices.
     @ViewBuilder private func setupRows(_ setup: ChatSetup) -> some View {
         PassportSetupStatus(setup: setup)
             .accessibilityIdentifier(Self.setupIdentifier(setup))
+            .listRowSeparator(setup == .keyMissing ? .hidden : .automatic, edges: .bottom)
         switch setup {
         case .publishing, .waitingForKey:
             EmptyView()
         case .keyMissing:
-            Button { home.keepWaiting() } label: { row(MessagesWording.checkAgain, "arrow.clockwise") }
-                .accessibilityIdentifier("passportSetupWait")
-                .disabled(home.isSettingUpAgain)
-            Button { confirmsSetUp = true } label: {
-                HStack {
-                    row("Set Up on This \(deviceName)", "key")
-                    Spacer()
-                    if home.isSettingUpAgain { ProgressView() }
-                }
+            Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
+                PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
             }
-            .accessibilityIdentifier("passportSetupAgain")
-            .disabled(home.isSettingUpAgain)
-            .confirmationDialog("Set up Messages on this \(deviceName)?", isPresented: $confirmsSetUp, titleVisibility: .visible) {
-                Button("Set Up on This \(deviceName)", role: .destructive) { Task { await home.setUpAgain() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Your other device will be signed out of Messages. Friends will see a notice that your Messages key changed.")
-            }
+            .passportMainButton()
+            .accessibilityIdentifier("passportStartFresh")
+            .disabled(home.isSettingUpAgain || home.leaving != nil)
+            .listRowSeparator(.hidden, edges: .all)
         case .tooManyDevices:
             Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }
                 .accessibilityIdentifier("passportSetupTryAgain")
@@ -432,6 +469,40 @@ struct PassportHomeView: View {
             Text(title).foregroundStyle(Style.ink)
         } icon: {
             Image(systemName: systemImage).foregroundStyle(Style.accent)
+        }
+    }
+}
+
+/// The Passport's leave rows' confirmations (`PassportHomeView.ask(_:)`).
+enum PassportLeaveConfirmation: Equatable { case signOut, delete }
+
+/// An email account's fresh sign-in (docs/messages-auth.md §4A), for Delete Account and Set Up
+/// on This iPhone: the code, then the action. Put it on the screen, outside anything `.disabled`:
+/// an alert takes the enabled state of the view it hangs on. A code that didn't match, or not 6
+/// digits, is asked again with the reason as its message; Cancel always ends the step.
+struct PassportEmailCodeAlert: ViewModifier {
+    var home: PassportHomeModel
+    var deviceName: String
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Enter the code we just emailed you",
+            // Its buttons answer; a dismissal any other way (the Passport closing) is a Cancel.
+            isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0, home.asksForEmailCode { home.answerEmailCode(nil) } })
+        ) {
+            TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
+                .textContentType(.oneTimeCode)
+                .keyboardType(.numberPad)
+                .accessibilityIdentifier("passportEmailCode")
+            if home.emailCodePurpose == .delete {
+                Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
+            } else {
+                Button("Continue") { home.answerEmailCode(home.emailCodeText) }
+            }
+            Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
+        } message: {
+            Text(home.emailCodeHint ?? (home.emailCodePurpose == .delete
+                ? "To delete your account, confirm it's you." : "To start fresh on this \(deviceName), confirm it's you."))
         }
     }
 }

@@ -33,6 +33,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// (`FixedChoices`); tests shorten them.
     var accountKeyWait: TimeInterval = FixedChoices.messagesAccountKeyWait
     var accountKeyPoll: TimeInterval = FixedChoices.messagesAccountKeyPoll
+    /// How long setup rests after the server could not be reached before it tries again by
+    /// itself (`FixedChoices`); nil never retries (tests that count requests).
+    var enrollRetryDelay: TimeInterval? = FixedChoices.messagesEnrollRetryDelay
     /// How long accepted records wait before they go up to the history log (`FixedChoices`);
     /// tests shorten it.
     var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
@@ -79,6 +82,10 @@ struct StoredSession: Codable, Sendable, Equatable {
     var ended: MessagesSessionEnd?
     /// The prekeys of the enrollment request in flight (`enrollmentKey`).
     var enrollmentPrekeys: [SavedPrekey]?
+    /// This phone asked the person what to do without the account key (`.keyMissing`). The ask
+    /// stays across returns to Plain and launches: the short wait before it never runs twice for
+    /// one sign-in (docs/research/new-device-keys.md §3.1).
+    var keyAsked: Bool?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -281,8 +288,14 @@ actor MessagesEngine: MessagesBackend {
     var settingsAgain = false
     var historyFlushing = false
     var historyFlushAgain = false
+    /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
+    var historyFlushPasses: UInt64 = 0
+    var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
     var historyReading = false
     var historyReadAgain = false
+    /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
+    var historyReadPasses: UInt64 = 0
+    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).
@@ -295,6 +308,14 @@ actor MessagesEngine: MessagesBackend {
     /// The one enrollment running; a second resume waits for it instead of starting another.
     var enrollTask: Task<Void, any Error>?
     var setupStep: MessagesSetupStep = .publishing
+    /// The account key the server's list is signed by and this phone lacks, while it asks: what
+    /// the watch below looks for in the Keychain.
+    var keyWanted: (account: ID16, key: Bytes32)?
+    /// Looks for `keyWanted` for as long as the ask is on screen, so a key that iCloud Keychain
+    /// brings late finishes setup by itself (docs/research/new-device-keys.md §3.1).
+    var keyWatch: Task<Void, Never>?
+    /// The next try of a setup the network stopped (`scheduleEnrollRetry`).
+    var enrollRetry: Task<Void, Never>?
     /// Why the session ended (`MessagesSessionEnd`), until read or signed in again. Kept here
     /// too because an account deleted elsewhere leaves no session to keep it in.
     var endNotice: MessagesSessionEnd?
@@ -500,6 +521,8 @@ actor MessagesEngine: MessagesBackend {
         }
         token = raw.map { Base64URL.encode($0) }
         if token == nil { session?.invalid = true }
+        // The ask was on screen when Plain last ran: it is there again at once.
+        if session?.enrolled != true, session?.keyAsked == true { setupStep = .keyMissing }
         if session?.enrolled == true { await openEnrolledStore() }
     }
 
@@ -589,6 +612,7 @@ actor MessagesEngine: MessagesBackend {
             do { try await runEnrollment(replaceKey: false) } catch {
                 Self.logFailure("messages.enroll", error)
                 handleSessionError(error, token: token)
+                scheduleEnrollRetry(after: error)
                 return
             }
         }
@@ -599,6 +623,30 @@ actor MessagesEngine: MessagesBackend {
         // go first: a new phone knows the account's trust before its queue meets a contact.
         syncAccountData()
         startLoops()
+    }
+
+    /// Setup that the network stopped (no answer, a 5xx, a rate limit) tries again by itself
+    /// after a rest, for as long as Plain is in front: "Setting up Messages" never sits on a
+    /// request that failed once (docs/research/new-device-keys.md §4.3). A conflict (another
+    /// device published meanwhile) is tried again too; any other refusal is not.
+    private func scheduleEnrollRetry(after error: any Error) {
+        guard enrollRetry == nil, let delay = config.enrollRetryDelay, let error = error as? APIError,
+              error.isUnknownOutcome || error.status == 429 || error.status == 409
+        else { return }
+        let epoch = sessionEpoch, sleep = config.sleep
+        enrollRetry = Task { [weak self] in
+            await sleep(delay)
+            guard !Task.isCancelled else { return }
+            await self?.retryEnrollment(epoch: epoch)
+        }
+    }
+
+    private func retryEnrollment(epoch: Int) async {
+        // Another session's retry: it ends, and leaves the current one's alone.
+        guard sessionEpoch == epoch else { return }
+        enrollRetry = nil
+        guard active, let session, !session.enrolled || store == nil else { return }
+        await resume()
     }
 
     /// 401 `session_invalid`, 426 and a ban change the account state, whichever call met them

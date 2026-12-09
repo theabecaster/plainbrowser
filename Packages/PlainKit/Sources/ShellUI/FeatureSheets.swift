@@ -162,12 +162,16 @@ public final class FeatureSheets {
     /// Settings, with a single Done button.
     /// - Parameter isTabLayoutAvailable: a tab list fits here; otherwise the Tab Layout row is
     ///   disabled and its footer says why.
-    func settings(isTabLayoutAvailable: Bool = true, onDone: @escaping () -> Void) -> UIViewController? {
+    ///   - passport: the account and the way to the Passport, for Settings' first row; nil where
+    ///     Messages isn't wired.
+    func settings(
+        isTabLayoutAvailable: Bool = true, passport: SettingsPassport? = nil, onDone: @escaping () -> Void
+    ) -> UIViewController? {
         guard let model = makeSettingsModel() else { return nil }
         model.isTabLayoutAvailable = isTabLayoutAvailable
         let view = SettingsView(
             model: model, importModel: makeImportModel(), privacyReport: makePrivacyReportStore(),
-            autoFill: autoFillModel, onDone: onDone)
+            autoFill: autoFillModel, passport: passport, onDone: onDone)
         return Self.sheet(view, identifier: "settingsSheet")
     }
 

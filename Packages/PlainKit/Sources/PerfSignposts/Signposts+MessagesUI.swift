@@ -78,9 +78,11 @@ extension Signposts {
     public static let messagesCheckCode: StaticString = "messages.checkCode"
 
     // Photos, videos and files (media-ui lane, 2026-12-07).
-    /// Event: the composer's attach menu picked a source (message: photos, camera, files).
+    /// Event: the composer's attach menu picked a source (message: photos, camera, files), or
+    /// photos or videos were pasted into the field or dropped on it (message: paste, drop).
     public static let messagesAttach: StaticString = "messages.attach"
-    /// Interval: picked items made ready for the tray (copies, small pictures), from the picker's close.
+    /// Interval: picked items made ready for the tray (copies, small pictures), from the picker's close,
+    /// the paste or the drop.
     public static let messagesPick: StaticString = "messages.pick"
     /// Event: photos, videos or files sent (message: how many).
     public static let messagesSendMedia: StaticString = "messages.sendMedia"
@@ -102,6 +104,10 @@ extension Signposts {
     public static let messagesCancelUpload: StaticString = "messages.cancelUpload"
     /// Event: a double tap opened the quick reactions.
     public static let messagesTapback: StaticString = "messages.tapback"
+    /// Interval: a hold on a message, from the press that lifts it until its menu is up.
+    public static let messagesMenuLift: StaticString = "messages.menu.lift"
+    /// Interval: a message's menu closing, until the message is back in its row.
+    public static let messagesMenuDrop: StaticString = "messages.menu.drop"
     /// Event: "Edited" opened or closed a message's earlier versions.
     public static let messagesEditHistory: StaticString = "messages.editHistory"
     /// Interval: the conversation scrolled in the media scroll test (UI tests read it).

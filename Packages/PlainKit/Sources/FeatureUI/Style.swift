@@ -317,6 +317,28 @@ struct SheetHeaderButtonStyle: ButtonStyle {
     }
 }
 
+/// A rare destructive action on an account screen (the Passport's Delete Account): red text in
+/// the body's regular weight, no fill, border or card, last on the screen and set apart from the
+/// rows (docs/ui-reference.md, "Quiet destructive actions"). The target is the words plus a
+/// margin, at least 44 pt, never the screen's width, so a tap beside it does nothing; a press
+/// dims the words, as UIKit's plain buttons do. Disabled, the red fades.
+struct QuietDestructiveButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body)
+            .foregroundStyle(Style.destructive)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, Spacing.l)
+            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.35 : (isEnabled ? 1 : 0.45))
+            // The press, as the sheet header's and a comment's actions dim (docs/ui-motion.md).
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
 /// A list's search field as its first row, under the pinned header: it scrolls away with the
 /// rows, as in Safari's history (docs/decisions.md, "Search field"). Put it first in the `List`.
 struct SheetSearchRow: View {
@@ -373,17 +395,50 @@ struct SheetSearchRow: View {
 struct ValueLabel: View {
     let title: String
     let value: String
+    /// The row's leading symbol (an SF Symbol name), or none.
+    let glyph: String?
 
-    init(_ title: String, value: String) {
+    init(_ title: String, value: String, glyph: String? = nil) {
         self.title = title
         self.value = value
+        self.glyph = glyph
     }
 
     var body: some View {
         LabeledContent {
             Text(value).foregroundStyle(.secondary)
         } label: {
+            if let glyph { SettingsLabel(title, glyph: glyph) } else { Text(title) }
+        }
+    }
+}
+
+/// A Settings row's name with its leading symbol: the row glyph of docs/ui-motion.md §2.2 (body
+/// size, regular, in the accent), as the Passport's rows draw theirs. The symbol only marks the
+/// row; VoiceOver reads the name.
+struct SettingsLabel: View {
+    let title: String
+    let glyph: String
+    /// One column for every row's symbol, so the names start in one line; it grows with the text.
+    @ScaledMetric(relativeTo: .body) private var glyphColumn: CGFloat = 28
+
+    init(_ title: String, glyph: String) {
+        self.title = title
+        self.glyph = glyph
+    }
+
+    // Not a `Label`: inside a row with a value, at the accessibility sizes, a Label's name
+    // wrapped back under its symbol (design round, 2026-12-09). The name keeps its own column.
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+            Image(systemName: glyph)
+                .foregroundStyle(Style.accent)
+                .frame(width: glyphColumn)
+                .accessibilityHidden(true)
             Text(title)
+                .foregroundStyle(Style.ink)
+                // The row's hairline starts under the name, as under a Label's.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
     }
 }

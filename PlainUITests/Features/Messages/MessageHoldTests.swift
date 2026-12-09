@@ -1,0 +1,356 @@
+#if DEBUG
+import PerfSignposts
+import XCTest
+
+/// A hold on a message lifts the message and nothing else (owner, 2026-12-09: "when I hold a
+/// message in a group the person's profile pic bubble disappears"). On the made-up data: the
+/// sender's face stays beside a held group message, where it was, while the menu is up and after
+/// it closes; a direct conversation's messages land in rows that look as they did. The row is one
+/// VoiceOver element, so the face is read from the screen: its color against the paper.
+///
+/// With `PLAIN_CAPTURE=1`: `testCaptureHolds` holds a message of every kind (shots, for the
+/// matrix's sheets), and `testCaptureHoldWalk` lifts and drops messages with stills between,
+/// for a screen recording made alongside (`simctl io recordVideo`). `testHoldSignposts` measures
+/// the hold's own intervals (`messages.menu.lift`, `messages.menu.drop`); run it by name.
+@MainActor
+final class MessageHoldTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    /// Run club after people have read on: Ivy's "See you at the bridge" is the group's last
+    /// message, the last of her run (her face beside it), with Noor's and Sam's faces under it.
+    func testAHeldGroupMessageKeepsItsSendersFace() throws {
+        let app = launch("seen")
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "See you at the bridge", "Seen by Noor Haddad and Sam Okafor")
+        ).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 25), "Ivy's message, read by Noor and Sam")
+        XCTAssertTrue(row.waitForStableFrame(timeout: 5))
+        pause(1.5)
+        let frame = row.frame
+        // The face's column (16 pt in, 28 pt wide) and, as the paper to compare with, the same
+        // column beside the user's own message above (no face there).
+        let column = CGRect(x: frame.minX + 16, y: frame.minY, width: 28, height: frame.height)
+        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex
+            .last { $0.exists && $0.frame.maxY <= frame.minY + 1 }
+        let paper = try XCTUnwrap(own, "an own message above").frame
+        let control = CGRect(x: frame.minX + 16, y: paper.minY, width: 28, height: min(paper.height, 28))
+
+        let before = XCUIScreen.main.screenshot().image
+        let face = tint(of: column, against: control, in: before)
+        XCTAssertGreaterThan(face.strength, 0.02, "the face shows beside the message at rest")
+
+        // The message's text: past the face, on the bubble's first line.
+        hold(row, at: CGVector(dx: 16 + 28 + 6 + 24, dy: bubbleLine(of: row)), in: app, showing: "chat.menu.reply")
+        pause(0.8)
+        let during = XCUIScreen.main.screenshot().image
+        attach(during, "hold-group-menu")
+        let held = tint(of: column, against: control, in: during)
+        print("hold-face rest=\(face) held=\(held)")
+        // Behind the menu the conversation blurs, the face with it: still there, in its place,
+        // as a wash of its color. On the iPhone 17 simulator (2026-12-09) the wash keeps 0.23 of
+        // the face's tint at rest; with the face gone (the whole row lifted) 0.07 is left, from
+        // the faces of who read it and the blur's own cast.
+        XCTAssertGreaterThan(held.strength, face.strength * 0.14, "the face stays beside the message under the menu")
+        XCTAssertEqual(held.center, face.center, accuracy: 6, "the face stays where it was")
+
+        closeMenu(in: app)
+        pause(1)
+        let after = XCUIScreen.main.screenshot().image
+        attach(after, "hold-group-after")
+        XCTAssertEqual(row.frame, frame, "the row is where it was")
+        XCTAssertLessThan(difference(before, after, in: frame), 1.5, "the row looks as it did before the hold")
+    }
+
+    /// A direct conversation: someone's message (nothing beside it) and the user's own (its
+    /// state under it). Each lifts and lands; the row is then as it was.
+    func testHeldDirectMessagesLandWhereTheyWere() throws {
+        let app = launch("standard")
+        XCTAssertTrue(open("Leo Park", in: app), "Leo's conversation opens")
+        let theirs = app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sending you the recording now")).firstMatch
+        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            .matching(NSPredicate(format: "label CONTAINS %@", "listen on the train")).firstMatch
+        XCTAssertTrue(theirs.waitFor(timeout: 10) && own.waitFor(timeout: 5))
+        XCTAssertTrue(own.waitForStableFrame(timeout: 5))
+        pause(1)
+        for (row, name, offset) in [(theirs, "theirs", CGVector(dx: 40, dy: 18)), (own, "own", CGVector(dx: own.frame.width - 44, dy: 18))] {
+            let frame = row.frame
+            let before = XCUIScreen.main.screenshot().image
+            hold(row, at: offset, in: app, showing: "chat.menu.reply")
+            pause(0.8)
+            let during = XCUIScreen.main.screenshot().image
+            attach(during, "hold-direct-\(name)-menu")
+            closeMenu(in: app)
+            pause(1)
+            let after = XCUIScreen.main.screenshot().image
+            XCTAssertEqual(row.frame, frame, "\(name): the row is where it was")
+            XCTAssertLessThan(difference(before, after, in: frame), 1.5, "\(name): the row looks as it did before the hold")
+        }
+    }
+
+    /// A message of every kind, held: one shot each with the menu up (the matrix's sheets).
+    func testCaptureHolds() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        var app = launch("seen")
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let last = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "See you at the bridge")).firstMatch
+        XCTAssertTrue(last.waitFor(timeout: 25))
+        pause(2)
+        shot("hold-0-group-rest")
+        capture("See you at the bridge", "hold-1-group-last-seen", in: app)
+        capture("We always do", "hold-2-group-own-reaction", in: app, own: true)
+        capture("I'll be late", "hold-3-group-reply", in: app, low: true)
+        capture("Okay even if it is", "hold-4-group-run-reaction", in: app)
+        capture("Me, if it isn't raining", "hold-5-group-run-first", in: app)
+        app.terminate()
+
+        app = launch("standard")
+        XCTAssertTrue(open("Ana Reyes", in: app), "Ana's conversation opens")
+        pause(1.5)
+        capture("The second half is the good part", "hold-6-direct-theirs", in: app)
+        capture("Not yet, send it", "hold-7-direct-own-reply", in: app, own: true, low: true)
+        capture("Their whole channel is like this", "hold-8-direct-own-edited", in: app, own: true)
+        // With the keyboard up: it steps aside, the message lifts from where the keys left it.
+        let field = app.textViews["chat.composer.field"].firstMatch
+        if field.waitFor(timeout: 5) {
+            // Back at the newest messages first (the edited one was further up).
+            let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+            let jump = app.descendants(matching: .any)["chat.jump"].firstMatch
+            if jump.exists, jump.isHittable { jump.tap() } else { history.swipeUp(velocity: .fast) }
+            pause(1.2)
+            field.tap()
+            pause(1.2)
+            capture("The second half is the good part", "hold-9-direct-keyboard", in: app)
+        }
+    }
+
+    /// For a recording made alongside: each message at rest for a second, lifted, its menu up
+    /// for a second, dropped. A print marks each moment in the test's log.
+    func testCaptureHoldWalk() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = launch("seen")
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let last = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "See you at the bridge")).firstMatch
+        XCTAssertTrue(last.waitFor(timeout: 25))
+        pause(3)
+        for (text, own) in [("See you at the bridge", false), ("We always do", true), ("Okay even if it is", false)] {
+            guard let row = self.row(saying: text, in: app) else { continue }
+            print("hold-walk press \(text) \(Date().timeIntervalSince1970)")
+            hold(row, at: point(in: row, own: own, low: false), in: app, showing: nil)
+            print("hold-walk menu \(text) \(Date().timeIntervalSince1970)")
+            pause(1.2)
+            closeMenu(in: app)
+            print("hold-walk closed \(text) \(Date().timeIntervalSince1970)")
+            pause(1.5)
+        }
+    }
+
+    /// The hold's own intervals: the press to the menu being up, and the menu's close to the
+    /// message back in its row. A simulator reports no hitch data; a device does.
+    func testHoldSignposts() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "measured on request only")
+        let app = launch("seen")
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "See you at the bridge")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 25))
+        pause(3)
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        func signpost(_ name: StaticString) -> XCTOSSignpostMetric {
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(name))
+        }
+        let metrics: [any XCTMetric] = [
+            signpost(Signposts.messagesMenuLift), signpost(Signposts.messagesMenuDrop), XCTHitchMetric(application: app),
+            XCTCPUMetric(application: app), XCTClockMetric(),
+        ]
+        let at = point(in: row, own: false, low: false)
+        measure(metrics: metrics, options: options) {
+            hold(row, at: at, in: app, showing: "chat.menu.reply")
+            closeMenu(in: app)
+            pause(1)
+        }
+    }
+
+    // MARK: Helpers
+
+    private func launch(_ scenario: String) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
+        app.launch()
+        return app
+    }
+
+    /// Opens a conversation from the list (a pinned tile, or a row).
+    private func open(_ title: String, in app: XCUIApplication) -> Bool {
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        guard list.waitFor(timeout: 30) else { return false }
+        pause(1)
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        let match = NSPredicate(format: "label BEGINSWITH %@", title)
+        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").matching(match).firstMatch
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").matching(match).firstMatch
+        for _ in 0..<4 where !(pinned.exists && pinned.isHittable) && !(row.exists && row.isHittable) {
+            list.swipeUp()
+            pause(0.5)
+        }
+        if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
+    }
+
+    private func row(saying text: String, in app: XCUIApplication) -> XCUIElement? {
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
+            .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
+        ).firstMatch
+        // Further up: a row out of view is not in the list yet.
+        for _ in 0..<5 where !row.waitFor(timeout: 2) {
+            history.swipeDown(velocity: .slow)
+            pause(0.8)
+        }
+        guard row.exists else { return nil }
+        for _ in 0..<3 where !history.frame.insetBy(dx: 0, dy: 8).contains(row.frame) {
+            if row.frame.minY < history.frame.minY + 8 { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
+            pause(0.8)
+        }
+        return row.exists ? row : nil
+    }
+
+    /// The first line of the bubble's text, from the row's top: under the sender's name when
+    /// the row says it (the first message of someone's run in a group).
+    private func bubbleLine(of row: XCUIElement) -> CGFloat {
+        row.label.contains("Seen by") || row.frame.height > 60 ? min(40, row.frame.height / 2) : min(20, row.frame.height / 2)
+    }
+
+    /// A point on the message's text. `low`: under a quote (a target of its own).
+    private func point(in row: XCUIElement, own: Bool, low: Bool) -> CGVector {
+        let height = row.frame.height
+        let y = low ? height * 0.7 : height > 60 ? min(40, height / 2) : min(20, height / 2)
+        return CGVector(dx: own ? row.frame.width - 44 : 16 + 28 + 6 + 24, dy: y)
+    }
+
+    /// Presses until the menu is up (`item`, or any of the message menu's items).
+    private func hold(_ row: XCUIElement, at offset: CGVector, in app: XCUIApplication, showing item: String?, file: StaticString = #filePath, line: UInt = #line) {
+        row.coordinate(withNormalizedOffset: .zero).withOffset(offset).press(forDuration: 0.9)
+        let shown = item.map { app.descendants(matching: .any)[$0].firstMatch }
+            ?? app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
+        XCTAssertTrue(shown.waitFor(timeout: 5), "the message's menu opens", file: file, line: line)
+    }
+
+    /// A tap on the dimmed conversation, clear of the lifted message and its menu: the top of
+    /// the history at its middle (the header's title would open Info; menus sit lower).
+    private func closeMenu(in app: XCUIApplication) {
+        let any = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        for dy in [0.12, 0.3, 0.2] where any.exists {
+            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
+            _ = any.waitForAbsence(timeout: 3)
+        }
+        XCTAssertFalse(any.exists, "the menu closes")
+    }
+
+    /// One held message's shot. A press that brings no menu (the point fell on a quote, or under
+    /// Jump to Latest on a short screen) tries lower and higher on the message; a message that
+    /// can't be held on this screen is left out of the sheets, and the log says so.
+    private func capture(_ text: String, _ name: String, in app: XCUIApplication, own: Bool = false, low: Bool = false) {
+        guard let row = row(saying: text, in: app) else { return print("hold-capture skipped \(name): no message saying \(text)") }
+        let menu = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
+        let first = point(in: row, own: own, low: low)
+        for dy in [first.dy, row.frame.height * 0.85, row.frame.height * 0.5] where !menu.exists {
+            row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.dx, dy: dy)).press(forDuration: 0.9)
+            _ = menu.waitFor(timeout: 3)
+        }
+        guard menu.exists else { return print("hold-capture skipped \(name): no menu") }
+        pause(0.9)
+        if app.keyboards.firstMatch.exists {
+            let owner = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+            print("hold-capture keyboard up under \(name): \(owner.exists ? "\(owner.elementType.rawValue) \(owner.identifier) \(owner.label)" : "no owner found")")
+        }
+        shot(name)
+        closeMenu(in: app)
+        pause(0.9)
+    }
+
+    // MARK: Reading the screen
+
+    /// The screen's pixels under `rect` (points), one per point, as RGB 0 to 1.
+    private func pixels(of rect: CGRect, in image: UIImage) -> [[Double]] {
+        let width = max(1, Int(rect.width)), height = max(1, Int(rect.height))
+        let scale = image.scale
+        guard let cut = image.cgImage?.cropping(to: CGRect(
+            x: rect.minX * scale, y: rect.minY * scale, width: CGFloat(width) * scale, height: CGFloat(height) * scale
+        )) else { return [] }
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.interpolationQuality = .medium
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return stride(from: 0, to: data.count, by: 4).map { [Double(data[$0]) / 255, Double(data[$0 + 1]) / 255, Double(data[$0 + 2]) / 255] }
+    }
+
+    /// How far the colors under `rect` are from the paper under `control`, by hue and not by
+    /// light (a menu's dimming and a lifted message's shadow darken the paper; a face tints it):
+    /// the mean distance of each point's share of red, green and blue from the paper's, and the
+    /// height (from the rect's top, in points) where that tint centers.
+    private func tint(of rect: CGRect, against control: CGRect, in image: UIImage) -> (strength: Double, center: Double) {
+        func shares(_ p: [Double]) -> [Double] {
+            let sum = max(0.02, p[0] + p[1] + p[2])
+            return [p[0] / sum, p[1] / sum, p[2] / sum]
+        }
+        let paperPixels = pixels(of: control, in: image).map(shares)
+        guard !paperPixels.isEmpty else { return (0, 0) }
+        let paper = (0..<3).map { channel in paperPixels.reduce(0) { $0 + $1[channel] } / Double(paperPixels.count) }
+        let width = max(1, Int(rect.width))
+        var total = 0.0, weighted = 0.0
+        let all = pixels(of: rect, in: image)
+        for (index, pixel) in all.enumerated() {
+            let s = shares(pixel)
+            let distance = abs(s[0] - paper[0]) + abs(s[1] - paper[1]) + abs(s[2] - paper[2])
+            total += distance
+            weighted += distance * Double(index / width)
+        }
+        guard total > 0 else { return (0, 0) }
+        return (total / Double(all.count), weighted / total)
+    }
+
+    /// The mean difference per channel, 0 to 255, of two shots under `rect`.
+    private func difference(_ a: UIImage, _ b: UIImage, in rect: CGRect) -> Double {
+        let p = pixels(of: rect, in: a), q = pixels(of: rect, in: b)
+        guard p.count == q.count, !p.isEmpty else { return 255 }
+        var total = 0.0
+        for (x, y) in zip(p, q) { total += abs(x[0] - y[0]) + abs(x[1] - y[1]) + abs(x[2] - y[2]) }
+        return total / Double(p.count * 3) * 255
+    }
+
+    private func attach(_ image: UIImage, _ name: String) {
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
+#endif

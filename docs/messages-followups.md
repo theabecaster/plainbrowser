@@ -17,14 +17,20 @@ then. Read this before every Messages release; remove an entry only when its fix
   the filtering entitlement arrives (N86APMPNY9): checklist": what to switch on (the prod
   extension's entitlements file, `filtering: true` at registration), which paths change (clears,
   unsend, the generic row, reaction removals and reactions to others' messages, the reaction
-  quote's fallback), what to test, and the docs to update. It gates the 1.0.0 build. Delete this
-  entry once it lands.
+  quote's fallback), what to test, and the docs to update. It does not gate 1.0 (owner,
+  2026-12-09): the App Store 1.0 ships with the caveat above, and the entitlement goes into the
+  first update after the grant. Delete this entry once it lands.
 
 ## 2. Smaller known limits
 
 - **Email code wrong guesses:** five wrong guesses from anyone end the code the owner holds; they
   must ask for a new one. Closing it needs a per-start secret sent back by the app (fix-prod-server
   report).
+- **Sign-up caps raised for launch (2026-12-09):** 500 new accounts a day, 5,000 in total (was 50 and
+  200). Email sign-ups stay bounded by the 90 sign-in emails a day (`PLAIN_MAIL_DAILY_BUDGET`,
+  Resend's free tier); passkey and Apple sign-ups are not. Budgets sized for 200 accounts that may
+  need to rise with the cap: the 8 GiB history cap (1.6 MiB an account at 5,000), the database
+  volume (`PLAIN_DB_VOLUME_BYTES`) and the report-storage worst case (decisions, same date).
 - **Card pictures past 30 days:** link card images aren't kept past the server's 30-day
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.

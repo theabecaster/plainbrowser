@@ -17,7 +17,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   receipts; the messages are stored). Also open from round 7: Downloads logs a failed save or
   Clear List and goes on, so the entry or the clear is lost at the next launch. A queue row whose
   pin write failed is still acknowledged, as on dev: making it wait needs the failed pin dropped
-  from memory, which is safe only once (1) is designed.
+  from memory, which is safe only once (1) is designed. Left open by the last review of
+  `write-errors-core` (round 3): a downloaded attachment whose install write fails three times
+  is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
+  history flush asked for again while a failed `history_out` delete waits can upload the same
+  batch again before the 15 s rest.
 
 - **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
   `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled

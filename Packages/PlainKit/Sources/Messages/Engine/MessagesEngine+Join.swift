@@ -50,8 +50,10 @@ extension MessagesEngine {
             setJoinAvailability(.none)
             return
         }
+        let epoch = sessionEpoch
         do {
             let status: Wire.JoinStatus = try await api.call("GET", "/v1/account/joins/status", token: token)
+            guard sessionEpoch == epoch, self.token == token else { return }
             switch status.canJoin {
             case "ready": setJoinAvailability(.ready)
             case "update": setJoinAvailability(.update)
@@ -59,6 +61,7 @@ extension MessagesEngine {
             }
         } catch {
             // An older server (404) or no answer: nothing is offered that may not work.
+            guard sessionEpoch == epoch, self.token == token else { return }
             if error.status == 404 || error.status == 403 { setJoinAvailability(.none) }
         }
     }
@@ -144,6 +147,7 @@ extension MessagesEngine {
                         await config.sleep(min(retry ?? 60, 300))
                         continue
                     case .http(401, _, _, _):
+                        setJoinCode(.idle)
                         return // the sign-in ended: the card says "Sign in again"
                     default: setJoinCode(.unreachable)
                     }
@@ -163,12 +167,25 @@ extension MessagesEngine {
                     joins.active = [] // a new code next round
                     continue
                 }
-                if case .offline = joins.code, let newest = joins.active.last {
-                    setJoinCode(.code(text: newest.code.text, generation: joins.generation, didFail: failed))
+                // Back in reach: the code again.
+                switch joins.code {
+                case .offline, .unreachable:
+                    if let newest = joins.active.last {
+                        setJoinCode(.code(text: newest.code.text, generation: joins.generation, didFail: failed))
+                    }
+                default: break
                 }
             } catch {
                 guard joinCurrent(run, epoch) else { return }
-                if case .transport = error { setJoinCode(.offline) }
+                switch error {
+                case .transport: setJoinCode(.offline)
+                case .http(401, _, _, _):
+                    // The sign-in ended: the card says "Sign in again".
+                    setJoinCode(.idle)
+                    return
+                case .http(let status, _, _, _) where status >= 500: setJoinCode(.unreachable)
+                default: break
+                }
             }
             await config.sleep(FixedChoices.messagesJoinPoll)
         }
@@ -176,6 +193,9 @@ extension MessagesEngine {
 
     /// Registers a new code: the device key the code names is the one this phone enrolls with.
     private func registerJoinCode(account: ID16, token: String, run: Int, epoch: Int) async throws(APIError) {
+        // An enrollment under way picks the device key; the code names the one it kept.
+        while let running = enrollTask { _ = try? await running.value; if enrollTask == running { break } }
+        guard joinCurrent(run, epoch) else { return }
         let deviceKey: DeviceKey
         do { deviceKey = try joinDeviceKey() } catch { throw .http(status: 0, code: "keychain", body: Data(), retryAfter: nil) }
         let privateKey = Curve25519.KeyAgreement.PrivateKey()
@@ -317,21 +337,25 @@ extension MessagesEngine {
     /// A device that can scan says so once per launch (wire §4D), so `can_join` becomes ready.
     func reportJoinCapable() async {
         guard !joins.reportedCapable, let token, session?.enrolled == true else { return }
+        let epoch = sessionEpoch
         do {
             try await api.run("PUT", "/v1/devices/me/joins", token: token)
-            joins.reportedCapable = true
+            if sessionEpoch == epoch, self.token == token { joins.reportedCapable = true }
         } catch {}
     }
 
     /// The account's codes on screen elsewhere, for a device that opens Plain after the event.
     func refreshLiveJoins() async {
         guard let token, session?.enrolled == true else { return }
-        guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token) else { return }
+        let epoch = sessionEpoch
+        guard let live: Wire.JoinLive = try? await api.call("GET", "/v1/account/joins/live", token: token),
+              sessionEpoch == epoch, self.token == token
+        else { return }
         let now = Date(timeIntervalSince1970: TimeInterval(nowMs) / 1000)
-        joins.pending = Dictionary(uniqueKeysWithValues: live.joins.map {
+        joins.pending = Dictionary(live.joins.map {
             let id = Base64URL.encode($0.joinID.data)
             return (id, PendingJoin(id: id, isPad: $0.kind == 2, expiresAt: now.addingTimeInterval(TimeInterval($0.expiresInS))))
-        })
+        }, uniquingKeysWith: { _, new in new })
         emitPendingJoins()
     }
 
@@ -379,14 +403,18 @@ extension MessagesEngine {
 
     /// Allow (after Face ID): seals the key to the code and waits for the new device to join.
     func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
-        guard let code = DeviceJoin.Code(text: request.text) else { throw .failed }
+        guard let code = DeviceJoin.Code(text: request.text), Base64URL.encode(code.join.bytes) == request.joinID else { throw .failed }
         guard let token, let session, let account = ID16(uuidString: session.accountID), session.enrolled else { throw .signedOut }
+        guard code.account == account else { throw .otherAccount }
+        let epoch = sessionEpoch
         let sealed: DeviceJoin.Sealed
+        let accountPublic: Bytes32
         do {
             // The checkpoint is the list this device accepted (its pin), never one the server
             // just handed it.
             guard let head = trust[account]?.head else { throw JoinRefusal.notSetUp }
             guard let key = try accountKeyMatching(head.list.accountKey, account: account) else { throw JoinRefusal.notSetUp }
+            accountPublic = key.publicKey
             sealed = try DeviceJoin.seal(
                 .init(seed: Bytes32(key.signing.seed)!, checkpoint: .init(version: head.list.version, listHash: head.listHash)),
                 to: code
@@ -419,9 +447,12 @@ extension MessagesEngine {
         // failed or gave up.
         let deadline = nowMs + UInt64(FixedChoices.messagesJoinAllowWait * 1000)
         while nowMs < deadline {
+            guard sessionEpoch == epoch, !Task.isCancelled else { return .notFinished }
             if let reason = joins.answered[request.joinID], reason == "failed" || reason == "cancelled" { return .notFinished }
+            // In only when a list signed by the account key holds the new device.
             if let current: Wire.DevicesResponse = try? await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token),
-               let head = try? current.list?.parsed(), head.list.devices.contains(where: { $0.deviceKey == code.deviceKey })
+               let head = try? current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == accountPublic,
+               head.list.devices.contains(where: { $0.deviceKey == code.deviceKey })
             {
                 return .done
             }
@@ -459,16 +490,20 @@ extension MessagesEngine {
             return
         }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(account.hex.utf8).write(to: url, options: .atomic)
+        var accounts = Set((try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
+        accounts.insert(account.hex)
+        try? Data(accounts.sorted().joined(separator: "\n").utf8).write(to: url, options: .atomic)
     }
 
     /// Every pending sign-out reached the server: the copy kept for it goes. Signed in again to the
     /// same account meanwhile, it stays (the session uses it again).
     func forgetLocalKeyAfterSignOut() {
-        guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL, let data = try? Data(contentsOf: url),
-              let hex = String(data: data, encoding: .utf8), let raw = Hex.decode(hex), let account = ID16(raw)
+        guard pendingSignOutIDs().isEmpty, let url = forgetLocalKeyURL, let text = try? String(contentsOf: url, encoding: .utf8)
         else { return }
-        if session?.accountID != account.uuidString { try? config.secrets.deleteLocalAccountKey(account) }
+        for hex in text.split(separator: "\n") {
+            guard let raw = Hex.decode(String(hex)), let account = ID16(raw) else { continue }
+            if session?.accountID != account.uuidString { try? config.secrets.deleteLocalAccountKey(account) }
+        }
         try? FileManager.default.removeItem(at: url)
     }
 

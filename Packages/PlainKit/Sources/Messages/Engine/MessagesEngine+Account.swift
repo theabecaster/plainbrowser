@@ -417,17 +417,25 @@ extension MessagesEngine {
         {
             // A key a scan brought signs only a list that is the one sealed with it or chains
             // from it: a server replaying an older list, or one it made up, is refused.
+            // The checkpoint as the session holds it now (a join may have finished while the list
+            // was fetched); a joined key without one is an orphan from an earlier sign-in and goes.
             if local.provenance == .joined {
-                guard serverHead.isSignedByOwnKey, let version = session.joinCheckpointVersion,
-                      let hash = session.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
-                else { throw MessagesError.server(code: "join_checkpoint") }
-                try await verifyJoinCheckpoint(
-                    account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token,
-                    head: serverHead
-                )
-                try stillCurrent(epoch, token)
+                if let version = self.session?.joinCheckpointVersion,
+                   let hash = self.session?.joinCheckpointHash.flatMap(Hex.decode).flatMap(Bytes32.init)
+                {
+                    guard serverHead.isSignedByOwnKey else { throw MessagesError.server(code: "join_checkpoint") }
+                    try await verifyJoinCheckpoint(
+                        account: account, key: local.key.publicKey, checkpoint: .init(version: version, listHash: hash), token: token,
+                        head: serverHead
+                    )
+                    try stillCurrent(epoch, token)
+                    accountKey = local.key
+                } else {
+                    try? config.secrets.deleteLocalAccountKey(account)
+                }
+            } else {
+                accountKey = local.key
             }
-            accountKey = local.key
         }
         let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
         let signed: SignedDeviceList
@@ -1379,12 +1387,14 @@ extension MessagesEngine {
     /// account key and is not the only device (a list is never empty). Best effort: offline,
     /// the entry stays and the account's next enrollment drops it as signed out.
     private func removeOwnDevice(_ removal: DeviceRemoval) async {
-        guard let key = ownAccountKey(removal.account) else { return }
         do {
             let answer: Wire.DevicesResponse = try await api.call(
                 "GET", "/v1/accounts/\(removal.account.uuidString)/devices", token: removal.token
             )
-            guard let head = try answer.list?.parsed(), head.list.accountKey == key.publicKey, head.isSignedByOwnKey,
+            guard let fetched = try answer.list?.parsed(),
+                  let key = try accountKeyMatching(fetched.list.accountKey, account: removal.account)
+            else { return }
+            guard let head = Optional(fetched), head.list.accountKey == key.publicKey, head.isSignedByOwnKey,
                   head.list.device(removal.device) != nil, head.list.devices.count > 1
             else { return }
             let list = try DeviceListBuilder.next(after: head, removing: [removal.device], nowMs: nowMs)
@@ -1485,6 +1495,10 @@ extension MessagesEngine {
         joins.task?.cancel()
         joins = JoinEngineState()
         emit(.joinedKey(false))
+        emit(.joinAvailability(.none))
+        emit(.joinCode(.idle))
+        emit(.pendingJoins([]))
+        emit(.setupProblem(nil))
         try? config.secrets.delete(.endedSession)
         session = nil
         storePhoto(nil)

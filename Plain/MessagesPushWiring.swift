@@ -31,6 +31,9 @@ enum MessagesPushWiring {
             open: open,
             openRequests: openRequests
         )
+        // Countdowns' Live Activities follow every reminder pass (docs/research/chat-timer-plan.md §13.4).
+        CountdownActivities.install(service: service)
+        CountdownReminders.passed = { CountdownActivities.schedule() }
     }
 }
 

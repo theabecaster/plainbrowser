@@ -68,6 +68,8 @@ targets:
       - path: Brand/AppIcon-Paper.icon
       # The controls' intent: App Intents opens the app only when the intent is in both targets.
       - path: PlainWidgets/OpenPlainIntent.swift
+      # A countdown card's buttons run in the app's process (LiveActivityIntent).
+      - path: PlainWidgets/CountdownAnswerIntent.swift
     dependencies:
       # The widget extension, embedded in PlugIns.
       - target: PlainWidgets

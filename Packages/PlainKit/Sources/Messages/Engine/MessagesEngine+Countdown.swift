@@ -381,7 +381,7 @@ extension MessagesEngine {
                     case .ended: .ended
                     default: .stopped
                     }
-                    out.append(CountdownReminderInput(
+                    var input = CountdownReminderInput(
                         key: read.key, conversationID: c["server_id"], thread: c["push_ref"],
                         title: isGroup ? ((c["title"] as String?) ?? senderName) : senderName, senderName: senderName, isGroup: isGroup,
                         label: CountdownBody.display((m["body"] as String?) ?? "", line: read.line), isHidden: hidden,
@@ -391,7 +391,10 @@ extension MessagesEngine {
                         senderBlocked: (m["contact_state"] as Int64) == 2,
                         armed: (local?["scheduled_for"] as Int64?) != nil, consumed: (local?["fired"] as Int64?) == 1,
                         suppressed: (local?["suppressed"] as Int64?) == 1, dismissed: (local?["dismissed"] as Int64?) == 1
-                    ))
+                    )
+                    input.messageID = read.client.uuidString
+                    input.startServerMs = read.origin?.at ?? 0
+                    out.append(input)
                 }
             }
             return out

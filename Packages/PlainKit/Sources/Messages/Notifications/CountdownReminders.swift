@@ -9,7 +9,10 @@ import UserNotifications
 /// `CountdownReminderPlanner`, and makes the notification center hold exactly that. Only the app
 /// schedules; it runs after a queue drain, at launch, at foreground and at a time change (R2, R21).
 @MainActor
-enum CountdownReminders {
+public enum CountdownReminders {
+    /// Called after every pass: the app's Live Activities follow the same inputs.
+    public static var passed: (@MainActor () -> Void)?
+
     static func reconcile(service: MessagesService, center: UNUserNotificationCenter, openConversation: String? = nil) async {
         let inputs = await service.countdownReminderInputs()
         let pendingRequests = await center.pendingNotificationRequests()
@@ -17,6 +20,7 @@ enum CountdownReminders {
         let delivered = Set(await center.deliveredNotifications().map(\.request.identifier).filter {
             $0.hasPrefix(CountdownNotifications.reminderPrefix)
         })
+        defer { passed?() }
         // Nothing to do and nothing held: the common case costs one read.
         guard !inputs.isEmpty || !pending.isEmpty || !delivered.isEmpty else { return }
         let wall = UInt64(max(0, Date().timeIntervalSince1970 * 1000))

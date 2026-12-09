@@ -13,6 +13,7 @@ struct PlainWidgets: WidgetBundle {
         SearchWidget()
         SearchControl()
         PrivateTabControl()
+        CountdownActivityWidget()
     }
 }
 

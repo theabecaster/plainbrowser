@@ -14,6 +14,10 @@ public struct CountdownReminderInput: Equatable, Sendable {
 
     public var key: String
     public var conversationID: String
+    /// The countdown message's client id (a card's button answers it).
+    public var messageID: String = ""
+    /// When it started (the countdown message's server time), ms: the card's ring.
+    public var startServerMs: UInt64 = 0
     /// The chat's push ref: the reminder sits in the chat's thread.
     public var thread: String?
     /// The chat's name (a group's, else the sender's).
@@ -168,5 +172,41 @@ public enum CountdownReminderPlanner {
             isMine: input.isMine, conversationID: input.conversationID, thread: input.thread, sender: input.sender, seq: input.seq,
             endServerMs: input.endServerMs
         )
+    }
+}
+
+/// The Live Activities this phone should show (chat-timer-plan §13.4, §14.8 R6, R8, R9, R18): at
+/// most `CountdownChoices.maxActivities`, running ones by soonest end (ties by key) ahead of "Now"
+/// cards before settle. Pure; the app applies it.
+public enum CountdownActivityPlanner {
+    public struct Card: Equatable, Sendable {
+        public var input: CountdownReminderInput
+        /// Zero passed: the card says "Now".
+        public var isNow: Bool
+    }
+
+    /// - Parameters:
+    ///   - live: the keys that have a card now (local or pushed).
+    ///   - canStart: Plain is in the foreground and Live Activities are on (a card starts only then).
+    public static func plan(_ inputs: [CountdownReminderInput], serverNowMs now: UInt64, live: Set<String>, canStart: Bool) -> (show: [Card], end: [String]) {
+        let settle = UInt64(CountdownChoices.settleSeconds) * 1000
+        var candidates: [Card] = []
+        for input in inputs where input.allowed && input.asked && input.phase != .stopped && !input.dismissed {
+            let running = input.phase == .running && input.endServerMs > now
+            let beforeSettle = input.endServerMs + settle > now
+            guard running || beforeSettle else { continue }
+            // A new card needs time to be worth it; one already showing stays until settle.
+            if !live.contains(input.key) {
+                guard canStart, running, input.endServerMs - now >= CountdownChoices.activityMinLeadMs else { continue }
+            }
+            candidates.append(Card(input: input, isNow: !running))
+        }
+        let ranked = candidates.sorted {
+            if $0.isNow != $1.isNow { return !$0.isNow }
+            return ($0.input.endServerMs, $0.input.key) < ($1.input.endServerMs, $1.input.key)
+        }
+        let show = Array(ranked.prefix(CountdownChoices.maxActivities))
+        let shown = Set(show.map(\.input.key))
+        return (show, live.subtracting(shown).sorted())
     }
 }

@@ -1372,39 +1372,6 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// Final review 5 (3). Envelopes and history records of the group that wait, opened, for a
-    /// key or a commit can hold a name or a photo's key: they go with the chat. Another chat's
-    /// stay.
-    @Test func final5_deletingRemovesWhatWaitsOpenedForTheGroup() async throws {
-        await server.useClock(clock)
-        let ana = try await signUp("ana"), ben = try await signUp("ben")
-        let group = try await group(ana, ben)
-        let store = try #require(await ben.engine.store)
-        let other = ID16.random().uuidString
-        let now = Int64(clock.now)
-        try await store.write { db in
-            for (n, conversation) in [group, other].enumerated() {
-                try db.execute(
-                    sql: """
-                        INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
-                        VALUES (?, 3, ?, ?, ?, ?, 2, ?, ?)
-                        """,
-                    arguments: [Int64(900 + n), conversation, ID16.random().uuidString, ID16.random().uuidString, ID16.random().bytes, Data([1, 2, 3]), now]
-                )
-                try db.execute(
-                    sql: "INSERT INTO history_inbox (record_id, conversation_server_id, seq, record, received_at) VALUES (?, ?, 3, ?, ?)",
-                    arguments: [Data([UInt8(n), 9, 9]), conversation, Data([4, 5, 6]), now]
-                )
-            }
-        }
-        try await ben.engine.deleteConversation(conversationID: group)
-        #expect(try await store.read { db in try db.int("SELECT count(*) FROM held_envelope WHERE conversation_server_id = ?", [group]) } == 0)
-        #expect(try await store.read { db in try db.int("SELECT count(*) FROM history_inbox WHERE conversation_server_id = ?", [group]) } == 0)
-        #expect(try await store.read { db in try db.int("SELECT count(*) FROM held_envelope WHERE conversation_server_id = ?", [other]) } == 1)
-        #expect(try await store.read { db in try db.int("SELECT count(*) FROM history_inbox WHERE conversation_server_id = ?", [other]) } == 1)
-        await stop(ana, ben)
-    }
-
     /// Final review 5 (4). A name or photo from before a delete that only arrives after the
     /// chat is back (it waited for a key) is not applied and not kept for the history log;
     /// its record is marked to leave the log.
@@ -1435,6 +1402,136 @@ import Testing
         await ben.engine.flushHistory()
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM history_out") } ?? 0 == 0)
         await stop(ana, ben, cy)
+    }
+
+    // MARK: Final review 6: what waits is not touched; an own photo that lost leaves no file
+
+    /// A message of `conversation` that waits, opened, for a key (a row as `holdEnvelope` writes it).
+    private func hold(_ d: TestDevice, _ conversation: String, seq: Int64, queue: Int64) async throws {
+        let store = try #require(await d.engine.store)
+        let now = Int64(clock.now)
+        try await store.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 2, ?, ?)
+                    """,
+                arguments: [queue, seq, conversation, ID16.random().uuidString, ID16.random().uuidString, ID16.random().bytes, Data([1, 2, 3]), now]
+            )
+            try db.execute(
+                sql: "INSERT INTO history_inbox (record_id, conversation_server_id, seq, record, received_at) VALUES (?, ?, ?, ?, ?)",
+                arguments: [Data([UInt8(truncatingIfNeeded: queue), 9, 9]), conversation, seq, Data([4, 5, 6]), now]
+            )
+        }
+    }
+
+    private func waiting(_ d: TestDevice, _ conversation: String) async throws -> Int {
+        let store = try #require(await d.engine.store)
+        let held = try await store.read { db in try db.int("SELECT count(*) FROM held_envelope WHERE conversation_server_id = ?", [conversation]) } ?? 0
+        let inbox = try await store.read { db in try db.int("SELECT count(*) FROM history_inbox WHERE conversation_server_id = ?", [conversation]) } ?? 0
+        return Int(held + inbox)
+    }
+
+    /// Final review 6 (1a). Ben is removed from the group while a member's earlier message
+    /// waits, opened, for a key Accept. The chat stays, read-only, with its history: what
+    /// waits is not touched, so the message is still there to show after the Accept. (The
+    /// Accept itself is the trust tests' ground; this checks that removal leaves the row.)
+    @Test func final6_beingRemovedKeepsAMessageThatWaitsForAnAccept() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.2, blue: 0.2))
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) != nil }
+        try await hold(ben, group, seq: 3, queue: 901)
+        try await ana.engine.changeGroup(conversationID: group, change: .remove([await ben.accountID]))
+        try await eventually("ben is out", seconds: 30) { await ben.probe.conversations.first { $0.id == group }?.isReadOnly == true }
+        let store = try #require(await ben.engine.store)
+        try await eventually("the photo left", seconds: 30) {
+            ((try? await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3") }) ?? 1) == 0
+        }
+        #expect(try await waiting(ben, group) == 2)
+        await stop(ana, ben)
+    }
+
+    /// Final review 6 (1b). A delete made on another phone clears up to its `seq` and no
+    /// further, also when it hides the chat: a newer message that waits, a newer name, and
+    /// this phone's own newer queued change are all kept.
+    @Test func final6_aDeleteFromAnotherPhoneKeepsWhatIsNewer() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let conversation = try #require(ID16(uuidString: group))
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.3, blue: 0.6))
+        try await eventually("ben has the photo", seconds: 30) { await photo(ben, of: group) != nil }
+        let through = try await photoSeq(ben, group)
+        try await ana.engine.renameGroup(conversationID: group, name: "Newer")
+        try await eventually("ben has the newer name", seconds: 30) { await title(ben, group) == "Newer" }
+        // Ben's own newer change, still in his outbox, and a newer message that waits.
+        await server.holdBundles(of: "ben", true)
+        let jpeg = ProfilePhotoTests.photo(red: 0.8, blue: 0.1)
+        let uploaded = try await ben.engine.uploadSealed(jpeg, conversation: conversation, kind: .image)
+        try await post(ben, group, ref: uploaded.ref(w: 320, h: 320), hash: Crypto.sha256(jpeg), of: nil)
+        try await hold(ben, group, seq: Int64(through) + 50, queue: 902)
+        let store = try #require(await ben.engine.store)
+        // The delete, up to the photo: the photo goes, the newer name stands.
+        try await store.write { db in
+            let row = try #require(try db.conversationRowID(conversation))
+            _ = try MessagesEngine.applyClear(row, server: conversation, through: through, in: db)
+        }
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3 AND state = 2") } == 0)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND title = 'Newer' AND photo_seq = 0", [group]) } == 1)
+        #expect(try await queuedWords(ben) == 1)
+        #expect(try await waiting(ben, group) == 2)
+        // A delete that reaches the chat's last message hides it, and still keeps what is
+        // newer than itself: the queued change and the message that waits.
+        let last = try await store.read { db in try db.int("SELECT max(last_seq, ingest_seq) FROM conversation WHERE server_id = ?", [group]) } ?? 0
+        try await store.write { db in
+            let row = try #require(try db.conversationRowID(conversation))
+            _ = try MessagesEngine.applyClear(row, server: conversation, through: UInt64(last), in: db)
+        }
+        #expect(try await store.read { db in try db.int("SELECT state FROM conversation WHERE server_id = ?", [group]) } == StoredConversationState.deleted.rawValue)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND title IS NULL", [group]) } == 1)
+        #expect(try await queuedWords(ben) == 1)
+        #expect(try await waiting(ben, group) == 2)
+        await server.holdBundles(of: "ben", false)
+        await stop(ana, ben)
+    }
+
+    /// Final review 6 (2). This phone set a photo (its picture's file is written, its change
+    /// queued), and when the change comes back it is not the group's word: another one stands
+    /// above it. The file has no row and no queued change to name it: it goes, with the note
+    /// of the upload.
+    @Test func final6_anOwnPhotoThatLostTheOrderLeavesNoFile() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let conversation = try #require(ID16(uuidString: group))
+        await server.holdBundles(of: "ben", true)
+        let mine = ProfilePhotoTests.photo(red: 0.95, green: 0.55)
+        let hash = Crypto.sha256(mine)
+        let uploaded = try await ben.engine.uploadSealed(mine, conversation: conversation, kind: .image)
+        try await post(ben, group, ref: uploaded.ref(w: 320, h: 320), hash: hash, of: nil)
+        let folder = try #require(await ben.engine.attachmentsDirectory())
+        let file = folder.appending(path: MessagesEngine.avatarFile(hash))
+        try mine.write(to: file)
+        // While its change waits, the sweep leaves the file, however old it is.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: file.path)
+        await ben.engine.sweepAttachmentFiles()
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        // Another word takes a higher order before Ben's change is back.
+        try await say(ben, group, try made(9), seq: 1_000_000, of: nil)
+        await server.holdBundles(of: "ben", false)
+        await ben.engine.wakeOutbox()
+        try await eventually("the file of the photo that lost is gone", seconds: 30) { !FileManager.default.fileExists(atPath: file.path) }
+        #expect(try await photoSeq(ben, group) == 1_000_000)
+        #expect(await ben.engine.groupPhotoUploads[uploaded.id] == nil)
+        // And any picture file no row and no queued change names goes at a sweep once it is old.
+        let stray = folder.appending(path: MessagesEngine.avatarFile(Crypto.sha256(Data([42]))))
+        try Data([1]).write(to: stray)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: stray.path)
+        await ben.engine.sweepAttachmentFiles()
+        #expect(!FileManager.default.fileExists(atPath: stray.path))
+        await stop(ana, ben)
     }
 
     /// The notification's and the share sheet's picture of the group: its photo is in the App

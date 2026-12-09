@@ -52,9 +52,10 @@ then. Read this before every Messages release; remove an entry only when its fix
   (a held commit) sends no photo or name when it is applied; (c) Info keeps "The photo changes
   once it's sent." after the photo landed, until Info is opened again; (d) a ref's `expires_at`
   is not bounded from below, so a member can make phones upload fresh copies early; (e) each
-  photo word starts its own fetch task with no cap; (f) history records parked for a sender's
-  key (`history_wait`) are kept by sender, not by conversation, so a parked `group_meta` of a
-  deleted group stays until it is applied (and then ignored) or ages out; (g) two phones of
+  photo word starts its own fetch task with no cap; (f) envelopes and history records that
+  wait, opened, for a key or a commit (`held_envelope`, `history_inbox`, `history_wait`) are
+  not cleared with a group: a `group_meta` among them can hold a name or a photo's key until
+  it drains (and is then ignored) or expires; clearing them lost ordinary messages; (g) two phones of
   one account that use the same client id for two different sends make one line for both, so
   the second record is not forgotten with the chat (it takes a broken or changed sender on
   the user's own account); (h) a new ref for the picture held takes the place of a fetch under

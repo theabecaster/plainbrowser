@@ -26,8 +26,8 @@ extension MessagesService {
         return try await backend.sendTeamBody(body, conversationID: conversationID)
     }
 
-    /// Of `clientIDs`, the ones the server has not taken yet.
-    public func pendingTeamSends(_ clientIDs: [String]) async -> Set<String> { await backend.pendingTeamSends(clientIDs) }
+    /// Where each of `clientIDs` stands; an id this device does not know is missing.
+    public func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { await backend.teamSendStates(clientIDs) }
 
     /// The cloud provider while the server lets cloud answers run (§8.6), else nil.
     public func teamAssistProvider() async -> String? { await backend.teamAssistProvider() }

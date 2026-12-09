@@ -85,6 +85,16 @@ public struct TeamAnswer: Sendable, Equatable {
     }
 }
 
+/// Where a body sent to Plain Team stands on this device.
+public enum TeamSendState: Sendable, Equatable {
+    /// In the outbox: offline, or not tried yet.
+    case pending
+    /// The server took it.
+    case taken
+    /// The server refused it, or it could not be sealed to Plain Team's shipped key.
+    case refused
+}
+
 /// A report, as the card showed it (§9.2): exactly what goes.
 public struct TeamReport: Sendable, Equatable, Codable {
     public var id: String

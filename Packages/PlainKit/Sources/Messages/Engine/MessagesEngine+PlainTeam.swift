@@ -28,17 +28,25 @@ extension MessagesEngine {
         return client.uuidString
     }
 
-    /// Of `clientIDs`, those still in the outbox (not yet taken by the server).
-    func pendingTeamSends(_ clientIDs: [String]) async -> Set<String> {
-        guard let store, !clientIDs.isEmpty else { return [] }
-        let blobs = clientIDs.compactMap(ID16.init(uuidString:)).map(\.bytes)
-        let marks = blobs.map { _ in "?" }.joined(separator: ",")
-        let found = (try? await store.read { db in
-            try Data.fetchAll(db, sql: "SELECT client_id FROM outbox WHERE client_id IN (\(marks)) AND state != ?", arguments: StatementArguments(
-                blobs + [StoredOutboxState.accepted.rawValue as any DatabaseValueConvertible]
-            ))
-        }) ?? []
-        return Set(found.compactMap { ID16(blob: $0)?.uuidString })
+    /// Where each of `clientIDs` stands: still in the outbox, taken by the server, or refused
+    /// (`team_send`, written when the outbox settles it). An id in neither is not known here (a
+    /// store that could not be read, or another account's).
+    func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] {
+        guard let store, !clientIDs.isEmpty else { return [:] }
+        let ids = clientIDs.compactMap(ID16.init(uuidString:))
+        let marks = ids.map { _ in "?" }.joined(separator: ",")
+        let blobs = ids.map(\.bytes) as [any DatabaseValueConvertible]
+        let rows = try? await store.read { db -> [(Data, Int64)] in
+            let pending = try Data.fetchAll(db, sql: "SELECT client_id FROM outbox WHERE client_id IN (\(marks))", arguments: StatementArguments(blobs))
+            let done = try Row.fetchAll(db, sql: "SELECT client_id, state FROM team_send WHERE client_id IN (\(marks))", arguments: StatementArguments(blobs))
+            return pending.map { ($0, 0) } + done.map { ($0["client_id"] as Data, $0["state"] as Int64) }
+        }
+        var out: [String: TeamSendState] = [:]
+        for (blob, state) in rows ?? [] {
+            guard let id = ID16(blob: blob)?.uuidString else { continue }
+            out[id] = state == 0 ? .pending : state == 1 ? .taken : .refused
+        }
+        return out
     }
 
     /// Plain Team's account key as this device pinned it (base64url), or nil when it has none

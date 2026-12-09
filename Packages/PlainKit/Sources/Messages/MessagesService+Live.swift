@@ -38,6 +38,7 @@ extension MessagesService {
         configuration.trustNotification = shared?.trustNotification
         let anchor = FixedChoices.plainTeam(for: server)
         configuration.plainTeam = anchor.flatMap { ID16(uuidString: $0.accountID) }
+        configuration.plainTeamKey = anchor.flatMap { Base64URL.decode($0.accountKey) }
         let engine = MessagesEngine(configuration)
         let service = MessagesService(backend: engine)
         service.plainTeamAnchor = anchor

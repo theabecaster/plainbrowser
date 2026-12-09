@@ -29,10 +29,9 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
     private(set) var failure: ChatFailure?
-    /// Plain Team's help chats by conversation (design §2), made the first time one opens.
-    @ObservationIgnored var teamChats: [UUID: TeamChat] = [:]
-    /// Plain Team's key is the shipped one: its marks show (§6.2).
-    var plainTeamTrusted = false
+    /// Plain Team's help chats by conversation and the account they belong to (design §2), made
+    /// the first time one opens.
+    @ObservationIgnored var teamChats: [UUID: (account: String, chat: TeamChat)] = [:]
 
     /// Where pins lived before they belonged to the account: moved to the account once.
     private static let pinnedKey = "messages.pinned"
@@ -452,8 +451,14 @@ final class MessagesServiceModel: MessagesUIModel {
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
-        // Plain Team's help log goes with its chat (design §7.4).
-        teamChats.removeValue(forKey: conversation)?.clear()
+        // Plain Team's help log goes with its chat (design §7.4), opened this launch or not.
+        if let held = teamChats.removeValue(forKey: conversation) {
+            held.chat.close()
+        } else if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
+                  let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
+                  let url = teamLogURL(account: account) {
+            TeamLogWriter.erase(url)
+        }
         setPinned(false, for: conversation)
         run { try await self.service.deleteConversation(Self.string(conversation)) }
     }

@@ -341,7 +341,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         updateVisibility()
         reloadDraft()
         // Plain Team: its key and the kill switch are read again when the chat shows (§8.6).
-        if let team { Task { await team.refresh() } }
+        if let team {
+            team.update(facts: deviceFacts())
+            Task { await team.refresh() }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

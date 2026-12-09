@@ -39,5 +39,7 @@ final class FixtureTeamTransport: TeamChatTransport {
         return id
     }
 
-    func pending(_ ids: [String]) async -> Set<String> { inFlight.intersection(ids) }
+    func states(_ ids: [String]) async -> [String: TeamSendState] {
+        Dictionary(uniqueKeysWithValues: ids.map { ($0, inFlight.contains($0) ? TeamSendState.pending : .taken) })
+    }
 }

@@ -11,6 +11,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// Plain Team's account on this server (`FixedChoices.plainTeam`): its `team` marks are kept
     /// and its `team_a` answers handed to the service. Nil: no account is Plain Team.
     var plainTeam: ID16?
+    /// Plain Team's account key as the app ships it (the trust anchor, design §6.2): its marks and
+    /// answers are kept, and anything is sealed to it, only while its pinned key is this one.
+    var plainTeamKey: Data?
     /// Tests point the engine at a local server; nil is the server's own host.
     var baseURL: URL?
     /// Where this server's files live (`Application Support/<storeName>`); nil keeps everything

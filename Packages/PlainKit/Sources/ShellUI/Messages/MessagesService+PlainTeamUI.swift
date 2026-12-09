@@ -4,30 +4,48 @@ import FeatureUI
 import Foundation
 import Messages
 import MessagesCore
+import UIKit
 
 // Plain Team's chat as the Messages interface reads it (docs/research/team-friend-design.md §2,
 // §6.2, §18): which conversation it is, its help chat, and the marks on Plain Team's own messages,
 // honoured only while its key is the shipped one.
 extension MessagesServiceModel {
     func team(in conversation: UUID) -> TeamChat? {
-        if let chat = teamChats[conversation] { return chat }
+        // Signed out, or another account now: every chat of the one before ends (design §10.1).
+        guard let account = service.account.account?.id.lowercased(), service.account.isReady else {
+            closeTeamChats()
+            return nil
+        }
+        if let held = teamChats[conversation] {
+            if held.account == account { return held.chat }
+            closeTeamChats()
+        }
         let id = Self.string(conversation)
         guard let row = service.conversations.first(where: { $0.id == id }), row.kind == .dm, let peer = row.peer,
-              service.isPlainTeam(peer.id), let account = service.account.account
+              service.isPlainTeam(peer.id)
         else { return nil }
         let transport = ServiceTeamTransport(service: service, conversationID: id)
-        let folder = service.teamHelpDirectory
-        let chat = TeamChat(
-            conversation: conversation, transport: transport,
-            facts: TeamDeviceFacts(version: "", build: 0, ios: "", device: "phone-large", lang: "en"),
-            logURL: folder?.appending(path: "\(account.id.lowercased()).json"), helpData: { TeamHelpResource.data() }
+        let info = Bundle.main.infoDictionary
+        let facts = TeamDeviceFacts(
+            version: info?["CFBundleShortVersionString"] as? String ?? "1.0", build: Int(info?["CFBundleVersion"] as? String ?? "") ?? 0,
+            ios: UIDevice.current.systemVersion, device: "phone-large", lang: "en"
         )
-        teamChats[conversation] = chat
-        Task { [weak self] in
-            let trusted = await self?.service.plainTeamTrusted() ?? false
-            if self?.plainTeamTrusted != trusted { self?.plainTeamTrusted = trusted }
-        }
+        let chat = TeamChat(
+            conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account),
+            helpData: { TeamHelpResource.data() }
+        )
+        teamChats[conversation] = (account, chat)
         return chat
+    }
+
+    /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
+    func teamLogURL(account: String) -> URL? {
+        service.teamHelpDirectory?.appending(path: "\(account).json")
+    }
+
+    func closeTeamChats() {
+        for held in teamChats.values { held.chat.close() }
+        teamChats = [:]
     }
 
     /// Plain Team's own messages with their marks: "Abe" under his words, "Automatic" under the
@@ -40,7 +58,9 @@ extension MessagesServiceModel {
         return messages.compactMap { message in
             guard let mark = marks[message.id] else { return message }
             if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
-            guard plainTeamTrusted else { return message }
+            // Shown only while this chat has found Plain Team's key to be the shipped one; read
+            // again whenever the chat shows (`TeamChat.refresh`).
+            guard teamChats.values.contains(where: { $0.chat.isTrusted }) else { return message }
             var message = message
             message.team = ChatTeamMark(
                 byline: mark.by == .owner ? .abe : .automatic, places: mark.place.flatMap(HelpPlace.init(id:)).map { [$0] } ?? [], isLocal: false
@@ -66,6 +86,6 @@ final class ServiceTeamTransport: TeamChatTransport {
     func isTrusted() async -> Bool { await service.plainTeamTrusted() }
     func assistProvider() async -> String? { await service.teamAssistProvider() }
     func send(_ body: Data) async throws -> String { try await service.sendTeamBody(body, conversationID: conversationID) }
-    func pending(_ ids: [String]) async -> Set<String> { await service.pendingTeamSends(ids) }
+    func states(_ ids: [String]) async -> [String: TeamSendState] { await service.teamSendStates(ids) }
 }
 #endif

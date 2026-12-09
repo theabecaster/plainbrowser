@@ -24,6 +24,12 @@ extension MessagesEngine {
         let notify = opened.notify
         let body = opened.body
         let plainTeam = config.plainTeam
+        let plainTeamKey = config.plainTeamKey
+        /// The sender is Plain Team with the shipped key (design §6.2), read in the transaction.
+        @Sendable func isTrustedPlainTeam(_ db: Database) throws -> Bool {
+            guard let plainTeam, let plainTeamKey, fields.senderAccount == plainTeam else { return false }
+            return try Data.fetchOne(db, sql: "SELECT account_key FROM contact WHERE account_id = ?", arguments: [plainTeam.uuidString]) == plainTeamKey
+        }
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
@@ -32,7 +38,7 @@ extension MessagesEngine {
         let record = history == nil && heldID != -1 && !isTeamAnswer ? historyRecord(opened, fields: fields, keys: keys) : nil
         // A text from Plain Team keeps its `team` mark (design §6.2); whether it is honoured is
         // decided when it shows (the account key must still be the shipped one).
-        let teamMark: String? = if case .text = body, let team = plainTeam, fields.senderAccount == team,
+        let candidateMark: String? = if case .text = body, let team = plainTeam, fields.senderAccount == team,
             let mark = TeamMark.of(textBody: opened.plaintext.body), let data = try? JSONEncoder().encode(mark) {
             String(decoding: data, as: UTF8.self)
         } else { nil }
@@ -177,7 +183,7 @@ extension MessagesEngine {
             case .unknown(let kind) where kind == TeamBodies.answerKind && header.envelopeClass == .control:
                 // Plain Team's answer to a question this device asked: never a message, never
                 // in the history log; the service shows it only if it still waits (§18).
-                if let team = plainTeam, fields.senderAccount == team, history == nil {
+                if history == nil, try isTrustedPlainTeam(db) {
                     result.teamAnswer = TeamAnswer.parse(opened.plaintext.body)
                 }
                 return result
@@ -323,7 +329,7 @@ extension MessagesEngine {
                         (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                         text, card?.url, card?.title ?? mediaTitle, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
                         replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping && counts, counts,
-                        fields.senderDevice.uuidString, teamMark,
+                        fields.senderDevice.uuidString, candidateMark != nil && (try isTrustedPlainTeam(db)) ? candidateMark : nil,
                     ]
                 )
                 let messageID = db.lastInsertedRowID

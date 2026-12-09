@@ -251,6 +251,13 @@ final class PageFeatureTests: XCTestCase {
             XCTAssertTrue(app.buttons[id].waitFor(timeout: 3), "\(id) is in the tabs menu")
         }
         closeMenu(app)
+        // And visibly, without the long press: the switcher's Private side and its More menu.
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3), "the switcher's Private side")
+        app.buttons["galleryMenu"].tap()
+        XCTAssertTrue(app.buttons["Reopen Closed Tab"].waitFor(timeout: 3), "Reopen Closed Tab in the switcher's More")
+        XCTAssertTrue(app.buttons["gallery.archive"].exists, "Archived Tabs in the switcher's More")
+        closeMenu(app)
     }
 
     private func openShareSheet(_ app: XCUIApplication) {

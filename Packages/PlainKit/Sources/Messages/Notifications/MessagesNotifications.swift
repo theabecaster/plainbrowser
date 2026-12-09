@@ -38,6 +38,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var registeredFor: String?
     private var asked = false
     private var lastUnread: [String: Int] = [:]
+    /// What each chat hid at the last look and the sweeps still owed, kept across launches as
+    /// one record (`NotificationRows.Tracking`): a change that landed while Plain was away, or
+    /// a sweep cut short, is still seen to (Codex code rounds 6 and 7).
+    private var tracking = NotificationRows.Tracking()
+    private var sweeping = false
+    private static let trackingKey = "messages.notifications.hiding"
     /// The incoming requests' askers the request rows were last cleared against.
     private var clearedRequests: Set<String>?
 
@@ -99,6 +105,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.keepAlive = keepAlive
         self.open = open
         self.openRequests = openRequests
+        super.init()
+        if !TestIsolation.isActive { loadTracking() }
     }
 
     /// From `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`. Safe before `install`.
@@ -183,6 +191,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             sendToken(for: account.id)
             importHandoff()
             clear(conversations: read)
+            followHiding()
             reconcileRequests()
         }
         let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
@@ -237,6 +246,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         clearIfSignedOut()
         registerIfAuthorized()
         importHandoff()
+        // Rows a push being built delivered after the last sweep.
+        sweepHidden()
         // A request row delivered while Plain was away, after its request was answered, goes now.
         clearedRequests = nil
         reconcileRequests()
@@ -257,6 +268,83 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     }
 
     // MARK: Clearing
+
+    /// A chat that hides more than at the last look (here or from another phone, now or while
+    /// Plain was away): its delivered rows go, read or not, as one may show what is now hidden.
+    /// A chat missing from the list keeps what was known of it, so a list still loading never
+    /// makes every chat look new.
+    private func followHiding() {
+        let now = Dictionary(
+            service.conversations.map { ($0.id, NotificationRows.Hiding(media: $0.hidesMedia, marks: $0.hiddenMessageIDs)) },
+            uniquingKeysWith: { a, _ in a }
+        )
+        guard tracking.follow(now, at: Date()) else { return }
+        saveTracking()
+        sweepHidden()
+    }
+
+    /// Removes the delivered rows of the chats owed a sweep: every row until the extension's
+    /// snapshot is seen to hold the change, then rows delivered up to
+    /// `messagesHiddenSweepSeconds` after that (a push the extension was already building). Runs
+    /// again until each is done; a sweep that could not run (no push secret yet) changes nothing.
+    private func sweepHidden() {
+        guard let secrets, !tracking.sweeps.isEmpty, !sweeping, !TestIsolation.isActive else { return }
+        sweeping = true
+        let sweeps = tracking.sweeps
+        let files = environment?.files
+        let started = Date()
+        Task.detached(priority: .utility) {
+            var ran = false
+            var held = Set<String>()
+            if let secret = try? secrets.read(.pushSecret) {
+                // What the extension reads now: a chat it holds the change for (or no longer
+                // holds at all, so its pushes show nothing of it) starts its last window.
+                let snapshot = files.flatMap { files in
+                    MessagesSessionFile.read(files.session).flatMap { files.snapshot(secrets: secrets, session: $0) }
+                }
+                for (id, sweep) in sweeps where sweep.confirmed == nil {
+                    guard let snapshot, let c = ID16(uuidString: id) else { continue }
+                    if NotificationRows.holds(snapshot.conversation(c), sweep.hiding) { held.insert(id) }
+                }
+                var until: [String: Date] = [:]
+                for (id, sweep) in sweeps {
+                    guard let c = ID16(uuidString: id) else { continue }
+                    until[PushRef.ref(pushSecret: secret, conversation: c)] = sweep.cutoff(now: started)
+                }
+                let center = UNUserNotificationCenter.current()
+                let gone = await center.deliveredNotifications().filter { n in
+                    until[n.request.content.threadIdentifier].map { n.date <= $0 } ?? false
+                }.map(\.request.identifier)
+                if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
+                ran = true
+            }
+            await self.swept(sweeps, ran: ran, held: held, started: started)
+        }
+    }
+
+    private func swept(_ sweeps: [String: NotificationRows.Sweep], ran: Bool, held: Set<String>, started: Date) {
+        sweeping = false
+        if ran { tracking.swept(sweeps, held: held, started: started) }
+        saveTracking()
+        guard let next = tracking.nextSweep(after: started, ran: ran) else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow)))
+            self?.sweepHidden()
+        }
+    }
+
+    private func loadTracking() {
+        if let data = TestIsolation.defaults.data(forKey: Self.trackingKey),
+           let value = try? JSONDecoder().decode(NotificationRows.Tracking.self, from: data) {
+            tracking = value
+        }
+    }
+
+    /// One write for both halves, so no launch finds the change known and its sweep lost.
+    private func saveTracking() {
+        guard !TestIsolation.isActive, let data = try? JSONEncoder().encode(tracking) else { return }
+        TestIsolation.defaults.set(data, forKey: Self.trackingKey)
+    }
 
     /// Removes the delivered rows of conversations just read here (§5 "Clearing": read on this
     /// device). The thread of a row is the conversation's push ref, recomputed here.

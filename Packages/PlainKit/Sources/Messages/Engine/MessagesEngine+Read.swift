@@ -169,7 +169,8 @@ extension MessagesEngine {
                 let lastMarked = lastClient.map { hiddenMarks[id]?.contains($0) ?? false } ?? false
                 let lastUnsent = (r["m_state"] as Int64?) == StoredMessageState.unsent.rawValue
                 var preview: String?
-                if hasMessage, !lastUnsent, lastMarked || (hidesMedia && Self.mediaKind(r["m_kind"])) {
+                let previewIsHidden = hasMessage && !lastUnsent && (lastMarked || (hidesMedia && Self.mediaKind(r["m_kind"])))
+                if previewIsHidden {
                     let kinds = try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [r["m_id"] as Int64])
                     preview = Self.hiddenText(kind: r["m_kind"], marked: lastMarked, attachments: kinds)
                 } else if hasMessage {
@@ -230,6 +231,9 @@ extension MessagesEngine {
                     mutedUntil: muted.map { $0 == Int64.max ? Date.distantFuture : Self.date($0) }, isWaitingForAccept: waiting
                 )
                 summary.hidesMedia = hidesMedia
+                summary.previewMessageID = lastClient
+                summary.previewIsHidden = previewIsHidden
+                summary.hiddenMessageIDs = hiddenMarks[id] ?? []
                 summary.isReadOnly = state == .left || state == .unverifiable
                 if state == .unverifiable {
                     summary.readOnlyReason = .unverifiable
@@ -261,6 +265,9 @@ extension MessagesEngine {
         guard let lists else { return }
         // A waiting key change has its Accept row wherever it is shown (cheap: only while one waits).
         await reconcileKeyNotices(lists.keyRowMissing)
+        // The extension's snapshot first: once the list says a chat hides more and its delivered
+        // rows go, a push the extension starts reads that already (Codex code round 6).
+        await writeTrustSnapshotIfNeeded()
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))
@@ -268,7 +275,6 @@ extension MessagesEngine {
         emit(.unsentCount(lists.unsent))
         publishPhotos(friends: lists.photos)
         if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
-        await writeTrustSnapshotIfNeeded()
     }
 
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {

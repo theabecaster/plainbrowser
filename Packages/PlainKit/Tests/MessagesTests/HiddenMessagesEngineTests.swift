@@ -110,4 +110,51 @@ import Testing
         #expect(await pair.ben.engine.messages(conversationID: c, limit: 50).items.first { $0.id == first }?.isHidden == true)
         await pair.stop()
     }
+
+    /// A Hide the store did not take stays applied ahead: covered, however long (fail closed),
+    /// never ended on time alone. An Unhide the store did not take ends at once: the store's
+    /// word, covered, wins (Codex code round 5).
+    @MainActor @Test func aHideTheStoreDidNotTakeStaysCovered() async throws {
+        let pair = try await Pair.make()
+        let service = MessagesService(backend: pair.ben.engine)
+        try await eventually("ready") { await MainActor.run { service.account.isReady } }
+        // Ids the engine can't take: as a write that failed.
+        let chat = "not-a-chat", message = "not-a-message"
+        service.setHidesMedia(true, conversationID: chat)
+        service.setHidden(true, messageID: message, conversationID: chat)
+        try await Task.sleep(for: .seconds(FixedChoices.messagesHiddenAheadSeconds * 6))
+        #expect(service.hidesMediaAhead[chat] == true)
+        #expect(service.hiddenAhead[message]?.hidden == true)
+        #expect(service.hidesAhead(in: chat, published: false))
+        service.setHidden(false, messageID: message, conversationID: chat)
+        try await eventually("a failed unhide falls back to the store") { await MainActor.run { service.hiddenAhead[message] == nil } }
+        await pair.stop()
+    }
+
+    /// A Hide set ahead ends only once the published list line and the open thread show it.
+    @MainActor @Test func aHideEndsOnlyWhenTheListAndTheThreadShowIt() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let service = MessagesService(backend: pair.ben.engine)
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await MainActor.run { service.conversations.first { $0.id == c }?.preview == "the secret" } }
+        let thread = service.thread(for: c)
+        try await eventually("the thread has it") { await MainActor.run { thread.message(secret) != nil } }
+        service.setHidden(true, messageID: secret, conversationID: c)
+        // Every look until it ends: covered ahead, or covered in what is published.
+        var ended = false
+        for _ in 0..<200 where !ended {
+            let row = service.conversations.first { $0.id == c }
+            if service.hiddenAhead[secret.lowercased()] == nil {
+                ended = true
+                #expect(row?.preview == HiddenLines.message && row?.previewIsHidden == true)
+                #expect(thread.message(secret)?.isHidden == true)
+            } else {
+                #expect(service.hidesAhead(in: c, published: row?.hidesMedia ?? false))
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(ended)
+        await pair.stop()
+    }
 }

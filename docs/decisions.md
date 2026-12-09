@@ -13334,11 +13334,21 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   (round 2). That state lives in `MessagesService` (`hiddenAhead`, `hidesMediaAhead`), so the
   conversation, the list, its search and Report all read it; a reader that cannot tell which
   message a pending Hide touches holds back (an empty list line, a quote of a message not loaded)
-  until `messagesHiddenAheadSeconds` after the store took it: the list and each thread publish
-  apart, so no one reader's catching up ends it (round 4). A quote is judged by its target as
+  until the published list (received after the tap, its line for that message hidden) and the
+  chat's open thread (read again after the write) both show it, never on time alone; a hide the
+  store did not take stays covered for as long as the app runs, and an unhide it did not take
+  falls back to the store at once (round 4, round 5: fail closed). A quote is judged by its target as
   it is now whenever the target is loaded. The notification extension's snapshot
   carries each chat's hidden message ids, so a push is judged by its own message (round 3). New messages carry no mark, and reaction rows never quote ("your message").
-  Rows of a message already delivered go when the chat is read, which is where Hide is reached.
+  Delivered rows of a chat go when it is read, and when it hides more than before (Hide Media on,
+  a new mark, here or synced from another phone): a row may show what is now hidden, so the
+  chat's rows all go rather than judging each (round 5). What each chat hides is kept across
+  launches, so a change that landed while Plain was away is still seen to; rows delivered up to
+  `messagesHiddenSweepSeconds` after the change go too, as the extension may have been building
+  one with the snapshot from before, and the snapshot is written before the list announces the
+  change (round 6). A value set ahead ends only by the change that set it (a token per change,
+  never the value), and a mark counts as published once the list's marks hold it (round 6). A Hide Again over a reply shown with its
+  quote covers the quote in that frame too (round 5).
   A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.
   What the user copied or saved outside Plain while it was shown stays there.
 - **Follows the account, no wire change.** Hide Media and the marks are two members of the sealed

@@ -359,7 +359,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
 
     /// A reply whose quoted message was just covered: the quote reads "Hidden message" at once.
     func quoteCoveredInPlace() -> ChatRowLayout {
-        guard case .bubble(let id, var bubble) = row, let quote = bubble.message.quote, !quote.isHidden else { return self }
+        guard case .bubble(let id, var bubble) = row, let quote = bubble.message.quote, !HiddenMessages.isCoveredQuote(quote) else { return self }
         var covered = self
         bubble.message.quote = HiddenMessages.coveredQuote(quote)
         covered.row = .bubble(id, bubble)

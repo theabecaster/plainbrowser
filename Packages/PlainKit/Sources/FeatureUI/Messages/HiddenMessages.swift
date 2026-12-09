@@ -46,6 +46,12 @@ nonisolated enum HiddenMessages {
     static func coveredQuote(_ quote: ChatQuote) -> ChatQuote {
         ChatQuote(messageID: quote.messageID, author: quote.author, text: MessagesWording.hiddenMessage, isHidden: true)
     }
+
+    /// The quote says only "Hidden message" already. `isHidden` alone is not that: the store
+    /// sends a hidden message's quote with its words, for when the visit shows its target.
+    static func isCoveredQuote(_ quote: ChatQuote) -> Bool {
+        quote.isHidden && quote.text == MessagesWording.hiddenMessage
+    }
 }
 
 /// One visit to one chat screen (docs/decisions.md, "Hidden messages"): what the user showed, and

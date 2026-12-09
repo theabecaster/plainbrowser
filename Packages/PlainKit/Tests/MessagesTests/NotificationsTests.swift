@@ -1,3 +1,4 @@
+import BrowserCore
 import CryptoKit
 import Foundation
 @testable import Messages
@@ -338,6 +339,94 @@ import Testing
     @Test func aBlockedAskerShowsNothing() async throws {
         let w = try World(anaBlocked: true)
         #expect(await w.decide(try Self.requestPush(w, from: w.ana.id, handle: "ana", in: ID16.random())) == .nothing)
+    }
+
+    /// A chat that hides more than before, here or synced from another phone, loses its
+    /// delivered rows; one that hides less or the same keeps them. A chat never seen counts as
+    /// hiding nothing before (Codex code rounds 5 and 6).
+    @Test func aChatThatHidesMoreLosesItsDeliveredRows() {
+        typealias H = NotificationRows.Hiding
+        let before = ["a": H(media: false, marks: []), "b": H(media: false, marks: ["m1"]), "c": H(media: true, marks: ["m1"]), "d": H(media: false, marks: [])]
+        let now = [
+            "a": H(media: true, marks: []), // Hide Media on
+            "b": H(media: false, marks: ["m2"]), // one unmarked, another marked: more
+            "c": H(media: false, marks: []), // hides less
+            "d": H(media: false, marks: []), // the same
+            "e": H(media: true, marks: ["m3"]), // never seen: counts as hiding nothing before
+            "f": H(media: false, marks: []), // never seen, hides nothing
+        ]
+        #expect(Set(NotificationRows.hidingMore(before: before, now: now)) == ["a", "b", "e"])
+    }
+
+    /// A chat that hides more is owed a sweep in the same record that knows it hides more; the
+    /// sweep is done only once the extension's snapshot holds the change and its window passed
+    /// after that; a sweep that could not run changes nothing (Codex code round 7).
+    @Test func aSweepEndsOnlyAfterTheSnapshotHoldsTheChangeAndItsWindow() throws {
+        typealias H = NotificationRows.Hiding
+        let window = FixedChoices.messagesHiddenSweepSeconds
+        var t = NotificationRows.Tracking()
+        let t0 = Date()
+        // First look: a chat that already hides is owed a sweep too.
+        let first = t.follow(["a": H(media: true, marks: []), "b": H(media: false, marks: [])], at: t0)
+        #expect(first)
+        #expect(Set(t.sweeps.keys) == ["a"])
+        let again = t.follow(["a": H(media: true, marks: [])], at: t0)
+        #expect(!again, "nothing changed")
+        let owed = t.sweeps
+        // Not yet held by the snapshot: every row goes, and it is still owed, soon again.
+        #expect(owed["a"]!.cutoff(now: t0.addingTimeInterval(500)) == t0.addingTimeInterval(500))
+        t.swept(owed, held: [], started: t0.addingTimeInterval(1))
+        #expect(t.sweeps["a"]?.confirmed == nil)
+        #expect(t.nextSweep(after: t0, ran: true) == t0.addingTimeInterval(FixedChoices.messagesHiddenSweepRetrySeconds))
+        // A sweep that could not run: still owed, retried soon.
+        #expect(t.nextSweep(after: t0, ran: false) != nil)
+        // Held: confirmed as of that sweep's start; done only after its window.
+        let held = t0.addingTimeInterval(2)
+        t.swept(t.sweeps, held: ["a"], started: held)
+        #expect(t.sweeps["a"]?.confirmed == held)
+        #expect(t.sweeps["a"]!.cutoff(now: .distantFuture) == held.addingTimeInterval(window))
+        t.swept(t.sweeps, held: ["a"], started: held.addingTimeInterval(window - 1))
+        #expect(t.sweeps["a"] != nil, "still in its window")
+        // A new gain meanwhile restarts it: the older sweep's end does not end the new one.
+        let before = t.sweeps
+        let regained = t.follow(["a": H(media: true, marks: ["m"])], at: held.addingTimeInterval(10))
+        #expect(regained)
+        t.swept(before, held: ["a"], started: held.addingTimeInterval(window + 5))
+        #expect(t.sweeps["a"]?.confirmed == nil)
+        // The whole record round-trips as one value.
+        let copy = try JSONDecoder().decode(NotificationRows.Tracking.self, from: JSONEncoder().encode(t))
+        #expect(copy == t)
+    }
+
+    /// The extension holds a change once Hide Media is on and every mark is among its hidden
+    /// messages; a chat it leaves out shows nothing, so it holds too.
+    @Test func theSnapshotHoldsAChangeOnlyWhenItSaysSo() {
+        let m = ID16.random()
+        let hiding = NotificationRows.Hiding(media: true, marks: [m.uuidString])
+        func chat(media: Bool, marks: Set<ID16>) -> TrustSnapshot.Conversation {
+            TrustSnapshot.Conversation(
+                id: ID16.random(), kind: .dm, name: nil, avatar: nil, membershipVersion: 1,
+                membershipHash: Bytes32(Data(repeating: 0, count: 32))!, members: [], state: .accepted, mutedUntil: nil,
+                hidesMedia: media, hiddenMessages: marks
+            )
+        }
+        #expect(!NotificationRows.holds(chat(media: false, marks: [m]), hiding))
+        #expect(!NotificationRows.holds(chat(media: true, marks: []), hiding))
+        #expect(NotificationRows.holds(chat(media: true, marks: [m]), hiding))
+        #expect(NotificationRows.holds(nil, hiding))
+    }
+
+    /// The list carries each chat's marks, so a synced mark is seen where rows are cleared.
+    @Test func theListCarriesAChatsMarks() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c)
+        try await eventually("listed") {
+            await pair.ben.probe.conversations.first { $0.id == c }?.hiddenMessageIDs.map { $0.lowercased() } == [secret.lowercased()]
+        }
+        await pair.stop()
     }
 
     @Test func aRequestRowGoesOnlyOnceItsRequestIsAnswered() {

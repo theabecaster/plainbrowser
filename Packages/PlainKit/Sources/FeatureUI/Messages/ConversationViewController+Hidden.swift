@@ -43,8 +43,9 @@ extension ConversationViewController {
     /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,
     /// their menu, a viewer, Quick Look or a post opened from them, and their rows (covered
     /// before their covered layout is measured, which can take a moment in a long chat).
-    func revoke(_ ids: Set<UUID>, animated: Bool) {
-        guard !ids.isEmpty else { return }
+    /// `quoting`: more messages whose quotes cover (what the visit showed, loaded or not).
+    func revoke(_ ids: Set<UUID>, quoting: Set<UUID> = [], animated: Bool) {
+        guard !ids.isEmpty || !quoting.isEmpty else { return }
         if let id = replyingTo?.id ?? editingMessage?.id, ids.contains(id) { cancelContext() }
         if let menuMessage, ids.contains(menuMessage) { collectionView.contextMenuInteraction?.dismissMenu() }
         let closing = openedHidden.intersection(ids)
@@ -67,7 +68,8 @@ extension ConversationViewController {
                 rows[index] = rows[index].coveredInPlace()
                 if animated { coverMoves[bubble.message.id] = true }
                 changed.append(index)
-            } else if let quote = bubble.message.quote, ids.contains(quote.messageID), !quote.isHidden {
+            } else if let quote = bubble.message.quote, ids.contains(quote.messageID) || quoting.contains(quote.messageID),
+                      !HiddenMessages.isCoveredQuote(quote) {
                 rows[index] = rows[index].quoteCoveredInPlace()
                 changed.append(index)
             }
@@ -196,7 +198,8 @@ extension ConversationViewController {
         let hidden = Set(raw.lazy.filter { self.hiddenVisit.isHidden($0, hidesMedia: self.hidesMedia) }.map(\.id))
         lastCovered.formUnion(hidden)
         let animated = isShowing && view.window != nil
-        revoke(hidden, animated: animated)
+        // What was shown, loaded or not: a reply quoting it covers its quote too.
+        revoke(hidden, quoting: shown, animated: animated)
         measure(shownMessages(), width: columnWidth)
         updateHideAgain(raw)
     }

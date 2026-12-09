@@ -21,9 +21,20 @@ extension FixedChoices {
     /// use): wide enough to read as a bubble, not a dot, and the same for every covered message,
     /// so its size says nothing of what it holds.
     public static let messagesHiddenCoverAspect = 2.2
-    /// How long a Hide set on this device stays applied ahead of the store once the store has
-    /// taken it. The list and each conversation publish apart, each within a frame or two; until
-    /// all have, a reader that can't tell what the Hide touches holds back (an empty list line),
-    /// so this is short enough to go unseen in practice and long enough to cover every one.
-    public static let messagesHiddenAheadSeconds: TimeInterval = 2
+    /// How often a Hide set on this device checks whether the published list and the open
+    /// thread show it yet (`MessagesService.settle`). It ends on what they show, never on time
+    /// (Codex code round 5); the list and a thread usually publish within a frame or two, so the
+    /// first check, right after the store took it, mostly ends it, and this only paces a slow one.
+    public static let messagesHiddenAheadSeconds: TimeInterval = 0.5
+    /// Checks an Unhide waits for the published state before the store's word wins (10 s): an
+    /// Unhide another phone undid meanwhile must not keep showing here. A Hide has no limit: it
+    /// stays covered until the published state shows it.
+    public static let messagesHiddenUnhideWaits = 20
+    /// After the extension's snapshot is seen to hold a chat's new hiding, delivered rows of it up
+    /// to this long after go too: the extension may have been building a push with the snapshot
+    /// from before (it has 30 s), and the sweep sees the snapshot a moment after it is written.
+    public static let messagesHiddenSweepSeconds: TimeInterval = 60
+    /// How soon a sweep runs again while the extension's snapshot is not yet seen to hold the
+    /// change, or the sweep could not run: short, as rows keep going until then.
+    public static let messagesHiddenSweepRetrySeconds: TimeInterval = 5
 }

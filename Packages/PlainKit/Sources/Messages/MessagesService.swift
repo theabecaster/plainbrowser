@@ -58,6 +58,10 @@ public final class MessagesService {
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
+    /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
+    @ObservationIgnored private var listGeneration = 0
+    /// The change that set each value ahead ("media:" or "mark:" and the id): only it ends it.
+    @ObservationIgnored private var aheadTokens: [String: UUID] = [:]
     @ObservationIgnored private var pump: Task<Void, Never>?
     /// When the engine was last told the person is typing, by conversation.
     @ObservationIgnored private var typingTold: [String: ContinuousClock.Instant] = [:]
@@ -82,6 +86,7 @@ public final class MessagesService {
         case .connection(let state):
             if connection != state { connection = state }
         case .conversations(let list):
+            listGeneration += 1
             if conversations != list { conversations = list }
             // A muted conversation keeps its own count in the list but raises no badge
             // (notifications §5: muted rows do not count), except a mention of this account or
@@ -458,20 +463,42 @@ public final class MessagesService {
 
     /// Hide Media: the chat's photos, videos, files and links stay covered until shown.
     public func setHidesMedia(_ on: Bool, conversationID: String) {
-        hidesMediaAhead[conversationID.lowercased()] = on
+        let id = conversationID.lowercased(), key = "media:" + id, token = UUID()
+        hidesMediaAhead[id] = on
+        aheadTokens[key] = token
+        let since = listGeneration
         Task {
-            await backend.setHidesMedia(on, conversationID: conversationID)
-            await settleLater(conversationID: conversationID.lowercased(), on: on)
+            let stored = await backend.setHidesMedia(on, conversationID: conversationID)
+            await settle(conversationID: id, hides: on, stored: stored, listSince: since, isCurrent: { $0.aheadTokens[key] == token }) { list in
+                list.hidesMedia == on
+            } thread: { _ in true } end: {
+                $0.hidesMediaAhead[id] = nil
+                $0.aheadTokens[key] = nil
+            }
         }
     }
 
     /// Marks a message hidden on every device of the account, or takes the mark away.
     public func setHidden(_ hidden: Bool, messageID: String, conversationID: String) {
-        let ahead = HiddenAhead(conversationID: conversationID.lowercased(), hidden: hidden)
-        hiddenAhead[messageID.lowercased()] = ahead
+        let id = messageID.lowercased(), chat = conversationID.lowercased(), key = "mark:" + id, token = UUID()
+        hiddenAhead[id] = HiddenAhead(conversationID: chat, hidden: hidden)
+        aheadTokens[key] = token
+        let since = listGeneration
         Task {
-            await backend.setHidden(hidden, messageID: messageID, conversationID: conversationID)
-            await settleLater(messageID: messageID.lowercased(), ahead: ahead)
+            let stored = await backend.setHidden(hidden, messageID: messageID, conversationID: conversationID)
+            await settle(conversationID: chat, hides: hidden, stored: stored, listSince: since, isCurrent: { $0.aheadTokens[key] == token }) { list in
+                // The list's marks and its line come from one read: the mark there, the line too.
+                list.hiddenMessageIDs.contains { $0.lowercased() == id } == hidden
+            } thread: { messages in
+                // An unsent message holds nothing left to hide: its "Message unsent" row is safe.
+                messages.first { $0.id.lowercased() == id }.map { item in
+                    if case .unsent = item.content, hidden { return true }
+                    return item.isHidden == hidden
+                } ?? true
+            } end: {
+                $0.hiddenAhead[id] = nil
+                $0.aheadTokens[key] = nil
+            }
         }
     }
 
@@ -486,18 +513,47 @@ public final class MessagesService {
     /// Hide Media and Hide as set on this device, until the store's write is published: every
     /// reader (a conversation, the list, its search, Report) applies them in the tap's frame,
     /// not after the round trip (docs/decisions.md, "Hidden messages"). Keyed by conversation
-    /// and by message id, both lowercased; each goes `messagesHiddenAheadSeconds` after the
-    /// store took it (`settleLater`).
+    /// and by message id, both lowercased; each goes once the published list and the chat's open
+    /// thread show it (`settle`).
     public private(set) var hidesMediaAhead: [String: Bool] = [:]
     public private(set) var hiddenAhead: [String: HiddenAhead] = [:]
 
-    /// The store took it: the value set ahead ends a moment later, when every publication (the
-    /// list, each thread) has caught up, unless a newer one replaced it. No reader ends it
-    /// earlier: one publication catching up says nothing of another (Codex code round 4).
-    private func settleLater(conversationID: String? = nil, on: Bool? = nil, messageID: String? = nil, ahead: HiddenAhead? = nil) async {
-        try? await Task.sleep(for: .seconds(FixedChoices.messagesHiddenAheadSeconds))
-        if let conversationID, hidesMediaAhead[conversationID] == on { hidesMediaAhead[conversationID] = nil }
-        if let messageID, let ahead, hiddenAhead[messageID] == ahead { hiddenAhead[messageID] = nil }
+    /// When a value set ahead ends (Codex code round 5: never on time alone). A hide ends only
+    /// once a list published after the tap and the chat's open thread, read again after the
+    /// write, both show it; a hide the store did not take stays for as long as this process runs
+    /// (fail closed: covered, nothing shown without the ask). An unhide the store did not take
+    /// ends at once, and one the published state never shows (another phone hid it again) ends
+    /// after `messagesHiddenUnhideWaits` tries: either way what the store says, covered, wins.
+    /// A newer change of the same thing takes over: only the change that set the value ahead may
+    /// end it (`isCurrent`, a token per change, never the value: on, off, on again is three).
+    private func settle(
+        conversationID: String, hides: Bool, stored: Bool, listSince: Int,
+        isCurrent: (MessagesService) -> Bool, list: (ConversationSummary) -> Bool,
+        thread: ([MessageItem]) -> Bool, end: (MessagesService) -> Void
+    ) async {
+        guard stored else {
+            if !hides, isCurrent(self) { end(self) }
+            return
+        }
+        var tries = 0
+        while isCurrent(self) {
+            var threaded = true
+            if let open = threads.first(where: { $0.key.lowercased() == conversationID })?.value.thread {
+                threaded = await open.refresh() && thread(open.messages)
+            }
+            // Judged after the last wait: the list as it is now.
+            let listed = listGeneration > listSince && (conversations.first { $0.id.lowercased() == conversationID }.map(list) ?? true)
+            if listed, threaded {
+                if isCurrent(self) { end(self) }
+                return
+            }
+            tries += 1
+            if !hides, tries >= FixedChoices.messagesHiddenUnhideWaits {
+                if isCurrent(self) { end(self) }
+                return
+            }
+            try? await Task.sleep(for: .seconds(FixedChoices.messagesHiddenAheadSeconds))
+        }
     }
 
     /// A Hide (or Hide Media) set here is still on its way into this chat's published messages:
@@ -611,12 +667,17 @@ public final class MessagesThread {
         message(id).map { .init(messageID: id, sender: $0.sender, text: $0.text, isHidden: $0.isHidden) }
     }
 
-    private func load() async {
+    /// Reads the window again and waits for it. False when a newer read started meanwhile, so
+    /// what `messages` holds is not yet this read's.
+    func refresh() async -> Bool { await load() }
+
+    @discardableResult
+    private func load() async -> Bool {
         generation += 1
         let mine = generation
         let page = await backend.messages(conversationID: conversationID, limit: limit)
         // A newer read started meanwhile: its answer wins.
-        guard mine == generation else { return }
+        guard mine == generation else { return false }
         // An optimistic bubble stays until the store has it.
         let stored = Set(page.items.map(\.id))
         optimistic.removeAll { stored.contains($0.id) }
@@ -625,5 +686,6 @@ public final class MessagesThread {
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
         if latestSeq != page.latestSeq { latestSeq = page.latestSeq }
         if !isLoaded { isLoaded = true }
+        return true
     }
 }

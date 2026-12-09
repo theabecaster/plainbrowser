@@ -174,6 +174,13 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isMarkedUnread = false
     /// Hide Media: every photo, video, file and link here is covered until shown.
     public var hidesMedia = false
+    /// The message `preview` stands for (its client id), and whether the line hides it: how a
+    /// Hide made here knows the list has it (`MessagesService.settle`).
+    public var previewMessageID: String?
+    public var previewIsHidden = false
+    /// The chat's marked messages (client ids): delivered notifications of a chat that gains one
+    /// go (`NotificationRows.hidingMore`).
+    public var hiddenMessageIDs: Set<String> = []
     /// Why nothing can be sent here, when `isReadOnly`.
     public var readOnlyReason: ReadOnlyReason?
     /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for

@@ -679,15 +679,17 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func setHidesMedia(_ on: Bool, conversationID: String) {
+    func setHidesMedia(_ on: Bool, conversationID: String) -> Bool {
         byID[conversationID]?.summary.hidesMedia = on
         touch(conversationID)
+        return true
     }
 
-    func setHidden(_ hidden: Bool, messageID: String, conversationID: String) {
-        guard let index = byID[conversationID]?.messages.firstIndex(where: { $0.id == messageID }) else { return }
+    func setHidden(_ hidden: Bool, messageID: String, conversationID: String) -> Bool {
+        guard let index = byID[conversationID]?.messages.firstIndex(where: { $0.id == messageID }) else { return true }
         byID[conversationID]?.messages[index].isHidden = hidden
         touch(conversationID)
+        return true
     }
 
     func deleteConversation(conversationID: String) throws {

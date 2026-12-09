@@ -196,6 +196,24 @@ import UIKit
     }
 
     #if os(iOS)
+    /// Hide Again over a reply shown with its quote: the quote covers in that frame, though the
+    /// store already marks it as a hidden message's (code review 5).
+    @Test @MainActor func aShownQuoteCoversInPlace() throws {
+        let target = Self.text("secret", hidden: true)
+        var reply = Self.text("answer")
+        reply.quote = ChatQuote(messageID: target.id, author: "Ana", text: "secret", isHidden: true)
+        let timeline = ChatTimeline(messages: [target, reply], isGroup: false, now: Date())
+        let rows = ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: ChatFonts(category: .large))
+        let row = try #require(rows.first { row in
+            if case .bubble(_, let bubble) = row.row { bubble.message.id == reply.id } else { false }
+        })
+        guard case .bubble(_, let covered) = row.quoteCoveredInPlace().row else { Issue.record("not a bubble"); return }
+        #expect(covered.message.quote?.text == MessagesWording.hiddenMessage)
+        #expect(HiddenMessages.isCoveredQuote(try #require(covered.message.quote)))
+        // Covered already: nothing to do.
+        #expect(!HiddenMessages.isCoveredQuote(try #require(reply.quote)))
+    }
+
     @Test @MainActor func theCoverIsOneSizeAtEveryTextSize() {
         for category in [UIContentSizeCategory.small, .large, .accessibilityExtraExtraExtraLarge] {
             let size = ChatRowLayout.coverSize(ChatFonts(category: category))

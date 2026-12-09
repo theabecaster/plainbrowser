@@ -125,22 +125,25 @@ extension MessagesEngine {
 
     // MARK: Local changes
 
-    /// A change made on this device: shown here at once, kept until the account has it.
-    func noteSettings(_ ops: [SettingsOp]) async {
-        guard let store, !ops.isEmpty else { return }
-        _ = try? await store.write { db in
+    /// A change made on this device: shown here at once, kept until the account has it. True
+    /// when this device's store took it, both as pending and as shown.
+    @discardableResult
+    func noteSettings(_ ops: [SettingsOp]) async -> Bool {
+        guard let store, !ops.isEmpty else { return false }
+        let kept = (try? await store.write { (db: Database) throws -> Void in
             var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
             pending += ops
             try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
-        }
-        await applyLocally(ops)
+        }) != nil
+        let shown = await applyLocally(ops)
         Task { await self.syncSettings() }
+        return kept && shown
     }
 
     /// The parts of an operation this device shows before the account has it.
-    private func applyLocally(_ ops: [SettingsOp]) async {
-        guard let store else { return }
-        _ = try? await store.write { db in
+    private func applyLocally(_ ops: [SettingsOp]) async -> Bool {
+        guard let store else { return false }
+        let written = (try? await store.write { (db: Database) throws -> Void in
             for op in ops {
                 switch op {
                 case .readReceipts(let on):
@@ -168,37 +171,38 @@ extension MessagesEngine {
                     break
                 }
             }
-        }
+        }) != nil
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
+        return written
     }
 
     // MARK: Hidden messages
 
     /// Hide Media for a chat: every photo, video, file and link in it is covered until shown.
-    func setHidesMedia(_ on: Bool, conversationID: String) async {
+    func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool {
         // The ids' one spelling (`ID16.uuidString`), as the store and the record keep them.
-        guard let conversation = ID16(uuidString: conversationID) else { return }
-        await noteSettings([.hideMedia(conversation.uuidString, on)])
+        guard let conversation = ID16(uuidString: conversationID) else { return false }
+        return await noteSettings([.hideMedia(conversation.uuidString, on)])
     }
 
     /// Marks a message hidden, or takes the mark away. Past the account record's limit a new mark
     /// is kept on this phone only (`local_only`), never dropped.
-    func setHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async {
-        guard let conversation = ID16(uuidString: rawConversation), let message = ID16(uuidString: rawMessage), let store else { return }
+    func setHidden(_ hidden: Bool, messageID rawMessage: String, conversationID rawConversation: String) async -> Bool {
+        guard let conversation = ID16(uuidString: rawConversation), let message = ID16(uuidString: rawMessage), let store else { return false }
         let conversationID = conversation.uuidString, messageID = message.uuidString
         if hidden {
             var record = await knownSettings() ?? [:]
             for op in await pendingSettings() { Self.apply(op, to: &record) }
             if Self.hiddenMarkCount((record["hidden"] as? [String: Any]) ?? [:]) >= FixedChoices.messagesHiddenSyncedMarks {
-                _ = try? await store.write { db in
+                let kept = (try? await store.write { (db: Database) throws -> Void in
                     try db.execute(
                         sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [conversationID, messageID]
                     )
-                }
+                }) != nil
                 emit(.messagesChanged(conversationID: conversationID))
                 await publishAll()
-                return
+                return kept
             }
         } else {
             let localOnly = (try? await store.read { db in
@@ -207,13 +211,14 @@ extension MessagesEngine {
             if localOnly == 1 {
                 // This phone's own mark goes; the account's, if another phone marked it since, goes
                 // with the operation below (removing a mark the record lacks changes nothing).
-                _ = try? await store.write { db in
+                let removed = (try? await store.write { (db: Database) throws -> Void in
                     try db.execute(sql: "DELETE FROM hidden_mark WHERE conversation = ? AND message = ?", arguments: [conversationID, messageID])
-                }
+                }) != nil
                 emit(.messagesChanged(conversationID: conversationID))
+                guard removed else { return false }
             }
         }
-        await noteSettings([.hideMessage(conversationID, messageID, hidden)])
+        return await noteSettings([.hideMessage(conversationID, messageID, hidden)])
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) async {

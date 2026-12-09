@@ -272,7 +272,7 @@ extension MessagesEngine {
 
     /// The seed must sign the server's head list, and that head must be the checkpoint the old
     /// device sealed or a list chained after it (a server replaying an older list is refused).
-    private func verifyJoinCheckpoint(account: ID16, key: Bytes32, checkpoint: DeviceJoin.Checkpoint, token: String) async throws {
+    func verifyJoinCheckpoint(account: ID16, key: Bytes32, checkpoint: DeviceJoin.Checkpoint, token: String) async throws {
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         guard let head = try current.list?.parsed(), head.isSignedByOwnKey, head.list.accountKey == key else {
             throw JoinRefusal.failed

@@ -441,7 +441,8 @@ extension MessagesEngine {
                 for r in try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT m.id, m.client_id, m.state, m.kind, m.body, m.card_title, m.card_caption, m.card_url, a.account_id, a.handle, a.display_name
+                        SELECT m.id, m.client_id, m.state, m.kind, m.body, m.card_title, m.card_caption, m.card_url, a.account_id, a.handle, a.display_name,
+                          (SELECT d.line FROM countdown d WHERE d.message_id = m.id AND d.void = 0) AS countdown_line
                         FROM message m JOIN contact a ON a.id = m.author_id WHERE m.id IN (\(replyIDs.map { _ in "?" }.joined(separator: ",")))
                         """,
                     arguments: StatementArguments(replyIDs)
@@ -454,8 +455,10 @@ extension MessagesEngine {
                         messageID: client.uuidString,
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me),
                         text: unsent ? nil : Self.previewText(
-                            kind: r["kind"], state: r["state"], body: r["body"], cardTitle: r["card_title"], cardCaption: r["card_caption"],
-                            cardURL: r["card_url"]
+                            kind: r["kind"], state: r["state"],
+                            // A countdown's words without the line old builds read (chat-timer-plan §14 T21).
+                            body: (r["body"] as String?).map { CountdownBody.display($0, line: (r["countdown_line"] as Int64?).map { Int($0) }) },
+                            cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"]
                         ),
                         isHidden: hidden
                     )

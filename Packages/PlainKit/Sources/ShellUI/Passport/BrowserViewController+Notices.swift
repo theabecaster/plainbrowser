@@ -9,21 +9,25 @@ import UIKit
 /// never twice: the server is told the toast is about to show, and it shows only once the server
 /// agrees. Show opens Notices on the Passport.
 extension BrowserViewController {
+    /// Offers the open's toast. Nothing is acknowledged unless the toast can show now, in front:
+    /// with anything over the page (a sheet, the gallery, Messages, a post, the private lock) or
+    /// Plain not in front, the entry stays unseen for the next open, and nothing is spent.
     public func offerNoticeToast(_ center: NoticesCenter) {
-        // A sheet, the gallery or the Passport up: the toast waits for it to close (as a
-        // download's does); acknowledging waits too, so an entry seen meanwhile says nothing.
-        showToastWhenFree { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let toast = await center.claimToast() else { return }
-                self?.showToastWhenFree { [weak self] in
-                    // Waited under a sheet: still this account's, and still listed.
-                    guard center.stillCurrent(toast) else { return }
-                    self?.tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) {
-                        PassportHost.shared.present(route: .notices)
-                    }
-                }
+        guard isFreeForNoticeToast else { return }
+        Task { @MainActor [weak self] in
+            guard let toast = await center.claimToast() else { return }
+            // The server's answer took a moment: still in front, still this account's decision.
+            guard let self, self.isFreeForNoticeToast, center.stillCurrent(toast) else { return }
+            self.tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) {
+                PassportHost.shared.present(route: .notices)
             }
         }
+    }
+
+    /// The page or the start screen is what the person sees, in the scene in front.
+    var isFreeForNoticeToast: Bool {
+        view.window?.windowScene?.activationState == .foregroundActive && presentedViewController == nil && !isShowingGallery
+            && !messagesUI.isSurfaceShown && !isShowingPostViewer && !isPrivateLocked
     }
 }
 #endif

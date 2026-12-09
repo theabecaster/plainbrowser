@@ -176,6 +176,9 @@ extension AppServices {
         #endif
         switch service.account {
         case .needsHandle, .settingUp, .ready, .banned:
+            // In the background (a refresh wake, an inline reply) nothing is read or told: the
+            // next open does it.
+            guard UIApplication.shared.applicationState == .active else { return }
             Task { @MainActor [weak self] in
                 await notices.refresh(force: true)
                 self?.frontBrowser?.offerNoticeToast(notices)
@@ -226,9 +229,13 @@ extension AppServices {
                 try? await Task.sleep(for: .milliseconds(100))
                 if Task.isCancelled { return }
             }
-            guard self?.frontBrowser != nil else { return }
-            await self?.notices?.refresh(force: true)
-            if self?.notices?.availability == .available {
+            guard self?.frontBrowser != nil, let notices = self?.notices else { return }
+            // Notices are what this open shows: no toast over them.
+            notices.noToastThisOpen()
+            await notices.refresh(force: true)
+            // Offline or a passing failure still opens Notices, with its Try Again; only a server
+            // without them opens the Passport alone.
+            if notices.availability != .unavailable {
                 PassportHost.shared.present(route: .notices)
             } else {
                 PassportHost.shared.present()

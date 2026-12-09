@@ -41,8 +41,10 @@ public enum NotificationChoices {
     public static let accountUpdateCollapseID = "plain.account"
     /// A push that is not a message's or a request's (no `p`, no category): the account update.
     /// Anything else of Plain's carries `p` and a category.
-    public static func isAccountUpdate(category: String, userInfo: [AnyHashable: Any]) -> Bool {
-        category.isEmpty && userInfo["p"] == nil
+    /// Only the server's exact words count: a local row of Plain's own ("Reply not sent") or the
+    /// owner's report push has no category either.
+    public static func isAccountUpdate(category: String, userInfo: [AnyHashable: Any], body: String) -> Bool {
+        category.isEmpty && userInfo["p"] == nil && body == accountUpdateBody
     }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.

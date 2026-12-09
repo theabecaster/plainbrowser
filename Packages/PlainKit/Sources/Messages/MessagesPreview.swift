@@ -257,7 +257,7 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func accountData(for request: URLRequest) throws -> (Data, HTTPURLResponse) {
-        guard account.isReady || account == .banned else { throw MessagesError.notSignedIn }
+        guard account.account != nil || account == .banned else { throw MessagesError.notSignedIn }
         throw MessagesError.offline
     }
 

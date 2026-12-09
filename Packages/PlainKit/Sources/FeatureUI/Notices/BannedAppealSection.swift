@@ -59,7 +59,8 @@ struct BannedAppealSection: View {
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: notices.ban)
         .animation(Motion.quick, value: notices.others.isEmpty)
         .task {
-            await notices.refresh()
+            // The ban's entry is what this screen is for: read now unless it is already here.
+            await notices.refresh(force: notices.ban == nil)
             await acknowledgeBan()
             asked = true
         }

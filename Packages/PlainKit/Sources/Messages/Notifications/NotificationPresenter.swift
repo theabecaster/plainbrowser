@@ -14,7 +14,12 @@ public enum NotificationPresenter {
     /// decide, and build what iOS shows.
     public static func process(_ original: UNNotificationContent) async -> UNNotificationContent {
         guard NotificationProcessor.info(userInfo: original.userInfo) != nil else {
-            if NotificationChoices.isAccountUpdate(category: original.categoryIdentifier, userInfo: original.userInfo) {
+            if NotificationChoices.isAccountUpdate(category: original.categoryIdentifier, userInfo: original.userInfo, body: original.body) {
+                // Signed out on this device: Plain's quiet signed-out row, as for any push.
+                if let environment = MessagesSharedEnvironment.current(),
+                   let session = MessagesSessionFile.read(environment.files.session), !session.signedIn {
+                    return signedOut(original)
+                }
                 return accountUpdate(original)
             }
             return original

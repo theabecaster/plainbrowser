@@ -440,18 +440,22 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let isAccountUpdate: Bool
 
         /// For the delegate tests.
-        init(category: String, userInfo: [AnyHashable: Any] = [:], thread: String = "", action: String, text: String? = nil) {
+        init(
+            category: String, userInfo: [AnyHashable: Any] = [:], body: String = "", thread: String = "", action: String, text: String? = nil
+        ) {
             self.category = category
             conversation = userInfo[NotificationChoices.conversationKey] as? String
             self.thread = thread
             self.action = action
             self.text = text
-            isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo)
+            isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo, body: body)
         }
 
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
-            isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
+            isAccountUpdate = NotificationChoices.isAccountUpdate(
+                category: content.categoryIdentifier, userInfo: content.userInfo, body: content.body
+            )
             category = content.categoryIdentifier
             conversation = content.userInfo[NotificationChoices.conversationKey] as? String
             thread = content.threadIdentifier

@@ -57,9 +57,16 @@ struct NoticesView: View {
             }
             if center.next != nil {
                 Section {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .task { await center.loadMore() }
+                    if center.pageFailed {
+                        Button(NoticeWording.tryAgain) { Task { await center.loadMore() } }
+                            .foregroundStyle(Style.accent)
+                            .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget)
+                            .accessibilityIdentifier("notices.moreTryAgain")
+                    } else {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .task { await center.loadMore() }
+                    }
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -74,7 +81,9 @@ struct NoticesView: View {
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.shown.map(\.key))
         .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.notices.map(\.key))
         // The server turned Notices off while the screen was up: back to the Passport.
-        .onChange(of: center.availability) { _, now in if now == .unavailable { onEmpty() } }
+        .onChange(of: center.availability) { _, now in if now != .available { onEmpty() } }
+        // Every entry went (retracted while the screen was up): nothing to stay for.
+        .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
         .onDisappear { center.screenClosed() }
         .animation(Motion.quick, value: center.line)
         // On the list itself: put after the header, it would name the header's Back too.
@@ -122,7 +131,8 @@ struct PendingNoticeRow: View {
         .foregroundStyle(Style.inkSecondary)
         .padding(.vertical, Spacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Loading"))
         .accessibilityIdentifier("notice.pending")
     }
 }
@@ -185,6 +195,7 @@ struct NoticeEntryView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { expanded.toggle() }
                 .accessibilityLabel(text)
+                .accessibilityAction(named: expanded ? Text("Show Less") : Text("Show All")) { expanded.toggle() }
                 .accessibilityIdentifier("notice.text")
         }
         if notice.kind == .ban, notice.state == .active {
@@ -432,7 +443,7 @@ struct NoticeAppealField: View {
                         .font(.footnote)
                         .monospacedDigit()
                         .foregroundStyle(left < 0 ? Style.destructive : Style.inkSecondary)
-                        .contentTransition(.numericText(value: Double(left)))
+                        .contentTransition(reduceMotion ? .identity : .numericText(value: Double(left)))
                         .accessibilityLabel(NoticeWording.counter(left))
                         .accessibilityIdentifier("notice.counter")
                 }

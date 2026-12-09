@@ -69,7 +69,7 @@ public actor NoticesClient {
 
     /// `GET /v1/account/notices/{id}`.
     public func one(_ id: String) async throws(NoticesError) -> ModerationNotice {
-        let data = try await send(request("GET", url("/v1/account/notices/\(id)"), body: nil), notFound: .notFound)
+        let data = try await send(request("GET", address("v1", "account", "notices", id), body: nil), notFound: .notFound)
         guard let answer = try? JSONDecoder().decode(NoticesWire.One.self, from: data) else { throw .server }
         return NoticesWire.value(answer.notice)
     }
@@ -89,7 +89,7 @@ public actor NoticesClient {
     /// revision so a draft written against a hold is never spent on the removal after it.
     public func appeal(_ id: String, text: String, phase: String, rev: Int) async throws(NoticesError) -> ModerationNotice {
         let body: [String: Any] = ["text": text, "phase": phase, "rev": rev]
-        let data = try await send(request("POST", url("/v1/account/notices/\(id)/appeal"), body: body), notFound: .notFound)
+        let data = try await send(request("POST", address("v1", "account", "notices", id, "appeal"), body: body), notFound: .notFound)
         guard let answer = try? JSONDecoder().decode(NoticesWire.One.self, from: data) else { throw .server }
         return NoticesWire.value(answer.notice)
     }
@@ -97,6 +97,11 @@ public actor NoticesClient {
     // MARK: Pieces
 
     private func url(_ path: String) -> URL { transport.apiBaseURL.appendingPathComponent(path) }
+
+    /// Each part its own path component, percent-encoded: an id never changes the route.
+    private func address(_ parts: String...) -> URL {
+        parts.reduce(transport.apiBaseURL) { $0.appending(component: $1) }
+    }
 
     private func request(_ method: String, _ url: URL, body: [String: Any]?) throws(NoticesError) -> URLRequest {
         var request = URLRequest(url: url)

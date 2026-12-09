@@ -12,16 +12,24 @@ import UserNotifications
         let content = UNMutableNotificationContent()
         content.title = "@ana"
         content.subtitle = "example.com"
-        content.body = "Plain removed your comment for Spam and scams"
+        content.body = NotificationChoices.accountUpdateBody
         let shown = await NotificationPresenter.process(content)
         #expect(shown.body == NotificationChoices.accountUpdateBody)
         #expect(shown.title.isEmpty && shown.subtitle.isEmpty && shown.attachments.isEmpty)
+        // Another push without a category (the owner's report alert) is left as sent.
+        let report = UNMutableNotificationContent()
+        report.body = "New report"
+        #expect(await NotificationPresenter.process(report).body == "New report")
     }
 
     @Test func aMessagesPushIsNeverTakenForTheAccountUpdate() {
-        #expect(!NotificationChoices.isAccountUpdate(category: NotificationChoices.category, userInfo: [:]))
-        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: ["p": ["k": "m"]]))
-        #expect(NotificationChoices.isAccountUpdate(category: "", userInfo: ["aps": ["alert": ["body": "An update about your account"]]]))
+        let body = NotificationChoices.accountUpdateBody
+        #expect(!NotificationChoices.isAccountUpdate(category: NotificationChoices.category, userInfo: [:], body: body))
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: ["p": ["k": "m"]], body: body))
+        // Plain's own local rows ("Reply not sent") and the owner's report push have no category either.
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: [:], body: NotificationChoices.replyKeptAsDraft))
+        #expect(!NotificationChoices.isAccountUpdate(category: "", userInfo: [:], body: "New report"))
+        #expect(NotificationChoices.isAccountUpdate(category: "", userInfo: ["aps": ["alert": ["body": body]]], body: body))
     }
 
     @Test func aTapOnTheAccountUpdateOpensNotices() async {
@@ -31,10 +39,11 @@ import UserNotifications
             service: .preview(), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
             open: { opened.append($0) }, openNotices: { notices += 1 }
         )
-        await delegate.respond(to: .init(category: "", action: UNNotificationDefaultActionIdentifier))
+        let body = NotificationChoices.accountUpdateBody
+        await delegate.respond(to: .init(category: "", body: body, action: UNNotificationDefaultActionIdentifier))
         #expect(notices == 1 && opened.isEmpty)
         // A dismissal opens nothing.
-        await delegate.respond(to: .init(category: "", action: UNNotificationDismissActionIdentifier))
+        await delegate.respond(to: .init(category: "", body: body, action: UNNotificationDismissActionIdentifier))
         #expect(notices == 1)
         // A message's tap still opens its chat, never Notices.
         await delegate.respond(to: .init(

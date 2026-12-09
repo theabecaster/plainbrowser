@@ -244,7 +244,7 @@ public final class PassportCoordinator {
     public func open(_ route: PassportRoute) {
         if route == .notices {
             // Any session of the account, banned too; signed out there is nothing to show.
-            guard service.account.account != nil || service.account == .banned else { return }
+            guard notices != nil, service.account.account != nil || service.account == .banned else { return }
             Signposts.signposter.emitEvent(Signposts.passportLink, "notices")
             root = .home
             path = [.notices]

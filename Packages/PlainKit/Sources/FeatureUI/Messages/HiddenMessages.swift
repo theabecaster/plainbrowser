@@ -38,6 +38,8 @@ nonisolated enum HiddenMessages {
         )
         cover.notDeliveredTo = message.notDeliveredTo
         cover.isHidden = message.isHidden
+        // Who has read it says nothing about what it holds: the faces stay (group-seen).
+        cover.seenBy = message.seenBy
         cover.isCovered = true
         return cover
     }

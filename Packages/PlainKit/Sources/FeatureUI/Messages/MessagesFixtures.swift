@@ -56,6 +56,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Hidden messages (hidden-media lane): the media world with Hide Media on in Ivy's
         /// conversation and two of its texts marked hidden; Sam's photos as they are.
         case hidden
+        /// Who has read a group message (group-seen): the standard world with faces under Run
+        /// club's messages, and Trail crew, nine people all at its last message ("+N"). Opening
+        /// Run club plays people reading on (`playSeen`), for the frame strips.
+        case seen
     }
 
     public private(set) var me: ChatPerson
@@ -110,6 +114,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .crowd { buildCrowd() }
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
+        if scenario == .seen { buildSeen() }
         loadPictures()
     }
 
@@ -126,6 +131,80 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func setVisible(_ visible: Bool, conversation: UUID) {
         if visible { markRead(conversation) }
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
+        if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
+    }
+
+    // MARK: Seen (the `seen` scenario)
+
+    @ObservationIgnored private var seenPlays = false
+    @ObservationIgnored private var seenPlay: Task<Void, Never>?
+
+    private func buildSeen() {
+        seenPlays = true
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"], let leo = people["leo"],
+              let lastOwn = history[Conversation.runClub]?.last, let late = history[Conversation.runClub]?.last(where: { $0.sender.id == leo.id })
+        else { return }
+        // Ivy and Sam have read everything; Noor stopped at Leo's message; Leo, who wrote it, has
+        // not read on.
+        change(lastOwn.id, in: Conversation.runClub) { $0.seenBy = [ivy, sam] }
+        change(late.id, in: Conversation.runClub) { $0.seenBy = [noor] }
+
+        let crew = [
+            ("Lucía Fernández", "lucia"), ("Tomás Okonkwo", "tomas"), ("Hana Sato", "hana"), ("Omar Haddad", "omar"),
+            ("Grace Liu", "grace"), ("Pedro Alvarez", "pedro.a"), ("Zoe Martin", "zoe"), ("Kofi Mensah", "kofi"),
+        ].enumerated().map { ChatPerson(id: Self.id(60 + $0.offset), name: $0.element.0, handle: $0.element.1) }
+        let date = Calendar.current.date(byAdding: .minute, value: -50, to: now) ?? now
+        add(Conversation.trailCrew, title: "Trail crew", people: crew, group: true, messages: [
+            ChatMessage(id: Self.id(9300), sender: crew[0], isOwn: false, text: "Trailhead at 8?", date: date),
+            { () -> ChatMessage in
+                var m = ChatMessage(id: Self.id(9301), sender: me, isOwn: true, text: "8 works. I'll bring water.", date: date.addingTimeInterval(120), delivery: .read)
+                m.seenBy = crew.dropFirst().sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                return m
+            }(),
+        ])
+        conversations.sort { $0.date > $1.date }
+    }
+
+    /// People reading on in Run club, from the moment it is opened: Noor reads to the end (her
+    /// face glides down), Leo reads too (his face arrives), Ivy writes (her face goes: her
+    /// message says she read), then Sam and Noor read it (their faces glide to it).
+    private func playSeen() {
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"], let leo = people["leo"] else { return }
+        let conversation = Conversation.runClub
+        func seen(_ who: [ChatPerson], at message: UUID?) {
+            let ids = Set(who.map(\.id))
+            for item in history[conversation] ?? [] where item.seenBy.contains(where: { ids.contains($0.id) }) {
+                change(item.id, in: conversation) { $0.seenBy.removeAll { ids.contains($0.id) } }
+            }
+            guard let message else { return }
+            change(message, in: conversation) { item in
+                item.seenBy = (item.seenBy + who).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            }
+        }
+        let lastOwn = history[conversation]?.last?.id
+        let ivysID = UUID()
+        let steps: [(Double, @MainActor () -> Void)] = [
+            (2, { seen([noor], at: lastOwn) }),
+            (4.5, { seen([leo], at: lastOwn) }),
+            (7, {
+                seen([ivy], at: nil)
+                self.history[conversation, default: []].append(
+                    ChatMessage(id: ivysID, sender: ivy, isOwn: false, text: "See you at the bridge", date: self.now)
+                )
+                self.refreshSummary(conversation)
+            }),
+            (9.5, { seen([sam, noor], at: ivysID) }),
+        ]
+        seenPlay = Task { [weak self] in
+            let start = ContinuousClock.now
+            for (at, step) in steps {
+                try? await Task.sleep(until: start + .seconds(at))
+                guard self != nil, !Task.isCancelled else { return }
+                step()
+            }
+        }
     }
 
     public func setTyping(_ typing: Bool, in conversation: UUID) {}
@@ -624,6 +703,8 @@ extension MessagesFixtureModel {
         public static let gabriela = MessagesFixtureModel.id(110)
         /// The previews scenario's one conversation.
         public static let previews = MessagesFixtureModel.id(111)
+        /// The seen scenario's nine-person group.
+        public static let trailCrew = MessagesFixtureModel.id(112)
     }
 
     /// The previews scenario's links: public posts of every platform a card is built for.

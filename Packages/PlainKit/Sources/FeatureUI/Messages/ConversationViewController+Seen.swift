@@ -1,0 +1,148 @@
+#if os(iOS)
+import DesignSystem
+import os
+import PerfSignposts
+import UIKit
+
+/// A group's faces moving as people read on (group-seen; docs/research/group-seen.md,
+/// docs/ui-motion.md §3): a face that changes message glides from where it stood to its new
+/// place on `Motion.content`, with the rows making and closing its room; one that arrives from
+/// nowhere on screen fades in where it lands, one that leaves fades out where it was. Under
+/// Reduce Motion the history crossfades instead (`apply`'s settle path), and nothing glides.
+/// Everything here comes from the measured rows, never from a cell's views.
+extension ConversationViewController {
+    /// Where a face stands: its person, its message and its frame in the collection view's content.
+    struct SeenFace {
+        var person: ChatPerson
+        var message: UUID
+        var frame: CGRect
+    }
+
+    /// The people under a row, in order: what tells a moved face from a kept one.
+    nonisolated static func seenIDs(_ row: ChatRowLayout) -> [UUID] {
+        guard !row.seenFaces.isEmpty || row.seenMoreText != nil, case .bubble(_, let bubble) = row.row else { return [] }
+        return bubble.message.seenBy.map(\.id)
+    }
+
+    /// The shown faces of `rows` (as the layout places them now) within a screen of the view.
+    func seenFaces(_ rows: [ChatRowLayout]) -> [UUID: SeenFace] {
+        let area = collectionView.bounds.insetBy(dx: 0, dy: -collectionView.bounds.height)
+        let rtl = collectionView.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        var faces: [UUID: SeenFace] = [:]
+        for (index, row) in rows.enumerated() where !row.seenFaces.isEmpty {
+            guard case .bubble(_, let bubble) = row.row, let frame = layout.frame(at: index), frame.intersects(area) else { continue }
+            for (face, person) in zip(row.seenFaces, bubble.message.seenBy) {
+                let x = rtl ? frame.width - face.maxX : face.minX
+                faces[person.id] = SeenFace(
+                    person: person, message: bubble.message.id,
+                    frame: CGRect(x: frame.minX + x, y: frame.minY + face.minY, width: face.width, height: face.height)
+                )
+            }
+        }
+        return faces
+    }
+
+    /// Starts the faces' moves from `before` to where the new rows put them. Call after the new
+    /// heights are set and before the rows animate; `land` goes inside that animation and
+    /// `finish` in its completion. `shift`: how far the content moved under the old faces.
+    func startSeenGlide(from before: [UUID: SeenFace], shift: CGFloat) -> SeenGlide? {
+        guard !Motion.prefersCrossfade, viewIfLoaded?.window != nil else { return nil }
+        let after = seenFaces(rows)
+        let glide = SeenGlide(collectionView: collectionView)
+        for (id, old) in before {
+            let start = old.frame.offsetBy(dx: 0, dy: shift)
+            if let new = after[id] {
+                guard new.message != old.message else { continue }
+                glide.move(old.person, from: start, to: new.frame)
+            } else {
+                glide.leave(old.person, from: start)
+            }
+        }
+        for (id, new) in after where before[id] == nil { glide.arrive(id, at: new.message) }
+        guard !glide.isEmpty else { return nil }
+        glide.begin()
+        return glide
+    }
+}
+
+/// One set of face moves (`ConversationViewController.startSeenGlide`): copies of the faces fly
+/// over the history while the real faces wait hidden at their new places.
+@MainActor final class SeenGlide {
+    private weak var collectionView: UICollectionView?
+    private var moves: [(id: UUID, copy: ChatAvatarView, target: CGRect)] = []
+    private var leaves: [ChatAvatarView] = []
+    private var arrivals: [UUID: Set<UUID>] = [:]
+    private var holders: [ChatSeenFacesView] = []
+    private var interval: OSSignpostIntervalState?
+
+    init(collectionView: UICollectionView) {
+        self.collectionView = collectionView
+    }
+
+    var isEmpty: Bool { moves.isEmpty && leaves.isEmpty && arrivals.isEmpty }
+
+    func move(_ person: ChatPerson, from start: CGRect, to target: CGRect) {
+        moves.append((person.id, copy(person, at: start), target))
+    }
+
+    func leave(_ person: ChatPerson, from start: CGRect) {
+        leaves.append(copy(person, at: start))
+    }
+
+    func arrive(_ person: UUID, at message: UUID) {
+        arrivals[message, default: []].insert(person)
+    }
+
+    func begin() {
+        interval = Signposts.signposter.beginInterval(Signposts.messagesSeenMove, "\(self.moves.count)")
+    }
+
+    private func copy(_ person: ChatPerson, at frame: CGRect) -> ChatAvatarView {
+        let face = ChatAvatarView(frame: frame)
+        face.isUserInteractionEnabled = false
+        // Over the cells, including ones laid out during the move.
+        face.layer.zPosition = 1000
+        face.layer.borderWidth = 1.5
+        face.layer.borderColor = Palette.background.resolvedColor(with: collectionView?.traitCollection ?? .current).cgColor
+        face.show(person)
+        collectionView?.addSubview(face)
+        return face
+    }
+
+    /// Inside the rows' animation: the real faces wait, the copies fly, leavers and newcomers fade.
+    func land() {
+        guard let collectionView else { return }
+        let moving = Set(moves.map(\.id))
+        UIView.performWithoutAnimation {
+            for case let cell as ChatMessageCell in collectionView.visibleCells {
+                guard let message = cell.message, let faces = cell.seenViewIfLoaded else { continue }
+                let waiting = faces.people.filter { moving.contains($0.id) }
+                for person in waiting { faces.hold(person.id) }
+                if !waiting.isEmpty { holders.append(faces) }
+                if let arriving = arrivals[message.id] { faces.prepareArrivals(arriving) }
+            }
+        }
+        for move in moves { move.copy.frame = move.target }
+        UIView.animate(
+            withDuration: Motion.crossfadeDuration, delay: 0, options: [.overrideInheritedDuration, .overrideInheritedCurve, .beginFromCurrentState]
+        ) {
+            for face in self.leaves { face.alpha = 0 }
+            for case let cell as ChatMessageCell in collectionView.visibleCells { cell.seenViewIfLoaded?.settleArrivals() }
+        }
+    }
+
+    /// After the move: the real faces take over from their copies.
+    func finish() {
+        for holder in holders {
+            for move in moves { holder.release(move.id) }
+        }
+        holders = []
+        for move in moves { move.copy.removeFromSuperview() }
+        for face in leaves { face.removeFromSuperview() }
+        moves = []
+        leaves = []
+        if let interval { Signposts.signposter.endInterval(Signposts.messagesSeenMove, interval) }
+        interval = nil
+    }
+}
+#endif

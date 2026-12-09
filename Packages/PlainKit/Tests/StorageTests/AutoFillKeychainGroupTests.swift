@@ -35,6 +35,8 @@ final class FakeKeychain: Sendable {
         var failDelete: OSStatus?
         var failDeleteGroup: String?
         var calls: [String] = []
+        /// The person says no to Face ID.
+        var denyAsk = false
     }
 
     let state = Mutex(State())
@@ -73,6 +75,7 @@ final class FakeKeychain: Sendable {
                         return (errSecInteractionNotAllowed, nil)
                     }
                     state.asks += 1
+                    if state.denyAsk { return (errSecUserCanceled, nil) }
                 }
                 guard query[kSecReturnAttributes] as? Bool == true else { return (errSecSuccess, picked[0].data as CFData) }
                 let rows: [[CFString: Any]] = picked.map { item in
@@ -322,8 +325,9 @@ struct AutoFillKeychainGroupTests {
         #expect(keychain.asks == 1)
         #expect(groups(.card) == [Self.app])
         #expect(keychain.items.first { $0.service == AutoFillKeychainItem.card.service }?.guarded == true)
-        // Its summary moves when the card is saved again, not before.
-        #expect(groups(.cardSummary) == [Self.shared])
+        // Its summary goes with it (device-only, so nothing syncs over it).
+        #expect(groups(.cardSummary) == [Self.app])
+        #expect(extensionSees().isEmpty)
         #expect(try await store.card(card.id, reason: "Fill") == card)
         #expect(keychain.asks == 2)
     }
@@ -424,6 +428,69 @@ struct AutoFillKeychainGroupTests {
         // Deleting removes every item of the card.
         try await store.deleteCard(card.id)
         #expect(keychain.items.isEmpty)
+    }
+
+    /// A replacement whose last add failed: the card is only under its second account.
+    func cutShort(_ store: KeychainAutoFillStore) async throws -> PaymentCard {
+        try await store.save(card)
+        keychain.set { state in
+            state.failAdd = errSecIO
+            state.failAddAccount = card.id.uuidString
+        }
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        try await store.save(renamed)
+        keychain.set { $0.failAdd = nil }
+        #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [KeychainAutoFillStore.replacing(card.id.uuidString)])
+        return renamed
+    }
+
+    @Test func savingAgainAfterACutShortReplacementNeverLosesTheCard() async throws {
+        let store = store()
+        let renamed = try await cutShort(store)
+        var third = card
+        third.holderName = "Countess"
+        // This save fails too: the card from the last save must survive it.
+        keychain.set { $0.failAdd = errSecIO }
+        await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store.save(third) }
+        keychain.set { $0.failAdd = nil }
+        #expect(try await store.card(card.id, reason: "Fill") == renamed)
+        // And when it goes through: one item, under the card's account.
+        try await store.save(third)
+        #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [card.id.uuidString])
+        #expect(try await store.card(card.id, reason: "Fill") == third)
+    }
+
+    @Test func aCutShortReplacementWithoutATeamStillFillsAndSettles() async throws {
+        let store = store(appGroup: nil)
+        let renamed = try await cutShort(store)
+        #expect(try await store.card(card.id, reason: "Fill") == renamed)
+        #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [card.id.uuidString])
+        #expect(try await store.cards() == [renamed.summary])
+    }
+
+    @Test func anOldCopyLeftByAFillIsDroppedAtTheNextFill() async throws {
+        try await oldBuild.save(card)
+        keychain.set { state in
+            state.failDelete = errSecIO
+            state.failDeleteGroup = Self.shared
+        }
+        let store = store()
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(groups(.card) == [Self.app, Self.shared])
+        keychain.set { $0.failDelete = nil }
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(groups(.card) == [Self.app])
+        #expect(groups(.cardSummary) == [Self.app])
+        #expect(keychain.asks == 2)
+    }
+
+    @Test func aRefusedAskMovesNothing() async throws {
+        try await oldBuild.save(card)
+        let before = keychain.items
+        keychain.set { $0.denyAsk = true }
+        await #expect(throws: AutoFillStoreError.cancelled) { try await store().card(card.id, reason: "Fill") }
+        #expect(keychain.items == before)
     }
 
     @Test func withoutATeamItemsGoWhereTheyAlwaysWent() async throws {

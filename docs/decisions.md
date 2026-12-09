@@ -13965,19 +13965,26 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
 - **Cards move at their next fill, never at launch.** Reading a card's data is what asks for Face
   ID, so nothing reads it to move it. When the user taps a saved card, the one read the fill needs
   (one ask) finds where it is; an old copy's same bytes are added to the app's group with the same
-  `.userPresence` access control (adding asks nothing), and the old copy deleted after the add.
-  Saving an old card moves it too, add before delete. Cards never sync, so none of the races
-  above apply.
+  `.userPresence` access control (adding asks nothing), and the old copy deleted after the add,
+  by its exact group (a copy left by a failed delete goes at the next fill). Its summary moves at
+  the same fill. Saving an old card moves it too, add before delete. A refused ask moves nothing.
+  Cards and summaries never sync, so none of the races above apply.
 - **Replacing a card never deletes before the new data is in.** An update of a guarded item would
   ask for Face ID, so a save adds the new data under a second account (`<id>.replacing`), deletes
   the old item, adds the new data under the card's own account, then deletes the second one. If
   the first add fails nothing changed; if the last add fails, the card's next fill reads the second
-  account (the same one ask) and puts it back. No summary is ever left without a number behind it.
+  account (the same one ask) and puts it back, and a later save adds under the card's account
+  before it deletes the second one. No copy is deleted before another holds the new data, so no
+  summary is ever left without a number behind it.
 - **Unchanged:** the security code is never stored, cards stay behind `.userPresence` and
   `WhenPasscodeSetThisDeviceOnly`, addresses still sync, isolated test runs never touch the
   Keychain.
 - **Proof.** `AutoFillKeychainGroupTests` (a Keychain in memory with access groups, as iOS keeps
   them); on hardware, `AutoFillDeviceTests` checks that new items land in the app's group, that a
   replaced card stays one item there, and that an old-style address and card stay put until saved.
+- **Mixed versions:** when an address has a copy in both groups (a shared delete that failed and
+  synced before the next save), lists show the app's copy; an edit an older build made meanwhile
+  to the shared copy is hidden until that copy is gone, and an older build lists the address twice
+  in the meantime.
 - **Open:** a card an earlier build saved and that is never filled or edited again stays in the
   shared group, behind its own Face ID ask; so do its summary, and any address never edited again.

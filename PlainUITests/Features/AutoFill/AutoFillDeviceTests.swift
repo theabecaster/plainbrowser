@@ -33,7 +33,7 @@ final class AutoFillDeviceTests: XCTestCase {
             // (docs/decisions.md, "AutoFill: the app's own Keychain group").
             XCTAssertTrue(report.contains("card in: app, summary in: app"), report)
             // Replacing a card keeps one item there, with no ask.
-            XCTAssertTrue(report.contains("card saved again: app"), report)
+            XCTAssertTrue(report.contains("card saved again: app, second gone"), report)
             // An earlier build's card stays where it was (nothing moves at launch) and is listed;
             // saving it moves the card and its summary.
             XCTAssertTrue(report.contains("old card: shared, summary shared, listed yes"), report)

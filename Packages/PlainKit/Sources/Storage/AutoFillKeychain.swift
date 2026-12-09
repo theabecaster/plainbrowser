@@ -38,8 +38,8 @@ struct AutoFillKeychainRow: Sendable, Equatable {
 
     static func firstSaved(from generic: Data?) -> Date? {
         guard let generic, generic.count == 8 else { return nil }
-        let bits = generic.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        return Date(timeIntervalSince1970: Double(bitPattern: bits))
+        let seconds = Double(bitPattern: generic.reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
+        return seconds.isFinite ? Date(timeIntervalSince1970: seconds) : nil
     }
 
     init?(_ row: [CFString: Any]) {

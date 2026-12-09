@@ -334,8 +334,11 @@ func (s *Service) ExpireReports(ctx context.Context) error {
 	now := s.now()
 	// A report a moderation decision rests on (report_holds) stays while
 	// that decision can be appealed (docs/research/mod-notices-design.md §9).
+	// A release time moved for the previous build (report_keeps) counts as
+	// the one it replaced once no decision rests on the report.
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM reports WHERE NOT hold AND received_at < $1
-		AND (hold_released_at IS NULL OR hold_released_at < $2)
+		AND (hold_released_at IS NULL OR hold_released_at < $2 OR EXISTS (SELECT 1 FROM report_keeps k WHERE k.report_id = reports.report_id
+			AND k.kept_until = reports.hold_released_at AND (k.prev_released_at IS NULL OR k.prev_released_at < $2)))
 		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = reports.report_id)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour)); err != nil {
 		return err
 	}

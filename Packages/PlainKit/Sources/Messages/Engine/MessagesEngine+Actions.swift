@@ -274,7 +274,9 @@ extension MessagesEngine {
         // Mentions (docs/research/group-mentions-design.md §4.2): the picked names and the typed
         // `@handle`s of current members, never this account or someone it blocked; the text
         // cleaned piece by piece so every range still covers its name.
-        let members = Set((await chain(of: conversation))?.sendState.members.map(\.account) ?? [])
+        // Mentions are a group's: a DM sends its words with no range and no `ping` (design §4.3).
+        let chain = await chain(of: conversation)
+        let members = chain?.kind == .group ? Set(chain?.sendState.members.map(\.account) ?? []) : []
         let mentionable = await mentionableHandles(members: members)
         let mentioned = Self.mentions(in: message, mentionable: mentionable, own: own.account, limit: limit)
         let text = mentioned.text
@@ -454,7 +456,8 @@ extension MessagesEngine {
         let link = card.url.absoluteString
         let note = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The names keep their place in the note: the trim takes the leading space off every range.
-        let lead = message.text.utf16.count - message.text.drop { $0.isWhitespace || $0.isNewline }.utf16.count
+        let space = CharacterSet.whitespacesAndNewlines
+        let lead = String(String.UnicodeScalarView(message.text.unicodeScalars.prefix { space.contains($0) })).utf16.count
         message.mentions = note.isEmpty || note == link ? [] : message.mentions.compactMap { m in
             m.range.location >= lead ? OutgoingMention(accountID: m.accountID, range: NSRange(location: m.range.location - lead, length: m.range.length)) : nil
         }
@@ -464,29 +467,33 @@ extension MessagesEngine {
         return message
     }
 
-    /// The members a message may mention, with their handles: current members of the send
-    /// state, never this account, never an account it blocked (design §4.2).
-    func mentionableHandles(members: Set<ID16>) async -> [(account: ID16, handle: String)] {
-        guard let store, let own, !members.isEmpty else { return [] }
-        return (try? await store.read { db in
-            let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
-            return try Row.fetchAll(db, sql: "SELECT account_id, handle FROM contact WHERE handle IS NOT NULL").compactMap { r -> (ID16, String)? in
-                let account: String = r["account_id"]
-                guard let a = ID16(uuidString: account), a != own.account, members.contains(a), !blocked.contains(account) else { return nil }
+    /// The members a message may mention: current members of the send state, never this
+    /// account, never an account it blocked (design §4.2); with their handles where known (for
+    /// typed `@handle`s; a member with none can still be picked).
+    func mentionableHandles(members: Set<ID16>) async -> Mentionable {
+        guard let store, let own, !members.isEmpty else { return Mentionable(allowed: [], handles: []) }
+        let blocked = (try? await store.read { db in try String.fetchSet(db, sql: "SELECT account_id FROM block") }) ?? []
+        let allowed = members.filter { $0 != own.account && !blocked.contains($0.uuidString) }
+        let handles = (try? await store.read { db in
+            try Row.fetchAll(db, sql: "SELECT account_id, handle FROM contact WHERE handle IS NOT NULL").compactMap { r -> (ID16, String)? in
+                guard let a = ID16(uuidString: r["account_id"]), allowed.contains(a) else { return nil }
                 return (a, r["handle"])
             }
         }) ?? []
+        return Mentionable(allowed: allowed, handles: handles)
+    }
+
+    struct Mentionable: Sendable {
+        var allowed: Set<ID16>
+        var handles: [(account: ID16, handle: String)]
     }
 
     /// A message's text and ranges as they go (design §4.2): picked names of people who may be
     /// mentioned, then their typed `@handle`s, at most 32, validated as a reader will.
-    nonisolated static func mentions(
-        in message: OutgoingMessage, mentionable: [(account: ID16, handle: String)], own: ID16, limit: Int
-    ) -> MentionedText {
-        let allowed = Set(mentionable.map(\.account))
-        let picked = message.mentions.filter { m in ID16(uuidString: m.accountID.lowercased()).map(allowed.contains) ?? false }
+    nonisolated static func mentions(in message: OutgoingMessage, mentionable: Mentionable, own: ID16, limit: Int) -> MentionedText {
+        let picked = message.mentions.filter { m in ID16(uuidString: m.accountID.lowercased()).map(mentionable.allowed.contains) ?? false }
         var mentioned = MentionedText.make(raw: message.text, mentions: picked, limit: limit)
-        let typed = MessageMentions.handleRanges(in: mentioned.text, handles: mentionable, besides: mentioned.ranges)
+        let typed = MessageMentions.handleRanges(in: mentioned.text, handles: mentionable.handles, besides: mentioned.ranges)
         // Picked names first, then typed `@handle`s by place, 32 at most (design §4.2).
         let kept = MessageMentions.valid(mentioned.ranges + typed, in: mentioned.text)
         let picks = kept.filter(mentioned.ranges.contains)
@@ -520,11 +527,13 @@ extension MessagesEngine {
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         // The new text's mentions, cleaned and trimmed as a new message's (design §3.3, "Edit").
-        let members = Set((await chain(of: conversation))?.sendState.members.map(\.account) ?? [])
+        let chain = await chain(of: conversation)
+        let members = chain?.kind == .group ? Set(chain?.sendState.members.map(\.account) ?? []) : []
         let mentioned = Self.mentions(
             in: OutgoingMessage(text: text, mentions: mentions), mentionable: await mentionableHandles(members: members), own: own.account,
             limit: Int.max
         )
+        let mentionVersion = chain?.sendState.version ?? 0
         let cleaned = mentioned.text
         let ranges = BodyEncoder.fitting(mentioned.ranges, text: cleaned) { BodyEncoder.editText(target: ID16(hi: 0, lo: 0), text: cleaned, ranges: $0) }.ranges
         guard !cleaned.isEmpty else { throw MessagesError.notAllowed }
@@ -544,7 +553,7 @@ extension MessagesEngine {
             )
             try db.execute(
                 sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, mentions = ? WHERE id = ?",
-                arguments: [cleaned, Int64(now), StoredMentions.bind(ranges, to: cleaned), ref.rowID]
+                arguments: [cleaned, Int64(now), StoredMentions.bind(ranges.map { StoredMention(range: $0, named: true) }, to: cleaned, version: mentionVersion), ref.rowID]
             )
             let content = OutboxContent(
                 body: BodyEncoder.editText(target: ref.clientID, text: cleaned, ranges: ranges), envelopeClass: EnvelopeClass.control.rawValue,

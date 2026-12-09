@@ -113,6 +113,38 @@ import Testing
         await stop([ana, ben, cy])
     }
 
+    @Test func aDMSendsNoMentionAndNoPing() async throws {
+        let ana = try await person("ana"), ben = try await person("ben")
+        let benID = await ben.accountID
+        let dm = try await ana.engine.openConversation(withAccount: benID)
+        try await ben.acceptRequest(dm)
+        let id = await send(ana, "@ben hi", mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 0, length: 4))], in: dm)
+        try await eventually("Ben has it") { await item(ben, id, in: dm) != nil }
+        #expect(await item(ben, id, in: dm)?.mentions.isEmpty == true)
+        #expect(await item(ana, id, in: dm)?.mentions.isEmpty == true)
+        let store = await ana.engine.store
+        let pinged = try await store?.read { db in
+            try Row.fetchAll(db, sql: "SELECT content FROM outbox").compactMap { try? JSONDecoder().decode(OutboxContent.self, from: $0["content"] as Data) }
+                .contains { !$0.pingAccounts.isEmpty }
+        }
+        #expect(pinged != true)
+        await stop([ana, ben])
+    }
+
+    @Test func anEditCanMentionSomeoneAddedSince() async throws {
+        let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
+        let group = try await group(of: ana, with: [ben])
+        let cyID = await cy.accountID
+        let id = await send(ana, "hi all", mentions: [], in: group)
+        try await eventually("Ben has it") { await item(ben, id, in: group) != nil }
+        _ = try await ana.engine.openConversation(withAccount: cyID)
+        try await ana.engine.changeGroup(conversationID: group, change: .add([cyID]))
+        try await eventually("Cy is in") { await cy.probe.conversations.contains { $0.id == group } }
+        try await ana.engine.edit(messageID: id, conversationID: group, text: "hi cy", mentions: [OutgoingMention(accountID: cyID, range: NSRange(location: 3, length: 2))])
+        try await eventually("Ben sees Cy named") { await item(ben, id, in: group)?.mentions.map(\.accountID) == [cyID] }
+        await stop([ana, ben, cy])
+    }
+
     @Test func aMentionOfSomeoneWhoLeftIsPlainText() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])

@@ -134,6 +134,9 @@ enum StoredMentions {
         var h: String
         /// `[account, start, length, named]` each; `named` "1" or "0".
         var r: [[String]]
+        /// The membership version the ranges were checked at: the envelope that brought this
+        /// text (a message's or an edit's). Absent: the message's own version.
+        var v: UInt64?
     }
 
     static func hash(_ text: String) -> String {
@@ -141,10 +144,11 @@ enum StoredMentions {
     }
 
     /// Nil for no ranges: the column stays NULL.
-    static func bind(_ mentions: [StoredMention], to text: String?) -> String? {
+    static func bind(_ mentions: [StoredMention], to text: String?, version: UInt64? = nil) -> String? {
         guard let text, !mentions.isEmpty else { return nil }
         let stored = Stored(
-            h: hash(text), r: mentions.map { [$0.range.account.uuidString, String($0.range.start), String($0.range.length), $0.named ? "1" : "0"] }
+            h: hash(text), r: mentions.map { [$0.range.account.uuidString, String($0.range.start), String($0.range.length), $0.named ? "1" : "0"] },
+            v: version
         )
         return (try? JSONEncoder().encode(stored)).flatMap { String(data: $0, encoding: .utf8) }
     }
@@ -155,10 +159,17 @@ enum StoredMentions {
     }
 
     /// The mentions that still belong to `text`, checked again as any received range is.
-    static func mentions(_ stored: String?, for text: String?) -> [StoredMention] {
+    static func mentions(_ stored: String?, for text: String?) -> [StoredMention] { read(stored, for: text).mentions }
+
+    /// The membership version the stored ranges were checked at, when it was kept.
+    static func version(_ stored: String?) -> UInt64? {
+        stored?.data(using: .utf8).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }?.v
+    }
+
+    private static func read(_ stored: String?, for text: String?) -> (mentions: [StoredMention], version: UInt64?) {
         guard let stored, let text, let data = stored.data(using: .utf8), let value = try? JSONDecoder().decode(Stored.self, from: data),
               value.h == hash(text)
-        else { return [] }
+        else { return ([], nil) }
         var named = [MentionRange: Bool]()
         let ranges = value.r.compactMap { r -> MentionRange? in
             guard r.count >= 3, let a = ID16(uuidString: r[0]), let s = Int(r[1]), let l = Int(r[2]) else { return nil }
@@ -166,7 +177,7 @@ enum StoredMentions {
             named[range] = r.count < 4 || r[3] == "1"
             return range
         }
-        return MessageMentions.valid(ranges, in: text).map { StoredMention(range: $0, named: named[$0] ?? false) }
+        return (MessageMentions.valid(ranges, in: text).map { StoredMention(range: $0, named: named[$0] ?? false) }, value.v)
     }
 
     static func ranges(_ stored: String?, for text: String?) -> [MentionRange] { mentions(stored, for: text).map(\.range) }

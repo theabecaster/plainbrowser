@@ -178,7 +178,9 @@ public enum NotificationComposer {
         // reaction never interrupts.
         let pingStands = info.k == .mentions && opened.notify == .ping
         var lowered = false
-        if info.k == .mentions, !pingStands { lowered = true }
+        // In a DM no mention stands (group mentions), but a DM's message is to the reader
+        // anyway: an older sender's `@handle` row keeps the server's level there.
+        if info.k == .mentions, !pingStands, isGroup { lowered = true }
         if muted, !(isGroup && pingStands) { lowered = true }
         if case .reaction = opened.body { lowered = true }
 

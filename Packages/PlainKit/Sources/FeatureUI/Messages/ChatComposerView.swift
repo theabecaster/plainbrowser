@@ -105,7 +105,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             view.field.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
         }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatComposerView, _) in
-            view.restyleMentions()
+            view.reconcileMentions(restyle: true)
             view.fitText()
         }
 
@@ -289,7 +289,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     /// The field takes the height of its text, up to the line limit; past it, it scrolls.
-    private func fitText() {
+    func fitText() {
         let font = textView.font ?? .preferredFont(forTextStyle: .body)
         let limit = ceil(font.lineHeight * CGFloat(FixedChoices.messagesComposerMaxLines)) + 18
         let width = textView.bounds.width > 0 ? textView.bounds.width : bounds.width - 80

@@ -449,11 +449,17 @@ extension MessagesEngine {
         let text: String? = caption?.body
         // The caption's mentions, still bound to the caption (an edit meanwhile replaced both).
         let ranges = StoredMentions.ranges(caption?.mentions, for: text)
+        let fitted: (body: Data, ranges: [MentionRange])
         if refs.first?.kind == .file, let f = refs.first {
-            body = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.file(Self.refMembers(f, includePicture: false), text: text, ranges: $0) }.body
+            fitted = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.file(Self.refMembers(f, includePicture: false), text: text, ranges: $0) }
         } else {
-            body = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.media(refs.map { Self.refMembers($0, includePicture: true) }, text: text, ranges: $0) }.body
+            fitted = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.media(refs.map { Self.refMembers($0, includePicture: true) }, text: text, ranges: $0) }
         }
+        body = fitted.body
+        // The ranges that fit with the items' refs: who gets `ping`, and what the sender's own
+        // bubble shows, follow them in the same write (design §4.2, "Byte budget").
+        let kept = fitted.ranges
+        let trimmed = kept.count < ranges.count
         let now = nowMs
         // Not stored: every item is up, so the transfers write the body on their next look
         // (`startDueTransfers` finds a message whose items are all finalized).
@@ -462,6 +468,12 @@ extension MessagesEngine {
                   var content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
             else { return }
             content.body = body
+            if trimmed {
+                content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
+                try db.execute(
+                    sql: "UPDATE message SET mentions = ? WHERE id = ?", arguments: [StoredMentions.bind(kept, to: text), message]
+                )
+            }
             try db.execute(
                 sql: "UPDATE outbox SET content = ?, state = 1, next_attempt_at = ? WHERE id = ? AND client_id = ?",
                 arguments: [try JSONEncoder().encode(content), Int64(now), read.outboxID, client.bytes]

@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import MessagesCore
 import PerfSignposts
 import UIKit
 
@@ -45,15 +46,18 @@ extension ChatComposerView {
         let ns = text as NSString
         let storage = textView.textStorage
         storage.beginEditing()
-        for m in mentions where NSMaxRange(m.range) <= ns.length && m.range.location >= 0 && m.range.length > 0 {
-            guard let person = people.first(where: { $0.id == m.person }) else { continue }
+        for m in mentions where m.range.location >= 0 && m.range.length > 0 && m.range.location <= ns.length - m.range.length {
+            // The members may not be loaded yet (a draft at the open): the name stays a unit on
+            // its words, and the service checks membership when it sends.
+            let words = ns.substring(with: m.range)
+            let person = people.first(where: { $0.id == m.person }) ?? ChatPerson(id: m.person, name: words, handle: "")
             let token = UUID().uuidString
-            mentionTokens[token] = (person, ns.substring(with: m.range))
+            mentionTokens[token] = (person, words)
             storage.addAttribute(.plainMention, value: token, range: m.range)
         }
         storage.endEditing()
         revision += 1
-        reconcileMentions()
+        reconcileMentions(restyle: true)
         refresh(animated: false)
     }
 
@@ -71,7 +75,9 @@ extension ChatComposerView {
     /// or that now covers two runs, becomes plain text; the look follows (design §3.3, "Model").
     /// Attributes are written in place, never by setting `attributedText`, so Undo, the
     /// selection and marked text survive.
-    func reconcileMentions() {
+    /// - Parameter restyle: draw the look even when no name changed (a pick, a draft, a text
+    ///   size change). Otherwise a keystroke that leaves every name whole costs no restyle.
+    func reconcileMentions(restyle: Bool = false) {
         guard textView.markedTextRange == nil else { return }
         let runs = mentionRuns()
         guard !runs.isEmpty || !mentionTokens.isEmpty else { return }
@@ -82,8 +88,9 @@ extension ChatComposerView {
         for run in runs where seen[run.token] == 1 {
             if let info = mentionTokens[run.token], ns.substring(with: run.range) == info.name { keep.insert(run.token) }
         }
+        let broken = runs.contains { !keep.contains($0.token) } || mentionTokens.keys.contains { !keep.contains($0) }
         for token in mentionTokens.keys where !keep.contains(token) { mentionTokens[token] = nil }
-        restyleMentions()
+        if broken || restyle { restyleMentions() }
     }
 
     /// The field's look from its names: plain everywhere, a name's look on each kept run.
@@ -115,8 +122,11 @@ extension ChatComposerView {
 
     /// Backspace at a name's end takes the whole name, one Undo step (design §3.3, "One unit").
     func shouldChangeMentions(in range: NSRange, replacementText text: String) -> Bool {
-        guard !deletingMention, text.isEmpty, range.length == 1, textView.markedTextRange == nil,
-              let run = mentionRuns().first(where: { NSMaxRange($0.range) == NSMaxRange(range) && $0.range.length > 1 }),
+        // The last character of a name, whatever its length in UTF-16 (an emoji is two or more).
+        let ns = textView.textStorage.string as NSString
+        guard !deletingMention, text.isEmpty, range.length >= 1, textView.selectedRange.length == 0, textView.markedTextRange == nil,
+              let run = mentionRuns().first(where: { NSMaxRange($0.range) == NSMaxRange(range) && $0.range.location < range.location }),
+              ns.rangeOfComposedCharacterSequence(at: NSMaxRange(range) - 1) == range,
               let start = textView.position(from: textView.beginningOfDocument, offset: run.range.location),
               let end = textView.position(from: start, offset: run.range.length),
               let whole = textView.textRange(from: start, to: end)
@@ -137,9 +147,12 @@ extension ChatComposerView {
         if selection.length == 0,
            let run = mentionRuns().first(where: { $0.range.location < selection.location && selection.location < NSMaxRange($0.range) }) {
             let caret = selection.location
-            let step = abs(caret - lastCaret) == 1
-            let target: Int = if step {
-                lastCaret <= run.range.location ? NSMaxRange(run.range) : run.range.location
+            // From an edge (an arrow, whatever the character's length): on to the other edge.
+            // From anywhere else (a tap): the nearer edge.
+            let target: Int = if lastCaret == run.range.location {
+                NSMaxRange(run.range)
+            } else if lastCaret == NSMaxRange(run.range) {
+                run.range.location
             } else {
                 caret - run.range.location < NSMaxRange(run.range) - caret ? run.range.location : NSMaxRange(run.range)
             }
@@ -157,7 +170,7 @@ extension ChatComposerView {
     /// Shows, narrows or hides the suggestions for the `@` the caret sits after (design §3.1).
     func refreshMentionSuggestions() {
         guard !mentionPeople.isEmpty, !isReadOnly, textView.isFirstResponder || !mentionList.isHidden,
-              textView.selectedRange.length == 0, mentionTokens.count < MessageMentionsLimit.picks,
+              textView.selectedRange.length == 0, mentionTokens.count < MessageMentions.maxRanges,
               let query = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: mentionRuns().map(\.range))
         else {
             dismissedMention = nil
@@ -171,11 +184,11 @@ extension ChatComposerView {
         if arriving, suggestInterval == nil {
             suggestInterval = Signposts.signposter.beginInterval(Signposts.messagesMentionSuggest, "\(found.count)")
         }
-        mentionList.show(found)
+        let changed = mentionList.show(found)
         if arriving {
             setMentionList(shown: true)
             UIAccessibility.post(notification: .announcement, argument: MessagesWording.mentionPeople(found.count))
-        } else {
+        } else if changed {
             // Fewer or more people: the card's height follows on the same spring.
             animateMentionList { self.superview?.layoutIfNeeded() }
         }
@@ -189,7 +202,7 @@ extension ChatComposerView {
     /// Height and opacity on `Motion.content` (a part opening in place); a crossfade under
     /// Reduce Motion. Interruptible: a show during a hide starts from what is drawn.
     private func setMentionList(shown: Bool) {
-        if shown {
+        if shown, mentionList.isHidden {
             mentionList.isHidden = false
             mentionList.alpha = 0
         }
@@ -244,8 +257,10 @@ extension ChatComposerView {
         textView.textStorage.addAttribute(.plainMention, value: token, range: at)
         textView.selectedRange = NSRange(location: NSMaxRange(at) + 1, length: 0)
         lastCaret = textView.selectedRange.location
-        if changeCount == before { textChanged(byHand: true) } else { reconcileMentions() }
+        if changeCount == before { textChanged(byHand: true) } else { reconcileMentions(restyle: true) }
         revision += 1
+        // The name's semibold can take more room than the plain words did.
+        fitText()
         hideMentionSuggestions()
     }
 
@@ -256,15 +271,11 @@ extension ChatComposerView {
         case .down: mentionList.move(by: 1)
         case .pick: if let person = mentionList.highlightedPerson { pickMention(person, how: "key") }
         case .close:
-            dismissedMention = MentionSuggestions.query(in: text, caret: textView.selectedRange.location)?.range.location
+            dismissedMention = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: mentionRuns().map(\.range))?.range.location
             hideMentionSuggestions()
         }
         return true
     }
 }
 
-/// How many names one message holds (protocol: 32 ranges at most).
-enum MessageMentionsLimit {
-    static let picks = 32
-}
 #endif

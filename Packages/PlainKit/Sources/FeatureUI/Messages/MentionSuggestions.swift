@@ -40,7 +40,7 @@ nonisolated enum MentionSuggestions {
                 guard !typed.hasPrefix(" "), !typed.contains("  ") else { return nil }
                 return Query(range: NSRange(location: at, length: caret - at), text: typed)
             }
-            if piece.contains("\n") || piece == "@" { return nil }
+            if piece.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) }) { return nil }
             count += 1
             if count > FixedChoices.messagesMentionQueryMax { return nil }
             i = r.location

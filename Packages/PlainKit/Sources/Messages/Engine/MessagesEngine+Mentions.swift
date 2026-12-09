@@ -33,7 +33,7 @@ extension MessagesEngine {
     /// person's name or `@username` as this phone knows them now. Nil in a DM, with no ranges, or
     /// when the sender names itself only.
     nonisolated static func storedMentions(
-        _ received: ReceivedMentions, words: String?, sender: ID16, conversationRow: Int64, in db: Database
+        _ received: ReceivedMentions, words: String?, sender: ID16, conversationRow: Int64, version: UInt64? = nil, in db: Database
     ) throws -> String? {
         guard !received.isEmpty, let words, !words.isEmpty,
               try db.int("SELECT 1 FROM conversation WHERE id = ? AND kind = 1", [conversationRow]) != nil
@@ -55,7 +55,7 @@ extension MessagesEngine {
         return StoredMentions.bind(ranges.map { r in
             let person = people[r.account]
             return StoredMention(range: r, named: MessageMentions.wordsName(ns.substring(with: r.nsRange), name: person?.name, handle: person?.handle))
-        }, to: words)
+        }, to: words, version: version)
     }
 
     /// A stored message's mentions as they read now (design §3.4, §4.4 step 3): accounts that
@@ -66,7 +66,12 @@ extension MessagesEngine {
         stored: String?, text: String?, author: Int64, conversationRow: Int64, version: Int64, in db: Database
     ) throws -> [MessageItem.Mention] {
         let mentions = StoredMentions.mentions(stored, for: text)
-        guard !mentions.isEmpty else { return [] }
+        guard !mentions.isEmpty,
+              try db.int("SELECT 1 FROM conversation WHERE id = ? AND kind = 1", [conversationRow]) != nil
+        else { return [] }
+        // An edit's ranges were checked at the edit's version: someone added since the message
+        // may be mentioned in its new words.
+        let checkedAt = StoredMentions.version(stored).map(Int64.init) ?? version
         var out = [MessageItem.Mention]()
         for m in mentions {
             guard let r = try Row.fetchOne(
@@ -78,8 +83,8 @@ extension MessagesEngine {
                       EXISTS (SELECT 1 FROM member m WHERE m.conversation_id = ? AND m.contact_id = c.id AND m.left_version IS NULL) AS is_member
                     FROM contact c WHERE c.account_id = ?
                     """,
-                arguments: [conversationRow, version, version, conversationRow, m.range.account.uuidString]
-            ), (r["id"] as Int64) != author, (r["was_member"] as Int64) == 1 || version == 0,
+                arguments: [conversationRow, checkedAt, checkedAt, conversationRow, m.range.account.uuidString]
+            ), (r["id"] as Int64) != author, (r["was_member"] as Int64) == 1 || checkedAt == 0,
             // Someone who left reads as the sent words, plain, with no tap (design §3.4).
             (r["is_member"] as Int64) == 1
             else { continue }

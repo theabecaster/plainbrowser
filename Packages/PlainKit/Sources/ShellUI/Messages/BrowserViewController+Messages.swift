@@ -265,20 +265,10 @@ extension BrowserViewController {
         }
         // Check Code on a key change row: the Passport's scanner (its found card accepts a match).
         controller.onCheckCode = { _ in PassportHost.shared.presentScanner() }
-        // A mention tapped (group mentions, docs/research/group-mentions-design.md §3.4): one's
-        // own name opens one's Passport; another person's, the Passport's person finder with
-        // their username. When the comment-person lane lands, this becomes its person card
-        // (`PassportHost.commenterCard`), which opens from the phone's own lists with no lookup.
-        controller.onOpenPerson = { [weak controller] _, handle, isMe in
-            guard let controller else { return }
-            if isMe { MessagesEntry.showPassport?(controller) } else if !handle.isEmpty { MessagesEntry.find?(controller, handle) }
-        }
-        #if DEBUG
-        // The made-up data: the tap says whom it would open, for the UI tests.
-        if MessagesEntry.designScenario != nil {
-            controller.onOpenPerson = { [weak controller] _, handle, isMe in controller?.say(isMe ? "Passport" : "@" + handle) }
-        }
-        #endif
+        // A mention tapped (group mentions, docs/research/group-mentions-design.md §3.4): the
+        // controller's own answer (the Passport, a friend's chat, the group's Info), with no
+        // request. When the comment-person lane lands, `onOpenPerson` here opens its person card
+        // (`PassportHost.commenterCard`) for someone else's name.
         return controller
     }
 

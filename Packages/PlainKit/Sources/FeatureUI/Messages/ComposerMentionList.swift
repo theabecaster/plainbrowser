@@ -60,9 +60,10 @@ final class ComposerMentionList: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Shows `people`, the first highlighted. Rows already there for the same people are kept,
-    /// so typing more letters never rebuilds what stays.
-    func show(_ people: [ChatPerson]) {
-        guard people.map(\.id) != self.people.map(\.id) || people != self.people else { return }
+    /// so typing more letters never rebuilds what stays. False when nothing changed.
+    @discardableResult
+    func show(_ people: [ChatPerson]) -> Bool {
+        guard people != self.people else { return false }
         self.people = people
         let existing = rows.arrangedSubviews.compactMap { $0 as? MentionRow }
         var byID = [UUID: MentionRow]()
@@ -82,6 +83,7 @@ final class ComposerMentionList: UIView {
         markHighlight()
         fit()
         scroll.contentOffset = .zero
+        return true
     }
 
     /// The arrows of a hardware keyboard: the highlight moves and stays in view.
@@ -104,8 +106,10 @@ final class ComposerMentionList: UIView {
 
     /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
     private func fit() {
-        rows.layoutIfNeeded()
-        let rowHeights = rows.arrangedSubviews.map { $0.systemLayoutSizeFitting(CGSize(width: bounds.width, height: 0)).height }
+        // Only the rows that show are measured: a 31-person group costs four.
+        let rowHeights = rows.arrangedSubviews.prefix(FixedChoices.messagesMentionRows).map {
+            $0.systemLayoutSizeFitting(CGSize(width: bounds.width, height: 0)).height
+        }
         let shown = rowHeights.prefix(FixedChoices.messagesMentionRows).reduce(0, +)
         // At least one row whole, so the card never shows half a person.
         let limit = max(rowHeights.first ?? 0, maxHeight)

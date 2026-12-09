@@ -45,10 +45,11 @@ final class MentionsTests: XCTestCase {
         XCTAssertTrue(sent.waitFor(timeout: 5), "the bubble says it")
         pause(1)
         shot("mention-sent")
-        // A tap on the name opens the person (the made-up data says whom).
+        // A tap on the name opens the person with no request: Noor is a friend, so her chat.
+        app.keyboards.firstMatch.exists ? app.swipeDown() : ()
         let frame = sent.frame
         sent.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.width - 140, dy: frame.height / 2)).tap()
-        XCTAssertTrue(app.staticTexts["@noor"].waitFor(timeout: 5), "the tap opens Noor")
+        XCTAssertTrue(bubble("See you at the market", in: app).waitFor(timeout: 5), "the tap opens Noor's chat")
     }
 
     /// Backspace right after a name takes the whole name; typing inside one turns it to words.

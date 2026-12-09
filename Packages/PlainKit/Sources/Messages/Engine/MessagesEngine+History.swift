@@ -786,7 +786,18 @@ extension MessagesEngine {
                 try await parkHistory(record, id: id, sender: h.senderAccount)
                 return false
             }
-            let opened = OpenedEnvelope(plaintext: plaintext, body: body, notify: h.notify)
+            // The `ping` rule applies to a record as to a queue row: a mention that does not name
+            // this account never counts as one here (design §4.3).
+            let isGroup = (try? await store.read { db in
+                try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND kind = 1", [conversation.uuidString])
+            } ?? nil) != nil
+            let notify = own.map {
+                EnvelopeMatrix.effectiveNotify(
+                    h.notify, header: h, body: body, ownAccount: $0.account, ownHandle: $0.handle, ownName: ownShownName,
+                    mentionRanges: MessageMentions.ranges(inBody: e.body), isGroup: isGroup
+                )
+            } ?? .normal
+            let opened = OpenedEnvelope(plaintext: plaintext, body: body, notify: notify)
             let fields = Wire.EnvelopeFields(q: 0, seq: e.seq, at: e.at, conversationID: conversation, header: h)
             try await applyBody(opened, fields: fields, heldID: nil, history: HistoryApply(recordID: id))
             return true

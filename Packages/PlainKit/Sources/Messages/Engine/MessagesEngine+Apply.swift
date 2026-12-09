@@ -415,7 +415,7 @@ extension MessagesEngine {
                             sql: "UPDATE message SET body = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
                             arguments: [
                                 text, Int64(fields.seq),
-                                try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db), id,
+                                try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, version: header.membershipVersion, in: db), id,
                             ]
                         )
                         result.changed = true
@@ -443,7 +443,7 @@ extension MessagesEngine {
                         sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
                         arguments: [
                             text, Int64(header.senderTs), Int64(fields.seq),
-                            try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db), id,
+                            try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, version: header.membershipVersion, in: db), id,
                         ]
                     )
                 } else {

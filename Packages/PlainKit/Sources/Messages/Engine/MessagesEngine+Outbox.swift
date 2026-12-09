@@ -824,11 +824,18 @@ extension MessagesEngine {
                 copy.pingAccounts = copy.pingAccounts.filter { $0 == account.uuidString }
                 // An edit made meanwhile: the copy carries the text as it is now.
                 if Self.editableKinds.contains(r["kind"] as Int64), (r["edit_count"] as Int64) > 0, let body = r["body"] as String? {
-                    let ranges = StoredMentions.ranges(r["mentions"], for: body)
-                    copy.body = BodyEncoder.replacingText(
-                        in: copy.body, with: body, mentions: BodyEncoder.handleIDs(ranges, in: body).filter { copy.pingAccounts.contains($0.uuidString) },
-                        ranges: ranges
-                    )
+                    let original = copy.body
+                    let pinged = copy.pingAccounts
+                    let fitted = BodyEncoder.fitting(StoredMentions.ranges(r["mentions"], for: body), text: body) { ranges in
+                        BodyEncoder.replacingText(
+                            in: original, with: body, mentions: BodyEncoder.handleIDs(ranges, in: body).filter { pinged.contains($0.uuidString) },
+                            ranges: ranges
+                        )
+                    }
+                    copy.body = fitted.body
+                    // A mention edited away pings nobody.
+                    let still = Set(BodyEncoder.ids(fitted.ranges).map(\.uuidString))
+                    copy.pingAccounts = copy.pingAccounts.filter(still.contains)
                 }
                 let client = Identifiers.makeClientID(nowMs: now)
                 let message: Int64 = r["message_id"]
@@ -862,10 +869,17 @@ extension MessagesEngine {
         } else if let editedText {
             for r in try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE message_id = ? AND kind = 0 AND state IN (0, 1)", arguments: [message]) {
                 guard var copy = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data), copy.audience == .account else { continue }
-                copy.body = BodyEncoder.replacingText(
-                    in: copy.body, with: editedText,
-                    mentions: BodyEncoder.handleIDs(editedRanges, in: editedText).filter { copy.pingAccounts.contains($0.uuidString) }, ranges: editedRanges
-                )
+                let original = copy.body
+                let pinged = copy.pingAccounts
+                let fitted = BodyEncoder.fitting(editedRanges, text: editedText) { ranges in
+                    BodyEncoder.replacingText(
+                        in: original, with: editedText,
+                        mentions: BodyEncoder.handleIDs(ranges, in: editedText).filter { pinged.contains($0.uuidString) }, ranges: ranges
+                    )
+                }
+                copy.body = fitted.body
+                let still = Set(BodyEncoder.ids(fitted.ranges).map(\.uuidString))
+                copy.pingAccounts = copy.pingAccounts.filter(still.contains)
                 try db.execute(sql: "UPDATE outbox SET content = ? WHERE id = ?", arguments: [try JSONEncoder().encode(copy), r["id"] as Int64])
             }
         }

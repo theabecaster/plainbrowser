@@ -210,11 +210,12 @@ import Testing
         let w = try World()
         let ranged = try w.seal(Self.ranged("me look", [(w.me.id, 0, 2)]), from: w.ana, in: w.dm, notify: .ping)
         let p = try plan(await w.decide(w.push(ranged, k: "p", conversation: w.dm)))
-        #expect(!p.mentionsMe && !p.sound && p.passive && p.body == "me look")
-        // The old @username rule no longer alerts in a DM either.
+        // Not a mention, and not made quieter than the DM message it is: the server's level.
+        #expect(!p.mentionsMe && p.sound && !p.passive && p.body == "me look")
+        // An older sender's @username in a DM: the same, a DM message as any other.
         let typed = try w.seal(Self.text("@me look", mentions: [w.me.id]), from: w.ana, in: w.dm, notify: .ping)
         let t = try plan(await w.decide(w.push(typed, k: "p", conversation: w.dm)))
-        #expect(!t.mentionsMe && !t.sound)
+        #expect(!t.mentionsMe && t.sound && !t.passive)
     }
 
     @Test func someoneElsesMentionReadsAsTheirCurrentName() async throws {

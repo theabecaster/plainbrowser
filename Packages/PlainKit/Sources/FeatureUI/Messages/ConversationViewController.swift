@@ -1284,7 +1284,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if message.text.isEmpty, let url = message.card?.url {
             UIPasteboard.plain.url = url
         } else {
-            UIPasteboard.plain.string = message.text
+            // The words as the bubble shows them (group mentions: current names).
+            UIPasteboard.plain.string = message.shownText
         }
         Haptic.success.play(in: view)
     }

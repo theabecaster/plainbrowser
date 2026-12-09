@@ -3,16 +3,12 @@ import SwiftUI
 import UIKit
 
 extension Motion {
-    /// A finger moving something 1:1 (a card being flicked, a page pulled toward the gallery).
-    /// Each gesture update animates with it, so the spring that ends the gesture starts with the
-    /// finger's velocity (WWDC24, "Enhance your UI animations and transitions"). 0.06 s (was
-    /// 0.12, 2026-11-28, motion audit): the page trailed a moving finger by ~35 ms (2ζ/ω), four
-    /// 120 Hz frames, which read as a rubbery pull; now ~16 ms, two frames, near the card drag's
-    /// 1:1, still smoothing touch samples and still carrying the velocity into the release
-    /// spring (docs/research/motion-audit.md).
-    public static let tracking = Animation.interactiveSpring(duration: 0.06)
+    // A finger moving something 1:1 has no animation here: the gesture's update sets the values,
+    // and the release starts its springs at the finger's pace (docs/ui-motion.md, section 3). The
+    // interactive spring that used to run on every update (`tracking`, 0.06 s) trailed the finger
+    // by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md).
 
-    /// A card swiped up and away. Started right after `tracking`, it keeps the finger's velocity;
+    /// A card swiped up and away. It keeps the finger's velocity;
     /// no bounce, since it ends off screen.
     public static let cardThrow = Animation.spring(duration: 0.3, bounce: 0)
     /// `cardThrow` as a value, for `SpringDriver`: a closing card flies on with the finger's

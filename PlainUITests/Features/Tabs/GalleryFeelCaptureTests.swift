@@ -1,3 +1,4 @@
+import PerfSignposts
 import XCTest
 
 /// The swipe up from the bar into the switcher, traced frame by frame in the app
@@ -11,13 +12,26 @@ final class GalleryFeelCaptureTests: XCTestCase {
         continueAfterFailure = true
         executionTimeAllowance = 300
         let server = try startTestServer()
-        let pages = (1...6).map { "http://" + server.address("/tab\($0)") }.joined(separator: ",")
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainOpen", pages, "-PlainGalleryTrace", "-PlainSoundtrack", "off"]
+        app.launchArguments += ["-PlainGalleryTrace", "-PlainSoundtrack", "off"]
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 15))
-        pause(4)
-        // Every tab gets a card picture: once through the switcher.
+        // Four tabs, opened by hand: a Release build (the device) has no `-PlainOpen`.
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 10))
+        field.typeText(server.address("/tab1") + "\n")
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(pill.waitFor(timeout: 15))
+        for page in 2...4 {
+            pause(1)
+            app.buttons["tabs"].firstMatch.press(forDuration: 1)
+            let newTab = app.buttons["menu.newTab"]
+            XCTAssertTrue(newTab.waitFor(timeout: 3))
+            newTab.tap()
+            XCTAssertTrue(field.waitFor(timeout: 3))
+            field.typeText(server.address("/tab\(page)") + "\n")
+            XCTAssertTrue(pill.waitFor(timeout: 15))
+        }
+        pause(2)
         return app
     }
 
@@ -71,6 +85,8 @@ final class GalleryFeelCaptureTests: XCTestCase {
         ]
         for round in 1...2 {
             for (name, distance, speed, hold, sideways) in scripts {
+                // For a screen recording running beside the test: when this swipe starts.
+                print("FEELMARK \(name)-\(round) \(Date().timeIntervalSince1970)")
                 dragUp(app, by: distance, speed: speed, hold: hold, sideways: sideways)
                 pause(1.2)
                 attach(app, "\(name)-\(round)")
@@ -89,6 +105,17 @@ final class GalleryFeelCaptureTests: XCTestCase {
         }
     }
 
+    /// The hitch metric, and the run's own intervals: `gallery.show` (the pan beginning to the
+    /// page at rest on its card, the finger's travel included) and `gallery.showFirstFrame` (the
+    /// pan beginning to the first frame the page moved in: the set-up a finger waits for).
+    private func metrics(_ app: XCUIApplication) -> [any XCTMetric] {
+        [
+            XCTHitchMetric(application: app),
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryShow)),
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryShowFirstFrame)),
+        ]
+    }
+
     /// The hitch time ratio over the swipe up and its settle (a device reports it; a simulator
     /// reports nothing).
     func testSwipeUpHitches() throws {
@@ -96,7 +123,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         let options = XCTMeasureOptions()
         options.iterationCount = 5
         options.invocationOptions = [.manuallyStop]
-        measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+        measure(metrics: metrics(app), options: options) {
             dragUp(app, by: 300, speed: 500, hold: 0, sideways: 30)
             pause(0.8)
             stopMeasuring()
@@ -110,7 +137,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         let options = XCTMeasureOptions()
         options.iterationCount = 5
         options.invocationOptions = [.manuallyStop]
-        measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+        measure(metrics: metrics(app), options: options) {
             dragUp(app, by: 330, speed: 150, hold: 0, sideways: 30)
             pause(0.8)
             stopMeasuring()

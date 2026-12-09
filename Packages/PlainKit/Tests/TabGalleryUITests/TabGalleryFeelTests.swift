@@ -127,6 +127,70 @@ final class TabGalleryFeelTests: XCTestCase {
         return try XCTUnwrap(TransitionTrace.finished.last, "\(script.name): no trace")
     }
 
+    /// Under a finger the page is where the finger puts it, in the frame it moves: no spring
+    /// runs between them and none is left in any layer, so what shows is what was asked, on
+    /// every frame, however the frames fall. It used to chase the finger on a 0.06 s spring per
+    /// update: about 24 ms behind, at a pace that rippled under a steady finger.
+    func testAFingerMovesThePageWithNoSpringBetween() async throws {
+        let table = try await trace(Script.all[0])
+        let rows = table.split(separator: "\n").dropFirst().filter { !$0.hasPrefix("#") }
+            .map { $0.split(separator: ",").map { Double($0) ?? 0 } }
+        let tracked = rows.filter { $0[2] == 0 && $0[3] > 0 }
+        XCTAssertGreaterThan(tracked.count, 30, "the drag's frames were traced")
+        // Columns: 8-11 the page as asked, 12-15 as shown, 16-19 the card under it.
+        var behind = 0.0, apart = 0.0
+        for row in tracked {
+            behind = max(behind, abs(row[12] - row[8]), abs(row[13] - row[9]), abs(row[14] - row[10]), abs(row[15] - row[11]))
+            apart = max(apart, abs(row[12] - row[16]), abs(row[14] - row[18]))
+        }
+        XCTAssertLessThan(behind, 0.01, "the page showed \(behind) pt from where the finger put it")
+        XCTAssertLessThan(apart, 0.05, "the page and the card under it showed \(apart) pt apart")
+    }
+
+    /// The release sets its springs' values itself, frame by frame: no animation is added to the
+    /// page or the cards (one would run on its own clock, apart from the rest), and the run ends
+    /// on the card.
+    func testAReleaseAnimatesNoLayer() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        var ended: TabGalleryTransition.End?
+        let page = UIView(frame: gallery.view.bounds)
+        let transition = TabGalleryTransition(
+            tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: page,
+            pageFrame: gallery.view.bounds, contentTop: 60, from: .page, crossfades: false
+        ) { ended = $0 }
+        var progress: [CGFloat] = []
+        transition.onProgress = { progress.append($0) }
+        transition.track(translation: CGPoint(x: 20, y: -220))
+        let moving = try XCTUnwrap(page.superview)
+        XCTAssertNil(moving.layer.animationKeys(), "a finger's move animates nothing")
+        XCTAssertEqual(transition.release(velocity: CGPoint(x: 0, y: -700)), .gallery)
+        XCTAssertNil(moving.layer.animationKeys(), "the release animates no layer of the page")
+        XCTAssertNil(gallery.scrollView.layer.animationKeys(), "nor of the cards")
+        let deadline = Date().addingTimeInterval(4)
+        while ended == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(ended, .gallery)
+        XCTAssertEqual(progress.last, 1, "the chrome's progress ends at the end")
+        XCTAssertGreaterThan(progress.count, 3, "and was told every frame on the way")
+        XCTAssertEqual(gallery.scrollView.transform, .identity)
+    }
+
+    /// A finger that rested before lifting hands on no pace, whatever the recognizer still
+    /// reports from its last move: the release decides and starts as from rest.
+    func testARestBeforeLiftingHandsOnNoPace() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        let transition = TabGalleryTransition(
+            tabID: data.tabs[2].id, gallery: gallery, container: gallery.view,
+            snapshot: UIView(frame: gallery.view.bounds), pageFrame: gallery.view.bounds, from: .page, crossfades: false
+        ) { _ in }
+        defer { transition.cancel() }
+        // Short of the mark: a flick's speed would open the switcher, a rest does not.
+        transition.track(translation: CGPoint(x: 0, y: -40))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(transition.release(velocity: CGPoint(x: 0, y: -900)), .page)
+    }
+
     func testTraces() async throws {
         guard let out = ProcessInfo.processInfo.environment["PLAIN_FEEL_OUT"], !out.isEmpty else {
             throw XCTSkip("set PLAIN_FEEL_OUT to a folder for the tables")

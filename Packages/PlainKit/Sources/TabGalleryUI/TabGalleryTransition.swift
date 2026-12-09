@@ -26,6 +26,13 @@ import UIKit
 /// Every run is interruptible: `reverse()` (or a tap on the moving page) retargets from where the
 /// snapshot is on screen and keeps its velocity. `update(progress:)` and `finish(at:)` let a
 /// gesture drive it (swipe up from the bar). Under Reduce Motion it is a 0.2 s crossfade.
+///
+/// A finger moves it directly: each gesture update sets the page, the cards and the fades to
+/// one pose (`SwitcherSwipe.pose`), with no animation between the finger and the page. Its
+/// release is three springs on one clock (`SwitcherSettle`) that start at the finger's pace and
+/// are set once a frame from the display link, so what shows is always the value last set, in
+/// every layer on the same frame (docs/research/tab-gallery-feel.md). A button or a tap runs a
+/// Core Animation spring instead: nothing is under a finger, and it starts in the render server.
 @MainActor
 public final class TabGalleryTransition {
     public enum End: Equatable, Sendable {
@@ -83,6 +90,26 @@ public final class TabGalleryTransition {
     /// zero when the transition runs to an end.
     private var offset: CGPoint = .zero
     private var lastProgress: CGFloat = 0
+    /// The progress last laid out (`apply`): where a release's springs start.
+    private var shownProgress: CGFloat = 0
+    /// The finger's last translation (`track`), for the pace the release starts with.
+    private var lastTranslation: CGPoint = .zero
+    /// When the finger last moved (`track`).
+    private var lastTrack: CFTimeInterval = 0
+    /// The last `update(progress:)`: when, and how fast the progress was changing.
+    private var lastUpdate: (time: CFTimeInterval, progress: CGFloat, rate: CGFloat)?
+    /// A finger's release, on its way to an end: sampled and set once a frame (`stepSettle`).
+    private var settle: SwitcherSettle?
+    /// The page's frame at the settle's last step, for its rest.
+    private var lastStep: CGRect?
+    /// The time the frame being drawn will show, from the display link's last tick.
+    private var frameTime: CFTimeInterval = 0
+    /// The progress on screen in every frame of a finger's release (and at its end), for chrome
+    /// that follows the page: one value moves the page's bar, as the finger did. Set by the
+    /// gesture's owner; nil leaves the chrome to its own animation.
+    public var onProgress: ((CGFloat) -> Void)?
+    /// A finger moves the page (false under Reduce Motion, where nothing moves).
+    public var followsFinger: Bool { !crossfades }
     /// A finger drove this run (`update`, `track`): its bars already follow the progress apart.
     private var wasTracked = false
     /// The gallery's bar is fading in on its own delayed spring (a button or a tap heading to the
@@ -248,13 +275,28 @@ public final class TabGalleryTransition {
         wasTracked = true
         let clamped = min(max(progress, -0.1), 1.1)
         lastProgress = clamped
-        UIView.animate(Motion.tracking) { self.apply(progress: clamped, crossfade: false) }
+        // The pace, for the release: over the last two updates, halfway to the new reading.
+        let now = CACurrentMediaTime()
+        if let last = lastUpdate, now - last.time > 0.001 {
+            let rate = (clamped - last.progress) / CGFloat(now - last.time)
+            lastUpdate = (now, clamped, (last.rate + rate) / 2)
+        } else if lastUpdate == nil {
+            lastUpdate = (now, clamped, 0)
+        }
+        settle = nil
+        UIView.performWithoutAnimation { apply(progress: clamped, crossfade: false) }
     }
 
-    /// Ends a gesture-driven run: springs to `end` with the gesture's velocity.
+    /// Ends a gesture-driven run: springs to `end` from the pace the gesture had.
     public func finish(at end: End) {
-        animate(to: end)
+        var pace = SwitcherSwipe.Pose(progress: 0, offset: .zero)
+        // A finger that stopped before lifting hands on no pace.
+        if let last = lastUpdate, CACurrentMediaTime() - last.time < Self.paceAge { pace.progress = last.rate }
+        animate(to: end, pace: wasTracked ? pace : nil)
     }
+
+    /// An update older than this says nothing about the finger's pace at the release.
+    private static let paceAge: CFTimeInterval = 0.1
 
     /// Follows a finger that drags the page up from the bar, the way the home-indicator swipe
     /// pulls an app into the app switcher: the page shrinks with the distance travelled, its
@@ -266,40 +308,41 @@ public final class TabGalleryTransition {
         guard !isFinished else { return progress(of: destination) }
         let began = TransitionTrace.isOn ? CACurrentMediaTime() : 0
         defer { TransitionTrace.touch(translation, began: began) }
-        let progress = SwitcherSwipe.progress(translationY: translation.y, pageHeight: pageFrame.height)
+        let pose = SwitcherSwipe.pose(
+            translation: translation, page: pageFrame, card: cardFrame, topOvershoot: Motion.galleryHeldTopOvershoot
+        )
         // Kept under Reduce Motion too: nothing moves, but the release still decides from it.
-        lastProgress = progress
-        guard !crossfades else { return progress }
+        lastProgress = pose.progress
+        lastTranslation = translation
+        lastTrack = CACurrentMediaTime()
+        guard !crossfades else { return pose.progress }
         generation += 1
-        // The bottom edge where the finger is; sideways 1:1.
-        let bottom = lerp(pageFrame.maxY, cardFrame.maxY, progress)
-        var offset = CGPoint(x: translation.x, y: pageFrame.maxY + min(0, translation.y) - bottom)
-        // The page's top stays out of the status bar: past the page's own top edge it resists
-        // like a rubber band, so the page's heading never slides under the clock and the island.
-        let top = lerp(pageFrame.minY, cardFrame.minY, progress) + offset.y
-        if top < pageFrame.minY {
-            let overshoot = pageFrame.minY - top
-            offset.y += overshoot - Self.rubberBand(overshoot, limit: Motion.galleryHeldTopOvershoot)
-        }
         wasTracked = true
-        UIView.animate(Motion.tracking) {
-            self.offset = offset
-            self.apply(progress: progress, crossfade: false)
-        }
-        return progress
+        // The finger has it: no spring between the finger and the page, and none left running.
+        settle = nil
+        offset = pose.offset
+        UIView.performWithoutAnimation { apply(progress: pose.progress, crossfade: false) }
+        return pose.progress
     }
 
     /// Ends a `track(translation:)` run. The release is projected the way a scroll view would
     /// carry it: past `SwitcherSwipe.commit` of the way, or any clear flick up, lands in the
-    /// gallery; a release moving down, or short of the mark, goes back to the page. The spring
-    /// continues from the finger's own motion.
+    /// gallery; a release moving down, or short of the mark, goes back to the page. The springs
+    /// start at the pace the finger gave the page (`SwitcherSwipe.poseVelocity`).
     /// - Returns: where it is heading.
     @discardableResult
     public func release(velocity: CGPoint) -> End {
+        // A finger that rested before lifting has no pace: the recognizer still reports the
+        // speed of its last move (measured: a page held half a second left at 320 pt/s).
+        let velocity = lastTrack > 0 && CACurrentMediaTime() - lastTrack > Self.paceAge ? .zero : velocity
         let end: End = SwitcherSwipe.opensGallery(
             progress: lastProgress, velocityY: velocity.y, pageHeight: pageFrame.height
         ) ? .gallery : .page
-        animate(to: end)
+        let pace = wasTracked ? SwitcherSwipe.poseVelocity(
+            translation: lastTranslation, velocity: velocity, page: pageFrame, card: cardFrame,
+            topOvershoot: Motion.galleryHeldTopOvershoot
+        ) : nil
+        animate(to: end, pace: pace)
         return end
     }
 
@@ -320,7 +363,8 @@ public final class TabGalleryTransition {
         end == .page ? 0 : 1
     }
 
-    private func animate(to end: End) {
+    /// - Parameter pace: a finger's release: how fast the pose was changing under it.
+    private func animate(to end: End, pace: SwitcherSwipe.Pose? = nil) {
         guard !isFinished else { return }
         destination = end
         generation += 1
@@ -337,45 +381,93 @@ public final class TabGalleryTransition {
                 animations: { self.apply(progress: self.progress(of: end) == 0 ? 1 : 0, crossfade: true) },
                 completion: { _ in finish() }
             )
+        } else if wasTracked {
+            // A finger's release, or a turn-around of one: the pose's springs, set frame by frame.
+            lastProgress = progress(of: end)
+            startSettle(toward: end, pace: pace)
         } else {
             animateRing(toward: end)
             lastProgress = progress(of: end)
-            // A finger moved the bars apart already (`apply` maps them to the progress); a button or
-            // a tap hands them over apart in time instead: the gallery's bar leaves before the
-            // page's is readable, or arrives once it has gone (`Motion.galleryChromeLeave`,
-            // `galleryChromeArrive`). Each opacity has one animation, never two on one value.
-            let staggers = !wasTracked
+            // A button or a tap hands the bars over apart in time: the gallery's bar leaves before
+            // the page's is readable, or arrives once it has gone (`Motion.galleryChromeLeave`,
+            // `galleryChromeArrive`). Each opacity has one animation, never two on one value. (A
+            // finger moved the bars apart already: `apply` maps them to the progress.)
             let changes = {
                 self.offset = .zero
-                self.apply(progress: self.progress(of: end), crossfade: false, setsRing: false, setsControls: !staggers)
+                self.apply(progress: self.progress(of: end), crossfade: false, setsRing: false, setsControls: false)
             }
-            if staggers {
-                // A button or a tap: a Core Animation spring, moving from the first frame after the
-                // tap (`Motion.galleryZoomSpring`). A reversal mid-flight adds to it from where it
-                // shows, as UIKit's springs do.
-                let spring = Motion.galleryZoomSpring
-                UIView.animate(
-                    springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: 0, delay: 0,
-                    options: [.allowUserInteraction, .beginFromCurrentState], animations: changes,
-                    completion: { _ in finish() }
-                )
-            } else {
-                // A finger's release: the SwiftUI-animation spring takes the tracking spring's velocity on.
-                UIView.animate(Motion.galleryZoom, changes: changes, completion: finish)
-            }
-            controlsArrive = staggers && end == .gallery
-            if staggers {
-                let controls = gallery.transitionContent.dropFirst()
-                let alpha: CGFloat = end == .page ? 0 : 1
-                UIView.animate(end == .page ? Motion.galleryChromeLeave : Motion.galleryChromeArrive) {
-                    for view in controls { view.alpha = alpha }
-                }
+            // A Core Animation spring, moving from the first frame after the tap
+            // (`Motion.galleryZoomSpring`). A reversal mid-flight adds to it from where it shows,
+            // as UIKit's springs do.
+            let spring = Motion.galleryZoomSpring
+            UIView.animate(
+                springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: 0, delay: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState], animations: changes,
+                completion: { _ in finish() }
+            )
+            controlsArrive = end == .gallery
+            let controls = gallery.transitionContent.dropFirst()
+            let alpha: CGFloat = end == .page ? 0 : 1
+            UIView.animate(end == .page ? Motion.galleryChromeLeave : Motion.galleryChromeArrive) {
+                for view in controls { view.alpha = alpha }
             }
             // Both ways the run ends when the motion is visibly over (`gallery.show`,
             // `gallery.openTab`), not when Core Animation finishes the spring's sub-point tail.
             watchSettle()
         }
     }
+
+    // MARK: A finger's release
+
+    /// Starts the pose's springs toward `end` from what is on screen. With no `pace` (a
+    /// turn-around mid-flight) they keep the pace they have.
+    private func startSettle(toward end: End, pace: SwitcherSwipe.Pose?) {
+        let now = CACurrentMediaTime()
+        let running = settle.map { (pose: $0.pose(at: settleClock), pace: $0.velocity(at: settleClock)) }
+        settle = SwitcherSettle(
+            spring: Motion.galleryZoomSpring, start: now,
+            from: running?.pose ?? SwitcherSwipe.Pose(progress: shownProgress, offset: offset),
+            end: progress(of: end),
+            velocity: pace ?? running?.pace ?? SwitcherSwipe.Pose(progress: 0, offset: .zero)
+        )
+        settleClock = now
+        lastStep = nil
+        startWatch()
+        // The display link already ran in this turn (before the touch that let go): the frame
+        // being drawn shows the springs' first step, not the finger's last place once more.
+        if frameTime > now { stepSettle(to: frameTime) }
+    }
+
+    /// The springs' time at their last step: where a turn-around reads the pose and its pace.
+    private var settleClock: CFTimeInterval = 0
+
+    /// One frame of a finger's release: the pose at `time` (when the frame shows), set at once
+    /// in every layer. Ends the run when the page is visibly at rest (`Signposts.visualSettle`).
+    private func stepSettle(to time: CFTimeInterval) {
+        guard let settle, !isFinished else { return }
+        var at = time
+        #if DEBUG
+        // Frame strips (`-PlainAnimationSpeed`): the springs run at that share of their speed.
+        at = settle.start + (time - settle.start) * SpringDriver.debugTimeScale
+        #endif
+        settleClock = at
+        let pose = settle.pose(at: at)
+        offset = pose.offset
+        UIView.performWithoutAnimation { apply(progress: pose.progress, crossfade: false) }
+        onProgress?(pose.progress)
+        let frame = wrapper.frame
+        defer { lastStep = frame }
+        let rest = destination == .page ? pageFrame : cardFrame
+        let limit = CGFloat(Signposts.visualSettle)
+        if let lastStep, Self.distance(frame, rest) <= limit, Self.distance(frame, lastStep) <= limit {
+            landAtRest()
+        } else if at - settle.start > Self.longestSettle {
+            landAtRest()
+        }
+    }
+
+    /// No release takes this long: a run that has not come to rest by then ends where it heads.
+    private static let longestSettle: CFTimeInterval = 2
 
     // MARK: The cards above the page
 
@@ -456,10 +548,16 @@ public final class TabGalleryTransition {
 
     /// One frame of the running spring: ends the interval once the page on screen is at rest.
     fileprivate func settleTick(_ link: CADisplayLink) {
-        guard let shown = wrapper.layer.presentation()?.frame else { return }
+        frameTime = link.targetTimestamp
+        if settle != nil {
+            stepSettle(to: link.targetTimestamp)
+            guard !isFinished else { return }
+        }
+        // A finger's run animates nothing: what shows is what was set, with no layer to copy.
+        guard let shown = wasTracked ? wrapper.frame : wrapper.layer.presentation()?.frame else { return }
         if TransitionTrace.isOn {
             TransitionTrace.frame(
-                link: link, settling: isSettling, progress: lastProgress, model: wrapper.frame, shown: shown,
+                link: link, settling: isSettling || settle != nil, progress: shownProgress, model: wrapper.frame, shown: shown,
                 under: cardShown()
             )
         }
@@ -480,8 +578,10 @@ public final class TabGalleryTransition {
 
     /// The card's picture under the page as it shows now, in the container (`TransitionTrace`).
     private func cardShown() -> CGRect {
+        // A finger's run animates nothing: the cards show what was set.
         guard let cards = gallery.transitionContent.first, let parent = cards.superview,
-              let shown = cards.layer.presentation()?.affineTransform() else { return .null }
+              let shown = wasTracked ? cards.transform : cards.layer.presentation()?.affineTransform()
+        else { return .null }
         let center = parent.convert(cards.center, to: container)
         return CGRect(
             x: center.x + shown.a * (cardFrame.minX - center.x) + shown.tx,
@@ -496,6 +596,7 @@ public final class TabGalleryTransition {
     private func landAtRest() {
         guard !isFinished else { return endSignpost() }
         generation += 1
+        if settle != nil { onProgress?(progress(of: destination)) }
         complete(at: destination, atRest: true)
     }
 
@@ -546,6 +647,7 @@ public final class TabGalleryTransition {
             gallery.setBackdropFade(1)
             return
         }
+        shownProgress = progress
         let frame = CGRect(
             x: lerp(pageFrame.minX, cardFrame.minX, progress) + offset.x,
             y: lerp(pageFrame.minY, cardFrame.minY, progress) + offset.y,
@@ -603,11 +705,6 @@ public final class TabGalleryTransition {
 
     private static let ringKey = "selectionRing"
 
-    /// UIScrollView's rubber band: `distance` past an edge shows as at most `limit`.
-    static func rubberBand(_ distance: CGFloat, limit: CGFloat) -> CGFloat {
-        guard distance > 0, limit > 0 else { return 0 }
-        return limit * (1 - 1 / (distance * 0.55 / limit + 1))
-    }
     /// Lifted this far above its resting place, a card's title is gone.
     private static let liftFadeDistance: CGFloat = 60
 
@@ -690,6 +787,7 @@ public final class TabGalleryTransition {
     ///   still fading in on its delayed spring, finishes that fade.
     private func complete(at end: End, atRest: Bool = false) {
         isFinished = true
+        settle = nil
         wrapper.layer.removeAllAnimations()
         wrapper.removeFromSuperview()
         let heldNow = held.filter { $0.card.superview === heldClip }

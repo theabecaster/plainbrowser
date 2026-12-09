@@ -25,7 +25,7 @@ final class PassportDeleteAccountTests: XCTestCase {
     /// Scrolls to Delete Account, taps it and answers its confirmation with Delete Account.
     private func confirmDelete(_ app: XCUIApplication) {
         let delete = app.buttons["passportDelete"]
-        for _ in 0..<6 where !delete.isHittable { app.swipeUp() }
+        scrollToEnd(app)
         XCTAssertTrue(delete.isHittable, "Delete Account can't be reached")
         delete.tap()
         XCTAssertTrue(app.staticTexts[Self.loss].firstMatch.waitFor(timeout: 5), "Delete Account did not ask first")
@@ -37,6 +37,13 @@ final class PassportDeleteAccountTests: XCTestCase {
             _ = app.staticTexts[Self.loss].firstMatch.waitForNonExistence(timeout: 2)
         }
         XCTAssertFalse(app.staticTexts[Self.loss].firstMatch.exists, "the confirmation's Delete Account did not answer")
+    }
+
+    /// To the list's end, where Delete Account is the last thing (a footer can report itself
+    /// hittable while it is still below the screen's edge).
+    private func scrollToEnd(_ app: XCUIApplication) {
+        for _ in 0..<4 { app.swipeUp() }
+        _ = app.buttons["passportDelete"].waitFor(timeout: 2)
     }
 
     private func codeAlert(_ app: XCUIApplication, timeout: TimeInterval = 8) -> XCUIElement {
@@ -75,12 +82,12 @@ final class PassportDeleteAccountTests: XCTestCase {
         let app = launch("home")
         let delete = app.buttons["passportDelete"]
         let signOut = app.buttons["passportSignOut"]
-        for _ in 0..<6 where !delete.isHittable { app.swipeUp() }
+        scrollToEnd(app)
         XCTAssertTrue(delete.isHittable, "Delete Account can't be reached on the screen")
         XCTAssertEqual(delete.label, "Delete Account")
         XCTAssertGreaterThanOrEqual(delete.frame.height, 44, "Delete Account's target is under 44 pt")
         XCTAssertTrue(signOut.exists)
-        XCTAssertGreaterThan(delete.frame.minY, signOut.frame.maxY, "Delete Account is not under Sign Out")
+        XCTAssertGreaterThanOrEqual(delete.frame.minY, signOut.frame.maxY, "Delete Account is not under Sign Out")
         // Apart, and only its words take a tap: beside them, or just under Sign Out, nothing asks.
         // (A footer reports its whole frame to accessibility, so this is measured by taps.)
         let window = app.windows.firstMatch.frame

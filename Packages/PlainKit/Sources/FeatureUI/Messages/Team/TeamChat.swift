@@ -1,0 +1,541 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import Observation
+import os
+import PerfSignposts
+
+// Plain Team's help chat (docs/research/team-friend-design.md §2, §4.3, §4.5, §9, §10.5; owner
+// decisions of 2026-12-09). The person asks in their words and gets an answer at once from the
+// help on the phone, or, after one yes, from the cloud (with the phone's answer as the fallback).
+// What is asked and answered stays in a help log on this phone: it is not a message, never in the
+// history log or a backup, and only Send to Abe sends anything.
+
+/// One entry of the local help log.
+public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
+    public enum Role: String, Codable, Sendable { case me, assistant }
+
+    /// A report card's state.
+    public enum ReportState: String, Codable, Sendable {
+        /// Shown, not sent.
+        case ready
+        /// Tapped; the server has not taken it yet (offline, it waits like any message).
+        case sending
+        /// The server took it.
+        case sent
+    }
+
+    public var id: UUID
+    public var date: Date
+    public var role: Role
+    public var text: String
+    /// Catalog ids: none, one, or two for the one-question form (§2.4).
+    public var places: [String] = []
+    /// A report card under the text: its subject, the person's words and its id.
+    public var report: TeamReportDraft?
+    public var reportState: ReportState?
+    /// The consent card (§10.5), with the question it holds until the person answers.
+    public var consent: TeamConsentCard?
+    /// 1: the help on the phone; 2: the cloud.
+    public var layer = 1
+
+    public init(id: UUID = UUID(), date: Date = Date(), role: Role, text: String, places: [String] = [], report: TeamReportDraft? = nil,
+                consent: TeamConsentCard? = nil, layer: Int = 1) {
+        self.id = id
+        self.date = date
+        self.role = role
+        self.text = text
+        self.places = places
+        self.report = report
+        reportState = report == nil ? nil : .ready
+        self.consent = consent
+        self.layer = layer
+    }
+}
+
+/// What a report card shows and sends (§9.2): the subject and the person's words, editable.
+public struct TeamReportDraft: Codable, Hashable, Sendable {
+    public var id: String
+    public var subject: String
+    public var words: String
+
+    public init(id: String = UUID().uuidString.lowercased(), subject: String, words: String) {
+        self.id = id
+        self.subject = subject
+        self.words = words
+    }
+
+    /// The subject made on the phone from the person's first words (§9.2): the first sentence,
+    /// at most eight words, capitalized; never written by a model.
+    public static func subject(from words: String) -> String {
+        let first = words.split(whereSeparator: { ".!?\n".contains($0) }).first.map(String.init) ?? words
+        let picked = first.split(separator: " ").prefix(8).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let head = picked.first else { return "Problem" }
+        let subject = head.uppercased() + picked.dropFirst()
+        return String(subject.prefix(FixedChoices.teamReportSubjectMaxScalars))
+    }
+}
+
+/// The consent card (§10.5) and the question that waits for its answer.
+public struct TeamConsentCard: Codable, Hashable, Sendable {
+    public enum Answer: String, Codable, Sendable { case yes, no }
+    public var provider: String
+    public var question: String
+    public var answer: Answer?
+}
+
+/// The person's answer to the consent card, for one provider (§10.5). A new provider asks again.
+public struct TeamConsent: Codable, Hashable, Sendable {
+    public var provider: String
+    public var yes: Bool
+    public var cardVersion: Int
+    public var epoch: Int
+}
+
+/// A provider as the consent card names it (§10.2, §10.5): checked against each provider's terms
+/// at build time (design §4.4); a provider not listed is never offered.
+public enum TeamProviders {
+    public struct Info: Sendable, Equatable {
+        public var name: String
+        /// How long the provider keeps what it is sent, in days (its terms).
+        public var days: Int
+    }
+
+    public static func info(_ id: String) -> Info? {
+        switch id {
+        case "openai": Info(name: "OpenAI", days: 30)
+        case "anthropic": Info(name: "Anthropic", days: 30)
+        case "gemini": Info(name: "Google", days: 55)
+        default: nil
+        }
+    }
+}
+
+/// What the chat needs from the network and the account, so the real service and the fixtures
+/// drive the same chat.
+@MainActor
+public protocol TeamChatTransport: AnyObject {
+    /// Plain Team's key is the shipped one (§6.2): only then does anything go to it.
+    func isTrusted() async -> Bool
+    /// The cloud provider while the server lets cloud answers run, else nil (§8.6).
+    func assistProvider() async -> String?
+    /// Queues a typed body for Plain Team; returns its client id.
+    func send(_ body: Data) async throws -> String
+    /// Of `ids`, those the server has not taken yet.
+    func pending(_ ids: [String]) async -> Set<String>
+    /// Called with each AI answer that arrives.
+    var onAnswer: (@MainActor (TeamAnswer) -> Void)? { get set }
+}
+
+/// Facts about this build and device that a report and a question carry (§9.2): never the model.
+public struct TeamDeviceFacts: Sendable, Equatable {
+    public var version: String
+    public var build: Int
+    public var ios: String
+    /// `phone-small`, `phone-large`, `tablet`.
+    public var device: String
+    public var lang: String
+
+    public init(version: String, build: Int, ios: String, device: String, lang: String) {
+        self.version = version
+        self.build = build
+        self.ios = ios
+        self.device = device
+        self.lang = lang
+    }
+
+    /// The device class from a window's size and idiom: a narrow phone is small (the SE's 375
+    /// points and less), a wide-regular screen is a tablet.
+    public static func deviceClass(width: CGFloat, isPad: Bool) -> String {
+        isPad ? "tablet" : (width < 390 ? "phone-small" : "phone-large")
+    }
+
+    /// "Plain 1.0 (2612091530) · iOS 27.2 · iPhone, large screen · English": the line the report
+    /// card shows, exactly what goes.
+    public var line: String {
+        let device = switch device {
+        case "tablet": "iPad"
+        case "phone-small": "iPhone, small screen"
+        default: "iPhone, large screen"
+        }
+        let language = Locale(identifier: "en").localizedString(forLanguageCode: lang) ?? lang
+        return "Plain \(version) (\(build)) · iOS \(ios) · \(device) · \(language)"
+    }
+}
+
+@MainActor
+@Observable
+public final class TeamChat {
+    public let conversation: UUID
+    /// The help log, oldest first.
+    public private(set) var entries: [TeamEntry] = []
+    /// A cloud answer is being written: the real typing dots show (§2.4).
+    public private(set) var isWriting = false
+    /// Plain Team's key is the shipped one; false: "Plain Team can't be reached safely."
+    public private(set) var isTrusted = true
+    /// Cloud answers run for this person now (they said yes, the server allows it).
+    public private(set) var answersWithAI = false
+    /// The provider the server offers now, when cloud answers can run.
+    public private(set) var provider: String?
+    public private(set) var consent: TeamConsent?
+
+    /// "Automatic answers", or "Answers with AI" once cloud answers run for this person (§2.1).
+    public var label: String { answersWithAI ? TeamWording.answersWithAI : TeamWording.automaticAnswers }
+
+    @ObservationIgnored private let transport: any TeamChatTransport
+    @ObservationIgnored private var facts: TeamDeviceFacts
+    @ObservationIgnored private let logURL: URL?
+    @ObservationIgnored private let writer = TeamLogWriter()
+    @ObservationIgnored private var decider: HelpDecider?
+    @ObservationIgnored private let helpData: @Sendable () -> Data?
+    @ObservationIgnored private var waiting: [String: (entry: UUID, deadline: Task<Void, Never>, interval: OSSignpostIntervalState)] = [:]
+    @ObservationIgnored private var reportsToday: [Date] = []
+    @ObservationIgnored private var lastAssistCheck: Date?
+
+    /// - Parameters:
+    ///   - helpData: the bundled help (`help.json`), read off the main thread.
+    ///   - logURL: where the help log lives on this phone; nil keeps it in memory (fixtures).
+    public init(conversation: UUID, transport: any TeamChatTransport, facts: TeamDeviceFacts, logURL: URL?,
+                entries: [TeamEntry] = [], helpData: @escaping @Sendable () -> Data?) {
+        self.conversation = conversation
+        self.transport = transport
+        self.facts = facts
+        self.logURL = logURL
+        self.helpData = helpData
+        self.entries = entries
+        transport.onAnswer = { [weak self] answer in self?.received(answer) }
+        Task { await self.start() }
+    }
+
+    private func start() async {
+        let url = logURL
+        let data = helpData
+        let (log, decider) = await Task.detached(priority: .userInitiated) { () -> (TeamLogFile?, HelpDecider?) in
+            let log = url.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(TeamLogFile.self, from: $0) }
+            let bundle = data().flatMap(HelpBundle.decode)
+            return (log, bundle.map(HelpDecider.init))
+        }.value
+        self.decider = decider
+        if let log, entries.isEmpty {
+            entries = log.entries
+            consent = log.consent
+            reportsToday = log.reports
+        }
+        await refresh()
+    }
+
+    /// Reads the trust and the kill switch again (when the chat opens; at most hourly, §8.6).
+    public func refresh(force: Bool = false) async {
+        isTrusted = await transport.isTrusted()
+        if force || lastAssistCheck.map({ Date().timeIntervalSince($0) >= FixedChoices.teamAssistCheckInterval }) ?? true {
+            lastAssistCheck = Date()
+            provider = await transport.assistProvider().flatMap { TeamProviders.info($0) == nil ? nil : $0 }
+        }
+        answersWithAI = isTrusted && provider != nil && consent?.provider == provider && consent?.yes == true
+    }
+
+    /// The device facts as the chat's window has them now (the device class follows the window).
+    public func update(facts: TeamDeviceFacts) { self.facts = facts }
+
+    // MARK: Asking
+
+    /// The person asked something. The answer shows at once from the help on the phone, or after
+    /// the cloud's answer (at most `teamCloudAnswerWait`).
+    public func ask(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
+        append(TeamEntry(role: .me, text: text))
+        Task {
+            let decision = await decide(text)
+            let lang = HelpText.language(of: text)
+            // Danger, "tell Abe" and small talk are answered on the phone in every layer and never
+            // go to a provider (§4.5).
+            let local: Bool = switch decision {
+            case .safety, .passOn, .smalltalk: true
+            default: false
+            }
+            if !local, isTrusted, let provider {
+                if let consent, consent.provider == provider, consent.cardVersion == FixedChoices.teamConsentCardVersion {
+                    if consent.yes {
+                        await askCloud(text, decision: decision, lang: lang, provider: provider, epoch: consent.epoch, interval: interval)
+                        return
+                    }
+                } else {
+                    // The one moment the person decides (§10.5): the card holds the question.
+                    append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: text)))
+                    Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "consent")
+                    return
+                }
+            }
+            answerLocally(text, decision: decision, lang: lang)
+            Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+        }
+    }
+
+    private func decide(_ text: String) async -> HelpDecision {
+        guard let decider else { return .notSure }
+        return await Task.detached(priority: .userInitiated) { decider.decide(text) }.value
+    }
+
+    private func line(_ key: HelpLine, _ lang: String) -> String {
+        decider?.bundle.line(key, lang: lang) ?? key.fallback
+    }
+
+    private func article(_ index: Int) -> HelpArticle? {
+        guard let decider, decider.bundle.articles.indices.contains(index) else { return nil }
+        return decider.bundle.articles[index]
+    }
+
+    /// The answer from the help on the phone (§2.4's states).
+    func localEntry(for text: String, decision: HelpDecision, lang: String) -> TeamEntry {
+        func places(_ a: HelpArticle?) -> [String] { a?.helpPlace.map { [$0.id] } ?? [] }
+        let report = TeamReportDraft(subject: TeamReportDraft.subject(from: text), words: text)
+        switch decision {
+        case .safety:
+            return TeamEntry(role: .assistant, text: line(.safety, lang))
+        case .passOn:
+            return TeamEntry(role: .assistant, text: line(.passOn, lang), report: report)
+        case .smalltalk(let key):
+            return TeamEntry(role: .assistant, text: line(key, lang))
+        case .answer(let i):
+            let a = article(i)
+            return TeamEntry(role: .assistant, text: a?.answer(in: lang) ?? line(.notSure, lang), places: places(a))
+        case .mightBe(let i):
+            let a = article(i)
+            return TeamEntry(role: .assistant, text: line(.mightBe, lang) + " " + (a?.answer(in: lang) ?? ""), places: places(a))
+        case .clarify(let i, let j):
+            let a = article(i), b = article(j)
+            let question = (decider?.bundle.lines[lang]?["which"] ?? decider?.bundle.lines["en"]?["which"] ?? "{a}, or {b}?")
+                .replacingOccurrences(of: "{a}", with: a?.title ?? "")
+                .replacingOccurrences(of: "{b}", with: b?.title ?? "")
+            return TeamEntry(role: .assistant, text: question, places: places(a) + places(b))
+        case .problemArticle(let i):
+            let a = article(i)
+            return TeamEntry(
+                role: .assistant, text: (a?.answer(in: lang) ?? "") + " " + line(.stillWrong, lang), places: places(a), report: report
+            )
+        case .problem:
+            return TeamEntry(role: .assistant, text: line(.sorry, lang), report: report)
+        case .notSure:
+            return TeamEntry(role: .assistant, text: line(.notSure, lang), report: report)
+        case .offTopic:
+            return TeamEntry(role: .assistant, text: line(.offTopic, lang))
+        }
+    }
+
+    private func answerLocally(_ text: String, decision: HelpDecision, lang: String) {
+        append(localEntry(for: text, decision: decision, lang: lang))
+    }
+
+    private func askCloud(_ text: String, decision: HelpDecision, lang: String, provider: String, epoch: Int, interval: OSSignpostIntervalState) async {
+        let id = UUID().uuidString.lowercased()
+        let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
+        let body = TeamBodies.question(
+            id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
+            max: FixedChoices.teamQuestionMaxScalars
+        )
+        guard (try? await transport.send(body)) != nil else {
+            answerLocally(text, decision: decision, lang: lang)
+            Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+            return
+        }
+        let fallback = localEntry(for: text, decision: decision, lang: lang)
+        isWriting = true
+        let deadline = Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait)
+            guard !Task.isCancelled, let self, let wait = self.waiting.removeValue(forKey: id) else { return }
+            // No answer in time (slow, down, over a cap, kill switch): the phone's answer, with
+            // no error line (§2.4). A later answer to this id is dropped.
+            self.isWriting = !self.waiting.isEmpty
+            self.append(fallback)
+            Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "1")
+        }
+        waiting[id] = (fallback.id, deadline, interval)
+    }
+
+    private func received(_ answer: TeamAnswer) {
+        // Only an answer to a question this device asked and still waits for (§18).
+        guard let wait = waiting.removeValue(forKey: answer.inReplyTo) else { return }
+        wait.deadline.cancel()
+        isWriting = !waiting.isEmpty
+        let place = answer.place.flatMap(HelpPlace.init(id:)).map { [$0.id] } ?? []
+        let asked = entries.last { $0.role == .me }?.text ?? ""
+        let report = answer.offer == "report" || answer.kind == "report"
+            ? TeamReportDraft(subject: TeamReportDraft.subject(from: asked), words: asked) : nil
+        append(TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2))
+        Signposts.signposter.endInterval(Signposts.teamAnswer, wait.interval, "2")
+    }
+
+    // MARK: Consent (§10.5)
+
+    /// Continue or No Thanks on the consent card.
+    public func answerConsent(_ yes: Bool, entry id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }), var card = entries[index].consent, card.answer == nil else { return }
+        card.answer = yes ? .yes : .no
+        entries[index].consent = card
+        let epoch = (consent?.epoch ?? 0) + 1
+        consent = TeamConsent(provider: card.provider, yes: yes, cardVersion: FixedChoices.teamConsentCardVersion, epoch: epoch)
+        save()
+        Task {
+            _ = try? await transport.send(TeamBodies.consent(
+                provider: card.provider, cardVersion: FixedChoices.teamConsentCardVersion, state: yes ? .yes : .no, epoch: epoch
+            ))
+            await refresh()
+            // The question the card held: to the cloud now (Continue), or from the phone (No Thanks).
+            let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
+            let decision = await decide(card.question)
+            let lang = HelpText.language(of: card.question)
+            if yes, answersWithAI, let provider {
+                await askCloud(card.question, decision: decision, lang: lang, provider: provider, epoch: epoch, interval: interval)
+            } else {
+                answerLocally(card.question, decision: decision, lang: lang)
+                Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+            }
+        }
+    }
+
+    /// AI Answers in the chat's Info (§10.5): On shows the card at the next question; Off stops
+    /// sending at once and tells Plain Team to delete this person's AI thread.
+    public func setAIAnswers(_ on: Bool) {
+        guard let current = consent else { return }
+        if on {
+            // Asking again: the card shows at the next question.
+            consent = nil
+        } else {
+            let epoch = current.epoch + 1
+            consent = TeamConsent(provider: current.provider, yes: false, cardVersion: current.cardVersion, epoch: epoch)
+            Task { _ = try? await transport.send(TeamBodies.consent(provider: current.provider, cardVersion: current.cardVersion, state: .off, epoch: epoch)) }
+        }
+        answersWithAI = false
+        save()
+    }
+
+    // MARK: Reports (§9)
+
+    /// Send to Abe on a report card, with the card's subject and words as they are now.
+    public func sendReport(entry id: UUID, subject: String, words: String) {
+        guard let index = entries.firstIndex(where: { $0.id == id }), var draft = entries[index].report,
+              entries[index].reportState == .ready else { return }
+        let lang = HelpText.language(of: words)
+        guard isTrusted else {
+            append(TeamEntry(role: .assistant, text: line(.cantReach, lang)))
+            return
+        }
+        let dayAgo = Date().addingTimeInterval(-86400)
+        reportsToday = reportsToday.filter { $0 > dayAgo }
+        // Five a day per person (§9.6): the bot holds the same cap; this says it before sending.
+        guard reportsToday.count < 5 else {
+            append(TeamEntry(role: .assistant, text: line(.tooMany, lang)))
+            return
+        }
+        let interval = Signposts.signposter.beginInterval(Signposts.teamReportSend)
+        draft.subject = subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? draft.subject : subject
+        draft.words = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? draft.words : words
+        entries[index].report = draft
+        entries[index].reportState = .sending
+        reportsToday.append(Date())
+        save()
+        let report = TeamReport(
+            id: draft.id, subject: draft.subject, words: draft.words, version: facts.version, build: facts.build, ios: facts.ios,
+            device: facts.device, lang: lang
+        )
+        let body = TeamBodies.report(report, subjectMax: FixedChoices.teamReportSubjectMaxScalars, wordsMax: FixedChoices.teamReportWordsMaxScalars)
+        Task {
+            guard let client = try? await transport.send(body) else {
+                // Nothing went: the card is ready again.
+                if let i = entries.firstIndex(where: { $0.id == id }) { entries[i].reportState = .ready }
+                save()
+                Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "failed")
+                return
+            }
+            await settle(report: id, client: client, lang: lang, interval: interval)
+        }
+    }
+
+    /// Waits for the server to take the report: "Sent" only once it has it (§7.5). Offline it
+    /// stays "Sending…" and settles the next time the chat looks.
+    private func settle(report id: UUID, client: String, lang: String, interval: OSSignpostIntervalState) async {
+        for delay in [0.5, 1, 2, 4, 8, 15, 30] {
+            try? await Task.sleep(for: .seconds(delay))
+            if await transport.pending([client]).isEmpty {
+                if let i = entries.firstIndex(where: { $0.id == id }) { entries[i].reportState = .sent }
+                append(TeamEntry(role: .assistant, text: line(.sent, lang)))
+                Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "sent")
+                return
+            }
+        }
+        Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "waiting")
+    }
+
+    // MARK: Log
+
+    private func append(_ entry: TeamEntry) {
+        entries.append(entry)
+        if entries.count > FixedChoices.teamHelpLogLimit { entries.removeFirst(entries.count - FixedChoices.teamHelpLogLimit) }
+        save()
+    }
+
+    private func save() {
+        guard let logURL else { return }
+        let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday)
+        Task { await writer.write(file, to: logURL) }
+    }
+
+    /// Forgets the help log (the chat was deleted, or the account signed out).
+    public func clear() {
+        entries = []
+        save()
+    }
+}
+
+/// The help log on disk: this phone only (§10.1).
+struct TeamLogFile: Codable, Sendable {
+    var entries: [TeamEntry]
+    var consent: TeamConsent?
+    var reports: [Date]
+}
+
+/// Writes the help log off the main thread, one write at a time, the newest last.
+actor TeamLogWriter {
+    func write(_ file: TeamLogFile, to url: URL) {
+        guard let data = try? JSONEncoder().encode(file) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(iOS)
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try? data.write(to: url, options: .atomic)
+        #endif
+    }
+}
+
+/// The help chat's words (docs/ui-reference.md: every string earns its place).
+public enum TeamWording {
+    public static let automaticAnswers = "Automatic answers"
+    public static let answersWithAI = "Answers with AI"
+    /// Under each run of automatic answers.
+    public static let automatic = "Automatic"
+    /// Under each run of words Abe wrote.
+    public static let abe = "Abe"
+    public static let composerPlaceholder = "Ask about Plain…"
+    public static let sendToAbe = "Send to Abe"
+    public static let edit = "Edit"
+    public static let sending = "Sending…"
+    public static let sent = "Sent"
+    public static let open = "Open"
+    public static let reportTitle = "Send to Abe"
+    public static let reportFooter = "He gets this by email and may reply here."
+    public static let consentTitle = "Answers with AI"
+    public static let continueTitle = "Continue"
+    public static let noThanks = "No Thanks"
+    public static let aiAnswers = "AI Answers"
+
+    /// The consent card's words (§10.5), naming the provider and what it keeps.
+    public static func consentBody(provider: String) -> String {
+        let info = TeamProviders.info(provider)
+        let name = info?.name ?? provider
+        let days = info.map { "It keeps them \($0.days) days, with no training." } ?? ""
+        return "\(name)'s AI can answer here from Plain's help. Your questions in this chat, with your questions and its answers from the last day, go to it through Plain Team, as you type them. \(days)"
+            .trimmingCharacters(in: .whitespaces)
+    }
+}

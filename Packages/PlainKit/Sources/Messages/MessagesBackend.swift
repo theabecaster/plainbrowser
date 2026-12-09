@@ -1,4 +1,5 @@
 import Foundation
+import MessagesCore
 
 /// What the engine tells the service. Each event carries a whole value, built off the main thread.
 enum MessagesBackendEvent: Sendable {
@@ -31,6 +32,8 @@ enum MessagesBackendEvent: Sendable {
     case transfer(conversationID: String, messageID: String, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
+    /// Plain Team answered a question this device asked (`team_a`, design §18).
+    case teamAnswer(TeamAnswer)
 }
 
 /// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
@@ -185,4 +188,21 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+
+    // Plain Team (docs/research/team-friend-design.md §18).
+    /// Queues a typed body for Plain Team's devices only; returns its client id.
+    func sendTeamBody(_ body: Data, conversationID: String) async throws -> String
+    /// Of `clientIDs`, those the server has not taken yet.
+    func pendingTeamSends(_ clientIDs: [String]) async -> Set<String>
+    /// Plain Team's pinned account key (base64url), nil before it is known.
+    func plainTeamAccountKey() async -> String?
+    /// The cloud provider while the server lets cloud answers run, else nil.
+    func teamAssistProvider() async -> String?
+}
+
+extension MessagesBackend {
+    func sendTeamBody(_ body: Data, conversationID: String) async throws -> String { throw MessagesError.notAllowed }
+    func pendingTeamSends(_ clientIDs: [String]) async -> Set<String> { [] }
+    func plainTeamAccountKey() async -> String? { nil }
+    func teamAssistProvider() async -> String? { nil }
 }

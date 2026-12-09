@@ -1,0 +1,73 @@
+import Foundation
+
+// Plain Team, every account's first friend and Plain's help in a chat
+// (docs/research/team-friend-design.md; owner decisions of 2026-12-09 at its top).
+extension FixedChoices {
+    /// The Plain Team account a server runs, and its account key: the trust anchor of §6.2. A
+    /// card, a place or an "Abe" byline on a message is honoured only when the envelope's verified
+    /// sender is this account and its pinned account key is this one; if the key ever differs,
+    /// Plain Team's messages show as plain text and nothing is sent to it (fail closed). Empty
+    /// until the lead creates the account on that server: then no account is Plain Team.
+    public struct PlainTeamAnchor: Sendable, Equatable {
+        /// Lowercase UUID.
+        public let accountID: String
+        /// The account's Ed25519 public key, base64url without padding (protocol §4).
+        public let accountKey: String
+
+        public init(accountID: String, accountKey: String) {
+            self.accountID = accountID
+            self.accountKey = accountKey
+        }
+    }
+
+    /// Filled in by the lead once `plain.team` exists on each server (§13.2's rollout). Until then
+    /// nil, and the chat with any account is an ordinary chat.
+    public static func plainTeam(for server: MessagesServer) -> PlainTeamAnchor? {
+        switch server {
+        case .dev: nil
+        case .prod: nil
+        }
+    }
+
+    /// How long a cloud answer may take before the answer from the help on the phone shows
+    /// instead (§1: first words within 3 s is the bar; past 6 s the person is waiting on a spinner
+    /// for something the phone already knows). The bot's own deadline is 4.5 s.
+    public static let teamCloudAnswerWait: Duration = .seconds(6)
+
+    /// What a question to the cloud may hold (§4.5): a help question is a sentence or two, and a
+    /// cap keeps one person's paste from costing more than an answer.
+    public static let teamQuestionMaxScalars = 500
+    /// A report's subject and words (§9.6): the subject is the email's subject line; the words
+    /// fit inside one message's text.
+    public static let teamReportSubjectMaxScalars = 80
+    public static let teamReportWordsMaxScalars = 2000
+    /// A question to the cloud expires this long after it was sent (§4.5): the app has shown
+    /// the phone's answer by then, so a later answer would be a second one.
+    public static let teamQuestionLifetime: TimeInterval = 5
+    /// How many help-chat entries this phone keeps (the local help log, §10.1). Enough to scroll
+    /// back through a long conversation; old answers belong to old builds anyway.
+    public static let teamHelpLogLimit = 200
+    /// The consent card's version (§10.5): a new wording asks again.
+    public static let teamConsentCardVersion = 1
+    /// How often the chat reads `team_assist` from the account status (§8.6): the kill switch
+    /// needs no release, and an hour is quick enough for a switch nobody expects to flip daily.
+    public static let teamAssistCheckInterval: TimeInterval = 3600
+
+    // MARK: Layer 1's decision (§4.3, §18); mirrored in scripts/help-eval.py.
+
+    /// BM25's term saturation and length normalisation: the textbook values; the help is short
+    /// and even, and the eval showed no gain from tuning them.
+    public static let helpBM25K1 = 1.2
+    public static let helpBM25B = 0.75
+    /// Field weights: a title names the thing, keys are the words people use for it, the body
+    /// explains. Repeating a field that many times is how BM25 weighs it.
+    public static let helpTitleWeight = 2
+    public static let helpKeysWeight = 3
+    public static let helpBodyWeight = 1
+    /// A clear match: the top article's score at least this, and ahead of the second by
+    /// `helpClearLead`. Tuned on the eval so a wrong article is stated as the answer at most 1 %.
+    public static let helpClearScore = 6.0
+    public static let helpClearLead = 0.15
+    /// A likely match ("This might be it:"): at least this, but not clear.
+    public static let helpLikelyScore = 4.0
+}

@@ -57,6 +57,10 @@ public final class MessagesService {
     public private(set) var typing: [String: [Friend]] = [:]
 
     @ObservationIgnored let backend: any MessagesBackend
+    /// Plain Team's account and key on this server (`FixedChoices.plainTeam`); nil: none.
+    @ObservationIgnored public var plainTeamAnchor: FixedChoices.PlainTeamAnchor?
+    /// Plain Team's AI answers (`team_a`) as they arrive; the help chat keeps only those it waits for.
+    @ObservationIgnored public var onTeamAnswer: (@MainActor (TeamAnswer) -> Void)?
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     /// Lists received so far: a hide set ahead ends only with a list received after it (`settle`).
     @ObservationIgnored private var listGeneration = 0
@@ -125,6 +129,8 @@ public final class MessagesService {
         case .typing(let id, let people):
             let value = people.isEmpty ? nil : people
             if typing[id] != value { typing[id] = value }
+        case .teamAnswer(let answer):
+            onTeamAnswer?(answer)
         }
     }
 

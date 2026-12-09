@@ -8,6 +8,9 @@ import os
 /// What the live engine is built from. Every outside thing is a seam, so tests script them.
 struct MessagesEngineConfiguration: Sendable {
     var server: FixedChoices.MessagesServer
+    /// Plain Team's account on this server (`FixedChoices.plainTeam`): its `team` marks are kept
+    /// and its `team_a` answers handed to the service. Nil: no account is Plain Team.
+    var plainTeam: ID16?
     /// Tests point the engine at a local server; nil is the server's own host.
     var baseURL: URL?
     /// Where this server's files live (`Application Support/<storeName>`); nil keeps everything

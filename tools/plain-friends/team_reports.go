@@ -86,9 +86,9 @@ func (t *Team) file(ctx context.Context, f *Friend, r Report) error {
 		}
 		body := mustJSON(map[string]any{"t": "text", "text": refusal,
 			"team": map[string]any{"v": 1, "by": "assistant", "kind": "notice", "in_reply_to": r.ID}})
-		if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires)
-			VALUES (?, ?, ?, '', 'notice', ?, ?, 'pending', ?, 0) ON CONFLICT (key) DO NOTHING`,
-			"notice-"+r.ID, proto.NewV7(t.now()).String(), r.Account.String(), laneNow, body, t.ms()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
+			VALUES (?, ?, ?, '', 'notice', ?, ?, 'pending', ?, 0, ?) ON CONFLICT (key) DO NOTHING`,
+			"notice-"+r.ID, proto.NewV7(t.now()).String(), r.Account.String(), laneNow, body, t.ms(), time.Now().UnixMilli()); err != nil {
 			return t.fail(f, "report", err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -340,8 +340,9 @@ func (t *Team) reply(num int64, text, place string) (key string, err error) {
 	if _, err := tx.Exec(`UPDATE replies SET outbox_key = ? WHERE id = ?`, key, id); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires)
-		VALUES (?, ?, ?, '', 'reply', ?, ?, 'pending', ?, 0)`, key, proto.NewV7(t.now()).String(), r.Account.String(), laneNow, body, t.ms()); err != nil {
+	if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
+		VALUES (?, ?, ?, '', 'reply', ?, ?, 'pending', ?, 0, ?)`, key, proto.NewV7(t.now()).String(), r.Account.String(), laneNow, body,
+		t.ms(), time.Now().UnixMilli()); err != nil {
 		return "", err
 	}
 	return key, tx.Commit()
@@ -434,9 +435,9 @@ func (t *Team) closeReport(num, fixedIn int64, version string) (closed []int64, 
 			text := fmt.Sprintf(lineFixed, versionOf(fixedIn, version))
 			body := mustJSON(map[string]any{"t": "text", "text": text,
 				"team": map[string]any{"v": 1, "by": "owner", "kind": "fixed", "in_reply_to": m.ID, "fixed_in": fixedIn}})
-			res, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires)
-				VALUES (?, ?, ?, '', 'fixed', ?, ?, 'pending', ?, 0) ON CONFLICT (key) DO NOTHING`,
-				key, proto.NewV7(t.now()).String(), m.Account.String(), laneNow, body, t.ms())
+			res, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
+				VALUES (?, ?, ?, '', 'fixed', ?, ?, 'pending', ?, 0, ?) ON CONFLICT (key) DO NOTHING`,
+				key, proto.NewV7(t.now()).String(), m.Account.String(), laneNow, body, t.ms(), time.Now().UnixMilli())
 			if err != nil {
 				return nil, nil, err
 			}
@@ -468,12 +469,18 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 		}
 	}
 	a := account.String()
+	t.mailMu.Lock() // never while the mail worker sends a digest
+	defer t.mailMu.Unlock()
 	tx, err := t.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := t.dropFromDigests(tx, a); err != nil {
+		return err
+	}
 	for _, q := range []string{
+		`DELETE FROM questions WHERE account = ?`,
 		`DELETE FROM reports WHERE account = ?`,
 		`DELETE FROM report_ids WHERE account = ?`,
 		`DELETE FROM replies WHERE account = ?`,
@@ -505,6 +512,12 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 				f.st.touchKey(k)
 			}
 		}
+		for k := range f.st.Replay {
+			if strings.HasPrefix(k, a+"|") {
+				delete(f.st.Replay, k)
+				f.st.touchReplay(k)
+			}
+		}
 		if err := f.st.save(); err != nil {
 			return err
 		}
@@ -515,26 +528,80 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 	return nil
 }
 
-// heldAccounts are the accounts the bot holds something personal for
-// (the daily deletion check): reports, replies, mail and pending sends.
-func (t *Team) heldAccounts() ([]proto.ID, error) {
-	rows, err := t.db.Query(`SELECT account FROM reports UNION SELECT account FROM report_ids UNION SELECT account FROM replies
-		UNION SELECT account FROM mail WHERE account != '' UNION SELECT account FROM outbox WHERE kind != 'welcome'`)
+// heldAccounts are the accounts the bot holds anything for (the daily
+// deletion check): the team tables, the assistant's tables (any assist_
+// table with an account column), and the protocol state (pins, device
+// keys, replay records). The bot's own account is left out.
+func (t *Team) heldAccounts(f *Friend) ([]proto.ID, error) {
+	q := `SELECT account FROM reports UNION SELECT account FROM report_ids UNION SELECT account FROM replies
+		UNION SELECT account FROM mail WHERE account != '' UNION SELECT account FROM outbox UNION SELECT account FROM wrote
+		UNION SELECT account FROM questions UNION SELECT account FROM digest_members`
+	tables, err := t.db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'assist\_%' ESCAPE '\'`)
+	if err != nil {
+		return nil, err
+	}
+	var assist []string
+	for tables.Next() {
+		var n string
+		if tables.Scan(&n) == nil {
+			assist = append(assist, n)
+		}
+	}
+	tables.Close()
+	for _, n := range assist {
+		cols, err := t.db.Query(`SELECT name FROM pragma_table_info(?)`, n)
+		if err != nil {
+			return nil, err
+		}
+		has := false
+		for cols.Next() {
+			var c string
+			if cols.Scan(&c) == nil && c == "account" {
+				has = true
+			}
+		}
+		cols.Close()
+		if has {
+			q += ` UNION SELECT account FROM "` + strings.ReplaceAll(n, `"`, ``) + `"`
+		}
+	}
+	rows, err := t.db.Query(q)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	seen := map[proto.ID]bool{}
 	var out []proto.ID
+	add := func(s string) {
+		if id, err := proto.ParseID(s); err == nil && !seen[id] && (f == nil || id != f.st.AccountID) {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
 	for rows.Next() {
 		var s string
 		if err := rows.Scan(&s); err != nil {
 			return nil, err
 		}
-		if id, err := proto.ParseID(s); err == nil {
-			out = append(out, id)
+		add(s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if f != nil {
+		for a := range f.st.Pins {
+			add(a.String())
+		}
+		for k := range f.st.Keys {
+			a, _, _ := strings.Cut(k, "/")
+			add(a)
+		}
+		for k := range f.st.Replay {
+			a, _, _ := strings.Cut(k, "|")
+			add(a)
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // retention applies §9.5: open reports close themselves after 180 days;
@@ -561,6 +628,7 @@ func (t *Team) retention() error {
 		{`DELETE FROM mail WHERE kind = 'report' AND state = 'sent' AND sent_at < ?`, []any{now - 100*day}},
 		{`DELETE FROM reports WHERE state = 'closed' AND closed_at < ?`, []any{now - 90*day}},
 		{`DELETE FROM report_groups WHERE id NOT IN (SELECT group_id FROM reports)`, nil},
+		{`DELETE FROM digest_members WHERE digest_key NOT IN (SELECT key FROM mail)`, nil},
 		{`DELETE FROM report_ids WHERE at < ?`, []any{now - 31*day}},
 		// Sent answers and notices hold words for a day; replies and fixed
 		// lines as long as their report; welcomes stay (they keep a greeting
@@ -594,7 +662,7 @@ func (t *Team) runDaily(ctx context.Context, f *Friend) {
 			f.logf("retention: %v", err)
 			return
 		}
-		held, err := t.heldAccounts()
+		held, err := t.heldAccounts(f)
 		if err != nil {
 			f.logf("deletion check: %v", err)
 			return

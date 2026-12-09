@@ -154,6 +154,23 @@ CREATE TABLE team_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 -- Accounts that wrote in their DM (the welcome is skipped for them).
 CREATE TABLE wrote (account TEXT PRIMARY KEY, at INTEGER NOT NULL);
 `,
+	// 2: review round 1 (Codex): attempts that may have been sent, which
+	// mails a digest holds, questions waiting for the assistant, and the
+	// wall time of each outbox row (the replica gate).
+	`
+ALTER TABLE mail ADD COLUMN ambiguous INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE digest_members (digest_key TEXT NOT NULL, mail_key TEXT NOT NULL, account TEXT NOT NULL,
+  PRIMARY KEY (digest_key, mail_key));
+CREATE INDEX digest_members_account ON digest_members (account);
+CREATE TABLE questions (
+  id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, text TEXT NOT NULL, lang TEXT NOT NULL,
+  provider TEXT NOT NULL, build INTEGER NOT NULL, epoch INTEGER NOT NULL,
+  deadline INTEGER NOT NULL,     -- unix ms: the question's one deadline (team.go, questionDeadline)
+  state TEXT NOT NULL            -- pending, asking, done (text emptied)
+);
+CREATE INDEX questions_state ON questions (state, deadline);
+ALTER TABLE outbox ADD COLUMN wall INTEGER NOT NULL DEFAULT 0; -- unix ms, the real clock, when written
+`,
 }
 
 func migrate(db *sql.DB) error {

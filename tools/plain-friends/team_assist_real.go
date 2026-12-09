@@ -46,3 +46,11 @@ func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistC
 func (a assistAdapter) ForgetAccount(ctx context.Context, account string) error {
 	return a.s.ForgetAccount(ctx, account)
 }
+
+// Maintain is the assistant's upkeep (its retention), when it has one.
+func (a assistAdapter) Maintain(ctx context.Context) error {
+	if m, ok := any(a.s).(interface{ Maintain(context.Context) error }); ok {
+		return m.Maintain(ctx)
+	}
+	return nil
+}

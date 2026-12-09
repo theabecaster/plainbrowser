@@ -337,6 +337,15 @@ func TestTeamAnswerToTheAskingDeviceOnly(t *testing.T) {
 	if err := fx.deliver(p, question(id, exp)); err != nil {
 		t.Fatal(err)
 	}
+	if len(fx.ai.asked) != 0 || fx.count(`SELECT count(*) FROM questions WHERE state = 'pending'`) != 1 {
+		t.Fatal("the assistant was called on the receive loop")
+	}
+	for fx.team.answerOne(fx.ctx) {
+	}
+	fx.team.runOutbox(fx.ctx, fx.f)
+	if fx.count(`SELECT count(*) FROM questions WHERE text != ''`) != 0 {
+		t.Fatal("the question's words were kept")
+	}
 	if len(fx.ai.asked) != 1 || fx.ai.asked[0].Text != "how do I make sites dark" || fx.ai.asked[0].Device != p.dev.String() ||
 		fx.ai.asked[0].Epoch != 3 || fx.ai.asked[0].Provider != "openai" {
 		t.Fatalf("asked %+v", fx.ai.asked)
@@ -361,6 +370,8 @@ func TestTeamAnswerToTheAskingDeviceOnly(t *testing.T) {
 	fx.fs.mu.Unlock()
 	// The row again: never asked twice.
 	fx.deliver(p, question(id, exp))
+	for fx.team.answerOne(fx.ctx) {
+	}
 	if len(fx.ai.asked) != 1 {
 		t.Fatal("asked twice")
 	}
@@ -371,13 +382,19 @@ func TestTeamQuestionDropped(t *testing.T) {
 	p := fx.fs.person()
 	fx.ai.out = AssistOutcome{Send: false}
 	fx.deliver(p, question(proto.NewV4().String(), fx.clock.now().Add(5*time.Second).Unix()))
+	for fx.team.answerOne(fx.ctx) {
+	}
 	fx.ai.out = AssistOutcome{Send: true, Kind: "answer", Text: "x"}
 	fx.deliver(p, question(proto.NewV4().String(), fx.clock.now().Add(-time.Second).Unix())) // expired
-	if len(fx.ai.asked) != 1 {
+	for fx.team.answerOne(fx.ctx) {
+	}
+	if len(fx.ai.asked) != 1 || fx.count(`SELECT count(*) FROM outbox`) != 0 {
 		t.Fatalf("an expired question was asked: %d", len(fx.ai.asked))
 	}
 	fx.team.cfg.AIOff = true // the kill switch
 	fx.deliver(p, question(proto.NewV4().String(), fx.clock.now().Add(5*time.Second).Unix()))
+	for fx.team.answerOne(fx.ctx) {
+	}
 	if len(fx.ai.asked) != 1 || fx.count(`SELECT count(*) FROM outbox`) != 0 {
 		t.Fatal("sent or asked with the kill switch on")
 	}
@@ -426,7 +443,7 @@ func TestTeamMailAllocatorAndDigest(t *testing.T) {
 	for i := range 3 {
 		fx.deliver(p, reportBody(proto.NewV4().String(), fmt.Sprintf("Bug %d", i), fmt.Sprintf("words %d", i), true))
 	}
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 1 || fx.mail.sent[0].Subject != "Plain bug: Bug 0" {
 		t.Fatalf("at once: %+v", fx.mail.sent)
 	}
@@ -441,12 +458,12 @@ func TestTeamMailAllocatorAndDigest(t *testing.T) {
 	}
 	// 13:59: no digest yet.
 	fx.clock.set(time.Date(2026, 12, 9, 13, 59, 0, 0, time.UTC))
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 1 {
 		t.Fatal("a digest before 14:00")
 	}
 	fx.clock.set(time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC))
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 2 || !strings.Contains(fx.mail.sent[1].Text, "words 1") || !strings.Contains(fx.mail.sent[1].Text, "words 2") {
 		t.Fatalf("digest: %+v", fx.mail.sent)
 	}
@@ -455,37 +472,40 @@ func TestTeamMailAllocatorAndDigest(t *testing.T) {
 	}
 	// A fourth today waits for tomorrow's digest; only one digest a day.
 	fx.deliver(p, reportBody(proto.NewV4().String(), "Bug 3", "words 3", true))
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 2 {
 		t.Fatal("over the daily share")
 	}
 	fx.clock.set(time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
 	fx.deliver(p, reportBody(proto.NewV4().String(), "Bug 4", "words 4", true))
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 3 || fx.mail.sent[2].Subject != "Plain bug: Bug 4" {
 		t.Fatalf("next day's first: %+v", fx.mail.sent[2:])
 	}
 	fx.clock.set(time.Date(2026, 12, 10, 14, 5, 0, 0, time.UTC))
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 4 || !strings.Contains(fx.mail.sent[3].Text, "words 3") {
 		t.Fatalf("the waiting one: %+v", fx.mail.sent[3:])
 	}
 }
 
-func TestTeamMailRetriesThenListed(t *testing.T) {
+func TestTeamMailRefusedRetriesThenListed(t *testing.T) {
 	fx := newTeamFixture(t)
 	p := fx.fs.person()
 	fx.deliver(p, reportBody(proto.NewV4().String(), "Crash on open", "It crashes.", true))
-	fx.mail.fail = errors.New("resend answered 500")
+	fx.mail.fail = &mailError{status: 422, name: "validation_error"} // refused: never stored by Resend
 	for range 40 {
-		fx.team.runMail(fx.ctx, fx.f)
+		fx.team.runMail(fx.ctx)
+		if fx.team.sentOn(fx.team.day()) != 0 {
+			t.Fatal("a refused attempt kept its place in the share")
+		}
 		fx.clock.add(2 * time.Hour)
 	}
 	keys := map[string]bool{}
 	for _, k := range fx.mail.keys {
 		keys[k] = true
 	}
-	if len(fx.mail.keys) < 5 || len(keys) < 1 {
+	if len(fx.mail.keys) < 5 || len(keys) != 1 {
 		t.Fatalf("tries %v", fx.mail.keys)
 	}
 	if fx.count(`SELECT count(*) FROM mail WHERE kind = 'report' AND state = 'failed'`) != 1 {
@@ -494,22 +514,78 @@ func TestTeamMailRetriesThenListed(t *testing.T) {
 	fx.mail.fail = nil
 	fx.clock.set(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)) // Sunday
 	fx.team.db.Exec(`DELETE FROM team_meta WHERE k = 'digest_day'`)
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 1 || !strings.Contains(fx.mail.sent[0].Text, "Could not be mailed") || !strings.Contains(fx.mail.sent[0].Text, "It crashes.") {
 		t.Fatalf("not listed: %+v", fx.mail.sent)
 	}
 	if fx.count(`SELECT count(*) FROM mail WHERE state = 'failed' AND listed = 0`) != 0 {
 		t.Fatal("listed again")
 	}
-	// Every try of one mail used one key.
-	var reportKeys int
-	for k := range keys {
-		if strings.HasPrefix(k, "plain-team-report-") {
-			reportKeys++
+}
+
+func TestTeamMailNoAnswerStopsInsideTheKeysLife(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	fx.deliver(p, reportBody(proto.NewV4().String(), "Crash on open", "It crashes.", true))
+	fx.mail.fail = &mailError{ambiguous: true} // no answer: it may have gone
+	start := fx.clock.now()
+	var last time.Time
+	reportTries := func() (n int) {
+		for _, k := range fx.mail.keys {
+			if strings.HasPrefix(k, "plain-team-report-") {
+				n++
+			}
 		}
+		return n
 	}
-	if reportKeys != 1 {
-		t.Fatalf("keys %v", keys)
+	for range 200 {
+		before := reportTries()
+		fx.team.runMail(fx.ctx)
+		if reportTries() > before {
+			last = fx.clock.now()
+		}
+		fx.clock.add(10 * time.Minute)
+	}
+	if last.Sub(start) >= 24*time.Hour {
+		t.Fatalf("a retry %s after the first, past the key's life", last.Sub(start))
+	}
+	if fx.count(`SELECT count(*) FROM mail WHERE kind = 'report' AND state = 'unknown'`) != 1 {
+		t.Fatal("not stopped as may-have-been-sent")
+	}
+	// Each attempt was counted in its day's share before it was made.
+	var counted int
+	fx.team.db.QueryRow(`SELECT sum(sent) FROM mail_days`).Scan(&counted)
+	if counted != len(fx.mail.keys) {
+		t.Fatalf("attempts %d, counted %d", len(fx.mail.keys), counted)
+	}
+	fx.mail.fail = nil
+	fx.clock.set(fx.clock.now().Add(48 * time.Hour).Truncate(24 * time.Hour).Add(14 * time.Hour))
+	fx.team.runMail(fx.ctx)
+	if len(fx.mail.sent) != 1 || !strings.Contains(fx.mail.sent[0].Text, "May have been sent already") ||
+		!strings.Contains(fx.mail.sent[0].Text, "It crashes.") {
+		t.Fatalf("not listed: %+v", fx.mail.sent)
+	}
+}
+
+func TestTeamMailCrashMidAttempt(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	fx.deliver(p, reportBody(proto.NewV4().String(), "Crash", "w", true))
+	var key string
+	fx.team.db.QueryRow(`SELECT key FROM mail`).Scan(&key)
+	if ok, err := fx.team.reserveMail(key, "report"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	// The process dies with the attempt under way.
+	if err := fx.team.recoverMail(); err != nil {
+		t.Fatal(err)
+	}
+	if fx.count(`SELECT count(*) FROM mail WHERE state = 'ready' AND ambiguous = 1`) != 1 || fx.team.sentOn(fx.team.day()) != 1 {
+		t.Fatal("a cut attempt is not taken as may-have-gone")
+	}
+	fx.team.runMail(fx.ctx) // the share (1 at once) is used by the cut attempt
+	if len(fx.mail.keys) != 0 {
+		t.Fatal("sent past the share")
 	}
 }
 
@@ -519,9 +595,9 @@ func TestTeamMondayRollUp(t *testing.T) {
 	fx.clock.set(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)) // Monday
 	fx.deliver(p, reportBody(proto.NewV4().String(), "Share sheet slow", "slow", true))
 	fx.deliver(p, reportBody(proto.NewV4().String(), "Share sheet is slow", "very slow", true))
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	fx.clock.set(time.Date(2026, 12, 14, 14, 0, 0, 0, time.UTC))
-	fx.team.runMail(fx.ctx, fx.f)
+	fx.team.runMail(fx.ctx)
 	if len(fx.mail.sent) != 2 || !strings.Contains(fx.mail.sent[1].Text, "Suggested group: 2 reports (1, 2)") {
 		t.Fatalf("%+v", fx.mail.sent)
 	}
@@ -827,38 +903,13 @@ func TestTeamBindsOwnDeviceAfterLostVolume(t *testing.T) {
 	}
 }
 
-func TestAckLag(t *testing.T) {
-	f := &Friend{st: &State{}, ackLag: 3 * time.Second}
-	t0 := time.Now()
-	f.st.LastQ = 10
-	if f.ackable(t0) != 10 {
-		t.Fatal("saves from before the start count as old")
-	}
-	f.saved = []savedQ{{prev: 10, q: 12, at: t0}, {prev: 12, q: 15, at: t0.Add(time.Second)}}
-	f.st.LastQ = 15
-	if f.ackable(t0.Add(2*time.Second)) != 10 {
-		t.Fatal("acknowledged a young save")
-	}
-	if f.ackable(t0.Add(3*time.Second)) != 12 {
-		t.Fatal("the first save is old enough")
-	}
-	if f.ackable(t0.Add(5*time.Second)) != 15 {
-		t.Fatal("all old")
-	}
-	f.ackLag = 0
-	f.st.LastQ = 20
-	if f.ackable(t0) != 20 {
-		t.Fatal("no lag")
-	}
-}
-
 func TestTeamConfigFromEnv(t *testing.T) {
 	s := func() string { return base64.RawURLEncoding.EncodeToString(randSeed()) }
 	env := map[string]string{"PLAIN_TEAM_ACCOUNT_ID": proto.NewV4().String(), "PLAIN_TEAM_SECRET": s(),
 		"PLAIN_TEAM_ACCOUNT_KEY_SEED": s(), "PLAIN_TEAM_DEVICE_KEY_SEED": s(), "PLAIN_TEAM_PREKEY_SEED": s(), "PLAIN_TEAM_AI": "off",
-		"PLAIN_TEAM_ACK_LAG": "3s"}
+		"PLAIN_TEAM_BUCKET_NAME": "b"}
 	cfg, err := teamConfigFromEnv("/x", func(k string) string { return env[k] })
-	if err != nil || !cfg.AIOff || cfg.AckLag != 3*time.Second || cfg.Server != "https://api.plainbrowser.com" || cfg.Mail.Daily != 2 {
+	if err != nil || !cfg.AIOff || cfg.ReplicaMetrics != "http://127.0.0.1:9090/metrics" || cfg.Server != "https://api.plainbrowser.com" || cfg.Mail.Daily != 2 {
 		t.Fatalf("%+v %v", cfg, err)
 	}
 	delete(env, "PLAIN_TEAM_SECRET")

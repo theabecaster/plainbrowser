@@ -18,9 +18,11 @@ package main
 //     else is ignored.
 //
 // Rows are processed in order and acknowledged only after their work and
-// the cursor are saved (and, with replication, only once the save is
-// ackLag old); every handler is idempotent, so a row that comes again
-// after a crash changes nothing.
+// the cursor are saved (and, with replication, only once the replica holds
+// that save: team_replica.go); every handler is idempotent, so a row that
+// comes again after a crash changes nothing. Network work that is not the
+// queue's own runs beside it (team_work.go): the assistant's calls and the
+// mail in workers, the outbox on the receive loop between rows.
 
 import (
 	"context"
@@ -33,6 +35,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -48,8 +51,10 @@ type TeamConfig struct {
 	Secret    string // PLAIN_TEAM_SECRET, 32 bytes base64url
 	Keys      *teamKeys
 	Mail      MailConfig
-	AIOff     bool          // PLAIN_TEAM_AI=off: the assistant is never called
-	AckLag    time.Duration // how old a save must be before its rows are acknowledged
+	AIOff     bool // PLAIN_TEAM_AI=off: the assistant is never called
+	// ReplicaMetrics is Litestream's metrics URL (PLAIN_TEAM_REPLICA_METRICS,
+	// set by deploy/start.sh); "" when the state is not replicated.
+	ReplicaMetrics string
 }
 
 // The fixed lines (§2.2, §9.6). The welcome is the owner's own words.
@@ -113,19 +118,30 @@ type Team struct {
 	mail Mailer
 	now  func() time.Time
 
-	greetSent []time.Time // welcomes sent in the last minute
-	ackTried  time.Time
-	sweep     []proto.ID // accounts the deletion check still has to look up
-	sweepAt   time.Time
-	swept     bool      // this process ran the deletion check once
-	outboxAt  time.Time // the next outbox pass (a failure backs off the whole pass)
+	greetSent  []time.Time // welcomes sent in the last minute
+	ackTried   time.Time
+	gate       *replicaGate
+	log        *log.Logger
+	fatalCh    chan error    // a worker's failed save: the loop stops the process
+	asked      chan struct{} // a question is waiting for the assistant
+	maintained time.Time
+	mailMu     sync.Mutex // one mail attempt or digest change at a time (the worker, a purge)
+	sweep      []proto.ID // accounts the deletion check still has to look up
+	sweepAt    time.Time
+	swept      bool      // this process ran the deletion check once
+	outboxAt   time.Time // the next outbox pass (a failure backs off the whole pass)
 }
 
 func newTeam(cfg TeamConfig, db *sql.DB, ai Assistant, mail Mailer, now func() time.Time) *Team {
 	if now == nil {
 		now = time.Now
 	}
-	return &Team{cfg: cfg, db: db, ai: ai, mail: mail, now: now}
+	t := &Team{cfg: cfg, db: db, ai: ai, mail: mail, now: now, log: newLogger(teamName),
+		fatalCh: make(chan error, 1), asked: make(chan struct{}, 1)}
+	if cfg.ReplicaMetrics != "" {
+		t.gate = newReplicaGate(cfg.ReplicaMetrics, cfg.DBPath)
+	}
+	return t
 }
 
 // teamName is the friend's name in the state (and its profile, talk.go).
@@ -148,8 +164,12 @@ func newTeamFriend(t *Team) (*Friend, error) {
 	cfg := &Config{Server: t.cfg.Server, Names: []string{teamName}, Host: teamName}
 	f := &Friend{cfg: cfg, st: st, handles: map[string]proto.ID{}, friends: map[proto.ID]bool{},
 		c:   &api.Client{Base: cfg.Server, Token: st.Session, HTTP: httpClient()},
-		log: newLogger(teamName), tm: defaultTiming, team: t, keys: k, ackLag: t.cfg.AckLag,
+		log: t.log, tm: defaultTiming, team: t, keys: k, gate: t.gate,
 		beatCounts: []beatCount{{at: time.Now()}}}
+	if t.gate != nil {
+		// Saved before this start: acknowledged only once the replica has it.
+		f.saved = []savedQ{{prev: 0, q: st.LastQ, at: time.Now()}}
+	}
 	if t.cfg.DBPath != "" {
 		f.heartbeatPath = t.cfg.DBPath + ".heartbeat.json"
 	}
@@ -397,38 +417,43 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 		return nil // the app answers from its own help
 	}
 	key := "answer-" + q.ID
-	if t.hasOutbox(key) {
-		return nil // answered before a restart: never twice
+	if t.hasOutbox(key) || t.count(`SELECT count(*) FROM questions WHERE id = ?`, q.ID) > 0 {
+		return nil // taken before a restart: never asked twice
 	}
-	expires := time.Unix(*q.Expires, 0)
-	if !t.now().Before(expires) {
+	deadline := questionDeadline(time.Unix(*q.Expires, 0), in.Row.At, t.now())
+	if !t.now().Before(deadline) {
 		return nil // too late: the app has shown its own answer
 	}
-	actx, cancel := context.WithDeadline(ctx, expires)
-	defer cancel()
-	out, err := t.ai.Handle(actx, AssistQuestion{Account: in.Header.SenderAccount.String(), Device: in.Header.SenderDevice.String(),
-		ID: q.ID, Text: proto.Clean(*q.Text), Lang: q.Lang, Provider: q.Provider, Build: *q.Build, Epoch: *q.Epoch, Expires: expires})
-	if err != nil {
-		f.logf("team_q: %v", err)
-		return nil
-	}
-	if !out.Send || strings.TrimSpace(out.Text) == "" || !t.now().Before(expires) {
-		return nil
-	}
-	a := map[string]any{"t": "team_a", "v": 1, "in_reply_to": q.ID, "kind": out.Kind, "text": clip(proto.Clean(out.Text), 4000)}
-	if out.Place != "" {
-		a["place"] = out.Place
-	}
-	if out.Offer != "" {
-		a["offer"] = out.Offer
-	}
-	row := outboxRow{Key: key, Account: in.Header.SenderAccount, Device: in.Header.SenderDevice, Kind: "answer", Lane: laneNow,
-		Body: mustJSON(a), Expires: expires.UnixMilli()}
-	if err := t.enqueue(row); err != nil {
+	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
+		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli()); err != nil {
 		return t.fail(f, "team_q", err)
 	}
-	t.sendKey(ctx, f, key)
+	select {
+	case t.asked <- struct{}{}:
+	default:
+	}
 	return nil
+}
+
+// questionBudget is how long after the server took a question its answer
+// may still go: the app waits 6 s and its expiry is sent time + 5 s.
+const questionBudget = 5 * time.Second
+
+// questionDeadline is the one deadline for a question: its expiry, never
+// later than the server's own time for the row plus the budget (a client's
+// far expiry is not believed), and never later than now plus the budget.
+func questionDeadline(expires time.Time, rowAtMs int64, now time.Time) time.Time {
+	d := expires
+	if rowAtMs > 0 {
+		if at := time.UnixMilli(rowAtMs).Add(questionBudget); at.Before(d) {
+			d = at
+		}
+	}
+	if lim := now.Add(questionBudget); lim.Before(d) {
+		d = lim
+	}
+	return d
 }
 
 // onConsent passes a team_consent to the assistant (§4.5).
@@ -512,21 +537,29 @@ func (f *Friend) leaveGroup(ctx context.Context, conv proto.ID) error {
 
 // ---- Tick ----
 
-// tick runs on each pass of the receive loop: the outbox, the mail, the
-// daily work, and the acknowledgement held back by ackLag.
+// tick runs on each pass of the receive loop: a worker's fatal error, the
+// replica gate and the acknowledgement it holds back, the outbox and the
+// daily work. The mail and the assistant run in workers (team_work.go).
 func (t *Team) tick(ctx context.Context, f *Friend) error {
+	select {
+	case err := <-t.fatalCh:
+		f.saveFailed(err)
+	default:
+	}
 	if fatal.isStopping() {
 		return nil
 	}
-	t.runOutbox(ctx, f)
-	t.runMail(ctx, f)
-	t.runDaily(ctx, f)
-	if f.ackLag > 0 && time.Since(t.ackTried) >= time.Second {
-		t.ackTried = time.Now()
-		if err := f.ackPending(ctx); err != nil {
-			return err
+	if t.gate != nil {
+		t.gate.Poll(ctx)
+		if time.Since(t.ackTried) >= 250*time.Millisecond {
+			t.ackTried = time.Now()
+			if err := f.ackPending(ctx); err != nil {
+				return err
+			}
 		}
 	}
+	t.runOutbox(ctx, f)
+	t.runDaily(ctx, f)
 	return nil
 }
 

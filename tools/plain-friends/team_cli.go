@@ -99,7 +99,7 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 1
 	}
 	defer db.Close()
-	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off",
+	t := newTeam(TeamConfig{DBPath: path, AIOff: getenv("PLAIN_TEAM_AI") == "off", ReplicaMetrics: replicaMetrics(getenv),
 		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
 	switch cmd {
@@ -151,6 +151,34 @@ func (t *Team) count(q string, args ...any) int64 {
 	return n
 }
 
+// replicaMetrics is Litestream's metrics address: the variable start.sh
+// sets, or, in an operator's shell on the service (which has the
+// service's variables but not start.sh's), the default whenever the
+// replica bucket is set.
+func replicaMetrics(getenv func(string) string) string {
+	if v := getenv("PLAIN_TEAM_REPLICA_METRICS"); v != "" {
+		return v
+	}
+	if getenv("PLAIN_TEAM_BUCKET_NAME") != "" {
+		return "http://127.0.0.1:9090/metrics"
+	}
+	return ""
+}
+
+// acceptWait is how long a command waits for the replica (tests shorten it).
+var acceptWait = 30 * time.Second
+
+// replicated waits (at most acceptWait) until the replica holds what this
+// command committed before t; without replication it is true at once.
+func (t *Team) replicated(at time.Time) bool {
+	if t.gate == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), acceptWait)
+	defer cancel()
+	return t.gate.Wait(ctx, at)
+}
+
 // cmdStatus is plain-team status: the heartbeat (state, stream, last row,
 // last error), the queues, today's mail and the assistant's spend.
 func (t *Team) cmdStatus(o *cliOut, getenv func(string) string) error {
@@ -196,6 +224,22 @@ func (t *Team) cmdStatus(o *cliOut, getenv func(string) string) error {
 	}
 	if hb.LastError != "" {
 		st["last_error"] = safe(hb.LastError)
+	}
+	if t.gate != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ok := t.gate.Wait(ctx, now)
+		cancel()
+		rep := map[string]any{"in_step": ok, "error": nil}
+		if e := t.gate.Err(); e != "" && !ok {
+			rep["error"] = e
+		}
+		st["replica"] = rep
+		if !ok {
+			healthy = false
+			st["healthy"] = false
+		}
+	} else {
+		st["replica"] = nil
 	}
 	if !hbOK {
 		st["state"] = "no heartbeat"
@@ -371,8 +415,12 @@ func (t *Team) cmdFeedback(o *cliOut, c cliArgs) error {
 		if err != nil {
 			return err
 		}
-		o.emit(map[string]any{"ok": true, "accepted": true, "report": n, "outbox": key},
-			fmt.Sprintf("accepted: the reply to report %d goes out with the bot's next pass (%s)\n", n, key))
+		accepted := t.replicated(time.Now())
+		text := fmt.Sprintf("accepted: the reply to report %d is saved and goes out with the bot's next pass (%s)\n", n, key)
+		if !accepted {
+			text = fmt.Sprintf("queued, not yet in the replica: the reply to report %d is saved here and goes once the replica has it (%s); do not send it again\n", n, key)
+		}
+		o.emit(map[string]any{"ok": true, "accepted": accepted, "queued": true, "report": n, "outbox": key}, text)
 		return nil
 	case "close":
 		n, err := num(2)
@@ -392,7 +440,7 @@ func (t *Team) cmdFeedback(o *cliOut, c cliArgs) error {
 		if fixed == nil {
 			fixed = []string{}
 		}
-		o.emit(map[string]any{"ok": true, "closed": closed, "fixed_messages": fixed},
+		o.emit(map[string]any{"ok": true, "accepted": t.replicated(time.Now()), "closed": closed, "fixed_messages": fixed},
 			fmt.Sprintf("closed %s; %d fixed lines queued\n", joinNums(closed), len(fixed)))
 		return nil
 	case "group":
@@ -480,12 +528,11 @@ func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, err
 	default:
 		return cfg, errors.New("PLAIN_TEAM_AI is on or off")
 	}
-	if v := getenv("PLAIN_TEAM_ACK_LAG"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d < 0 || d > time.Minute {
-			return cfg, errors.New("PLAIN_TEAM_ACK_LAG is a duration up to 1m (e.g. 3s)")
+	if v := replicaMetrics(getenv); v != "" {
+		if !strings.HasPrefix(v, "http://127.0.0.1:") && !strings.HasPrefix(v, "http://localhost:") {
+			return cfg, errors.New("PLAIN_TEAM_REPLICA_METRICS is Litestream's local metrics address (http://127.0.0.1:<port>/metrics)")
 		}
-		cfg.AckLag = d
+		cfg.ReplicaMetrics = v
 	}
 	return cfg, nil
 }
@@ -521,6 +568,9 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 		logger.Print("plain-team: PLAIN_TEAM_MAIL_KEY or PLAIN_TEAM_MAIL_TO is unset: reports wait in the queue, unmailed")
 	}
 	t := newTeam(cfg, db, ai, mailer, nil)
+	if t.gate == nil {
+		logger.Print("plain-team: PLAIN_TEAM_REPLICA_METRICS is unset: rows are acknowledged once saved on the volume, without a replica")
+	}
 	f, err := newTeamFriend(t)
 	if err != nil {
 		logger.Print("plain-team: ", err)
@@ -530,6 +580,10 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 	osExit = func(code int) { db.Close(); os.Exit(code) }
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if err := t.startWorkers(ctx); err != nil {
+		logger.Print("plain-team: ", err)
+		return 1
+	}
 	switch err := f.run(ctx); {
 	case errors.Is(err, errReplaced):
 		logger.Print("stopped: another instance holds this device's event stream; one replica only")

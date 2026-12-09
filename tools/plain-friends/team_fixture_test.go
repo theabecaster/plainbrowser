@@ -44,6 +44,10 @@ type teamFake struct {
 	seq      int64
 	failNext int // the next bundle is stored, then answered 503 (a lost answer)
 	devCalls int
+	// prekeyAnswer, when set, answers each uploaded prekey (status, body).
+	prekeyAnswer func(p *proto.Prekey) (int, string)
+	uploads      []uint64 // not_before of every prekey upload, one per request
+	acked        int64
 }
 
 func newTeamFake(t *testing.T) *teamFake {
@@ -69,7 +73,37 @@ func newTeamFake(t *testing.T) *teamFake {
 		fs.mu.Unlock()
 		fmt.Fprint(w, `{}`)
 	})
-	mux.HandleFunc("POST /v1/devices/me/prekeys", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{}`) })
+	mux.HandleFunc("POST /v1/devices/me/prekeys", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Prekeys []proto.SignedPrekey `json:"prekeys"`
+		}
+		json.NewDecoder(r.Body).Decode(&in)
+		fs.mu.Lock()
+		answer := fs.prekeyAnswer
+		for _, sp := range in.Prekeys {
+			if p, err := proto.ParsePrekey(sp.PK); err == nil {
+				fs.uploads = append(fs.uploads, p.NotBefore)
+			}
+		}
+		fs.mu.Unlock()
+		if answer != nil && len(in.Prekeys) == 1 {
+			p, _ := proto.ParsePrekey(in.Prekeys[0].PK)
+			if code, body := answer(p); code != 200 {
+				w.WriteHeader(code)
+				fmt.Fprint(w, body)
+				return
+			}
+		}
+		fmt.Fprint(w, `{}`)
+	})
+	mux.HandleFunc("POST /v1/queue/ack", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Through int64 }
+		json.NewDecoder(r.Body).Decode(&in)
+		fs.mu.Lock()
+		fs.acked = max(fs.acked, in.Through)
+		fs.mu.Unlock()
+		fmt.Fprint(w, `{}`)
+	})
 	mux.HandleFunc("GET /v1/accounts/{id}/devices", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := proto.ParseID(r.PathValue("id"))
 		fs.mu.Lock()
@@ -266,12 +300,13 @@ func (c *fakeClock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.U
 func (c *fakeClock) set(t time.Time)     { c.mu.Lock(); c.t = t; c.mu.Unlock() }
 
 type fakeAI struct {
-	mu        sync.Mutex
-	asked     []AssistQuestion
-	out       AssistOutcome
-	consents  []AssistConsent
-	forgot    []string
-	forgetErr error
+	consentErr error
+	mu         sync.Mutex
+	asked      []AssistQuestion
+	out        AssistOutcome
+	consents   []AssistConsent
+	forgot     []string
+	forgetErr  error
 }
 
 func (a *fakeAI) Handle(_ context.Context, q AssistQuestion) (AssistOutcome, error) {
@@ -284,6 +319,9 @@ func (a *fakeAI) Handle(_ context.Context, q AssistQuestion) (AssistOutcome, err
 func (a *fakeAI) SetConsent(_ context.Context, account string, c AssistConsent) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.consentErr != nil {
+		return a.consentErr
+	}
 	a.consents = append(a.consents, c)
 	return nil
 }
@@ -395,7 +433,7 @@ func (fx *teamFixture) in(p *testPerson, raw string) *Incoming {
 	}
 	h := &proto.Header{Class: proto.ClassMessage, ConversationID: fx.dm(p), SenderAccount: p.id, SenderDevice: p.dev,
 		ClientID: proto.NewV7(time.Now())}
-	return &Incoming{Header: h, Body: b, Raw: []byte(raw)}
+	return &Incoming{Header: h, Body: b, Raw: []byte(raw), Row: api.Row{At: fx.clock.now().UnixMilli()}, commit: func() {}}
 }
 
 func (fx *teamFixture) deliver(p *testPerson, raw string) error {
@@ -408,3 +446,27 @@ func reportBody(id, subject, words string, contact bool) string {
 }
 
 func (fx *teamFixture) count(q string, args ...any) int64 { return fx.team.count(q, args...) }
+
+// envelope seals body from p to the bot in their DM as a real queue row.
+func (fx *teamFixture) envelope(p *testPerson, raw string, q int64) api.Row {
+	dm := fx.dm(p)
+	head := fx.f.conv(dm).Head()
+	now := uint64(time.Now().UnixMilli())
+	pk, err := fx.cfg.Keys.prekey(now / proto.PrekeyWindow)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	pub := pk.PublicKey().Bytes()
+	pid := proto.PrekeyID(pub)
+	client := proto.NewV7(time.Now())
+	h := &proto.Header{Class: proto.ClassMessage, Notify: proto.NotifyNone, ConversationID: dm, MembershipVersion: head.Version,
+		MembershipHash: head.Hash, SenderAccount: p.id, SenderDevice: p.dev, RecipientAccount: fx.f.st.AccountID,
+		RecipientDevice: fx.f.st.DeviceID, PrekeyID: pid, ClientID: client, SenderTS: proto.V7Millis(client)}
+	enc, ct, err := proto.Seal(h, []byte(raw), p.devKey, pub)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	seq := fx.f.conv(dm).Seqs[0] + q
+	return api.Row{Kind: "envelope", Q: q, Seq: seq, At: fx.clock.now().UnixMilli(), ConversationID: dm, SenderAccount: p.id,
+		SenderDevice: p.dev, ClientID: client, Class: "message", Notify: "none", PrekeyID: pid[:], Enc: enc, CT: ct}
+}

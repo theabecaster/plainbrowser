@@ -8,9 +8,8 @@ package main
 // One allocator for the bot's share of the account's daily mail
 // (PLAIN_TEAM_MAIL_DAILY, default 2): the day's first reports go at once
 // (all but one of the share), the rest, Monday's roll-up and anything that
-// could not be mailed go in one digest at 14:00 UTC. A mail that fails is
-// retried with backoff for 3 days, then named, with its text, in the next
-// digest; nothing is dropped. The mail never names Abe: it is to him.
+// could not be mailed go in one digest at 14:00 UTC. Sending, attempts and
+// their limits: team_mailsend.go. The mail never names Abe: it is to him.
 
 import (
 	"bytes"
@@ -37,7 +36,8 @@ type MailConfig struct {
 const (
 	mailFrom      = "Plain Team <team@plainbrowser.com>"
 	digestHourUTC = 14
-	mailRetryFor  = 72 * time.Hour
+	mailRetryFor  = 72 * time.Hour // refused attempts only
+	mailKeyLife   = 23 * time.Hour // inside Resend's 24 hours
 )
 
 // Mail is one message.
@@ -80,7 +80,7 @@ func (r *resend) Send(ctx context.Context, m Mail) error {
 	req.Header.Set("Idempotency-Key", m.Key)
 	res, err := r.hc.Do(req)
 	if err != nil {
-		return err
+		return &mailError{ambiguous: true} // the request may have reached Resend
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
@@ -89,7 +89,16 @@ func (r *resend) Send(ctx context.Context, m Mail) error {
 			Name string `json:"name"`
 		}
 		json.Unmarshal(raw, &e)
-		return fmt.Errorf("resend answered %d %s", res.StatusCode, e.Name)
+		me := &mailError{status: res.StatusCode, name: oneLine(e.Name, 60)}
+		switch {
+		case res.StatusCode >= 500:
+			me.ambiguous = true
+		case res.StatusCode == 409 && e.Name == "invalid_idempotent_request":
+			me.sent = true // the key went with an earlier body; ours never change, so it went
+		case res.StatusCode == 409:
+			me.ambiguous = true // concurrent_idempotent_requests: another try is running
+		}
+		return me
 	}
 	return nil
 }
@@ -148,7 +157,7 @@ func (t *Team) daily() int {
 // the digest.
 func (t *Team) queueReportMail(tx *sql.Tx, r Report) error {
 	var at int
-	if err := tx.QueryRow(`SELECT count(*) FROM mail WHERE kind = 'report' AND state IN ('ready', 'sent', 'failed') AND created >= ?`,
+	if err := tx.QueryRow(`SELECT count(*) FROM mail WHERE kind = 'report' AND state IN ('ready', 'sending', 'sent', 'failed', 'unknown') AND created >= ?`,
 		dayStart(t.now()).UnixMilli()).Scan(&at); err != nil {
 		return err
 	}
@@ -159,219 +168,6 @@ func (t *Team) queueReportMail(tx *sql.Tx, r Report) error {
 	_, err := tx.Exec(`INSERT INTO mail (key, kind, report_num, account, subject, body, state, created) VALUES (?, 'report', ?, ?, ?, ?, ?, ?)`,
 		fmt.Sprintf("plain-team-report-%d-%s", r.Num, r.ID), r.Num, r.Account.String(), mailSubject(r), mailText(r), state, t.ms())
 	return err
-}
-
-func (t *Team) sentOn(day string) int {
-	var n int
-	t.db.QueryRow(`SELECT sent FROM mail_days WHERE day = ?`, day).Scan(&n)
-	return n
-}
-
-// runMail makes the digest when it is due and sends what the day's share
-// allows.
-func (t *Team) runMail(ctx context.Context, f *Friend) {
-	if t.mail == nil {
-		return
-	}
-	if err := t.makeDigest(); err != nil {
-		f.saveFailed(fmt.Errorf("digest: %w", err))
-		return
-	}
-	now := t.now()
-	day := t.day()
-	rows, err := t.db.Query(`SELECT key, kind, subject, body, first_try, tries FROM mail WHERE state = 'ready' AND next_at <= ?
-		ORDER BY kind = 'digest' DESC, created LIMIT 5`, now.UnixMilli())
-	if err != nil {
-		f.logf("mail: %v", err)
-		return
-	}
-	type due struct {
-		key, kind, subject, body string
-		first                    int64
-		tries                    int
-	}
-	var list []due
-	for rows.Next() {
-		var d due
-		if err := rows.Scan(&d.key, &d.kind, &d.subject, &d.body, &d.first, &d.tries); err == nil {
-			list = append(list, d)
-		}
-	}
-	rows.Close()
-	for _, d := range list {
-		sent := t.sentOn(day)
-		reserve := 0
-		if d.kind == "report" && t.meta("digest_sent") != day {
-			reserve = 1 // keep one for today's digest
-		}
-		if sent >= t.daily()-reserve {
-			return // tomorrow's share
-		}
-		if d.first == 0 {
-			d.first = now.UnixMilli()
-			t.db.Exec(`UPDATE mail SET first_try = ? WHERE key = ?`, d.first, d.key)
-		}
-		err := t.mail.Send(ctx, Mail{Key: d.key, Subject: d.subject, Text: d.body})
-		if err == nil {
-			if err := t.mailSent(d.key, d.kind, day); err != nil {
-				f.saveFailed(fmt.Errorf("mail: %w", err))
-				return
-			}
-			f.logf("mailed %s", d.key)
-			continue
-		}
-		f.failed("mail "+d.key, err)
-		if now.Sub(time.UnixMilli(d.first)) >= mailRetryFor {
-			if err := t.mailGaveUp(d.key, d.kind, err); err != nil {
-				f.saveFailed(fmt.Errorf("mail: %w", err))
-			}
-			continue
-		}
-		wait := min(time.Minute*time.Duration(1<<min(d.tries, 9)), 6*time.Hour)
-		t.db.Exec(`UPDATE mail SET tries = tries + 1, next_at = ?, note = ? WHERE key = ?`, now.Add(wait).UnixMilli(), clip(err.Error(), 200), d.key)
-	}
-}
-
-func (t *Team) mailSent(key, kind, day string) error {
-	tx, err := t.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := t.ms()
-	if _, err := tx.Exec(`UPDATE mail SET state = 'sent', sent_at = ?, note = '' WHERE key = ?`, now, key); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`INSERT INTO mail_days (day, sent) VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET sent = sent + 1`, day); err != nil {
-		return err
-	}
-	if kind == "digest" {
-		if _, err := tx.Exec(`UPDATE mail SET state = 'sent', sent_at = ? WHERE state = 'digested' AND note = ?`, now, key); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO team_meta (k, v) VALUES ('digest_sent', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, day); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// mailGaveUp ends a mail's retries: it is listed in the next digest. A
-// digest that could not go puts its reports back for the next one.
-func (t *Team) mailGaveUp(key, kind string, cause error) error {
-	tx, err := t.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE mail SET state = 'failed', listed = 0, note = ? WHERE key = ?`, clip(cause.Error(), 200), key); err != nil {
-		return err
-	}
-	if kind == "digest" {
-		if _, err := tx.Exec(`UPDATE mail SET state = 'queued', note = '' WHERE state = 'digested' AND note = ?`, key); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE mail SET listed = 0 WHERE state = 'failed' AND note LIKE ?`, "listed in "+key+"%"); err != nil {
-			return err
-		}
-		// The digest itself is not listed again: its contents go back.
-		if _, err := tx.Exec(`UPDATE mail SET listed = 1 WHERE key = ?`, key); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// makeDigest writes today's digest once it is 14:00 UTC, if there is
-// anything to say: the reports waiting, what could not be mailed, and on
-// Mondays the week's groups and the reports whose emails passed 90 days.
-func (t *Team) makeDigest() error {
-	now := t.now().UTC()
-	day := now.Format("2006-01-02")
-	if now.Hour() < digestHourUTC || t.meta("digest_day") == day {
-		return nil
-	}
-	tx, err := t.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	key := "plain-team-digest-" + day
-	var b strings.Builder
-	count := 0
-	q, err := tx.Query(`SELECT key, body FROM mail WHERE kind = 'report' AND state = 'queued' ORDER BY created`)
-	if err != nil {
-		return err
-	}
-	var queued []string
-	for q.Next() {
-		var k, body string
-		if err := q.Scan(&k, &body); err != nil {
-			q.Close()
-			return err
-		}
-		queued = append(queued, k)
-		fmt.Fprintf(&b, "%s\n\n", body)
-		b.WriteString("----\n\n")
-		count++
-	}
-	q.Close()
-	q, err = tx.Query(`SELECT key, subject, body FROM mail WHERE state = 'failed' AND listed = 0 ORDER BY created`)
-	if err != nil {
-		return err
-	}
-	var failed []string
-	var fb strings.Builder
-	for q.Next() {
-		var k, subject, body string
-		if err := q.Scan(&k, &subject, &body); err != nil {
-			q.Close()
-			return err
-		}
-		failed = append(failed, k)
-		fmt.Fprintf(&fb, "%s\n%s\n----\n\n", subject, body)
-	}
-	q.Close()
-	if len(failed) > 0 {
-		b.WriteString("Could not be mailed (tried for 3 days):\n\n")
-		b.WriteString(fb.String())
-	}
-	monday := now.Weekday() == time.Monday
-	if monday {
-		roll, err := t.rollUp(tx, now)
-		if err != nil {
-			return err
-		}
-		b.WriteString(roll)
-	}
-	if count == 0 && len(failed) == 0 && !monday {
-		if _, err := tx.Exec(`INSERT INTO team_meta (k, v) VALUES ('digest_day', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, day); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	subject := fmt.Sprintf("Plain bugs: %d waiting, %s", count, day)
-	if count == 0 && len(failed) == 0 {
-		subject = "Plain bugs: the week, " + day
-	}
-	if _, err := tx.Exec(`INSERT INTO mail (key, kind, subject, body, state, created) VALUES (?, 'digest', ?, ?, 'ready', ?)
-		ON CONFLICT (key) DO NOTHING`, key, subject, b.String(), t.ms()); err != nil {
-		return err
-	}
-	for _, k := range queued {
-		if _, err := tx.Exec(`UPDATE mail SET state = 'digested', note = ? WHERE key = ?`, key, k); err != nil {
-			return err
-		}
-	}
-	for _, k := range failed {
-		if _, err := tx.Exec(`UPDATE mail SET listed = 1, note = ? WHERE key = ?`, "listed in "+key, k); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO team_meta (k, v) VALUES ('digest_day', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, day); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // rollUp is Monday's part of the digest: the week's groups (confirmed and

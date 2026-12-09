@@ -455,7 +455,8 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
 
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
-   (`/data/plain-team.db`), `PLAIN_TEAM_ACK_LAG` (3 s when the bucket is set, else 0).
+   (`/data/plain-team.db`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
+   local metrics address when the bucket is set).
 
 7. **Deploy** (`railway up` is not used; the service follows `server-prod`). The log says
    "bound to device …" or "published identity …", then "event stream connected". If the bucket
@@ -466,10 +467,14 @@ layer; without `PLAIN_TEAM_AI_KEY`, or with `PLAIN_TEAM_AI=off`, it never calls 
    comes back in the chat as Abe.
 
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
-start script restores the file from the bucket, losing at most the last second; rows are
-acknowledged only once their save is 3 s old (three replica sync intervals), so anything in that
-second is still on the server and comes again. This lag is an approximation: the bot does not
-read Litestream's replicated position. Both lost: the bot signs in as the same device (its keys
+start script restores the file from the bucket. The bot acknowledges a queue row, sends a
+welcome, reply or "fixed" line, and answers an operator's reply "accepted" only once Litestream's
+replica holds the commit (it reads the replica's position from Litestream's local metrics and
+the shadow WAL on the volume), so whatever the restore lacks is still on the server and comes
+again, and nothing that went is sent a second time. Answers to questions are the exception: they
+live 5 s, and the app drops a second answer. If Litestream's metrics cannot be read, nothing is
+acknowledged and `status` says the replica is not in step: rows wait on the server (30 days),
+and the server's watchdog names the oldest. Both lost: the bot signs in as the same device (its keys
 come from the seeds), reads what the server still queues, and keeps no reports or replies that
 were already acknowledged; tell the owner. A server database restore: the bot halts (exit 2,
 `state` "halted"); after the restore is settled, `plain-team new-device`, then redeploy.

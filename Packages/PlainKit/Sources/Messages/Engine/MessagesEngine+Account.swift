@@ -235,6 +235,7 @@ extension MessagesEngine {
         next.enrolled = false
         next.enrollmentKey = nil
         next.enrollmentPrekeys = nil
+        next.keyAsked = nil
         next.ended = nil
         let suggested = Self.cleanName(suggestedName ?? "")
         if (signedIn.created || signedIn.account.handle == nil), next.profileName.isEmpty, next.profilePending == nil, !suggested.isEmpty {
@@ -335,7 +336,9 @@ extension MessagesEngine {
             _ = try? await running.value
             if enrollTask == running { enrollTask = nil }
         }
-        if !replaceKey, session?.enrolled == true, store != nil { return }
+        // Ready, by this call's own earlier run or by the enrollment it waited for (the key came
+        // while the person was deciding): a ready device never enrolls again, and never replaces.
+        if session?.enrolled == true, store != nil { return }
         let task = Task { try await self.enroll(replaceKey: replaceKey) }
         enrollTask = task
         defer { if enrollTask == task { enrollTask = nil } }
@@ -353,7 +356,10 @@ extension MessagesEngine {
     func enroll(replaceKey: Bool = false) async throws {
         guard var session, let token, let account = ID16(uuidString: session.accountID) else { throw MessagesError.notSignedIn }
         let epoch = sessionEpoch
-        setSetupStep(.publishing)
+        // Once asked, the ask stays on screen while the phone looks again (a return to Plain, a
+        // launch): no spinner takes the choice away.
+        let asked = session.keyAsked == true && !replaceKey && setupStep == .keyMissing
+        if !asked { setSetupStep(.publishing) }
         emit(.account(accountState))
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         try stillCurrent(epoch, token)
@@ -406,7 +412,8 @@ extension MessagesEngine {
             if accountKey?.publicKey != serverHead.list.accountKey, !replaceKey {
                 // The key is on the person's other device: iCloud Keychain brings it, usually in
                 // seconds. A first-time user sees "Waiting for iCloud Keychain", never a dead end.
-                accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, epoch: epoch, token: token)
+                keyWanted = (account, serverHead.list.accountKey)
+                accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked, epoch: epoch, token: token)
             }
             if let accountKey, accountKey.publicKey == serverHead.list.accountKey {
                 let list = try enrollmentList(
@@ -425,8 +432,15 @@ extension MessagesEngine {
                 }
             } else {
                 guard replaceKey else {
-                    // The wait ran out: the person decides (Keep Waiting, or Set Up Again).
+                    // The wait ran out: the person decides (Start Fresh), and the phone keeps
+                    // looking for the key meanwhile.
+                    try stillCurrent(epoch, token)
+                    if self.session?.keyAsked != true {
+                        self.session?.keyAsked = true
+                        saveSession()
+                    }
                     setSetupStep(.keyMissing)
+                    watchForAccountKey()
                     throw MessagesError.accountKeyMissing
                 }
                 // Set Up Again (protocol §6): a new account key, held on this device only until
@@ -574,6 +588,8 @@ extension MessagesEngine {
         latest.enrolled = true
         latest.enrollmentKey = nil
         latest.enrollmentPrekeys = nil
+        latest.keyAsked = nil
+        keyWanted = nil
         self.session = latest
         saveSession()
         setSetupStep(.publishing)
@@ -611,10 +627,11 @@ extension MessagesEngine {
     }
 
     /// Waits for iCloud Keychain to bring the account key whose public half is `wanted`, up to
-    /// the bounded wait. Nil when it did not come.
-    private func waitForAccountKey(_ account: ID16, _ wanted: Bytes32, epoch: Int, token: String) async throws -> AccountKey? {
-        let deadline = nowMs + UInt64(max(0, config.accountKeyWait) * 1000)
-        setSetupStep(.waitingForKey)
+    /// the bounded wait. Nil when it did not come. Once the person was asked (`asked`), one look
+    /// and no wait: the ask stays on screen.
+    private func waitForAccountKey(_ account: ID16, _ wanted: Bytes32, asked: Bool, epoch: Int, token: String) async throws -> AccountKey? {
+        let deadline = nowMs + UInt64(asked ? 0 : max(0, config.accountKeyWait) * 1000)
+        if !asked { setSetupStep(.waitingForKey) }
         while true {
             if let key = try config.secrets.accountKey(account), key.publicKey == wanted {
                 setSetupStep(.publishing)
@@ -624,6 +641,36 @@ extension MessagesEngine {
             await config.sleep(config.accountKeyPoll)
             try stillCurrent(epoch, token)
         }
+    }
+
+    /// While the ask is on screen and Plain is in front, the phone keeps looking for the key the
+    /// server's list is signed by, and enrolls by itself the moment iCloud Keychain brings it
+    /// (docs/research/new-device-keys.md §3.1). One watch at a time; it ends with the ask.
+    func watchForAccountKey() {
+        guard keyWatch == nil, let wanted = keyWanted else { return }
+        let epoch = sessionEpoch, poll = config.accountKeyPoll, sleep = config.sleep
+        keyWatch = Task { [weak self] in
+            while true {
+                await sleep(poll)
+                guard let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+            }
+        }
+    }
+
+    /// One look of the watch. False when it is over: the ask is gone, or the key came.
+    private func accountKeyWatchGoesOn(account: ID16, key wanted: Bytes32, epoch: Int) async -> Bool {
+        guard active, sessionEpoch == epoch, setupStep == .keyMissing, let session, !session.enrolled,
+              keyWanted?.account == account, keyWanted?.key == wanted
+        else {
+            keyWatch = nil
+            return false
+        }
+        // Start Fresh is under way: its answer decides.
+        guard enrollTask == nil else { return true }
+        guard let key = try? config.secrets.accountKey(account), key.publicKey == wanted else { return true }
+        keyWatch = nil
+        await resume()
+        return false
     }
 
     /// The new account key, accepted by the server, becomes the account key and syncs.
@@ -906,12 +953,13 @@ extension MessagesEngine {
         do { try await runEnrollment(replaceKey: true) } catch {
             // The choice stays on screen after a failure (offline, a fresh sign-in needed).
             if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+            if setupStep == .keyMissing { watchForAccountKey() }
             throw surfaced(error, token: used)
         }
         startLoops()
     }
 
-    /// Keep Waiting: the bounded wait for the account key runs once more.
+    /// Try Again (too many devices): setup runs once more.
     func retrySetup() async {
         await boot()
         setSetupStep(.publishing)
@@ -1348,6 +1396,7 @@ extension MessagesEngine {
         signupTicket = nil
         pendingSwitch = nil
         endNotice = notice
+        keyWanted = nil
         setSetupStep(.publishing)
         saveSession()
         writeSessionFile(signedIn: false)

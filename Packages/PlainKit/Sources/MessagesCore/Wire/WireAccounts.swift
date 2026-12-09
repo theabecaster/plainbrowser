@@ -129,15 +129,48 @@ extension Wire {
         public let pushSecret: B64
         /// Whether this device takes clear and unsend pushes (wire §13).
         public let filtering: Bool
+        /// The Live Activities push-to-start token (countdowns tier B, messages-api.md §4): nil
+        /// leaves the stored one, `.clear` sends `null` (Live Activities off), `.set` a new one.
+        public var activityToken: ActivityToken?
 
-        public init(token: String, environment: Environment, pushSecret: Data, filtering: Bool) {
+        public enum ActivityToken: Equatable, Sendable {
+            case clear
+            case set(String)
+        }
+
+        public init(token: String, environment: Environment, pushSecret: Data, filtering: Bool, activityToken: ActivityToken? = nil) {
             self.token = token
             self.environment = environment
             self.pushSecret = B64(pushSecret)
             self.filtering = filtering
+            self.activityToken = activityToken
         }
 
-        enum CodingKeys: String, CodingKey { case token, environment, pushSecret = "push_secret", filtering }
+        enum CodingKeys: String, CodingKey { case token, environment, pushSecret = "push_secret", filtering, activityToken = "activity_token" }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            token = try c.decode(String.self, forKey: .token)
+            environment = try c.decode(Environment.self, forKey: .environment)
+            pushSecret = try c.decode(B64.self, forKey: .pushSecret)
+            filtering = try c.decode(Bool.self, forKey: .filtering)
+            if c.contains(.activityToken) {
+                activityToken = try c.decodeNil(forKey: .activityToken) ? .clear : .set(try c.decode(String.self, forKey: .activityToken))
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(token, forKey: .token)
+            try c.encode(environment, forKey: .environment)
+            try c.encode(pushSecret, forKey: .pushSecret)
+            try c.encode(filtering, forKey: .filtering)
+            switch activityToken {
+            case nil: break
+            case .clear: try c.encodeNil(forKey: .activityToken)
+            case .set(let hex): try c.encode(hex, forKey: .activityToken)
+            }
+        }
     }
 
     /// `GET /v1/handles/{handle}` (wire §4).

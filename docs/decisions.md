@@ -13471,6 +13471,9 @@ what the sheet needs (feature-gap audit, section 3, row 8).
   download: never an event that is wrong. A time in UTC shows in the device's zone; a repeating
   one keeps UTC, so each repeat is the moment the file means. Days and weeks in a duration are
   calendar days in the event's zone, so a one-day event stays one day across daylight saving.
+  Alerts: "1 day before" a single event is the same clock time the day before; on a repeating
+  event it is 24 hours before each repeat, as Calendar's own alerts are. An alert at a set moment
+  stays one alert at that moment, even on a repeating event.
 - **Contact:** one card per file, read by `CNContactVCardSerialization`; the sheet is
   `CNContactViewController(forNewContact:)`, which adds nothing until Done. Two or more cards are
   saved as a download.

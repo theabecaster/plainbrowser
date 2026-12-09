@@ -55,6 +55,22 @@ import Testing
         #expect(event.end.timeIntervalSince(event.start) == 23 * 3_600)
     }
 
+    /// "1 day before" a single event is the same clock time the day before, across daylight saving.
+    @Test func aDayBeforeAlertKeepsTheClockTime() throws {
+        let data = file("DTSTART;TZID=America/New_York:20270314T120000\r\nDURATION:PT1H\r\nBEGIN:VALARM\r\nTRIGGER:-P1D\r\nEND:VALARM\r\n")
+        let event = try #require(CalendarFile.event(from: data))
+        // March 13 at noon EST is 23 hours before March 14 at noon EDT.
+        #expect(event.alarmOffsets == [-23 * 3_600])
+    }
+
+    /// An alert at a set moment stays one alert at that moment, also on a repeating event.
+    @Test func anAlertAtAMomentStaysAtThatMoment() throws {
+        let data = file("DTSTART:20261210T150000Z\r\nRRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nTRIGGER;VALUE=DATE-TIME:20261210T140000Z\r\nEND:VALARM\r\n")
+        let event = try #require(CalendarFile.event(from: data))
+        #expect(event.alarmOffsets.isEmpty)
+        #expect(event.alarmDates == [date("2026-12-10T14:00:00Z")])
+    }
+
     /// Every second week on two days: the week's first day decides the dates, and EventKit's
     /// rule can't be given one, so the file is not shown.
     @Test func aFortnightlyRuleOnTwoDaysIsNotGuessed() {
@@ -112,6 +128,9 @@ import Testing
         #expect(CalendarFile.duration("P1DT2H") == 93_600)
         #expect(CalendarFile.duration("PT") == nil)
         #expect(CalendarFile.duration("1H") == nil)
+        // A number no duration has is refused, never overflowed.
+        #expect(CalendarFile.duration("P9223372036854775807W") == nil)
+        #expect(CalendarFile.duration("P999999999D") != nil)
         #expect(CalendarFile.duration("P1H") == nil)
     }
 

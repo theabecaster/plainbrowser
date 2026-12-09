@@ -88,9 +88,12 @@ struct SystemFileTests {
         var weekly = draft
         weekly.recurrence = .init(frequency: .weekly, interval: 2, end: .count(4), weekdays: [2, 4])
         weekly.alarmOffsets = [-600]
+        weekly.alarmDates = [draft.start.addingTimeInterval(-3_600)]
         let repeating = try #require(CalendarKit.addSheet(for: weekly, delegate: NSObject())?.value(forKey: "event") as? NSObject)
         #expect((repeating.value(forKey: "recurrenceRules") as? [NSObject])?.count == 1)
-        #expect((repeating.value(forKey: "alarms") as? [NSObject])?.count == 1)
+        let alarms = try #require(repeating.value(forKey: "alarms") as? [NSObject])
+        #expect(alarms.count == 2)
+        #expect(alarms.contains { $0.value(forKey: "absoluteDate") as? Date == draft.start.addingTimeInterval(-3_600) })
         let contact = try #require(ContactsKit.newContactSheet(for: cards[0], delegate: NSObject()))
         #expect(contact is UINavigationController)
         for (name, selector) in [

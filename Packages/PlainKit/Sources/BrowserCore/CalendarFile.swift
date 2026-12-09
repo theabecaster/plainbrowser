@@ -33,8 +33,10 @@ public struct CalendarEventDraft: Sendable, Equatable {
     public var notes: String?
     public var url: URL?
     public var recurrence: Recurrence?
-    /// Alerts, in seconds from the start (negative: before it).
+    /// Alerts, in seconds from the start (negative: before it): with a repeat, before each one.
     public var alarmOffsets: [TimeInterval]
+    /// Alerts at a set moment: once, even when the event repeats (RFC 5545 3.8.6.3).
+    public var alarmDates: [Date] = []
 }
 
 /// Reads a calendar file into one `CalendarEventDraft`. Pure and Foundation-only, so it tests on
@@ -113,13 +115,20 @@ public enum CalendarFile {
             recurrence = parsed
         }
         var offsets: [TimeInterval] = []
+        var alarmDates: [Date] = []
         for alarm in alarms {
             guard let trigger = alarm.first(where: { $0.name == "TRIGGER" }) else { continue }
             if trigger.parameters["VALUE"]?.uppercased() == "DATE-TIME" {
-                if let when = moment(trigger) { offsets.append(when.date.timeIntervalSince(start.date)) }
-            } else if let seconds = Self.duration(trigger.value) {
+                if let when = moment(trigger) { alarmDates.append(when.date) }
+            } else if let parts = Self.durationParts(trigger.value) {
                 let fromEnd = trigger.parameters["RELATED"]?.uppercased() == "END"
-                offsets.append(fromEnd ? seconds + end.timeIntervalSince(start.date) : seconds)
+                let base = fromEnd ? end : start.date
+                // One event: its days are calendar days, as for its length ("1 day before" at the
+                // same clock time across a daylight-saving change). A repeat's alert is one offset
+                // for every repeat, so a day is 24 hours there, as in Calendar's own alerts.
+                let shifted = recurrence == nil ? calendar.date(byAdding: .day, value: parts.days, to: base) : nil
+                let when = (shifted ?? base.addingTimeInterval(Double(parts.days) * 86_400)).addingTimeInterval(parts.seconds)
+                offsets.append(when.timeIntervalSince(start.date))
             }
         }
 
@@ -133,7 +142,7 @@ public enum CalendarFile {
             timeZone: isAllDay || (start.isUTC && recurrence == nil) ? nil : start.zone,
             location: first("LOCATION").map { unescape($0.value) }.flatMap { $0.isEmpty ? nil : $0 },
             notes: first("DESCRIPTION").map { unescape($0.value) }.flatMap { $0.isEmpty ? nil : $0 },
-            url: url, recurrence: recurrence, alarmOffsets: offsets
+            url: url, recurrence: recurrence, alarmOffsets: offsets, alarmDates: alarmDates
         )
     }
 
@@ -222,6 +231,8 @@ public enum CalendarFile {
         var any = false
         for character in text {
             if character.isNumber {
+                // Nine digits at most: no real duration is longer, and the sums can't overflow.
+                guard number.count < 9 else { return nil }
                 number.append(character)
                 continue
             }

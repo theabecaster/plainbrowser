@@ -238,6 +238,11 @@ nonisolated public enum CalendarKit {
         for offset in draft.alarmOffsets {
             if let alarm = alarm(offset) { _ = event.perform(NSSelectorFromString("addAlarm:"), with: alarm) }
         }
+        for date in draft.alarmDates {
+            if let alarm = RuntimeObjects.classCall("EKAlarm", "alarmWithAbsoluteDate:", date as NSDate) {
+                _ = event.perform(NSSelectorFromString("addAlarm:"), with: alarm)
+            }
+        }
         if let recurrence = draft.recurrence {
             guard let rule = rule(recurrence) else { return nil }
             _ = event.perform(NSSelectorFromString("addRecurrenceRule:"), with: rule)

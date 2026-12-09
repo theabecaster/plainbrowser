@@ -18,4 +18,8 @@ extension FixedChoices {
     /// of its own. Real invitations use 0 to 3 ("remind me again"); a file asking for more is
     /// saved as a download rather than filling the event with alerts.
     public static let calendarAlarmRepeatsMax = 10
+    /// The most alerts one calendar file may give its event, repeats included. Each is built on
+    /// the main thread with the Add to Calendar sheet, so the work stays small whatever the file
+    /// holds; real invitations have one to three. More, and the file is saved as a download.
+    public static let calendarAlarmsMax = 20
 }

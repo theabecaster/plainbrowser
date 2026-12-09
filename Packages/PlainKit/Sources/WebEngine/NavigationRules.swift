@@ -197,11 +197,23 @@ nonisolated enum NavigationRules {
 
     /// A download file name that is safe to write: no path separators, no leading dots, not empty.
     static func sanitizedFilename(_ name: String) -> String {
-        let cleaned = name
+        // One path component: no folder separator, and no control character (a line break or a
+        // NUL in a name a server sent).
+        let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.map {
+            CharacterSet.controlCharacters.contains($0) ? "_" : $0
+        }))
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
             .trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
-        return cleaned.isEmpty ? "download" : String(cleaned.prefix(200))
+        guard !cleaned.isEmpty else { return "download" }
+        // At most 200 bytes, cut between characters: a file name may be 255 bytes, and a kind's
+        // extension may still be added.
+        var short = ""
+        for character in cleaned {
+            guard short.utf8.count + character.utf8.count <= 200 else { break }
+            short.append(character)
+        }
+        return short
     }
 }
 

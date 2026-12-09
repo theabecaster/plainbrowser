@@ -51,6 +51,34 @@ struct SystemFileTests {
         #expect(SystemFileRules.kind(mimeType: "text/plain", filename: nil, url: url) == nil)
     }
 
+    /// A name the server sent is one safe name, whatever it holds.
+    @Test func aServersNameIsOneSafeName() {
+        for raw in ["../../x.ics", "/tmp/evil.ics", "a\nb.ics", "..", "a\u{0}b.vcf"] {
+            let name = SystemFileRules.filename(raw, kind: .calendar, mimeType: "text/calendar")
+            #expect(!name.contains("/") && name != ".." && name != ".", "\(raw)")
+            #expect(!name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }, "\(raw)")
+            #expect((name as NSString).lastPathComponent == name)
+        }
+        // A long name is cut by bytes, between characters, leaving room for the extension.
+        let long = SystemFileRules.filename(String(repeating: "日", count: 90) + ".ics", kind: .calendar, mimeType: nil)
+        #expect(long.utf8.count <= 205)
+        #expect(long.hasSuffix(".ics"))
+    }
+
+    /// `../../x.ics` from the server is saved inside Downloads, never beside it.
+    @Test func aTraversingNameStaysInItsFolder() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        harness.host.systemSheetShows = false
+        let tab = try await Self.page(in: harness)
+        _ = try await harness.evaluate("location.href = '/escape'; 0", in: tab)
+        try await waitUntil("download end") { !harness.host.endedDownloads.isEmpty }
+        let file = try #require(harness.host.endedDownloads[0].fileURL)
+        #expect(file.deletingLastPathComponent().lastPathComponent == "Downloads")
+        #expect(!file.lastPathComponent.contains("/"))
+        #expect(!FileManager.default.fileExists(atPath: harness.directory.deletingLastPathComponent().appending(path: "x.ics").path))
+    }
+
     @Test func aSavedFileKeepsItsKindsName() {
         #expect(SystemFileRules.filename("invite", kind: .calendar, mimeType: "text/calendar") == "invite.ics")
         #expect(SystemFileRules.filename("Ada.VCF", kind: .contact, mimeType: nil) == "Ada.VCF")
@@ -218,6 +246,7 @@ struct SystemFileTests {
             case "/two": .data(twoEvents, type: "text/calendar")
             case "/ada.vcf": .data(card, type: "text/plain")
             case "/chair.usdz": .data(model, type: "model/vnd.usdz+zip")
+            case "/escape": .data(event, type: "text/calendar", headers: ["Content-Disposition": "attachment; filename=\"../../x.ics\""])
             case "/blob": .html("""
                 <!doctype html><title>Blob</title>
                 <a id=save download="event.ics">Add to Calendar</a>

@@ -43,7 +43,9 @@ nonisolated enum SystemFileRules {
     }
 
     /// `name` with its kind's extension when it has none, so a saved file opens in Quick Look.
-    static func filename(_ name: String, kind: SystemFileKind, mimeType: String?) -> String {
+    static func filename(_ raw: String, kind: SystemFileKind, mimeType: String?) -> String {
+        // Whatever the server sent, a single safe name: it is joined to a fresh folder of its own.
+        let name = NavigationRules.sanitizedFilename(raw)
         let ext = (name as NSString).pathExtension.lowercased()
         if extensions[ext] == kind { return name }
         switch kind {
@@ -141,14 +143,18 @@ nonisolated public struct SystemFileReader: Sendable {
         }
     }
 
+    /// The file's size; when it can't be read, too big for any limit (never read on a guess).
     nonisolated static func size(of file: URL) -> Int {
-        (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+        (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? .max
     }
 
     /// The file's bytes when it is at most `limit`. Disk work: callers are off the main thread.
     nonisolated static func contents(of file: URL, limit: Int) -> Data? {
-        guard size(of: file) <= limit else { return nil }
-        return try? Data(contentsOf: file)
+        // Read at most one byte past the limit, whatever the file's size says (or fails to).
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit else { return nil }
+        return data
     }
 }
 

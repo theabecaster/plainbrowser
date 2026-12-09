@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Calendar, contact and AR files, what review left (2026-12-09, web-content-fixes):** on
+  branch `web-content-fixes`, one line each (docs/decisions.md, "Calendar, contact and AR files"):
+  - A contact card with thousands of fields (5 MB of `EMAIL:` lines) passes the size limit and
+    lays out slowly in the New Contact sheet; a cap on fields per card would bound it.
+  - Plain sets itself as the Add to Calendar sheet's presentation delegate, which may skip
+    EventKitUI's own "discard changes?" question on a swipe down; check on a device.
+  - Quick Look's 3D and AR views are untested: the simulator shows the model's file card.
+  - A file's own VTIMEZONE is checked by its offsets and whether it keeps daylight time, not by
+    its transition dates: a zone named `America/New_York` whose file moves the change to April
+    still shows by the system's dates. Running the file's own rules is past this lane's size.
+  - A `.reality` name served with a `.usdz` type skips the USD first-file check; Quick Look then
+    shows any zip's file card (no harm, but not a model).
+
 - **Large Content Viewer on the bar (2026-12-09):** built on branch `shell-fixes`, for the next
   TestFlight once merged. From the feature gap audit, section 2: at the accessibility text sizes a
   long press on any glyph in the bars and the address pill (Back, Forward, Messages, Tabs, New

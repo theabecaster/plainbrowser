@@ -13648,14 +13648,28 @@ what the sheet needs (feature-gap audit, section 3, row 8).
   process and needs no calendar access, so there is no prompt; the event is added only when the
   person taps Add. A file Plain can't show faithfully (two or more events, a cancellation,
   exceptions or extra dates, an unknown time zone, a repeat rule the sheet can't hold, such as
-  every second week on two days, whose dates depend on the week's first day) is saved as a normal
-  download: never an event that is wrong. A time in UTC shows in the device's zone; a repeating
+  every second week on days other than the start's, whose dates depend on the week's first day)
+  is saved as a normal download: never an event that is wrong. So is a file that is broken or
+  unclear: a date that doesn't exist (February 30, 25 o'clock, a time daylight saving skips), an
+  end before the start, an end and a length both, an all-day length with hours, a start, end or
+  repeat rule given twice, a line that can't be read (a parameter given twice among them), a
+  component closed out of order, a file cut short, a duration outside RFC 5545's grammar or past
+  100 years, an empty day list, a repeat
+  whose UNTIL is a date on a timed event (or the reverse), an alert whose trigger can't be read, a
+  reply or counter-proposal (METHOD other than PUBLISH or REQUEST), more than
+  `calendarAlarmsMax` (20) alerts in all, and a zone the file defines itself (VTIMEZONE) in a way
+  that disagrees with the system's zone of that name: the system's winter and summer offsets must
+  be among the file's, and both must have daylight saving or neither (only a daylight part that
+  repeats counts: Brazil's ended in 2019). Plain doesn't run the file's own transition dates
+  (docs/feedback.md, Open). A time in UTC shows in the device's zone; a repeating
   one keeps UTC, so each repeat is the moment the file means. Days and weeks in a duration are
   calendar days in the event's zone, so a one-day event stays one day across daylight saving.
   Alerts: "1 day before" a single event is the same clock time the day before; on a repeating
   event it is 24 hours before each repeat, as Calendar's own alerts are. An alert at a set moment
   stays one alert at that moment, even on a repeating event. An alert that repeats ("again 5
   minutes later, twice") is added as each of its alerts, at most `calendarAlarmRepeatsMax` (10).
+  An all-day event's "before the end" counts from the end of its last day. An email or program
+  alert can't be a Calendar alert: that alert is left out, and the event is the same.
 - **Contact:** one card per file, read by `CNContactVCardSerialization`; the sheet is
   `CNContactViewController(forNewContact:)`, which adds nothing until Done. Two or more cards are
   saved as a download.
@@ -13667,7 +13681,13 @@ what the sheet needs (feature-gap audit, section 3, row 8).
   so launch pays nothing; `scripts/check.sh` blocks importing them. Quick Look is already linked.
 - **Limits:** `FixedChoices.calendarFileMaxBytes` (1 MB), `contactFileMaxBytes` (5 MB),
   `arModelMaxBytes` (200 MB). Past a limit, or when the sheet can't show, the file is saved as a
-  normal download.
+  normal download. A file is read at most one byte past its limit, whatever its size says.
+- **File names:** the name a server sends is made one safe name (no `/`, no control characters,
+  no leading dots, at most 200 bytes) before it is joined to a fresh folder of the download's own;
+  `../../x.ics` is
+  saved as `_.._x.ics` inside it. A file a sheet was showing is deleted when the sheet closes; one
+  left by a scene that went away is removed with the rest of the staging folder at the next launch
+  (`DownloadCoordinator.load`).
 - **Testing:** detection, the reader, the calendar parser and every fallback are unit-tested; the
   UI tests open the real Add to Calendar sheet, the real new-contact sheet and Quick Look with a
   real model in the simulator (`WebContentTests`). The simulator's Quick Look shows the model's
@@ -13680,20 +13700,28 @@ Owner: strip known tracking parameters from links the person copies or shares; s
 navigations only where it is safe; one list with its source; no setting (feature-gap audit,
 section 3, row 5).
 
-- **One list:** `FixedChoices+LinkTracking.swift`. Click identifiers (`gclid`, `fbclid`,
-  `msclkid` and 30 more, from Brave's query filter, which Firefox's and DuckDuckGo's lists match
-  closely) are tied to the person who clicked. Campaign tags (`utm_*`, Matomo's, Piwik's, Adobe's,
-  Mailchimp's campaign, `_gl`) say where a link came from. Share ids (`si` on YouTube and Spotify,
-  `igsh` on Instagram) name who pressed Share and go only on those sites. `mkt_tok` stays: Marketo's
-  unsubscribe pages need it.
+- **One list:** `FixedChoices+LinkTracking.swift`, from Brave's query filter (which Firefox's and
+  DuckDuckGo's lists match closely) and Firefox's Copy Clean Link list. Ad click identifiers
+  (`gclid`, `fbclid`, `msclkid` and 10 more) are tied to the person who clicked an ad. Email and
+  affiliate identifiers (`mc_eid`, `_hsenc`, `_branch_match_id` and 17 more) name the reader.
+  Campaign tags (Google Analytics' twelve `utm_` names, listed one by one, plus Matomo's, Piwik's,
+  Adobe's, Mailchimp's campaign and `_gl`) say where a link came from. Share ids (`si` on YouTube
+  and Spotify, `igsh` on Instagram) name who pressed Share and go only on those sites. `mkt_tok`
+  stays: Marketo's unsubscribe pages need it.
+- **Exactly the listed names** (after decoding `%5F` and the like): a site's own `GCLID`, or a
+  map's `utm_zone` (a Universal Transverse Mercator zone), stays.
+- **Never changed:** a signed address (`signature`, `sig`, `X-Amz-Signature`, `X-Goog-Signature`,
+  `oauth_signature`, `hmac`, `token`, `Key-Pair-Id`, in any case: `linkSignatureParameters`),
+  since its signature covers the query as written; a relative address; anything not http or https.
 - **Clean copy and share:** every Copy Link and Share Plain offers (the link menu, the page sheet's
   Copy Link and Share, the address field's Copy, the tab gallery, Post View, a message card's Copy
-  Link) removes all three kinds. Only those names go: every other parameter keeps its value, order
+  Link) removes all four kinds. Only those names go: every other parameter keeps its value, order
   and encoding; an address with nothing to remove is unchanged.
-- **Navigations: click identifiers only, and only loads Plain starts itself:** a link another app
-  opens in Plain (as Safari does for links from Mail and Messages), and an address pasted or typed
-  into the field (a search is never changed). Campaign tags stay in navigations: sites read them
-  for their own counts, and they don't identify anyone.
+- **Navigations: ad click identifiers only, and only loads Plain starts itself:** a link another
+  app opens in Plain (as Safari does for links from Mail and Messages), and an address pasted or
+  typed into the field (a search is never changed). Email and affiliate identifiers stay: an
+  unsubscribe or preference page (HubSpot, Mailchimp, MailerLite) and a Branch deep link need
+  them. Campaign tags stay: sites read them for their own counts, and they don't identify anyone.
 - **Not stripped from a page's own links or redirects.** Rewriting a tap inside a page would change
   the request the site made: a universal link's handoff, a redirect that checks its own address,
   a sign-in flow's state. So taps, redirects and the search engine's own result links load as the

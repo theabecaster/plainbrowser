@@ -73,7 +73,8 @@ private final class SystemSheetWatcher: NSObject, UIAdaptivePresentationControll
 
     func finish(_ controller: UIViewController) {
         guard let presenter = controller.presentingViewController else { return end() }
-        presenter.dismiss(animated: true) { [weak self] in self?.end() }
+        // Held until the dismissal ends, even when the sheet (which holds the watcher) goes first.
+        presenter.dismiss(animated: true) { self.end() }
     }
 
     private func end() {
@@ -86,7 +87,7 @@ private final class SystemSheetWatcher: NSObject, UIAdaptivePresentationControll
 /// AR Quick Look for a model a page sent: Quick Look shows a `.usdz` or `.reality` file in AR, or
 /// as an object where the device has no AR. The file is the download's own, deleted when it closes.
 private final class ModelPreviewController: QLPreviewController, QLPreviewControllerDataSource {
-    private let file: URL
+    nonisolated private let file: URL
 
     init(file: URL, watcher: SystemSheetWatcher) {
         self.file = file
@@ -101,7 +102,7 @@ private final class ModelPreviewController: QLPreviewController, QLPreviewContro
     nonisolated func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
 
     nonisolated func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-        MainActor.assumeIsolated { file as NSURL }
+        file as NSURL
     }
 }
 

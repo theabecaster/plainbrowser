@@ -16,10 +16,21 @@ import Testing
         #expect(clean("https://example.com/path?utm_campaign=x#frag") == "https://example.com/path#frag")
     }
 
-    @Test func navigationRemovesOnlyClickIds() {
+    @Test func navigationRemovesOnlyAdClickIds() {
         let url = "https://shop.example/item?utm_source=ad&gclid=Cj0K&color=red"
         #expect(clean(url, .navigation) == "https://shop.example/item?utm_source=ad&color=red")
         #expect(clean("https://example.com/?utm_source=x", .navigation) == "https://example.com/?utm_source=x")
+        // Unsubscribe and preference pages, and deep links, load with their identifiers.
+        for page in [
+            "https://hs-123.hubspot.com/hs/manage-preferences/unsubscribe-all?_hsenc=p2A&_hsmi=987",
+            "https://example.us1.list-manage.com/unsubscribe?u=abc&id=def&mc_eid=123",
+            "https://unsubscribe.mailerlite.com/unsubscribe/1?ml_subscriber=4&ml_subscriber_hash=de",
+            "https://example.app.link/route?_branch_match_id=123",
+        ] {
+            #expect(clean(page, .navigation) == page)
+        }
+        // Shared, they go: they would name the person to everyone who opens the link.
+        #expect(clean("https://example.us1.list-manage.com/unsubscribe?u=abc&mc_eid=123") == "https://example.us1.list-manage.com/unsubscribe?u=abc")
     }
 
     @Test func untouchedAddressesComeBackAsTheyWere() {
@@ -37,9 +48,41 @@ import Testing
         #expect(clean("https://example.com/s?q=%E2%9C%93+ok&fbclid=1&b=a%26b&a=") == "https://example.com/s?q=%E2%9C%93+ok&b=a%26b&a=")
     }
 
-    @Test func namesMatchWhateverTheirCaseOrEncoding() {
-        #expect(clean("https://example.com/?UTM_Source=x&FBCLID=1&hsCtaTracking=2&keep=1") == "https://example.com/?keep=1")
+    /// Names match exactly as the lists write them (decoded): a site's own `GCLID` stays.
+    @Test func namesMatchExactlyAsListed() {
+        #expect(clean("https://example.com/?UTM_Source=x&FBCLID=1&hsCtaTracking=2&keep=1") == "https://example.com/?UTM_Source=x&FBCLID=1&keep=1")
+        #expect(clean("https://example.com/?GCLID=1&gclid=2", .navigation) == "https://example.com/?GCLID=1")
         #expect(clean("https://example.com/?utm%5Fsource=x&keep=1") == "https://example.com/?keep=1")
+    }
+
+    /// Only Google Analytics' own `utm_` names: a map's `utm_zone` is a place, not a campaign.
+    @Test func onlyTheListedCampaignNamesGo() {
+        #expect(clean("https://maps.example.com/convert?utm_zone=18N&utm_easting=585628&utm_source=x") == "https://maps.example.com/convert?utm_zone=18N&utm_easting=585628")
+        #expect(clean("https://example.com/?utm_social-type=x&utm_id=1&utm_reader=2") == "https://example.com/")
+    }
+
+    /// A signed address is never changed: its signature covers the query as written.
+    @Test func signedAddressesStayWhole() {
+        for signed in [
+            "https://example.test/download?file=report&gclid=abc&signature=S",
+            "https://bucket.s3.amazonaws.com/f.pdf?X-Amz-Algorithm=A&fbclid=abc&X-Amz-Signature=dead",
+            "https://storage.googleapis.com/b/f?utm_source=app&X-Goog-Signature=beef",
+            "https://api.example.com/cb?oauth_signature=x&fbclid=1",
+            "https://d1.cloudfront.net/f?Expires=1&Signature=s&Key-Pair-Id=k&utm_source=x",
+            "https://example.blob.core.windows.net/c/f?sv=1&sig=abc&utm_source=x",
+            "https://example.com/reset?token=abc&utm_source=mail",
+        ] {
+            #expect(clean(signed) == signed, "\(signed)")
+            #expect(clean(signed, .navigation) == signed, "\(signed)")
+        }
+    }
+
+    /// A relative address is left whole; a host's trailing dot is the same site.
+    @Test func relativeAddressesAndTrailingDots() {
+        let relative = URL(string: "/watch?v=1&fbclid=abc", relativeTo: URL(string: "https://example.com")!)!
+        #expect(LinkTracking.cleaned(relative, for: .navigation) == relative)
+        #expect(clean("https://youtube.com./watch?v=1&si=abc") == "https://youtube.com./watch?v=1")
+        #expect(clean("https://example.com/?&fbclid=1") == "https://example.com/")
     }
 
     @Test func shareIdsGoOnlyOnTheirOwnSites() {

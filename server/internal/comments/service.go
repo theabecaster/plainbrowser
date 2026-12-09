@@ -99,6 +99,12 @@ type Service struct {
 	// OwnerPush queues the owner's "New report" push after a report commits
 	// (moderation 6.1, the shared 10-minute cap). Nil: no push.
 	OwnerPush func(ctx context.Context) error
+	// Hold is the automatic hold's rule (moderation §5.5), tried after a
+	// report commits. Zero: off.
+	Hold HoldRule
+	// ReportStored is called after a report commits (the alert job's
+	// wake). It must not block. Nil: nothing.
+	ReportStored func()
 
 	mu           sync.RWMutex
 	words        *wordFilter         // the word filter

@@ -424,3 +424,37 @@ func TestReviewSignIns(t *testing.T) {
 		}
 	}
 }
+
+func TestReportAlertSettings(t *testing.T) {
+	base := func(extra map[string]string) map[string]string {
+		m := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	// Unset: no address, the defaults.
+	c, err := Load(env(base(nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ReportAlertEmail != "" || c.ReportAlerts != DefaultReportAlerts() || c.ReportAlerts.HoldReporters != 3 {
+		t.Fatalf("defaults: %+v", c.ReportAlerts)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_REPORT_ALERT_EMAIL": "ops@plainbrowser.com", "PLAIN_AUTO_HOLD_REPORTERS": "0"})))
+	if err != nil || c.ReportAlertEmail != "ops@plainbrowser.com" || c.ReportAlerts.HoldReporters != 0 {
+		t.Fatalf("set: %v %+v", err, c)
+	}
+	// Refused, naming the variable and never echoing the value.
+	for name, v := range map[string]string{"PLAIN_REPORT_ALERT_EMAIL": "Ops <secret-a@x.com>", "PLAIN_AUTO_HOLD_REPORTERS": "1"} {
+		for _, bad := range []string{v, "secret-b,x@y.com"} {
+			if name == "PLAIN_AUTO_HOLD_REPORTERS" && bad != v {
+				bad = "-2"
+			}
+			_, err := Load(env(base(map[string]string{name: bad})))
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "secret") {
+				t.Fatalf("%s=%q: %v", name, bad, err)
+			}
+		}
+	}
+}

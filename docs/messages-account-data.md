@@ -333,7 +333,7 @@ The Railway account has a hard $20 a month cap and today costs about $8 (review 
 
 Cost: Postgres storage on Railway is about $0.25 per GB a month. The worst case of the whole-server
 cap is 8 GiB, about $2 a month; a realistic tester base (200 accounts, a few MiB each) is well
-under $0.25. Writes are one small request per queue batch per device.
+under $0.25. At the 5,000-account cap (2026-12-09) the 8 GiB server cap is 1.6 MiB an account on average, so `history_space` can fire before the account cap does. Writes are one small request per queue batch per device.
 
 **Media.** Plain sends no photo or video messages yet; the only attachments are card pictures
 (at most 2 MB, deleted 30 days after upload, api §9). A restored card keeps its sealed 2 KiB

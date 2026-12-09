@@ -64,14 +64,24 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with a change to the configuration or the
+// dependencies before the start.
+func newEnvWith(t *testing.T, change func(*config.Config, *app.Deps)) *env {
+	t.Helper()
 	e := &env{t: t, clock: clock.NewFake(t0), logs: &syncBuffer{}}
 	e.bucket = bucket.NewMemory(e.clock.Now)
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 32,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
 		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com"}
-	a, err := app.Start(context.Background(), cfg, app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)),
-		Clock: e.clock, Bucket: e.bucket, ManualJobs: true})
+	deps := app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock, Bucket: e.bucket, ManualJobs: true}
+	if change != nil {
+		change(&cfg, &deps)
+	}
+	a, err := app.Start(context.Background(), cfg, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

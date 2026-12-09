@@ -786,9 +786,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         wantsHorizontalBars ? .disabled : .automatic
     }
 
-    /// Light over the private start screen, which is always drawn dark; otherwise the system's.
+    /// Light over the private start screen, which is always drawn dark; otherwise the system's,
+    /// also where the side pane's paper is under the status items (`holdsStatusItems`).
     override public var preferredStatusBarStyle: UIStatusBarStyle {
-        tabsUI.prefersLightStatusBar ? .lightContent : .default
+        tabsUI.prefersLightStatusBar && !sidePaneUI.holdsStatusItems ? .lightContent : .default
     }
 
     /// Hidden while the top bar is collapsed where the status items share its row (the Duo's

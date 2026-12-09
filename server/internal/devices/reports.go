@@ -269,6 +269,9 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if err := s.ownerPush(context.WithoutCancel(ctx), "New report", true); err != nil {
 			s.Log.Error("report", "kind", "owner_push")
 		}
+		if s.ReportStored != nil {
+			s.ReportStored()
+		}
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"report_id": req.ReportID, "status": "received"})
 	return nil

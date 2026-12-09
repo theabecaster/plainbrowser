@@ -29,7 +29,12 @@ func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]st
 	now := e.Clock.Now()
 	switch arg(1) {
 	case "show":
+		if e.JSON {
+			return e.commentsShowJSON(ctx, arg(2))
+		}
 		return e.commentsShow(ctx, arg(2))
+	case "held":
+		return e.commentsHeld(ctx)
 	case "hold", "remove", "restore":
 		id, err := ids.Parse(arg(2))
 		if err != nil {
@@ -41,8 +46,8 @@ func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]st
 			err = comments.Hold(ctx, e.Pool, id)
 		case "remove":
 			n, perr := strconv.Atoi(flags["rule"])
-			if perr != nil || n < 1 || n > 10 {
-				return errors.New("--rule <1-10> is needed")
+			if perr != nil || n < 1 || n > maxRule {
+				return errors.New("--rule <1-11> is needed")
 			}
 			rule = &n
 			err = comments.Remove(ctx, e.Pool, id, now)

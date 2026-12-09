@@ -716,18 +716,25 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         render()
         let save = ShareSave(place: place, url: url, title: content.title, savedAt: Date())
         sendTask = Task { [weak self] in
-            let saved = await Task.detached(priority: .userInitiated) { (try? saves.save(save)) != nil }.value
+            let failure: String? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try saves.save(save)
+                    return nil
+                } catch {
+                    return Self.notSavedLine(error)
+                }
+            }.value
             guard let self else { return }
             self.sending = false
             self.saving = false
-            guard saved else {
+            if let failure {
                 // Nothing of it is left. Say so above the link, where the eye is, and keep both.
-                self.notice.show(Self.notSavedLine)
+                self.notice.show(failure)
                 Haptic.failed.playOutcome(in: self.view)
                 self.grid.scrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
                 self.render()
                 self.grid.collectionViewLayout.invalidateLayout()
-                UIAccessibility.post(notification: .announcement, argument: Self.notSavedLine)
+                UIAccessibility.post(notification: .announcement, argument: failure)
                 return
             }
             self.finish(
@@ -879,6 +886,17 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         Signposts.signposter.emitEvent(Signposts.messagesSharePick, "\(now ? "pick" : "unpick")")
         (collectionView.cellForItem(at: indexPath) as? TargetCell)?.setPicked(now, animated: true)
         render()
+        if now { reveal(indexPath) }
+    }
+
+    /// A face the rising composer would cover scrolls up above it, so the pick stays in sight
+    /// (the accessibility sizes, where the save tiles push the faces low).
+    private func reveal(_ indexPath: IndexPath) {
+        view.layoutIfNeeded()
+        guard let frame = grid.layoutAttributesForItem(at: indexPath)?.frame else { return }
+        let bottom = grid.contentOffset.y + grid.bounds.height - grid.adjustedContentInset.bottom
+        guard frame.maxY > bottom else { return }
+        grid.scrollToItem(at: indexPath, at: .bottom, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
@@ -929,7 +947,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// The session ended on the server.
     static let signInAgain = "Open Plain and sign in again to send this."
     /// A save that could not be written.
-    static let notSavedLine = "Couldn't save this. Free up space on your iPhone, then try again."
+    /// Space is named only when the system said it ran out; otherwise just try again.
+    nonisolated static func notSavedLine(_ error: any Error) -> String {
+        let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+            || (error as NSError).domain == NSPOSIXErrorDomain && [Int(ENOSPC), Int(EDQUOT)].contains((error as NSError).code)
+        return full ? "Couldn't save this. Free up space on your iPhone, then try again." : "Couldn't save this. Try again."
+    }
     /// The tiles' names: the page sheet's "Read Later", the keyboard's "Add to Favorites".
     static func saveTitle(_ place: ShareSave.Place) -> String {
         place == .readingList ? "Read Later" : "Add to Favorites"

@@ -274,7 +274,7 @@ enum DurableWrite {
         let tmp = dir.appending(path: ShareSaveInbox.tmpPrefix + "\(ms)-" + UUID().uuidString.lowercased())
         do {
             try write(data, to: tmp)
-            guard rename(tmp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            guard rename(tmp.path, url.path) == 0 else { throw failure() }
         } catch {
             unlink(tmp.path)
             throw error
@@ -288,23 +288,32 @@ enum DurableWrite {
         }
     }
 
+    /// Out of space only when the system says so (the sheet then asks to free some); any other
+    /// failure is just "not saved".
+    private static func failure(_ code: Int32 = errno) -> CocoaError {
+        CocoaError(code == ENOSPC || code == EDQUOT ? .fileWriteOutOfSpace : .fileWriteUnknown)
+    }
+
     private static func write(_ data: Data, to url: URL) throws {
         let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        guard fd >= 0 else { throw failure() }
         defer { close(fd) }
+        var cause: Int32 = 0
         let written = data.withUnsafeBytes { buffer -> Bool in
             var offset = 0
             while offset < buffer.count {
                 let n = Foundation.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
                 if n < 0 {
                     if errno == EINTR { continue }
+                    cause = errno
                     return false
                 }
                 offset += n
             }
             return true
         }
-        guard written, fsync(fd) == 0 else { throw CocoaError(.fileWriteOutOfSpace) }
+        guard written else { throw failure(cause) }
+        guard fsync(fd) == 0 else { throw failure() }
         #if os(iOS)
         // Readable by the app after the first unlock, as Messages' shared files.
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)

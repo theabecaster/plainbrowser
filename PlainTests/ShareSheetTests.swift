@@ -96,15 +96,16 @@ final class ShareSheetTests: XCTestCase {
     private final class Saves: ShareSaving, @unchecked Sendable {
         private let lock = NSLock()
         private var records: [ShareSave] = []
-        private var failing = false
+        private var failing: CocoaError.Code?
         var saved: [ShareSave] { lock.withLock { records } }
-        var fails: Bool {
+        /// The error the next saves throw; nil saves.
+        var fails: CocoaError.Code? {
             get { lock.withLock { failing } }
             set { lock.withLock { failing = newValue } }
         }
         func save(_ save: ShareSave) throws {
             try lock.withLock {
-                if failing { throw CocoaError(.fileWriteOutOfSpace) }
+                if let failing { throw CocoaError(failing) }
                 records.append(save)
             }
         }
@@ -424,16 +425,22 @@ final class ShareSheetTests: XCTestCase {
         let (sheet, _) = try await sheet(.signedOut)
         var closed: Bool?
         sheet.close = { closed = $0 }
-        saves.fails = true
+        saves.fails = .fileWriteOutOfSpace
         sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
-        XCTAssertEqual(sheet.notice.label.text, ShareViewController.notSavedLine)
+        XCTAssertEqual(sheet.notice.label.text, "Couldn't save this. Free up space on your iPhone, then try again.")
         XCTAssertFalse(sheet.notice.isHidden || sheet.cancelButton.isHidden)
         XCTAssertTrue(sheet.readLaterButton.isEnabled && sheet.favoriteButton.isEnabled)
         XCTAssertNil(closed)
         window?.layoutIfNeeded()
         capture("share-save-failed")
-        saves.fails = false
+        // Any other failure never blames space.
+        saves.fails = .fileWriteUnknown
+        sheet.favoriteButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.notice.label.text, "Couldn't save this. Try again.")
+        XCTAssertNil(closed)
+        saves.fails = nil
         sheet.readLaterButton.sendActions(for: .primaryActionTriggered)
         await sheet.sendTask?.value
         XCTAssertEqual(saves.saved.count, 1)
@@ -613,6 +620,10 @@ final class ShareSheetTests: XCTestCase {
         let bounds = large.view.bounds
         XCTAssertTrue(bounds.contains(large.sendButton.convert(large.sendButton.bounds, to: large.view)))
         XCTAssertTrue(bounds.contains(large.cancelButton.convert(large.cancelButton.bounds, to: large.view)))
+        // The save tiles push the faces low: the picked face scrolls up clear of the composer.
+        let face = try XCTUnwrap(large.grid.layoutAttributesForItem(at: IndexPath(item: 0, section: ShareViewController.targetsSection)))
+        let faceBottom = large.grid.convert(face.frame, to: large.view).maxY
+        XCTAssertLessThanOrEqual(faceBottom, large.composer.convert(large.composer.bounds, to: large.view).minY + 1)
         capture("share-se-ax3")
     }
 
@@ -871,7 +882,7 @@ final class ShareSheetTests: XCTestCase {
         window?.layoutIfNeeded()
         capture("saves-saved")
         let (failing, _) = try await sheet(.signedOut, size: nil, style: nil, category: nil)
-        saves.fails = true
+        saves.fails = .fileWriteOutOfSpace
         failing.readLaterButton.sendActions(for: .primaryActionTriggered)
         await failing.sendTask?.value
         try await Task.sleep(for: .milliseconds(300))

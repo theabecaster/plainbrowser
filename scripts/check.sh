@@ -11,7 +11,8 @@
 #
 #   --wide          tier 1 also runs the Wide tests the change touches (iPad simulator)
 #   --dry-run       print what would run, and why; run nothing
-#   --host <name>   m6desk (default) or macdesk; PLAIN_TEST_HOST sets the default
+#   --host <name>   the test Mac: an alias from PLAIN_BUILD_HOSTS in scripts/local.env (mac1, mac2)
+#                   or its ssh name; default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans and quarantine.txt
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
@@ -24,9 +25,10 @@
 # Exit status: 0 when every test passed (FLAKY counts as passed, and is reported).
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
+source "${0:A:h}/lib/remote.zsh"
 
 tier=1 wide=0 dry=0 base="" lint=0 want_status=0 status_rev=HEAD
-host=${PLAIN_TEST_HOST:-m6desk}
+host=${PLAIN_TEST_HOST:-}
 while (( $# )); do
   case $1 in
     --merge) tier=2 ;;
@@ -37,7 +39,7 @@ while (( $# )); do
     --base) base=$2; shift ;;
     --lint) lint=1 ;;
     --status) want_status=1; [[ ${2:-} != -* && -n ${2:-} ]] && { status_rev=$2; shift; } ;;
-    -h|--help) sed -n '2,27p' $0; exit 0 ;;
+    -h|--help) sed -n '2,25p' $0; exit 0 ;;
     *) print -u2 "check.sh: unknown argument $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -93,7 +95,10 @@ for framework in $lazy_frameworks; do
 done
 (( lint )) && { print "check lint: ok"; exit 0; }
 
-[[ $host == m6desk || $host == macdesk ]] || { print -u2 "check.sh: --host is m6desk or macdesk (never this Mac)"; exit 2; }
+# host: the test Mac's alias, for what this prints; ssh_host: what ssh, rsync and the queue get.
+if [[ -z $host ]]; then hosts=$(build_hosts) || exit 2; host=${${(f)hosts}[1]%% *}; fi
+resolved=$(build_host $host) || { print -u2 "check.sh: --host is a test Mac (never this Mac)"; exit 2; }
+host=${resolved%% *} ssh_host=${resolved#* }
 lane=${PLAIN_LANE:-${ROOT:t}}
 [[ $lane =~ '^[A-Za-z0-9._-]+$' ]] || { print -u2 "check.sh: PLAIN_LANE must be letters, digits, . _ -"; exit 2; }
 
@@ -107,7 +112,7 @@ print "check: tier $tier${flag[$tier]}, $(jq '.files | length' <<<$plan) changed
 jq -r '.what[] | "  " + .' <<<$plan
 if (( tier == 2 )); then
   if [[ $(jq -r .perfAB <<<$plan) == true ]]; then
-    print "  perf A/B needed: app sources changed (scripts/perf-ab.sh origin/dev; docs/testing.md)"
+    print "  perf A/B needed: app sources changed (scripts/perf-ab.sh perf-baseline; it runs alongside, never holds a release; docs/testing.md)"
   else
     print "  perf A/B not needed: no app source changed"
   fi
@@ -145,7 +150,7 @@ rc=0
 joblog=$(mktemp -t plain-check)
 trap 'rm -f $joblog' EXIT
 # The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
-$queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
+$queue $ssh_host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
 lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 
@@ -153,7 +158,7 @@ out=build/check/$(date +%Y%m%d-%H%M%S)
 mkdir -p $out
 excl=(--exclude '*.xcresult')
 (( rc )) && excl=()
-rsync -az $excl "$host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
+rsync -az $excl "$ssh_host:plain-lanes/$lane/build/test/" "$out/" 2>/dev/null \
   || print -u2 "check.sh: could not copy the results from $host:plain-lanes/$lane/build/test"
 ln -sfn ${out:t} build/check/latest
 if [[ -s $out/flaky.txt ]]; then
@@ -180,6 +185,6 @@ print
 [[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY)|^  ' $out/summary.txt || true
 print "check: ${(U)result} (tier $tier) in $(( took / 60 ))m $(( took % 60 ))s on $host"
 print "  results: $out (summary.txt, logs$( (( rc )) && print ", result bundles"))"
-(( rc )) || print "  result bundles: $host:plain-lanes/$lane/build/test/"
+(( rc )) || print "  result bundles: on $host, ~/plain-lanes/$lane/build/test/"
 [[ $result == flaky ]] && print "  flaky tests are logged in build/flaky.log; one that flakes twice in a week goes in PlainUITests/quarantine.txt"
 exit $rc

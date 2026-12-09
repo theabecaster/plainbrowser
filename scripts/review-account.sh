@@ -12,7 +12,8 @@
 #                                                  stdin, without a deploy (run where `railway link`
 #                                                  points at plainbrowser-prod)
 #   scripts/review-account.sh bot-keychain <host>  copy plain-review-team into <host>'s login Keychain
-#                                                  (the Mac that runs `launchagent.sh --review`)
+#                                                  (the Mac that runs `launchagent.sh --review`): a
+#                                                  test Mac's alias (mac2) or an ssh host name
 #   scripts/review-account.sh reset [api]          delete the reviewer's account through the API, as the
 #                                                  app's Delete Account does (default api: production);
 #                                                  then run `railway ssh -- plain-server review setup`
@@ -84,9 +85,11 @@ railway)
 bot-keychain)
   host=${2:-}; [ -n "$host" ] || die "usage: bot-keychain <host>"
   have $TEAM || die "run generate first"
+  # A test Mac's alias (PLAIN_BUILD_HOSTS in scripts/local.env) becomes its ssh host.
+  ssh_host=$( (cd "${0:A:h:h}" && zsh scripts/lib/plain-remote.zsh --resolve "$host") 2>/dev/null) && ssh_host=${ssh_host#* } || ssh_host=$host
   print -r -- "add-generic-password -U -s $TEAM -a $(account_of $TEAM) -w $(code_of $TEAM)" |
-    ssh "$host" /usr/bin/security -i >/dev/null || die "could not write $host's Keychain (is the user logged in?)"
-  ssh "$host" /usr/bin/security find-generic-password -s $TEAM >/dev/null || die "$host does not show $TEAM"
+    ssh "$ssh_host" /usr/bin/security -i >/dev/null || die "could not write $host's Keychain (is the user logged in?)"
+  ssh "$ssh_host" /usr/bin/security find-generic-password -s $TEAM >/dev/null || die "$host does not show $TEAM"
   print "copied $TEAM to $host's login Keychain"
   ;;
 reset)

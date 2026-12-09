@@ -190,6 +190,10 @@ final class AutoFillCaptureTests: XCTestCase {
         XCTAssertTrue(reveal(app.buttons["autoFill.addCard"], in: app))
         pause(0.6)
         attachEveryScreen("autofill-settings-no-passcode")
+        // At the accessibility sizes the line is under the fold: the list's end shows it whole.
+        app.otherElements["settingsSheet"].swipeUp()
+        pause(0.6)
+        attachEveryScreen("autofill-settings-no-passcode-end")
     }
 
     /// Scrolls Settings until `element` is on screen (the accessibility text sizes push rows down).

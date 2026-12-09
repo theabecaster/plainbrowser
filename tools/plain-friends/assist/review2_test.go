@@ -14,7 +14,7 @@ import (
 // answer, cancels the call, and keeps nothing; dispatch re-checks consent.
 func TestRevocationDuringCall(t *testing.T) {
 	ctx := context.Background()
-	for _, how := range []string{"off", "new epoch", "deleted"} {
+	for _, how := range []string{"off", "older off", "deleted"} {
 		t.Run(how, func(t *testing.T) {
 			c := newClock()
 			started := make(chan struct{})
@@ -32,8 +32,8 @@ func TestRevocationDuringCall(t *testing.T) {
 			switch how {
 			case "off":
 				s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentOff, Epoch: 1})
-			case "new epoch":
-				consent(t, s, "acct", 2)
+			case "older off": // another device, its clock behind
+				s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentNo, Epoch: 0})
 			case "deleted":
 				s.ForgetAccount(ctx, "acct")
 			}
@@ -73,7 +73,8 @@ func TestDispatchRechecksConsent(t *testing.T) {
 	if id, _, err := s.reserve(context.Background(), question(c, "acct", "q"), req, c.Now()); err != nil || id != 0 {
 		t.Fatalf("reserved %d after off (%v)", id, err)
 	}
-	// The core's check, inside its own transaction.
+	// The core's check, inside its own transaction: a later yes, and a
+	// question from before the withdrawal.
 	consent(t, s, "acct", 2)
 	tx, _ := s.db.Begin()
 	defer tx.Rollback()
@@ -82,9 +83,9 @@ func TestDispatchRechecksConsent(t *testing.T) {
 	if ok, err := s.StillAuthorized(context.Background(), tx, q); !ok || err != nil {
 		t.Fatal("current consent not authorized")
 	}
-	q.Epoch = 1
+	q.Epoch = 0
 	if ok, _ := s.StillAuthorized(context.Background(), tx, q); ok {
-		t.Fatal("old epoch authorized")
+		t.Fatal("a question from before the withdrawal authorized")
 	}
 }
 
@@ -197,4 +198,24 @@ func TestStopWordsMatchScript(t *testing.T) {
 	}
 	check("helpStop", block("STOP_WORDS = {", "\n}\n"), helpStop)
 	check("smallTalkFiller", block("SMALLTALK_FILLER = {", "}"), smallTalkFiller)
+}
+
+// A consent table made before withdrawals were kept gets the column.
+func TestConsentTableUpgrade(t *testing.T) {
+	db := openDB(t)
+	if _, err := db.Exec(`CREATE TABLE assist_consent (account TEXT PRIMARY KEY, provider TEXT NOT NULL, state TEXT NOT NULL,
+		card_v INTEGER NOT NULL, epoch INTEGER NOT NULL, at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Exec(`INSERT INTO assist_consent VALUES ('acct', 'openai', 'yes', 1, 7, 0)`)
+	c := newClock()
+	s, err := New(db, Config{Answerer: &fakeAnswerer{}, Help: SeedSource{H: seedHelp(t)}, Logf: func(string, ...any) {}}, c.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := question(c, "acct", "where are my favorites")
+	q.Epoch = 7
+	if out, _ := s.Handle(context.Background(), q); !out.Send {
+		t.Fatal("an old yes was lost in the upgrade")
+	}
 }

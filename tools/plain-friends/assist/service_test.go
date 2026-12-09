@@ -52,11 +52,6 @@ func TestHandleDrops(t *testing.T) {
 			return q
 		}},
 		{name: "unknown build", mutate: func(cfg *Config) { cfg.Help = SeedSource{H: seedHelp(t), Build: 1} }, q: func(c *clock) Question { return question(c, "acct", "how do I open a private tab") }},
-		{name: "old epoch", q: func(c *clock) Question {
-			q := question(c, "acct", "how do I open a private tab")
-			q.Epoch = 0
-			return q
-		}},
 		{name: "other provider", q: func(c *clock) Question {
 			q := question(c, "acct", "how do I open a private tab")
 			q.Provider = ProviderAnthropic
@@ -169,55 +164,107 @@ func TestDangerPhrasesNeverReachProvider(t *testing.T) {
 	}
 }
 
+// Consent epochs are per device (time-based ms): see SetConsent.
 func TestConsentEpochs(t *testing.T) {
 	ctx := context.Background()
-	c := newClock()
-	f := &fakeAnswerer{}
-	s := newService(t, f, c, nil)
-	consent(t, s, "acct", 2)
-	if out, _ := s.Handle(ctx, question(c, "acct", "where are my favorites")); out.Send {
-		t.Fatal("epoch 1 question answered under epoch 2 consent")
+	ask := func(s *Service, c *clock, epoch int64) bool {
+		q := question(c, "acct", "where are my favorites")
+		q.Epoch = epoch
+		c.Add(time.Second)
+		q.Expires = c.Now().Add(5 * time.Second)
+		out, err := s.Handle(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Send
 	}
-	q := question(c, "acct", "where are my favorites")
-	q.Epoch = 2
-	if out, _ := s.Handle(ctx, q); !out.Send {
-		t.Fatal("current epoch not answered")
+	set := func(s *Service, state string, epoch int64) {
+		if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: state, CardV: 1, Epoch: epoch}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if th, _ := s.thread(ctx, "acct", 2, c.Now()); len(th) != 2 {
-		t.Fatalf("thread %d turns", len(th))
+	turns := func(s *Service) int {
+		var n int
+		s.db.QueryRow(`SELECT COUNT(*) FROM assist_turns WHERE account = 'acct'`).Scan(&n)
+		return n
 	}
-	// A stale consent (older epoch) changes nothing.
-	_ = s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentOff, Epoch: 1})
-	if th, _ := s.thread(ctx, "acct", 2, c.Now()); len(th) != 2 {
-		t.Fatal("stale off deleted the thread")
-	}
-	// A repeated yes keeps the thread.
-	consent(t, s, "acct", 2)
-	if th, _ := s.thread(ctx, "acct", 2, c.Now()); len(th) != 2 {
-		t.Fatal("repeated yes deleted the thread")
-	}
-	// Off deletes it and stops answers.
-	_ = s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: ConsentOff, Epoch: 2})
-	if th, _ := s.thread(ctx, "acct", 2, c.Now()); len(th) != 0 {
-		t.Fatal("off kept the thread")
-	}
-	q.Expires = c.Now().Add(5 * time.Second)
-	if out, _ := s.Handle(ctx, q); out.Send {
-		t.Fatal("answered after off")
-	}
-	// A new epoch yes starts an empty thread; a provider change is not a yes.
-	consent(t, s, "acct", 3)
-	q.Epoch = 3
-	if out, _ := s.Handle(ctx, q); !out.Send {
-		t.Fatal("epoch 3 not answered")
-	}
-	_ = s.SetConsent(ctx, "acct", Consent{Provider: ProviderGemini, State: ConsentYes, Epoch: 4})
-	if th, _ := s.thread(ctx, "acct", 3, c.Now()); len(th) != 0 {
-		t.Fatal("provider change kept the thread")
-	}
-	if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: "maybe", Epoch: 5}); err == nil {
-		t.Fatal("bad state accepted")
-	}
+	big := func(cfg *Config) { cfg.PerPersonMinute = 100; cfg.PerPersonDay = 100 }
+
+	t.Run("A yes, B yes later: A still answered", func(t *testing.T) {
+		c := newClock()
+		s := newService(t, &fakeAnswerer{}, c, big)
+		set(s, ConsentYes, 1000) // device A
+		set(s, ConsentYes, 2000) // device B
+		if !ask(s, c, 1000) || !ask(s, c, 2000) {
+			t.Fatal("a device that said yes is not answered")
+		}
+		if turns(s) != 4 {
+			t.Fatalf("thread %d turns", turns(s))
+		}
+		set(s, ConsentYes, 1500) // an older yes arriving late changes nothing
+		if !ask(s, c, 2000) {
+			t.Fatal("a late older yes broke the current one")
+		}
+	})
+	t.Run("B off: A dropped", func(t *testing.T) {
+		c := newClock()
+		s := newService(t, &fakeAnswerer{}, c, big)
+		set(s, ConsentYes, 1000)
+		set(s, ConsentYes, 2000)
+		ask(s, c, 1000)
+		set(s, ConsentOff, 3000) // device B turns AI Answers off
+		if turns(s) != 0 {
+			t.Fatal("off kept the thread")
+		}
+		if ask(s, c, 1000) || ask(s, c, 2000) {
+			t.Fatal("answered after off")
+		}
+		// A yes after the off works only for questions at or after it.
+		set(s, ConsentYes, 4000)
+		if ask(s, c, 1000) {
+			t.Fatal("a question older than the withdrawal was answered")
+		}
+		if !ask(s, c, 4000) {
+			t.Fatal("the new yes is not answered")
+		}
+	})
+	t.Run("off with an older clock still wins", func(t *testing.T) {
+		c := newClock()
+		s := newService(t, &fakeAnswerer{}, c, big)
+		set(s, ConsentYes, 5000) // device A, clock ahead
+		ask(s, c, 5000)
+		set(s, ConsentNo, 1000) // device B, clock behind
+		if turns(s) != 0 || ask(s, c, 5000) {
+			t.Fatal("an off with an older epoch did not win")
+		}
+		// The withdrawal epoch stays after a later yes.
+		set(s, ConsentYes, 3000)
+		if ask(s, c, 900) {
+			t.Fatal("a question older than the withdrawal was answered")
+		}
+		if !ask(s, c, 3000) {
+			t.Fatal("a yes after the withdrawal is not answered")
+		}
+	})
+	t.Run("provider change", func(t *testing.T) {
+		c := newClock()
+		s := newService(t, &fakeAnswerer{}, c, big)
+		set(s, ConsentYes, 1000)
+		ask(s, c, 1000)
+		if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderGemini, State: ConsentYes, Epoch: 2000}); err != nil {
+			t.Fatal(err)
+		}
+		if turns(s) != 0 || ask(s, c, 2000) {
+			t.Fatal("a yes for another provider kept the thread or answered for this one")
+		}
+	})
+	t.Run("bad state", func(t *testing.T) {
+		c := newClock()
+		s := newService(t, &fakeAnswerer{}, c, nil)
+		if err := s.SetConsent(ctx, "acct", Consent{Provider: ProviderOpenAI, State: "maybe", Epoch: 5}); err == nil {
+			t.Fatal("bad state accepted")
+		}
+	})
 }
 
 func TestThreadLimitsAndExpiry(t *testing.T) {

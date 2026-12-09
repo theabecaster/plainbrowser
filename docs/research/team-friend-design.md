@@ -419,9 +419,13 @@ The fallback is whichever of the first two passes second.
   reply, the app shows layer 1; the lead gets one line in the next digest. With retrieval and the
   thread, an answer is about 4K tokens in: **$4.75 per 10,000 answers** at $0.10 / $0.50.
 - **Consent the bot can check:** a yes, a no and turning AI Answers off each send a
-  `team_consent` body `{v, provider, card_v, state, epoch}`; the bot keeps the newest epoch per
-  account and drops a `team_q` whose epoch or provider is not the current yes. Off, or a new
-  epoch, deletes the person's AI thread at once. If the host variable changes provider, every
+  `team_consent` body `{v, provider, card_v, state, epoch}`. Epochs are per device (its clock,
+  ms), so the bot compares them this way: a no or off always becomes the current record and
+  raises the account's last withdrawal epoch; a yes becomes current only above the current
+  record's epoch. A `team_q` is answered only under a current yes for its provider and with an
+  epoch at least the last withdrawal epoch (kept after a later yes), so two devices that said yes
+  both work and a withdrawal on any device stops every older yes, failing closed when clocks
+  disagree. A withdrawal, or a yes for another provider, deletes the person's AI thread at once. If the host variable changes provider, every
   yes is stale and people get layer 1 until they agree to the new one.
 - **Interface:** one function, `answer(turns, articles, places) → {kind, text, place}`; provider
   and model are host variables; the eval harness calls the same function, so a switch is judged

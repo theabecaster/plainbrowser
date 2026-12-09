@@ -234,7 +234,7 @@ func TestMaintainWhenOff(t *testing.T) {
 // Finding 15: the per-minute limit holds across midnight.
 func TestPerMinuteAcrossMidnight(t *testing.T) {
 	c := newClock()
-	y, m, d := c.Now().UTC().Date()
+	y, m, d := c.Now().UTC().Date() // tomorrow: still ahead of the wall clock
 	c.t = time.Date(y, m, d, 23, 59, 50, 0, time.UTC)
 	f := &fakeAnswerer{}
 	s := newService(t, f, c, nil)

@@ -77,6 +77,24 @@ actor FakeServer: MessagesTransport {
     private var accounts: [String: Account] = [:]
     private var byID: [ID16: String] = [:]
     private var sessions: [String: (name: String, device: ID16?)] = [:]
+    /// Use Another Device's relay (wire §4D): joins by id, and the devices that can scan.
+    struct Join {
+        var name: String
+        var session: String
+        var kind: Int
+        var commit: String
+        var enc: String?
+        var blob: String?
+        var expires: UInt64
+    }
+
+    private(set) var joins: [String: Join] = [:]
+    private(set) var supportsJoins: Set<ID16> = []
+    /// Answers the next blob read with a corrupted blob (a server forging an answer).
+    private var forgesJoinBlob = false
+    func forgeJoinBlob() { forgesJoinBlob = true }
+    func expireJoins() { for id in joins.keys { joins[id]?.expires = 0 } }
+    func markSupportsJoins(_ device: ID16) { supportsJoins.insert(device) }
     private var conversations: [ID16: Conversation] = [:]
     /// `accepted(a, b)` as "a>b" (api §8). A DM's two members accept each other, unless
     /// `dmRequestsAtCreate`. A group add by someone not accepted makes the member's state a request.
@@ -662,6 +680,55 @@ actor FakeServer: MessagesTransport {
         if banned[session.name] != nil { return error(403, "account_banned") }
 
         switch (method, parts.count >= 2 ? parts[1] : "") {
+        case ("GET", "account") where path == "/v1/account/joins/status":
+            let live = me.devices.keys.filter { !signedOut.contains($0) }
+            let state = live.contains(where: supportsJoins.contains) ? "ready" : live.isEmpty ? "none" : "update"
+            return (200, ["can_join": state])
+        case ("POST", "account") where path == "/v1/account/joins":
+            guard session.device == nil else { return error(403, "forbidden") }
+            guard let id = body["join_id"] as? String, let kind = body["kind"] as? Int, let commit = body["commit"] as? String
+            else { return error(400, "malformed") }
+            let mine = joins.filter { $0.value.session == auth }.sorted { $0.value.expires < $1.value.expires }
+            if mine.count >= 2 { joins[mine[0].key] = nil }
+            joins[id] = Join(name: session.name, session: auth, kind: kind, commit: commit, expires: nowMs() + 600_000)
+            publish("join", ["join_id": id, "kind": kind, "expires_in_s": 600], to: me.devices.keys)
+            return (201, ["expires_in_s": 600])
+        case ("GET", "account") where path == "/v1/account/joins/mine/blob":
+            guard let (id, j) = joins.first(where: { $0.value.session == auth && $0.value.blob != nil && $0.value.expires > nowMs() })
+            else { return (204, nil) }
+            var blob = j.blob!
+            if forgesJoinBlob {
+                forgesJoinBlob = false
+                var raw = Base64URL.decode(blob)!
+                raw[raw.startIndex] ^= 1
+                blob = Base64URL.encode(raw)
+            }
+            return (200, ["join_id": id, "enc": j.enc!, "blob": blob])
+        case ("GET", "account") where path == "/v1/account/joins/live":
+            guard session.device != nil else { return error(403, "device_required") }
+            let live = joins.filter { $0.value.name == session.name && $0.value.blob == nil && $0.value.expires > nowMs() }
+            return (200, ["joins": live.map { ["join_id": $0.key, "kind": $0.value.kind, "expires_in_s": Int(($0.value.expires - nowMs()) / 1000)] }])
+        case ("GET", "account") where parts.count == 4 && parts[2] == "joins":
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let j = joins[parts[3]], j.name == session.name, j.blob == nil, j.expires > nowMs() else { return error(404, "not_found") }
+            return (200, ["kind": j.kind, "commit": j.commit, "at_cap": me.devices.count >= 5])
+        case ("PUT", "account") where parts.count == 4 && parts[2] == "joins":
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let j = joins[parts[3]], j.name == session.name, j.expires > nowMs() else { return error(404, "not_found") }
+            guard j.blob == nil else { return error(409, "join_used") }
+            joins[parts[3]]?.enc = body["enc"] as? String
+            joins[parts[3]]?.blob = body["blob"] as? String
+            publish("join_ended", ["join_id": parts[3], "reason": "sent"], to: me.devices.keys)
+            return (204, nil)
+        case ("DELETE", "account") where parts.count == 4 && parts[2] == "joins":
+            guard let j = joins[parts[3]], j.session == auth else { return (204, nil) }
+            joins[parts[3]] = nil
+            let reason = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "reason" }?.value ?? "cancelled"
+            publish("join_ended", ["join_id": parts[3], "reason": reason], to: me.devices.keys)
+            return (204, nil)
+        case ("PUT", "devices") where path == "/v1/devices/me/joins":
+            if let d = session.device { supportsJoins.insert(d) }
+            return (204, nil)
         case ("PUT", "account") where path == "/v1/account/handle":
             me.handle = body["handle"] as? String
             accounts[session.name] = me
@@ -695,6 +762,12 @@ actor FakeServer: MessagesTransport {
             me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
+            if body["joins"] as? Bool == true { supportsJoins.insert(device) }
+            // The session's joins end with its enrollment; a replacement ends the account's.
+            for (id, j) in joins where j.session == auth || (path.hasSuffix("replace") && j.name == session.name) {
+                joins[id] = nil
+                publish("join_ended", ["join_id": id, "reason": "used"], to: me.devices.keys.filter { $0 != device })
+            }
             endSessions(of: removed, except: auth, reason: path.hasSuffix("replace") ? "device_replaced" : "device_removed")
             // Every conversation of the account starts on the new device with its head commit
             // (api §4 "Enrollment side effects"); everyone who shares one hears of the device.

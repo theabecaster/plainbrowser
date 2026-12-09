@@ -218,7 +218,7 @@ extension MessagesEngine {
                 return true
             } catch {
                 if let error = error as? MessagesError, case .notSignedIn = error { return true }
-                if attempt + 1 < FixedChoices.messagesJoinEnrollTries { await config.sleep(FixedChoices.messagesEnrollRetryDelay) }
+                if attempt + 1 < FixedChoices.messagesJoinEnrollTries { await config.sleep(FixedChoices.messagesJoinPoll * 2) }
             }
         }
         // Still not in: the card takes over (the key stays; the next setup run enrolls).

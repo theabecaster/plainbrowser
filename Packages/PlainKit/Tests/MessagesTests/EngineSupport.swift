@@ -27,6 +27,11 @@ actor Probe {
     private(set) var typingEvents: [String] = []
     /// The profile as it stood when the account first showed as ready.
     private(set) var profileWhenReady: MessagesProfile?
+    /// Use Another Device (key-recovery-design §4).
+    private(set) var joinAvailability = JoinAvailability.none
+    private(set) var joinCode = JoinCodeState.idle
+    private(set) var joinCodes: [JoinCodeState] = []
+    private(set) var pendingJoins: [PendingJoin] = []
     private var task: Task<Void, Never>?
 
     func attach(_ engine: MessagesEngine) {
@@ -59,6 +64,11 @@ actor Probe {
         case .typing(let id, let people):
             typing[id] = people.isEmpty ? nil : people.map(\.handle)
             typingEvents.append(people.map(\.handle).joined(separator: ","))
+        case .joinAvailability(let v): joinAvailability = v
+        case .joinCode(let v):
+            joinCode = v
+            joinCodes.append(v)
+        case .pendingJoins(let v): pendingJoins = v
         default: break
         }
     }

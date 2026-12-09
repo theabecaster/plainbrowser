@@ -38,6 +38,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var registeredFor: String?
     private var asked = false
     private var lastUnread: [String: Int] = [:]
+    /// What each chat hid at the last sweep: the published list's, and with this device's
+    /// changes still on their way to the store. In memory only: a launch sweeps once anyway.
+    private var sweptListed: [ID16: NotificationRows.Hiding]?
+    private var sweptAhead: [ID16: NotificationRows.Hiding]?
+    private var sweeping = false
+    private var sweepAgain = false
     /// The incoming requests' askers the request rows were last cleared against.
     private var clearedRequests: Set<String>?
 
@@ -74,6 +80,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         n.token = earlyToken
         n.observe()
         n.watchHandoff()
+        n.watchSnapshot()
         // By name: this engine target does not import UIKit.
         n.activeObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name("UIApplicationDidBecomeActiveNotification"), object: nil, queue: .main
@@ -99,6 +106,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.keepAlive = keepAlive
         self.open = open
         self.openRequests = openRequests
+        super.init()
     }
 
     /// From `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`. Safe before `install`.
@@ -154,6 +162,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         )
     }
 
+    /// Each snapshot the engine writes (a Darwin notification it posts after the write): a sweep,
+    /// whatever the list said. A write that ends after the list was published (one under way
+    /// when the change came) is seen to as well, and a row the extension delivered from the file
+    /// before it goes (Codex code round 9).
+    private func watchSnapshot() {
+        guard let environment else { return }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in Task { @MainActor in MessagesNotifications.current?.sweepHidden() } },
+            environment.trustNotification as CFString, nil, .deliverImmediately
+        )
+    }
+
     // MARK: Following the service
 
     /// Re-runs on every change of the account, the conversations or the unread count.
@@ -183,6 +204,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             sendToken(for: account.id)
             importHandoff()
             clear(conversations: read)
+            followHiding()
             reconcileRequests()
         }
         let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
@@ -237,6 +259,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         clearIfSignedOut()
         registerIfAuthorized()
         importHandoff()
+        // Rows the extension delivered after the last sweep (one it was building from a
+        // snapshot written just before), judged now.
+        sweepHidden()
         // A request row delivered while Plain was away, after its request was answered, goes now.
         clearedRequests = nil
         reconcileRequests()
@@ -257,6 +282,68 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     }
 
     // MARK: Clearing
+
+    /// Sweeps when what a chat hides changed: at the tap (this device's change, ahead of the
+    /// store), and again when the published list shows it, which comes after the extension's
+    /// snapshot was written (`MessagesEngine` writes it before it publishes the list). A change
+    /// from another phone arrives the same way, as a list change.
+    private func followHiding() {
+        let (listed, ahead) = hidingNow()
+        guard listed != sweptListed || ahead != sweptAhead else { return }
+        sweepHidden()
+    }
+
+    /// Each chat's hiding: as the published list says, and with the Hides and Hide Media set here
+    /// that the list may not show yet.
+    private func hidingNow() -> (listed: [ID16: NotificationRows.Hiding], ahead: [ID16: NotificationRows.Hiding]) {
+        var listed: [ID16: NotificationRows.Hiding] = [:]
+        for c in service.conversations {
+            guard let id = ID16(uuidString: c.id.lowercased()) else { continue }
+            listed[id] = NotificationRows.Hiding(media: c.hidesMedia, marks: Set(c.hiddenMessageIDs.compactMap { ID16(uuidString: $0.lowercased()) }))
+        }
+        var ahead = listed
+        for (id, on) in service.hidesMediaAhead where on {
+            guard let c = ID16(uuidString: id.lowercased()) else { continue }
+            ahead[c, default: .init(media: false, marks: [])].media = true
+        }
+        for (message, change) in service.hiddenAhead where change.hidden {
+            guard let c = ID16(uuidString: change.conversationID.lowercased()), let m = ID16(uuidString: message.lowercased()) else { continue }
+            var hiding = ahead[c] ?? .init(media: false, marks: [])
+            hiding = .init(media: hiding.media, marks: hiding.marks.union([m]), marked: true)
+            ahead[c] = hiding
+        }
+        return (listed, ahead)
+    }
+
+    /// Removes every delivered row that shows what its chat hides now (`NotificationRows.revealing`:
+    /// each row says what it was made with). No clock and nothing stored: a row the extension
+    /// delivers after this goes at the next sweep, the extension's next run, or Plain's next
+    /// return. One at a time; a change meanwhile runs it once more.
+    private func sweepHidden() {
+        guard !TestIsolation.isActive else { return }
+        guard !sweeping else {
+            sweepAgain = true
+            return
+        }
+        let (listed, ahead) = hidingNow()
+        sweptListed = listed
+        sweptAhead = ahead
+        guard ahead.values.contains(where: \.any) else { return }
+        sweeping = true
+        Task.detached(priority: .utility) {
+            let center = UNUserNotificationCenter.current()
+            let gone = NotificationRows.revealing(await center.deliveredNotifications().compactMap(NotificationPresenter.shown), chats: ahead)
+            if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
+            await self.swept()
+        }
+    }
+
+    private func swept() {
+        sweeping = false
+        guard sweepAgain else { return }
+        sweepAgain = false
+        sweepHidden()
+    }
 
     /// Removes the delivered rows of conversations just read here (§5 "Clearing": read on this
     /// device). The thread of a row is the conversation's push ref, recomputed here.
@@ -409,7 +496,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             content.body = NotificationChoices.replyKeptAsDraft
             if let conversation {
                 content.categoryIdentifier = NotificationChoices.category
-                content.userInfo = [NotificationChoices.conversationKey: conversation]
+                // Shows no message: no sweep ever takes it for one that is hidden now.
+                content.userInfo = [NotificationChoices.conversationKey: conversation, NotificationRows.Made.key: NotificationRows.Made().userInfo]
             }
         case .notKept:
             content.body = text

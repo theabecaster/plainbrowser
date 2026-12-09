@@ -545,3 +545,30 @@ Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
   While on, the footer says "Visible to people nearby with Add Friends open."
 - Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
 - State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.
+
+## Hidden messages (2026-12-08, hidden-media lane)
+
+Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hidden messages".
+
+- **The words:** Hide, Unhide, Show All, Hide Again, Hide Media (a switch); "Hidden message" where
+  a line stands for one. Never "Lock" or "Locked": a device with no passcode still covers, and
+  the words promise only what it does. The ask's reason line (Touch ID, the passcode): "Show
+  hidden messages." Show All on a cover's menu has the subtitle "Until you leave", so it reads
+  apart from Unhide, which lasts: Unhide's subtitle is "On all your devices", and its ask says
+  "Stop hiding this message." Under the Hide Media switch, one line: "Photos, videos, files
+  and links in this chat stay covered until you show them." No other explanation, tip or intro:
+  the cover arriving in place says what Hide did.
+- **The cover** is a bubble, not a card: one fixed size (a one-line bubble's height at the text
+  size in use, 2.2 times as wide), `eye.slash` in the secondary ink, in the sender's bubble
+  color. Every covered message looks the same, so nothing about it shows.
+- **Motion: the cover is opaque from its first frame.** Hide and Hide Again: the cover appears at
+  once over the message at the message's size, then closes to its own size on `Motion.content`
+  while the row closes with it; nothing of the content fades. Show: the glyph goes
+  (`Motion.quick`), the cover opens to the message's size on `Motion.content` with the row, then
+  fades off the message (`Motion.quick`). Reduce Motion: Hide covers in one frame; Show is one
+  crossfade. A visit ending off screen (background, leaving) has no motion.
+- **Hide Again** is the header's trailing text button "Hide Again", arriving and leaving with
+  `Motion.quick`. Words, not `eye.slash`: the cover's glyph in the header read as a state, not an
+  action (design review 1). Hide Media is a switch row under Mute in the chat's Info.
+- **VoiceOver:** a cover reads "Hidden message", then the sender and time; its hint "Double-tap
+  to show." Its actions are its menu's.

@@ -118,9 +118,9 @@
 	<array>
 		<string>_plain-nearby._tcp</string>
 	</array>
-	<!-- Private tabs lock when you leave; Face ID opens them again (docs/decisions.md). -->
+	<!-- Private tabs lock when you leave; Face ID opens them again, and shows hidden messages (docs/decisions.md). -->
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID unlocks your private tabs after you leave Plain, and confirms it's you before a saved card is filled or shown.</string>
+	<string>Face ID unlocks your private tabs after you leave Plain, shows your hidden messages, and confirms it's you before a saved card is filled or shown.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Photos and videos you save from websites and Messages go to your photo library. Plain can only add to it, never see it.</string>
 	<!-- Windows: the iPhone Duo's inner screen and iPad-size windows take more than one

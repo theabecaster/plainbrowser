@@ -13253,29 +13253,159 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol �
   outlives Sign Out; a statement that does not hold releases nothing; earlier device lists are
   fetched for a statement signed on a replaced phone; a malformed answer at the connect does
   nothing; an Accept finishes only while its own mark stands.
-||||||| 89b8dc70
 
-## The SQLite writer waits 5 s for the WAL write lock (2026-12-08, sqlite-writer-busy)
+## Hidden messages (2026-12-08, hidden-media lane)
 
-- **Found:** on a file database, the writer's `BEGIN IMMEDIATE` failed with "database is locked"
-  twice in about 155,000 fuzz pool runs under load. A write that fails this way is lost unless
-  its caller retries.
-- **Cause:** SQLite itself, not a second writer. A READONLY reader that reads the WAL index
-  header while the writer rewrites it sees two copies that differ, takes the WAL write lock and
-  reads the header again (`walIndexReadHdr` in `wal.c`). That lock is held for microseconds, but a
-  reader preempted there holds it for milliseconds, and a writer that starts then gets
-  `SQLITE_BUSY` at once, because GRDB's writer (and so PlainSQLite's) had no busy handler. A C
-  harness on the system SQLite (3.54) with a VFS that records shm locks showed the holder: a
-  reader starting its read, slot 0 (WAL_WRITE_LOCK), plain `SQLITE_BUSY`. No other process opens
-  Plain's databases: the share and notification extensions hold no database
-  (`messages.sqlite` lives in the app's own Application Support, not the App Group).
-- **Chosen:** the writer gets `sqlite3_busy_timeout(5_000)` (`writerBusyTimeoutMilliseconds` in
-  `PlainSQLite/Backend/Connection.swift`, beside the readers' 10 s; PlainSQLite cannot import
-  BrowserCore's `FixedChoices`, as with `defaultReaderCount`). SQLite retries after 1, 2, 5, 10 ms
-  and so on, so the wait is as long as the reader's moment and costs nothing when the lock is
-  free. 5 s is far above any preemption and still surfaces a lock that never frees as an error.
-  Writes run on the writer's queue, never the main thread. Checkpoints lift the timeout while they
-  run, so a TRUNCATE a reader blocks still answers `SQLITE_BUSY` at once, as before.
-- **Rejected:** a retry loop around `BEGIN IMMEDIATE` (the busy handler is that loop, and it also
-  covers autocommit writes); changing the checkpoint mode (checkpoints are not involved).
+Owner, 2026-12-08: "I need to create a way to hide media from a chat thread … my wife might send
+me media sometimes that I don't want the thread to open and have it display … only expand with
+touch id … a way to make message content private for viewing in the app." Then: "this new
+feature can apply to text messages too, unlocking this in a thread will unlock every locked item
+in the thread until we leave by and come back. we should also get the option to unlock a single
+item", and "feel free to change the way I want it to work if it's for the better of the user".
+The problem to solve: private content in a chat is not on show when the chat opens or while
+someone can see the screen; seeing it takes the device owner; nothing changes by default.
+Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: docs/ui-reference.md.
 
+## Under a finger the switcher's page is set, not animated; its release is sampled each frame (2026-12-08, tab-gallery-feel)
+
+- **Found:** the owner said the swipe up into the switcher "feels like an Android app". On an
+  iPhone 14 Pro the finger's page changed in every other 120 Hz frame (58 Hz in a half-second
+  swipe), 18 ms behind the finger, and its release ran at 60 Hz too. No hitch: the render server
+  drew every frame. Numbers and method: `docs/research/tab-gallery-feel.md`.
+- **Cause:** each gesture update started `UIView.animate(Motion.tracking)`, and the release ran
+  `UIView.animate(Motion.galleryZoom)`. UIKit steps a spring given as a SwiftUI `Animation`
+  itself, on the main thread, at 60 Hz for about a run's first second on that phone. A tap's zoom,
+  a Core Animation spring, changed in every frame.
+- **Chosen:** under a finger nothing animates. `track` and `update` set one pose
+  (`SwitcherSwipe.pose`, a pure function of the finger). The release is `SwitcherSettle`: three
+  springs on one clock (`Motion.galleryZoomSpring`, unchanged), starting at the finger's pace, set
+  once a frame from the transition's display link (80-120 Hz) for the time the frame will show.
+  The page's bar follows the same progress (`onProgress`), so each property has one owner. The
+  mapping's two bends are gone (`SwitcherSwipe.resist` starts at the finger's pace). The
+  recognizer's start travel (about 10 pt) is dropped as the pan begins, so the page starts from
+  rest; the finger travels that much more to the same commit line. A finger at rest for 0.1 s
+  (`paceAge`) hands on no pace. A button or a tap keeps the Core Animation spring. Reduce Motion
+  is unchanged. `Motion.tracking` is removed.
+- **Rejected:** `UIViewPropertyAnimator` or `CASpringAnimation` for the release (the offset and
+  the progress each need their own start pace, a turn-around needs the pace on screen, and the
+  bar must follow the same value: one sampled pose gives all three with no presentation reads);
+  a shorter tracking spring (still stepped at 60 Hz); a display link of our own for the finger
+  (touches already arrive once a frame).
+- **Open:** every other `Motion.animate(Animation)` in the app uses the same bridge. Only this
+  gesture was measured.
+- **Two ways in, one cover.** Hide, in any message's menu, marks that message (text, photo,
+  video, file, link). Hide Media, in the chat's Info under Mute, hides every photo, video, file
+  and link of that chat, those already there and those to come; text stays readable. A message
+  is hidden when it is marked, or when its chat hides media and it carries one of those. The
+  chat option is about media only: a chat whose every new message is covered cannot be read,
+  and the case is pictures arriving.
+- **One fixed cover.** A covered message collapses to a small bubble of one size, whatever it
+  holds: a cover sized to the content would give away a text's length, a photo's shape, a
+  stack's count. No thumbnail and no blur (a blur keeps shape and color). Who sent it, when, and
+  its delivery line stay: they are the conversation's, not the content's.
+- **Show one, or all, until you leave.** A tap shows that message; the visit's first show asks
+  (`.deviceOwnerAuthentication`: Face ID, Touch ID, Optic ID, then the passcode), later taps in
+  the same visit don't, so two prompts never come in a row (owner: "unlocking this in a thread
+  will unlock every locked item in the thread until we leave"). Show All, in a cover's menu,
+  shows every hidden message the chat holds now. What arrives later comes covered, a tap away:
+  showing what nobody has seen yet, while someone may be watching, was never asked for (Codex
+  design round 0). While the visit may show without asking, the header's Hide Again button
+  says so (words since design review 1: the cover's glyph there read as a state); a tap covers everything and ends it. A chat left with no hidden message ends it too,
+  so the permission never outlives its control. Each chat screen holds its own visit; an answer
+  that comes after its visit ended is dropped. The first tap shows only what was tapped: that is
+  what the person asked to see, and Show All is a menu item away.
+- **Unhide and turning Hide Media off always ask**, even inside a visit that asked: they undo the
+  hiding for good, on every device. Hide and Hide Media on never ask: covering is always safe.
+- **Covering is instant.** The cover is opaque from its first frame and only its shape animates;
+  content never fades out under it (a fade leaves readable frames). Reduce Motion covers in one
+  frame.
+- **A visit ends** when the chat screen leaves (Back, another chat, Messages closing, the pane
+  closing), when its window goes to the background (the device locking too) or at Hide Again
+  (`FixedChoices.messagesHiddenCoverOnLeave`). Then the viewer, Quick Look, the system's video
+  player (picture in picture is off for hidden items) and a post viewer opened from a hidden card
+  close at once. No grace period (`messagesHiddenGraceSeconds` = 0): the case is a phone handed
+  over or seen over a shoulder, a few seconds is enough. As the app stops being active while the
+  visit may show, a cover goes over the window at once so the app switcher's snapshot never shows
+  it (`messagesHiddenCoverInSwitcher`, as `privateCoverInSwitcher`); it fades on return. A return
+  without a background (Control Center, a call's banner, the Face ID sheet itself) keeps the visit,
+  as the private lock does.
+- **No passcode on the device:** the cover is a privacy screen and a tap shows; nothing asks.
+  Hence "Hide", never "Lock". Codex proposed keeping covers shut until a passcode is set; that
+  would lock the owner out of his own messages on a phone that anyone holding can already open,
+  and the private lock does the same (nothing locks without a passcode).
+- **Why the chat option is media only.** Codex proposed Off / Media / All Messages. A chat whose
+  every message is covered cannot be read, and the case is pictures arriving; text the person
+  wants private is a long press away. One option, one switch.
+- **One ask for the app.** The private lock's LocalAuthentication code moves to `DeviceOwner`
+  (FeatureUI), used by `PrivateLock` and by hidden messages, with each one's reason line. Its Debug
+  flags (`-PlainPrivateLock`, `-PlainPrivateLockAnswer`) drive both, so UI tests run either
+  without a real face. A grant is never shared: the private lock's unlock shows no hidden
+  message, and a visit's ask unlocks no private tab. `NSFaceIDUsageDescription` adds them to the
+  line it already had: "Face ID unlocks your private tabs after you leave Plain, shows your hidden
+  messages, and confirms it's you before a saved card is filled or shown."
+- **Nothing hidden leaks around the cover.** The covered message reaches the views as a copy with
+  no content (`HiddenMessages.covered`), so a menu, VoiceOver, Copy, the viewer or a quote cannot
+  read what is not there. A reply or an edit of it under way ends when it covers. The engine marks
+  quotes whose target is hidden (`ReplyQuote.isHidden`), loaded or not; such a quote reads
+  "Hidden message" until its target is shown. The chat list's line and its search use "Hidden
+  message" or the kind with no count ("Photo", "Video", "File", "Link"). A covered message has no
+  tapback, reply swipe, Copy, Save, Edit or Report; a cover's tap always means show, whatever the
+  message's state (a failed one's Retry is in its menu). Notifications of a Hide Media chat say
+  the kind only and attach no picture; every row is judged again just before it shows, so one made
+  before Hide Media went on falls back to "New message" (Codex code round 1); an unsend there, or
+  in a chat with any marked message, removes its row without rebuilding it from the sender's
+  previous message. Report leaves hidden messages out, as choices and as nearby context: the
+  sheet would show what the cover hides, and a report is a deliberate act that can wait for an
+  Unhide (round 1). Hide Media and Hide take effect on every screen in the tap's frame, ahead of
+  the store's write, and a row covers in place before a long chat's new layout is measured
+  (round 2). That state lives in `MessagesService` (`hiddenAhead`, `hidesMediaAhead`), so the
+  conversation, the list, its search and Report all read it; a reader that cannot tell which
+  message a pending Hide touches holds back (an empty list line, a quote of a message not loaded)
+  until the published list (received after the tap, its line for that message hidden) and the
+  chat's open thread (read again after the write) both show it, never on time alone; a hide the
+  store did not take stays covered for as long as the app runs, and an unhide it did not take
+  falls back to the store at once (round 4, round 5: fail closed). A quote is judged by its target as
+  it is now whenever the target is loaded. The notification extension's snapshot
+  carries each chat's hidden message ids, so a push is judged by its own message (round 3). New messages carry no mark, and reaction rows never quote ("your message").
+  Delivered rows of a chat go when it is read. A row that shows what its chat hides now goes too,
+  by one rule and no clock: each row the extension shows carries what it was made with (its
+  message id, media or not, made as "Hidden message" or kind-only, rebuilt or not), and every
+  sweep judges it against what the chat hides at that moment (`NotificationRows.reveals`, the
+  same rule as the extension's last check before a row shows). Sweeps run when Plain sees a
+  chat's hiding change (at the tap, then again when the published list shows it, which comes
+  after the extension's snapshot is written), each time Plain becomes active, and at every run
+  of the extension. Plain also sweeps after each snapshot the engine writes (the Darwin
+  notification it posts), so a write that ends after the list was published is seen to. The
+  extension's sweep also takes message rows of a chat its snapshot leaves out (past the size
+  limit, where it shows nothing). A snapshot that cannot be built or written (the store's read,
+  this account's own key data, the file key, the write) takes the file on disk away, whatever
+  changed: the extension, signed in with no snapshot, removes every delivered row that shows a
+  message and shows "New message" for the push, until the next write (rounds 9 and 10). A row without that record (an older build's) goes from any
+  chat that hides something. This replaced a sweep protocol with a stored confirmation time, a retry timer and a
+  60-second window, where each review round found a new race (code rounds 6 to 8). What it
+  cannot close, accepted (lead, 2026-12-08): a row whose last check read the snapshot just
+  before the write and that iOS delivers just after the app's sweep stays until the next sweep
+  (the next push, Plain's next return or the next hiding change). Nothing runs at that moment
+  without a timer: iOS tells no process when another delivers a row, except Plain in the
+  foreground, where rows never show.
+  A value set ahead ends only by the change that set it (a token per change,
+  never the value), and a mark counts as published once the list's marks hold it (round 6). A Hide Again over a reply shown with its
+  quote covers the quote in that frame too (round 5).
+  A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.
+  What the user copied or saved outside Plain while it was shown stays there.
+- **Follows the account, no wire change.** Hide Media and the marks are two members of the sealed
+  settings record (protocol §9B): `hide_media` (chat ids) and `hidden` (chat id to message ids),
+  written as operations like pins. Builds before this one keep members they don't know, so a
+  phone on an older build leaves them alone, but it shows those messages: hiding holds on phones
+  with this build. The server sees only the sealed record. At most `messagesHiddenSyncedMarks`
+  (500: about 40 KB even with every mark in another chat, under the record's 64 KiB) marks go
+  into the record; past that a mark stays on this phone only and is never dropped, also when
+  another phone filled the record first (the written hide that the record lacks is kept as this
+  phone's own before it leaves the pending list, round 1). The sender is
+  never told. Notifications read Hide Media and whether a chat has marks from the extension's
+  snapshot (`hides_media`, `has_hidden`, a local file rewritten when they change). A pending
+  operation list written by this build is unreadable to an older build (a downgrade loses
+  unsynced choices), as for every operation added since phase 1.
+- **Left out on purpose:** a per-message exception inside a Hide Media chat (turn it off, then
+  Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
+  intro or tip (owner: "no update intro needed").

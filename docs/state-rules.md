@@ -674,6 +674,40 @@ Rules: docs/decisions.md, "Messages: typing indicators". Code: `ChatTypingView`,
 | Typing bubble (three dots, under the last message, the other side's edge) | Someone in the conversation is writing now: from their first keystroke until they stop, send, or 10 s pass with no new signal. A group shows the faces of who, up to three | In a request (either direction), from a blocked person, from someone whose key change waits for Accept, in a conversation this account left, with Read Receipts off, without a connection. No names, no sound, no haptic, no notification, no unread count |
 | "Typing…" / "Ana is typing…" (a list row's line; a pinned person's name line) | The same, in place of the last message, a draft or a send state, while it lasts | The same |
 
+### Messages: hidden messages (2026-12-08, hidden-media lane)
+
+Rules: docs/decisions.md, "Hidden messages". Code: `HiddenMessages` (the cover rule and the
+visit), `DeviceOwner` (the one Face ID / Touch ID / passcode ask, shared with the private lock),
+`ConversationViewController+Hidden`. A message is **hidden** when it is marked (Hide), or when
+its chat has Hide Media on and it carries a photo, a video, a file or a link card. A hidden
+message is **covered** until it is shown in this visit. A **visit** is one stay of one chat
+screen: it ends when that screen leaves (Back, another chat, Messages or the pane closing), its
+window goes to the background (the device locking too), or at Hide Again. Messages that are not
+hidden behave exactly as before.
+
+| What | Shows when | Never |
+|---|---|---|
+| The cover (a small bubble of one fixed size, `eye.slash` in it, on the sender's side, in their bubble's color) | A hidden message not shown in this visit: own, sending, failed or waiting ones too. Its sender's name and picture (a group), its time and its delivery line stay | Its text, picture, blur, shape, count, file name, link, quote, reactions, upload ring or "Edited"; a size that follows the content |
+| A tap on a cover | Shows that message in place. The visit's first show asks (Face ID, Touch ID, Optic ID, else the passcode); later taps in the same visit show without asking. A cancel leaves it covered, no haptic; a failure plays `failed`. An answer that comes after the visit ended is dropped. A device with no passcode shows without asking | A second ask in one visit; a cover's tap doing anything else (Retry, the viewer, a link) |
+| Hide (message menu, `eye.slash`) | Any message that is not hidden: text, photo, video, file, link. Covers at once, no ask; a reply or an edit of it under way in the composer ends | In a Hide Media chat on a photo, video, file or link (already hidden); on a notice, a waiting message or a key change row |
+| Show All (a cover's menu, `eye`) | A covered message. Shows every hidden message the chat held at the tap, for this visit; asks first unless the visit has. What arrives later, even during the ask, comes covered (a tap shows it) | |
+| Unhide (a hidden message's menu, `eye`) | A marked message outside Hide Media's reach. Always asks, then removes the mark on every device of the account | A message hidden only by Hide Media |
+| A cover's menu | Show All, Unhide (marked), then Retry, Delete or Undo Send as the message allows | Reactions, Reply, Copy, Save, Open, Copy Link, Edit, Report, Block |
+| Hide Again (header, trailing text button) | The visit may show without asking (it asked, or the device has no passcode) and the chat holds a hidden message. Covers every one at once and ends that: the next show asks | Otherwise. A chat left with no hidden message ends the permission by itself |
+| Hide Media (Info, under Mute; a switch) | Always. On: covers at once, no ask. Off: always asks; an answer after the sheet closed or the app went to the background is dropped | A switch in Settings |
+| The chat list's line for a hidden last message | "Hidden message" for a marked one; "Photo", "Video", "File" or "Link" in a Hide Media chat (no count). After a Hide on this device, until the published list and the open chat show it (checked every `messagesHiddenAheadSeconds`), the line is empty; a Hide the store did not take stays covered | Text, a caption, a count, a file's name, a card's title; search finds only what the line says |
+| A notification in a Hide Media chat | "Photo", "Video", "File" or "Link", no picture attached. Every row is judged again just before it shows: a media row made before Hide Media went on falls back to "New message". A delivered row that shows what its chat hides now (a media row from before Hide Media, a message from before its Hide, here or synced) goes at the next sweep: when Plain sees the change, when it becomes active, and at every run of the extension. A push of a marked message says "Hidden message" (the sender's name stays), whether it was hidden before the push or while it was being opened (then "New message"). An unsend in a chat with Hide Media or a hidden message removes its row without rebuilding it from the previous message, also when the change lands during the unsend | A picture, a caption, a count |
+| Report | Hidden messages are left out: never a choice, never among the nearby messages sent with a report; one hidden while the sheet is open leaves it (a Hide made on this device at once), Send judges again, and the store leaves hidden messages out of what goes whatever the sheet held. Unhide one first to report it | Their text, caption, file name, card or edits in the sheet |
+| A quote of a hidden message (in a reply) | "Hidden message" until the quoted message is shown in this visit, loaded or not | Its words |
+| The viewer, Quick Look, Save, the video player | For a hidden message, only while it is shown; the viewer's paging skips covered items; picture in picture off for them. The visit ending closes them at once, with any share sheet on them; so does any message they show becoming covered (Hide, Hide Media, a Hide from another device) | |
+| A message that becomes covered (Hide, Hide Media, another device, a Hide elsewhere of one shown here) | Its row covers in that frame, in place, before its new size is measured, on screen or not; replies quoting it read "Hidden message"; its reply or edit in the composer ends; its menu closes; a Save waiting on Photos' permission does not save. Hide Media and Hide reach every screen of the chat (the Duo's other window) at once, ahead of the store | Its content for a moment while a long chat measures or the store writes |
+| The post viewer of a hidden link card | Opened from a shown card; closes when the visit ends. Open as Tab and Open in App are the user's own export | |
+| The app switcher | A plain cover over the whole window, above anything presented on it (the viewer, Quick Look, a share sheet, a post), as the app stops being active while the visit may show; it fades on return (`Motion.privateUncover`). After a background the chat shows its covers | A snapshot of a shown hidden message |
+
+Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.show`,
+`messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
+`messages.hidden.ask` (interval).
+
 ### Messages safety (2026-12-05, msg-safety lane)
 
 Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. Code: `FeatureUI/MessagesSafety/`.

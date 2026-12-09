@@ -293,6 +293,14 @@ extension BrowserViewController: GalleryHost {
         updateTopBandAlpha()
     }
 
+    /// A swipe's release: the run now moves the page's bar with the page, frame by frame
+    /// (`TabGalleryTransition.onProgress`), so no animation of the bar's own starts here. An
+    /// earlier fade's end no longer decides, and the bar is there to be moved.
+    func chromeFollowsGalleryRun() {
+        tabsUI.galleryChromeGeneration += 1
+        chromeGlass.isHidden = false
+    }
+
     /// - Parameter staggered: a button or a tap drives it, so the bar hands over to the gallery's
     ///   apart in time (`Motion.galleryChromeLeave` / `galleryChromeArrive`); false after a swipe,
     ///   whose finger already moved them apart, so the fade simply follows the zoom.
@@ -331,7 +339,10 @@ extension BrowserViewController: GalleryHost {
     /// its controls and the bar came in after `Motion.galleryChromeArrive`'s wait; one turned
     /// back to the switcher kept the page's bar until the end and dropped it in one frame.
     private func galleryTransitionReversed(to end: TabGalleryTransition.End, staggered: Bool) {
-        setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
+        // A swipe's run moves the bar with the page itself (`onProgress`), the turn included.
+        if tabsUI.galleryTransition?.followsFinger != true {
+            setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
+        }
         // The system's vertical bar (Duo) follows: the page's buttons come or go with the page.
         applyToolbarItems()
     }

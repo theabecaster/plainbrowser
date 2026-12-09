@@ -89,6 +89,45 @@ import Testing
         try await eventually("Ben is back") { Self.titles(shared, pair.ana) == ["ben"] }
         await pair.stop()
     }
+
+    /// Codex code rounds 9 and 10: a snapshot that cannot be written does not leave the older
+    /// file for the notification extension (which would show the caption of a photo sent to a
+    /// Hide Media chat): the file goes on any failed write, the extension fails closed, and the
+    /// next write puts the snapshot back with the hiding in it.
+    @Test func aSnapshotThatCannotBeWrittenTakesTheOldOneAway() async throws {
+        let shared = Self.folder()
+        defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
+        let pair = try await Pair.make(shared: shared)
+        try await eventually("Ben is a target") { Self.titles(shared, pair.ana) == ["ben"] }
+        let path = shared.trustSnapshot
+        // The next write cannot land: a folder with something in it stands where the file goes.
+        @Sendable func block() throws {
+            try? FileManager.default.removeItem(at: path)
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: path.appending(path: "blocker"))
+        }
+        @Sendable func isFolder() -> Bool {
+            var folder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path.path, isDirectory: &folder) && folder.boolValue
+        }
+        // Any change that writes it, hiding or not: here a new group (the order changes).
+        try block()
+        _ = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
+        try await eventually("what stood there is gone, for a new group") { !isFolder() }
+        try block()
+        #expect(await pair.ana.engine.setHidesMedia(true, conversationID: pair.conversation))
+        try await eventually("what stood there is gone, for Hide Media") { !isFolder() }
+        // The next write: the snapshot again, with Hide Media in it.
+        _ = await pair.ana.send("back", in: pair.conversation)
+        let chat = try #require(ID16(uuidString: pair.conversation))
+        try await eventually("the snapshot says Hide Media") {
+            guard let session = MessagesSessionFile.read(shared.session),
+                  let snapshot = shared.snapshot(secrets: pair.ana.secrets, session: session)
+            else { return false }
+            return snapshot.conversation(chat)?.hidesMedia == true
+        }
+        await pair.stop()
+    }
 }
 
 /// Every phone of the account lists the friend: a second phone that got the history, and the

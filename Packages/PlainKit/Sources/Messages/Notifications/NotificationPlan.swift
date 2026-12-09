@@ -110,6 +110,15 @@ public struct NotificationPlan: Equatable, Sendable {
     /// (`NotificationChoices.pictureMaxBytes`). Videos and files stay text: a frame of a video
     /// needs the whole file.
     public var picture: NotificationPicture?
+    /// The message is a photo, a video, a file or a link, and whether its row was made for a Hide
+    /// Media chat (the kind only): a row made before Hide Media went on never shows after
+    /// (`NotificationProcessor.stillShows`).
+    public var carriesMedia = false
+    public var madeHidingMedia = false
+    /// The message's client id, and whether its row was made as "Hidden message": a row made
+    /// before its Hide never shows after (`NotificationProcessor.stillShows`).
+    public var messageID: ID16?
+    public var madeHidden = false
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -122,8 +131,12 @@ public enum NotificationComposer {
         info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
     ) -> NotificationPlan {
         guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID),
-              let text = bodyText(opened.body, me: snapshot.accountID)
+              let shown = conversation.hidesMedia ? (hiddenText(opened.body) ?? bodyText(opened.body, me: snapshot.accountID))
+                  : bodyText(opened.body, me: snapshot.accountID)
         else { return .generic }
+        // A message marked hidden (on any device of the account) says only that.
+        let marked = conversation.hiddenMessages.contains(opened.header.clientID)
+        let text = marked ? HiddenLines.message : shown
         let h = opened.header
         let contact = snapshot.contact(h.senderAccount)
         // A push for this account's own message is never sent (`self` pushes nothing); fail closed.
@@ -150,7 +163,12 @@ public enum NotificationComposer {
         )
         plan.conversation = h.conversationID
         plan.sender = sender
-        plan.picture = NotificationPicture(opened.body)
+        // Hide Media: the kind only, and no picture (docs/decisions.md, "Hidden messages").
+        plan.picture = conversation.hidesMedia || marked ? nil : NotificationPicture(opened.body)
+        plan.carriesMedia = hiddenText(opened.body) != nil
+        plan.madeHidingMedia = conversation.hidesMedia || marked
+        plan.messageID = opened.header.clientID
+        plan.madeHidden = marked
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,
@@ -172,6 +190,8 @@ public enum NotificationComposer {
     /// unsend"): "Ana: <previous message>", passive and silent.
     public static func rebuilt(previous: Body.UnsendPrevious, conversation id: ID16, snapshot: TrustSnapshot) -> NotificationPlan? {
         guard let contact = snapshot.contact(previous.sender), let conversation = snapshot.conversation(id) else { return nil }
+        // The previous message may be a hidden one: the row is removed, never rebuilt.
+        if conversation.hidesMedia || conversation.hasHidden { return nil }
         let sender = person(contact)
         var plan = NotificationPlan(
             title: conversation.kind == .group ? (conversation.name ?? sender.name) : sender.name,
@@ -185,6 +205,17 @@ public enum NotificationComposer {
 
     static func person(_ c: TrustSnapshot.Contact) -> NotificationPlan.Person {
         .init(accountID: c.accountID, handle: c.handle, name: ShownName.of(name: c.name, handle: c.handle), avatar: c.avatar)
+    }
+
+    /// What a Hide Media chat's row says for a photo, a video, a file or a link: the kind, never a
+    /// caption, a count, a file's name or a card's title. Nil for any other body (its own words).
+    static func hiddenText(_ body: Body) -> String? {
+        switch body {
+        case .card: HiddenLines.link
+        case .file: HiddenLines.file
+        case .media(let items, _): !items.isEmpty && items.allSatisfy { $0.type == .mp4 } ? HiddenLines.video : HiddenLines.photo
+        default: nil
+        }
     }
 
     /// §8 Wording. Nil: a kind that is never shown. `me`: this account, for a reaction's target.

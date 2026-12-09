@@ -170,6 +170,35 @@ import Testing
     /// A deleted chat leaves the other phone's list when the deleting phone's `sync` message gets
     /// there before the settings record does (the record is held back here), and stays gone once
     /// the record follows.
+    /// Hidden messages (docs/state-rules.md, "Messages: hidden messages"): Hide Media and the
+    /// marks are the account's, on every phone of it, and never the other person's.
+    @Test func hiddenMessagesFollowTheAccount() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let hello = await ana1.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hello"] }
+        await ana1.engine.setHidden(true, messageID: hello, conversationID: chat)
+        await ana1.engine.setHidesMedia(true, conversationID: chat)
+
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 restored") {
+            let row = await ana2.probe.conversations.first { $0.id == chat }
+            let item = await ana2.engine.messages(conversationID: chat, limit: 50).items.first { $0.id == hello }
+            return row?.hidesMedia == true && item?.isHidden == true
+        }
+        // Unhide on one phone: the other follows.
+        await ana2.engine.setHidden(false, messageID: hello, conversationID: chat)
+        await ana2.engine.setHidesMedia(false, conversationID: chat)
+        try await eventually("ana1 follows") {
+            let row = await ana1.probe.conversations.first { $0.id == chat }
+            let item = await ana1.engine.messages(conversationID: chat, limit: 50).items.first { $0.id == hello }
+            return row?.hidesMedia == false && item?.isHidden == false
+        }
+        #expect(await ben.engine.messages(conversationID: chat, limit: 50).items.allSatisfy { !$0.isHidden })
+        #expect(await ben.probe.conversations.first { $0.id == chat }?.hidesMedia == false)
+    }
+
     @Test func aDeleteThatArrivesBeforeTheRecordHidesTheChat() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")

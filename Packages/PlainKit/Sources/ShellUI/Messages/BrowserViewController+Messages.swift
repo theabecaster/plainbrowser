@@ -196,6 +196,12 @@ extension BrowserViewController {
             guard let controller else { return }
             self?.messagesOpenPost(post, from: controller)
         }
+        controller.onCoveredAgain = { [weak self] conversation, messages in
+            // A hidden message's post goes with its visit (docs/state-rules.md, "Messages:
+            // hidden messages"): no zoom back to a card that is covered now.
+            guard let self, let post = self.messagesUI.viewer.post, post.conversation == conversation, messages.contains(post.message) else { return }
+            self.dismissPostViewer()
+        }
         controller.onOpenLink = { [weak self] url in self?.messagesOpenLink(url) }
         controller.onSendDelivered = {
             guard !MessagesEntry.hasToldFirstSend else { return }

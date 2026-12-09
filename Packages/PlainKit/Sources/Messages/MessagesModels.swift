@@ -172,6 +172,15 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isPinned = false
     /// Marked unread on the account until it is read.
     public var isMarkedUnread = false
+    /// Hide Media: every photo, video, file and link here is covered until shown.
+    public var hidesMedia = false
+    /// The message `preview` stands for (its client id), and whether the line hides it: how a
+    /// Hide made here knows the list has it (`MessagesService.settle`).
+    public var previewMessageID: String?
+    public var previewIsHidden = false
+    /// The chat's marked messages (client ids): a delivered notification of one goes
+    /// (`NotificationRows.revealing`), and a Hide made here knows the list has it.
+    public var hiddenMessageIDs: Set<String> = []
     /// Why nothing can be sent here, when `isReadOnly`.
     public var readOnlyReason: ReadOnlyReason?
     /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for
@@ -438,11 +447,15 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         public let messageID: String
         public var sender: Sender?
         public var text: String?
+        /// The quoted message is hidden (marked, or media in a Hide Media chat): its words show
+        /// only while it is shown.
+        public var isHidden = false
 
-        public init(messageID: String, sender: Sender?, text: String?) {
+        public init(messageID: String, sender: Sender?, text: String?, isHidden: Bool = false) {
             self.messageID = messageID
             self.sender = sender
             self.text = text
+            self.isHidden = isHidden
         }
     }
 
@@ -466,6 +479,8 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var canEdit: Bool
     /// Own, inside 2 minutes (`MessagesRules.unsendWindowMs`).
     public var canUnsend: Bool
+    /// Marked hidden on this account (Hide): covered until shown.
+    public var isHidden = false
 
     public init(
         id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,
@@ -562,4 +577,14 @@ public enum MessagesError: Error, Hashable, Sendable {
     /// The account is on as many devices as it can be, all in use.
     case tooManyDevices
     case server(code: String)
+}
+
+/// What stands for a hidden message outside its chat: the list's line, a quote, a notification
+/// (docs/decisions.md, "Hidden messages"). The kind at most, never a count or a word of it.
+public enum HiddenLines {
+    public static let message = "Hidden message"
+    public static let photo = "Photo"
+    public static let video = "Video"
+    public static let file = "File"
+    public static let link = "Link"
 }

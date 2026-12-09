@@ -134,9 +134,11 @@
         "Packages/PlainKit/Sources/TabGalleryUI/TabCardView.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDataSource.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDemoData.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/SwitcherSettle.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryLayout.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryReorder.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryTransition.swift",
+        "Packages/PlainKit/Sources/TabGalleryUI/TransitionTrace.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabGalleryViewController.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/ThumbnailPipeline.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabListEntries.swift",
@@ -152,6 +154,7 @@
       "classes": [
         "TabsTests",
         "ShortTitleCaptureTests",
+        "GalleryFeelCaptureTests",
         "TabCloseTests",
         "NewTabTests",
         "EmptyTabCardTests",
@@ -241,6 +244,7 @@
       "about": "Private tabs and the private lock.",
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/PrivateLock.swift",
+        "Packages/PlainKit/Sources/FeatureUI/DeviceOwner.swift",
         "Packages/PlainKit/Sources/ShellUI/PrivateShield.swift",
         "Packages/PlainKit/Sources/ShellUI/PrivateTabsKeeper.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+PrivateLock.swift",
@@ -611,9 +615,12 @@
         "Packages/PlainKit/Sources/BrowserCore/ControlRules+Messages.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Messages*.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
-        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift"
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift"
       ],
       "classes": [
+        "HiddenMessagesTests",
+        "HiddenMessagesCaptureTests",
         "KeyboardLayoutTests",
         "SignedOutPassportTests",
         "KeyboardReturnTests",

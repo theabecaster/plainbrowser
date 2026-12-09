@@ -12,6 +12,9 @@ struct MediaViewerItem: Hashable {
     var message: UUID
     var sender: String
     var date: Date
+    /// From a hidden message shown in this visit: its video never goes to picture in picture,
+    /// which would outlive the visit (docs/state-rules.md, "Messages: hidden messages").
+    var isHidden = false
 }
 
 /// Where the viewer zooms from and back to: the conversation's bubbles.
@@ -240,6 +243,20 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
     }
 
+    /// Gone at once, with nothing flying back (its message covered): playback stops, the
+    /// conversation's chrome and the source tile come back.
+    func closeNow() {
+        let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
+        page?.stop()
+        view.layer.removeAllAnimations()
+        view.alpha = 0
+        source?.viewerSetChrome(visible: true)
+        source?.viewerHide(nil)
+        closing = true
+        presentedViewController?.dismiss(animated: false)
+        dismiss(animated: false)
+    }
+
     /// Back into the bubble it came from (or, if that is off screen, shrinking away in place).
     func close(velocity: CGFloat = 0) {
         if opening {
@@ -447,7 +464,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
         let video = item.media.kind == .video
         Task { [weak self] in
-            let saved = await MediaSaving.save(file, video: video)
+            // The viewer closed meanwhile (its message covered): nothing is saved.
+            let saved = await MediaSaving.save(file, video: video) { [weak self] in
+                guard let self else { return false }
+                return self.view.window != nil && !self.isBeingDismissed
+            }
             guard let self else { return }
             if saved {
                 Haptic.success.play(in: self.view)
@@ -676,6 +697,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     private func play() {
         guard let file = item?.media.file, let host, player == nil else { return }
         let controller = AVPlayerViewController()
+        controller.allowsPictureInPicturePlayback = item?.isHidden != true
         controller.player = AVPlayer(url: file)
         controller.view.backgroundColor = .clear
         host.addChild(controller)

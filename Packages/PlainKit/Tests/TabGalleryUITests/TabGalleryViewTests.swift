@@ -602,7 +602,7 @@ final class TabGalleryViewTests: XCTestCase {
         // (`Motion.galleryHeldTopOvershoot`). It moved sideways with the finger.
         let finger = gallery.view.bounds.height - 175
         let overshoot = max(0, wrapper.frame.height - finger)
-        let resisted = TabGalleryTransition.rubberBand(overshoot, limit: 12)
+        let resisted = SwitcherSwipe.resist(overshoot, limit: 12)
         XCTAssertEqual(wrapper.frame.maxY, finger + overshoot - resisted, accuracy: 1)
         XCTAssertGreaterThanOrEqual(wrapper.frame.minY, gallery.view.bounds.minY - 12, "the page's top stays out of the status bar")
         XCTAssertEqual(wrapper.frame.midX, gallery.view.bounds.midX + 30, accuracy: 1)

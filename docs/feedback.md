@@ -4,6 +4,22 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
+  - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it
+    cannot write a new one, so notifications fail closed), and an open sheet does not load again
+    when the file comes back. Fix: tell "no snapshot yet" from "signed out" in
+    `ShareSession.state()` and reload on the engine's trust notification. Not a few lines in
+    `ShareViewController`, so left for its own change. Rare: needs a failed snapshot write.
+  - A disk that fails both the snapshot's write and its removal, while reads still work, leaves
+    the old snapshot for the notification extension: pushes and its sweeps judge by the hiding
+    from before (Codex code round 11, finding 1). Fix: on a failed removal, take the snapshot
+    key out of the shared Keychain so the old file no longer verifies, and check that it went.
+  - A snapshot key that fails to read and then fails to save is signed with anyway: the file is
+    written and counted as written, but the extension cannot verify it once the Keychain
+    recovers, so it removes message rows and shows "New message" until the next change or
+    forced write (round 11, finding 2). Fix: tell a missing key from a failed read, publish only
+    with a saved key, and leave `snapshotInputs` unset otherwise.
+
 - **Database write failures: four areas still at dev's behavior (2026-12-08, branch
   `write-errors-core`):** the core of `write-errors` (the `WriteFailures` log point, Storage and
   Messages retries, acknowledging only what is committed) goes alone. Seven review rounds on
@@ -22,6 +38,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
   history flush asked for again while a failed `history_out` delete waits can upload the same
   batch again before the 15 s rest.
+- **The swipe up into the switcher "feels like an Android app" (2026-12-08, branch
+  `tab-gallery-feel`):** fixed, not merged. Owner, on the Duo: "animation of the cards when I
+  swipe up to go the switcher still isn't smooth, I'd describe feeling like an Android app, it
+  just moves weird." Measured on an iPhone 14 Pro: the finger's page moved at 60 Hz on the 120 Hz
+  screen, 18 ms behind the finger, and its release ran at 60 Hz too, because each update and the
+  release went through `UIView.animate(Animation)`. Now the page is set under the finger with no
+  animation and the release is three springs set once a frame: 120 Hz in every frame, 0 ms
+  behind, no still frames at the release. Proof: `docs/research/tab-gallery-feel.md`. The Duo was
+  not touched: the owner's swipe on it is the last check.
 
 - **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
   `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled

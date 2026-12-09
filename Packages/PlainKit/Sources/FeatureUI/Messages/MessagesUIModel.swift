@@ -73,6 +73,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// The people typing here now, the first to start first. Empty when nobody is. Live state:
     /// never stored, and gone with the connection.
     public var typing: [ChatPerson] = []
+    /// Hide Media: every photo, video, file and link here is covered until shown
+    /// (docs/state-rules.md, "Messages: hidden messages").
+    public var hidesMedia = false
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -152,11 +155,14 @@ nonisolated public struct ChatQuote: Hashable, Sendable {
     public var author: String
     /// The quoted text, or what stands for it ("Instagram post"); nil when the original is gone.
     public var text: String?
+    /// The quoted message is hidden: the quote reads "Hidden message" until it is shown.
+    public var isHidden = false
 
-    public init(messageID: UUID, author: String, text: String?) {
+    public init(messageID: UUID, author: String, text: String?, isHidden: Bool = false) {
         self.messageID = messageID
         self.author = author
         self.text = text
+        self.isHidden = isHidden
     }
 }
 
@@ -316,6 +322,11 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// Whether the edit and unsend windows are still open (the service's rules, already applied).
     public var canEdit: Bool
     public var canUnsend: Bool
+    /// Marked hidden on this account (Hide).
+    public var isHidden = false
+    /// What the conversation shows is the cover, not the message: every field of its content is
+    /// empty (`HiddenMessages.covered`), so no view can show what is not there.
+    public var isCovered = false
 
     public init(
         id: UUID, kind: Kind = .message, sender: ChatPerson, isOwn: Bool, text: String, card: PostCard? = nil,
@@ -472,6 +483,10 @@ public protocol MessagesUIModel: AnyObject {
     func markUnread(_ conversation: UUID)
     func setMute(_ mute: ChatMute?, for conversation: UUID)
     func setPinned(_ pinned: Bool, for conversation: UUID)
+    /// Hide Media for a chat (docs/state-rules.md, "Messages: hidden messages").
+    func setHidesMedia(_ on: Bool, for conversation: UUID)
+    /// Marks a message hidden on every device of the account, or takes the mark away.
+    func setHidden(_ hidden: Bool, message: UUID, in conversation: UUID)
     func delete(_ conversation: UUID)
 
     /// A DM with one person (the existing one when there is one) or a new group. Nil when it

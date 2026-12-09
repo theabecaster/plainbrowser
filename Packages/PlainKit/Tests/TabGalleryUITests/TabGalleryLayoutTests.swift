@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import TabGalleryUI
 
@@ -336,6 +337,134 @@ struct SwitcherSwipeTests {
         #expect(!SwitcherSwipe.opensGallery(progress: 0.8, velocityY: 500, pageHeight: height))
         // A slow push up near the mark is carried over it.
         #expect(SwitcherSwipe.opensGallery(progress: 0.25, velocityY: -400, pageHeight: height))
+    }
+
+    // MARK: The feel of the swipe (docs/research/tab-gallery-feel.md)
+
+    private let page = CGRect(x: 0, y: 0, width: 402, height: 874)
+    /// A cascade card on an iPhone 17 Pro: the page's shape, a little above the middle.
+    private let card = CGRect(x: 68.5, y: 131, width: 265, height: 576)
+
+    private func pose(_ travel: CGFloat, x: CGFloat = 0) -> SwitcherSwipe.Pose {
+        SwitcherSwipe.pose(translation: CGPoint(x: x, y: -travel), page: page, card: card, topOvershoot: 12)
+    }
+
+    /// The page's frame on screen for a pose: what the eye follows.
+    private func frame(_ pose: SwitcherSwipe.Pose) -> CGRect {
+        func lerp(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * pose.progress }
+        return CGRect(
+            x: lerp(page.minX, card.minX) + pose.offset.x, y: lerp(page.minY, card.minY) + pose.offset.y,
+            width: lerp(page.width, card.width), height: lerp(page.height, card.height)
+        )
+    }
+
+    /// A finger moving up at a steady pace moves the page at a pace that never jumps: from the
+    /// first point of travel to far past the card's size, each point of travel changes the page's
+    /// edges' pace by a sliver. The old curves bent twice on the way (the rubber band past the
+    /// card's size began at 0.55 of the finger's pace, and so did the top's resistance), each a
+    /// change of pace in one frame under a finger that had not changed its own.
+    @Test func aSteadyFingerMovesThePageAtAPaceThatNeverJumps() {
+        var worst: CGFloat = 0
+        var last = frame(pose(1)), lastStep: (width: CGFloat, bottom: CGFloat, top: CGFloat)?
+        for travel in stride(from: CGFloat(2), through: 800, by: 1) {
+            let now = frame(pose(travel))
+            let step = (width: now.width - last.width, bottom: now.maxY - last.maxY, top: now.minY - last.minY)
+            if let lastStep {
+                worst = max(worst, abs(step.width - lastStep.width), abs(step.bottom - lastStep.bottom), abs(step.top - lastStep.top))
+            }
+            lastStep = step
+            last = now
+        }
+        // Per point of travel. The old curves: 0.23 (the bottom edge's pace at the card's size,
+        // 351 pt up); now 0.03, the resistance's own smooth easing.
+        #expect(worst < 0.06, "the page's pace jumped by \(worst) pt per point of travel")
+    }
+
+    @Test func thePoseIsTheFingersAlone() {
+        // The same finger, the same page: nothing remembered, nothing chasing.
+        #expect(pose(210, x: 33) == pose(210, x: 33))
+        // The bottom edge is under the finger while the top has room, and sideways is 1:1.
+        let roomy = SwitcherSwipe.pose(
+            translation: CGPoint(x: 25, y: -100), page: page,
+            card: CGRect(x: 100, y: 300, width: 201, height: 437), topOvershoot: 12
+        )
+        let bottom = page.maxY + (737 - page.maxY) * roomy.progress + roomy.offset.y
+        #expect(abs(bottom - (page.maxY - 100)) < 0.001)
+        #expect(roomy.offset.x == 25)
+        // The top stays out of the status bar: at most the overshoot above the page's own top.
+        for travel in stride(from: CGFloat(0), through: 900, by: 25) {
+            #expect(frame(pose(travel)).minY >= page.minY - 12)
+        }
+    }
+
+    /// The release's springs start at the pace the finger gave the page: the pose one frame
+    /// after the release is where the finger's own motion would have put it, within the spring's
+    /// pull over one frame. A spring started from rest (or a fixed curve) loses that pace at once.
+    @Test func theReleaseStartsAtTheFingersPace() {
+        let translation = CGPoint(x: 40, y: -200), velocity = CGPoint(x: 120, y: -900)
+        let pace = SwitcherSwipe.poseVelocity(
+            translation: translation, velocity: velocity, page: page, card: card, topOvershoot: 12
+        )
+        // The pace is the pose's own change over a short travel.
+        let dt: CGFloat = 1.0 / 1000
+        let before = SwitcherSwipe.pose(translation: translation, page: page, card: card, topOvershoot: 12)
+        let after = SwitcherSwipe.pose(
+            translation: CGPoint(x: translation.x + velocity.x * dt, y: translation.y + velocity.y * dt),
+            page: page, card: card, topOvershoot: 12
+        )
+        #expect(abs(pace.progress - (after.progress - before.progress) / dt) < 0.02)
+        #expect(abs(pace.offset.x - 120) < 0.001)
+        #expect(abs(pace.offset.y - (after.offset.y - before.offset.y) / dt) < 2)
+
+        let settle = SwitcherSettle(
+            spring: Spring(duration: 0.3, bounce: 0.1), start: 10, from: before, end: 1, velocity: pace
+        )
+        #expect(settle.pose(at: 10) == before, "nothing jumps as the finger lets go")
+        let start = settle.velocity(at: 10)
+        #expect(abs(start.progress - pace.progress) < 0.001)
+        #expect(abs(start.offset.x - pace.offset.x) < 0.001)
+        #expect(abs(start.offset.y - pace.offset.y) < 0.001)
+        // One 120 Hz frame on: still moving the way the finger was, at close to its pace.
+        let frameTime = 1.0 / 120
+        let next = settle.pose(at: 10 + frameTime)
+        let moved = (next.progress - before.progress) / CGFloat(frameTime)
+        #expect(moved > pace.progress * 0.8 && moved < pace.progress * 1.6)
+        // And it ends on the card, with the finger's offset gone.
+        let end = settle.pose(at: 12)
+        #expect(abs(end.progress - 1) < 0.001)
+        #expect(abs(end.offset.x) < 0.01 && abs(end.offset.y) < 0.01)
+    }
+
+    /// A turn-around mid-flight starts from the place and the pace on screen.
+    @Test func aTurnAroundKeepsThePlaceAndThePace() {
+        let spring = Spring(duration: 0.3, bounce: 0.1)
+        let first = SwitcherSettle(
+            spring: spring, start: 0, from: SwitcherSwipe.Pose(progress: 0.4, offset: CGPoint(x: 30, y: -20)),
+            end: 1, velocity: SwitcherSwipe.Pose(progress: 2, offset: CGPoint(x: 100, y: -300))
+        )
+        let turned = SwitcherSettle(
+            spring: spring, start: 0.08, from: first.pose(at: 0.08), end: 0, velocity: first.velocity(at: 0.08)
+        )
+        #expect(turned.pose(at: 0.08) == first.pose(at: 0.08))
+        let a = first.velocity(at: 0.08), b = turned.velocity(at: 0.08)
+        #expect(abs(a.progress - b.progress) < 0.001 && abs(a.offset.y - b.offset.y) < 0.001)
+        #expect(abs(turned.pose(at: 3).progress) < 0.001)
+    }
+
+    /// A hard flick lands without a wobble: the page passes its card by a few points at most.
+    @Test func aHardFlickLandsWithoutAWobble() {
+        let translation = CGPoint(x: 0, y: -120), velocity = CGPoint(x: 0, y: -3000)
+        let from = SwitcherSwipe.pose(translation: translation, page: page, card: card, topOvershoot: 12)
+        let pace = SwitcherSwipe.poseVelocity(translation: translation, velocity: velocity, page: page, card: card, topOvershoot: 12)
+        let settle = SwitcherSettle(spring: Spring(duration: 0.3, bounce: 0.1), start: 0, from: from, end: 1, velocity: pace)
+        var narrowest = CGFloat.infinity, highest = CGFloat.infinity
+        for step in 0...240 {
+            let shown = frame(settle.pose(at: Double(step) / 240))
+            narrowest = min(narrowest, shown.width)
+            highest = min(highest, shown.minY)
+        }
+        #expect(narrowest > card.width - 6, "the page shrank \(card.width - narrowest) pt past its card")
+        #expect(highest > -40, "the page flew \(-highest) pt off the top")
     }
 }
 

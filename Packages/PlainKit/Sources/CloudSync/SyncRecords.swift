@@ -155,8 +155,14 @@ enum SyncRecordCodec {
             return .payload(.profile(id: id, name: name, position: position), modifiedAt: modifiedAt)
         case SyncRecordType.device:
             let tabs = (secret["tabs"] as? Data).flatMap { try? decoder.decode([DeviceTab].self, from: $0) } ?? []
-            let name = (secret["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "iPhone")
             let kind = OtherDevice.Kind(rawValue: record["kind"] as? String ?? "") ?? .phone
+            // A device that sent no name is called by its kind, never "iPhone" for an iPad.
+            let unnamed = switch kind {
+            case .phone: String(localized: "iPhone")
+            case .pad: String(localized: "iPad")
+            case .mac: String(localized: "Mac")
+            }
+            let name = (secret["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? unnamed
             return .device(OtherDevice(id: record.recordID.recordName, name: name, kind: kind, updatedAt: modifiedAt, tabs: tabs))
         default:
             return nil

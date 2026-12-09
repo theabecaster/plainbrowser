@@ -857,7 +857,9 @@ private struct HandleMark: View {
     }
 }
 /// Update Plain: the App Store for an App Store install, TestFlight for a TestFlight one
-/// (`FixedChoices.passportUpdateURLs`).
+/// (`FixedChoices.passportUpdateURLs`). Plain Dev and a simulator build have no receipt and get
+/// the App Store page too: neither updates from a store, and the page is the honest place to
+/// look for a newer Plain.
 @MainActor
 enum PassportUpdate {
     static func open() {

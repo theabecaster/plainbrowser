@@ -231,7 +231,7 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (3890 bytes of 4,000 with the placeholder; the pasted code is shorter) |
+| Notes | Below (3924 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS and iPadOS 27.2 or later). Free, no purchases, no ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
@@ -254,7 +254,7 @@ USER CONTENT (1.2)
 - Filter: public comments pass a word and link filter. Messages are end-to-end encrypted, so our server cannot read or filter them; instead a stranger's request carries one message until accepted, and sending is rate-limited.
 - Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick.
 - Block: same menus, Block @username. Their comments leave at once and they can't message you. A group has Report… and Leave Group.
-- We act on every report within 24 hours: we remove the content and end the account.
+- We review every report within 24 hours, remove content that breaks the rules and end abusive accounts.
 - Contact: Settings > About > Support.
 
 DELETE ACCOUNT
@@ -264,7 +264,7 @@ DEFAULT BROWSER
 Settings > Apps > Default Apps > Browser App > Plain. Links open straight to their page. One exception: a link to a single post on YouTube, X, Instagram, TikTok, Reddit, Threads, Facebook or Spotify opens in Post View, the platform's own official embed of that post under a header; Show Website in the header loads the page. Links an installed app claims still open in that app.
 
 BACKGROUND AUDIO
-Open en.wikipedia.org/wiki/Web_browser, tap More (•••), then Listen to Page. Lock the screen: the system voice keeps reading, with Now Playing controls on the lock screen. To stop: the headphones in the address field, Stop Listening. A page's own audio also plays on, as in Safari; a video pauses when you leave Plain unless it is in Picture in Picture.
+Open en.wikipedia.org/wiki/Web_browser, tap More (•••), then Listen to Page. Lock the screen: the system voice keeps reading, with Now Playing controls on the lock screen. To stop: the headphones in the address field, Stop Listening. A page's own audio also plays on, as in Safari; a video pauses when you leave Plain unless it is in Picture in Picture or on AirPlay.
 
 NOTIFICATIONS
 Optional. Known limit in 1.0: a delivered notification stays on screen when its message is later unsent or edited; the chat shows the current state. An update fixes it (it needs the notification filtering entitlement, which we have requested).

@@ -14809,3 +14809,53 @@ Fixed values (`ShareChoices`): `cardRadius` 20, `cardTopGap` 12, `grabber` 36 x 
 columns, 14 pt rows, two-line names, 20 pt check), `countSide` 18. Signpost `messages.share.dismiss`. Tests:
 `ShareSheetTests` (the card's height, the foot's swap in place, the tap outside, the search
 threshold, every earlier outcome), `ShareExtensionLiveTests` (the real extension, on request).
+
+## Settings, simplified: the person first, rows in cards (2026-12-09, settings-clean)
+
+Owner, 2026-12-09: "there should be a way in Settings to view Passport, it only makes sense.
+Simplify Settings, don't remove features, just think about it and clean it up." Research
+(read 2026-12-09: iOS Settings, Safari, Chrome, Firefox, Brave, DuckDuckGo and Signal from their
+help pages and open source; Arc Search, Orion, Telegram partly): the account leads Settings
+everywhere it exists (avatar, name, a handle or email; signed out, one line that opens sign-in);
+apps with 12 to 25 rows group with gaps and no headers; no browser has search in its own
+settings, even at 25 to 40 rows; sign out and delete account live on the account page, never
+in the root list; history, bookmarks and downloads are never in Settings.
+
+- **The Passport leads Settings.** Its first row is the Passport's own account (the service the
+  Passport shows, `PassportHost.installedService`), so the row and the Passport never disagree:
+  signed in, the picture, the name and "@username"; otherwise "Messages" and the line the
+  sign-in page leads with for the state. A tap opens the Passport over Settings, the same sheet
+  Messages' avatar opens, with the existing sign-in, setup and ban flows. **One place:** the
+  Passport stays the only account screen; Settings links to it and copies none of its rows
+  (Blocked, Read Receipts, Notifications, Sign Out, Delete Account stay on the thing they act
+  on). From Settings a finished sign-in closes the Passport back to Settings rather than opening
+  Messages: the person came from Settings. Without the Passport installed (no Messages in that
+  build or launch) the row is left out, never dead. Why a sheet over Settings and not a page
+  pushed inside it (iOS's own account row pushes): the Passport is its own coordinator with its
+  own navigation, sheets and scanner; pushing it would mean a second Passport host inside
+  Settings, two ways to the same screens. Owner choice below.
+- **Rows in cards, by how often they are needed.** Eleven cards of one row each became six:
+  the person; how you browse (Search Engine, Archive Tabs, Tab Layout); how it looks (Appearance,
+  Page Appearance, App Icon); what Plain keeps for you (AutoFill, Privacy Report, Import); About;
+  Clear History and Data alone at the end, the one destructive button. Tab Layout moved to the end
+  of its card so its one line ("This screen is too narrow for a tab list.") sits under it. No
+  section headers: the gaps group, and a header is one more line to read. No search: twelve
+  rows, two levels.
+- **Nothing moved down a level and nothing left.** Every row was already one tap from the top;
+  none takes a tap more. Considered and kept: Privacy Report (Site Settings shows a page's report
+  only where a tracker was blocked, so Settings is the one way to the 30 days on any page), Page
+  Appearance (the page's menu changes a site, Settings the default with no page open), Import
+  (the start screen and empty Favorites offer it only while empty), App Icon (once, but nowhere
+  else). History, Reading List, Favorites and Downloads were never in Settings and stay out.
+- **Values that say what they are.** Page Appearance's unchosen value reads "Original" in
+  Settings (was "Off", which didn't say what is off: polish backlog, 2026-12-09); the page's
+  menu keeps "Off" beside its line "As the site made it", where the page is right there.
+- **Glyphs.** Each row but the person's and Clear's leads with its symbol in the accent, the row
+  glyph the Passport's rows already use, each symbol one Plain already gives that thing where it
+  has one (`shield.lefthalf.filled` for the report, `circle.lefthalf.filled` for page
+  appearance, `archivebox` for archived tabs, `sidebar.left` for the tab list). Colored tiles
+  were rejected: one accent, and at twelve rows plain glyphs scan.
+- **Feel.** `settings.show` (new interval): from the page sheet's Settings until the sheet has
+  settled; `settings.passport` (event) for the row's tap, before the Passport's own
+  `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
+||||||| 6a2e19925

@@ -103,6 +103,9 @@ public final class PassportHost {
     private var emailDraft: PassportFlow.EmailDraft?
 
     public var isInstalled: Bool { service != nil }
+    /// The account the Passport shows, for Settings' first row: the same one, so the row and the
+    /// Passport never disagree. Nil until installed.
+    public var installedService: (any PassportService)? { service }
 
     /// - Parameter presenter: the view controller the Passport's sheet goes over (the window's
     ///   root); asked each time, so it follows the active window.

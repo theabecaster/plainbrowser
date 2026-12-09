@@ -13595,6 +13595,19 @@ it, along with the name."
   the file and the App Group copy at the sweep right after. A photo's fetch stores its picture
   only for an active chat whose word still names it, and however it ends the App Group is made
   to hold exactly what the store names (forced: the snapshot's inputs may not have changed).
+- **One list of what a group's name and photo leave, one place that removes it**
+  (`forgetGroupWords`, third narrowed review). The list: the conversation's photo word and
+  title; the photo's attachment rows, which hold the key of the server's copy; its files and
+  the App Group's copy; the lines that say a name or photo and their records in the history
+  log; this phone's own `group_meta` rows in the outbox (they carry the name, or the ref with
+  its key) and the picture file written for one; opened envelopes and history records of the
+  group that wait for a key or a commit; the in-memory note of uploads. It runs when the
+  account is out of the group (`saveChain`), on delete, leave and decline here
+  (`clearConversation`), and on a delete made on another phone (`applyClear`): there up to the
+  deleted `seq` only, and whether or not the chat itself stays, so a name or photo given
+  before the delete goes even when a newer message keeps the chat, and one given after it
+  stands. A `group_meta` from before a delete that arrives late is ignored before anything is
+  kept for the history log, and its record is marked to leave the log.
 - **A refused change says so at once.** The outbox drops a refused control and tells the change
   that waits, which is registered before its row can go out, so Info says "Couldn't change the
   photo." and never "still on its way" (final review, Neon 8).

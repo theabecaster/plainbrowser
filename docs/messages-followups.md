@@ -46,6 +46,21 @@ then. Read this before every Messages release; remove an entry only when its fix
   engine harness's server refuses a removed member's post before any member sees it, so no
   engine test injects a signed photo or name from a removed member at a later `seq`
   (`SealOpenTests.groupMetaNamesItsOwnCommitAndNeedsAMember` covers the verdict).
+- **Group photo and name, left open by the reviews (2026-12-09):** (a) a word that won at an
+  order only through a false `of` is not in the history log, so a restored phone can show the
+  honest word of that order until a repeat comes; (b) an add that waited for its actor's key
+  (a held commit) sends no photo or name when it is applied; (c) Info keeps "The photo changes
+  once it's sent." after the photo landed, until Info is opened again; (d) a ref's `expires_at`
+  is not bounded from below, so a member can make phones upload fresh copies early; (e) each
+  photo word starts its own fetch task with no cap; (f) history records parked for a sender's
+  key (`history_wait`) are kept by sender, not by conversation, so a parked `group_meta` of a
+  deleted group stays until it is applied (and then ignored) or ages out; (g) two phones of
+  one account that use the same client id for two different sends make one line for both, so
+  the second record is not forgotten with the chat (it takes a broken or changed sender on
+  the user's own account); (h) a new ref for the picture held takes the place of a fetch under
+  way: either order has a case where a member with a bad ref delays the picture, and that
+  member can change the photo anyway; (i) a group this account was removed from shows no
+  photo or name (it showed the last ones before): the phone drops them when it learns it is out.
 - **A member with a changed app can change a group's photo or name without a line:** a repeat's
   `of` can't be checked, so one sent with `of` at its own `seq` is the newest word on every
   phone, with no line saying who (protocol §9, "Known limit"). Any member may change them

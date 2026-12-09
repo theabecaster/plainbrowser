@@ -18,7 +18,9 @@ final class PlainTeamTests: XCTestCase {
     func testTheChatShowsWhoWroteWhatAndItsCards() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
-        XCTAssertTrue(app.staticTexts["Automatic answers"].firstMatch.waitFor(timeout: 5), "the header says answers are automatic")
+        // The header's line is part of its title button's label.
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Automatic answers'")).firstMatch
+            .waitFor(timeout: 5), "the header says answers are automatic")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Hi, I'm Abe, I made Plain.")).firstMatch.exists,
                       "the welcome")
         let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
@@ -67,7 +69,8 @@ final class PlainTeamTests: XCTestCase {
                       "it names the provider")
         shot("team-consent")
         yes.tap()
-        XCTAssertTrue(app.staticTexts["Answers with AI"].firstMatch.waitFor(timeout: 5), "the header follows")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch
+            .waitFor(timeout: 5), "the header follows")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch.waitFor(timeout: 5),
                       "the cloud's answer")
         shot("team-cloud")

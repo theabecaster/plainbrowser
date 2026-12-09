@@ -55,34 +55,42 @@ extension MessagesEngine {
         }
     }
 
-    /// Reads and publishes every list; called after any change. When it returns, lists read
-    /// after the call was made have gone out (or could not be read).
+    /// Reads and publishes every list; called after any change. It returns once a round that
+    /// began after the call has ended.
     ///
-    /// One at a time. A read suspends, and so does the work between a read and its lists going
-    /// out, so two calls that ran side by side could send the older read last: a photo just
-    /// fetched, or a name just changed, stayed unseen until the next change (the cause of the
-    /// profile photo tests' timeouts under load). Numbering the calls does not fix that, since
-    /// which data a call holds depends on when its read runs, not on when the call began. So a
-    /// call made while one runs only asks for another round and waits for it: a read always
-    /// starts after the last call, and what goes out last is never older than the last call.
-    /// A round that could not read sends nothing and does not swallow the call that waits: the
-    /// next round still runs.
+    /// Rounds run one at a time, in one task (the pump). A read suspends, and so does the work
+    /// between a read and its lists going out, so two rounds side by side could send the older
+    /// read last: a photo just fetched, or a name just changed, stayed unseen until the next
+    /// change (the cause of the profile photo tests' timeouts under load). Numbering the calls
+    /// alone does not fix that: which data a call holds depends on when its read runs.
+    ///
+    /// Each call takes a number. The pump runs rounds while a call is not covered; a round
+    /// covers every call made before it began, and its read starts after them. So the lists
+    /// sent last are never older than the last call whose round could read (a round whose read
+    /// fails sends nothing, and still ends the wait of the calls it covered: the next call
+    /// publishes). A caller waits for at most the round under way and one more, never for calls
+    /// that come after it. A call made from inside a round (a round's own work reaches back
+    /// here, through the trust snapshot) only asks for another round and returns: waiting
+    /// there would wait for itself.
     func publishAll() async {
-        if publishing {
-            publishAgain = true
-            await withCheckedContinuation { publishWaiters.append($0) }
-            return
+        publishRequested &+= 1
+        let mine = publishRequested
+        if PublishRound.inside { return }
+        if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
+        await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
+    }
+
+    /// The pump of `publishAll`: rounds, one after another, until every call is covered.
+    private func pumpPublishes() async {
+        while publishCovered < publishRequested {
+            let target = publishRequested
+            await PublishRound.$inside.withValue(true) { await publishOnce() }
+            publishCovered = target
+            let ended = publishWaiters.filter { $0.target <= target }
+            publishWaiters.removeAll { $0.target <= target }
+            for waiter in ended { waiter.done.resume() }
         }
-        publishing = true
-        repeat {
-            publishAgain = false
-            // Whoever asked before this round's read is served by it.
-            let served = publishWaiters
-            publishWaiters = []
-            await publishOnce()
-            for waiter in served { waiter.resume() }
-        } while publishAgain
-        publishing = false
+        publishPump = nil
     }
 
     /// One round of `publishAll`: one read transaction, then its lists.

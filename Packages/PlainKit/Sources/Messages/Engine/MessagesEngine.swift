@@ -241,11 +241,12 @@ actor MessagesEngine: MessagesBackend {
     var photoUploading = false
     /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
-    /// `publishAll` runs one round at a time: whether one runs, whether another was asked for
-    /// meanwhile, and the calls waiting for the round that serves them.
-    var publishing = false
-    var publishAgain = false
-    var publishWaiters: [CheckedContinuation<Void, Never>] = []
+    /// `publishAll` (its pump): the number of the newest call, the newest call a finished round
+    /// covered, the task running rounds, and the calls waiting with the number each waits for.
+    var publishRequested: UInt64 = 0
+    var publishCovered: UInt64 = 0
+    var publishPump: Task<Void, Never>?
+    var publishWaiters: [(target: UInt64, done: CheckedContinuation<Void, Never>)] = []
     /// Tests only: called in each round of `publishAll` before its read (false: the read fails)
     /// and between its read and its lists going out.
     var publishHook: (@Sendable (PublishStage) async -> Bool)?
@@ -712,3 +713,8 @@ actor MessagesEngine: MessagesBackend {
 
 /// Where a round of `publishAll` is (its test hook).
 enum PublishStage: Sendable { case beforeRead, afterRead }
+
+/// Whether the running task is inside a round of `publishAll`.
+enum PublishRound {
+    @TaskLocal static var inside = false
+}

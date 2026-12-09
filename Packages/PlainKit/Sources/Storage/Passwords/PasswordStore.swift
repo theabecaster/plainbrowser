@@ -168,13 +168,17 @@ public final class PasswordStore: Sendable {
         .sorted { $0.id.account.utf8.lexicographicallyPrecedes($1.id.account.utf8) }
     }
 
-    /// The listed login, which must be one this build can read: `.notFound`, `.newerFormat`.
-    /// Reads no value.
-    @discardableResult
-    private func readable(_ id: LoginID) throws(PasswordStoreError) -> SavedLoginSummary {
-        guard let found = try summaries().first(where: { $0.id == id }) else { throw .notFound }
-        guard found.isReadable else { throw .newerFormat }
-        return found
+    /// Whether a login is saved and, if so, whether this build can read it. One item's
+    /// attributes: no value is read, and the rest of the store is not listed.
+    private func mark(of id: LoginID) throws(PasswordStoreError) -> Bool? {
+        try keychainCall { () throws(PasswordKeychainError) in try keychain.row(account: id.account) }
+            .map { $0.format == Int(PasswordValue.format) }
+    }
+
+    /// The login must be saved and one this build can read: `.notFound`, `.newerFormat`.
+    private func readable(_ id: LoginID) throws(PasswordStoreError) {
+        guard let isReadable = try mark(of: id) else { throw .notFound }
+        guard isReadable else { throw .newerFormat }
     }
 
     /// A login's value, read and checked. The data the Keychain hands back is the system's
@@ -234,8 +238,8 @@ public final class PasswordStore: Sendable {
         try await run("state") { [self] () throws(PasswordStoreError) in
             try requirePasscode()
             guard PasswordRules.canKeep(password) else { throw .invalid }
-            guard let listed = try summaries().first(where: { $0.id == id }) else { return .new }
-            guard listed.isReadable else { throw .newerFormat }
+            guard let isReadable = try mark(of: id) else { return .new }
+            guard isReadable else { throw .newerFormat }
             guard let saved = try value(of: id) else { return .new }
             return saved.password == password ? .same : .differs
         }
@@ -276,14 +280,21 @@ public final class PasswordStore: Sendable {
             state.asks[askID] = ask
             return (state.generation, ask)
         }
-        let answer = await ask.run(reason: reason)
+        // A caller that gives up (its task cancelled) takes the ask down with it.
+        let answer = await withTaskCancellationHandler {
+            await ask.run(reason: reason)
+        } onCancel: {
+            ask.cancel()
+        }
+        let gaveUp = Task.isCancelled
         return try await run("unlock") { [self] () throws(PasswordStoreError) in
             state.asks[askID] = nil
-            guard state.generation == generation else { throw .cancelled }
+            // A yes that raced a lock, or that nobody is waiting for, opens nothing.
+            guard state.generation == generation, !gaveUp else { throw .cancelled }
             // The passcode went while the system was asking: nothing from before it stands.
             if case .failure(.noPasscode) = answer { endEverything() }
-            try answer.get()
             try requirePasscode()
+            try answer.get()
             let now = uptime()
             state.grants = state.grants.filter { $0.value.expires > now }
             let unlock = PasswordUnlock(purpose: purpose)

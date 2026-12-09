@@ -341,6 +341,36 @@ struct PasswordStoreTests {
         #expect(try await store.password(for: ada, using: unlock) == SecretText("hunter2"))
     }
 
+    @Test func aYesThatRacedTheLockIsNotTaken() async throws {
+        try await store.add(ada, password: SecretText("hunter2"))
+        // The system says yes although the lock had already cancelled the ask.
+        face.set(answersWhenCancelled: true)
+        face.set(beforeAnswer: { [store] in
+            store.lock()
+            _ = await store.isAvailable()
+        })
+        #expect(await failure { try await store.unlock(.manage, reason: "test") } == .cancelled)
+        #expect(await failure { try await store.unlock(.fill(ada), reason: "test") } == .cancelled)
+    }
+
+    @Test func aCallerThatGivesUpTakesTheAskDownAndGetsNothing() async throws {
+        try await store.add(ada, password: SecretText("hunter2"))
+        let (asking, isAsking) = AsyncStream<Void>.makeStream()
+        let (release, canAnswer) = AsyncStream<Void>.makeStream()
+        face.set(answersWhenCancelled: true)
+        face.set(beforeAnswer: {
+            isAsking.yield()
+            for await _ in release { break }
+        })
+        let caller = Task { [store] in try await store.unlock(.manage, reason: "test") }
+        for await _ in asking { break }
+        caller.cancel()
+        canAnswer.yield()
+        let result = await caller.result
+        #expect(throws: PasswordStoreError.cancelled) { try result.get() }
+        #expect(face.cancelledAsks == 1)
+    }
+
     @Test func aLockBeforeTheAskShowsStopsItFromShowing() async throws {
         try await store.add(ada, password: SecretText("hunter2"))
         // The lock lands after the store made the ask and before the system showed it.

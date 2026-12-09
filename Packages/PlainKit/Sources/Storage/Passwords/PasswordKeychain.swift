@@ -34,6 +34,8 @@ enum PasswordKeychainError: Error, Equatable {
 protocol PasswordKeychain: Sendable {
     /// Every item's account, dates and format. Never a value.
     func rows() throws(PasswordKeychainError) -> [PasswordKeychainRow]
+    /// One item's account, dates and format, or nil when there is no such item. Never a value.
+    func row(account: String) throws(PasswordKeychainError) -> PasswordKeychainRow?
     /// One item's value, or nil when there is no such item.
     func value(account: String) throws(PasswordKeychainError) -> Data?
     /// Adds an item, marked with this build's format; `.duplicate` when the account exists.
@@ -123,6 +125,15 @@ final class InMemoryPasswordKeychain: PasswordKeychain, @unchecked Sendable {
                 account: String(decoding: $0.key, as: UTF8.self), createdAt: $0.value.createdAt, modifiedAt: $0.value.modifiedAt,
                 format: $0.value.format
             )
+        }
+    }
+
+    func row(account: String) throws(PasswordKeychainError) -> PasswordKeychainRow? {
+        lock.lock()
+        defer { lock.unlock() }
+        try checkFailure()
+        return items[Data(account.utf8)].map {
+            PasswordKeychainRow(account: account, createdAt: $0.createdAt, modifiedAt: $0.modifiedAt, format: $0.format)
         }
     }
 
@@ -245,14 +256,28 @@ struct SystemPasswordKeychain: PasswordKeychain {
         try Self.check(status)
         // A success in a shape nobody expects is a failure, not "no logins".
         guard let found = out as? [[CFString: Any]] else { throw .status(errSecDecode) }
-        return try found.map { row throws(PasswordKeychainError) in
-            guard let account = row[kSecAttrAccount] as? String else { throw .status(errSecDecode) }
-            let created = row[kSecAttrCreationDate] as? Date ?? .distantPast
-            return PasswordKeychainRow(
-                account: account, createdAt: created, modifiedAt: row[kSecAttrModificationDate] as? Date ?? created,
-                format: (row[kSecAttrType] as? NSNumber)?.intValue
-            )
-        }
+        return try found.map { attributes throws(PasswordKeychainError) in try Self.row(attributes) }
+    }
+
+    func row(account: String) throws(PasswordKeychainError) -> PasswordKeychainRow? {
+        var query = attributes.query(account: account)
+        query[kSecReturnAttributes] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        try Self.check(status)
+        guard let found = out as? [CFString: Any] else { throw .status(errSecDecode) }
+        return try Self.row(found)
+    }
+
+    private static func row(_ attributes: [CFString: Any]) throws(PasswordKeychainError) -> PasswordKeychainRow {
+        guard let account = attributes[kSecAttrAccount] as? String else { throw .status(errSecDecode) }
+        let created = attributes[kSecAttrCreationDate] as? Date ?? .distantPast
+        return PasswordKeychainRow(
+            account: account, createdAt: created, modifiedAt: attributes[kSecAttrModificationDate] as? Date ?? created,
+            format: (attributes[kSecAttrType] as? NSNumber)?.intValue
+        )
     }
 
     func value(account: String) throws(PasswordKeychainError) -> Data? {
@@ -271,13 +296,17 @@ struct SystemPasswordKeychain: PasswordKeychain {
         var item = attributes.query(account: account, thisFormatOnly: true)
         item[kSecAttrAccessible] = attributes.accessible
         item[kSecValueData] = value
-        try Self.check(SecItemAdd(item as CFDictionary, nil))
+        // The pool drains before the caller wipes `value`: a bridged copy still held by the
+        // pool would make that wipe a copy-on-write, and leave the real bytes behind.
+        try Self.check(autoreleasepool { SecItemAdd(item as CFDictionary, nil) })
     }
 
     /// One update that matches only an item of this build's format. When it matches nothing,
     /// a second look says which it was: no item, or one in another format.
     private func change(account: String, to change: [CFString: Any]) throws(PasswordKeychainError) {
-        let status = SecItemUpdate(attributes.query(account: account, thisFormatOnly: true) as CFDictionary, change as CFDictionary)
+        let status = autoreleasepool {
+            SecItemUpdate(attributes.query(account: account, thisFormatOnly: true) as CFDictionary, change as CFDictionary)
+        }
         guard status == errSecItemNotFound else { return try Self.check(status) }
         var probe = attributes.query(account: account)
         probe[kSecMatchLimit] = kSecMatchLimitOne

@@ -86,6 +86,7 @@ public final class ScriptedPasswordAuthenticator: PasswordAuthenticating, @unche
     private var cancels = 0
     private var beforeAsk: Hook?
     private var beforeAnswer: Hook?
+    private var answersWhenCancelled = false
 
     public init(hasPasscode: Bool = true, answer: Result<Void, PasswordStoreError> = .success(())) {
         self.hasPasscode = hasPasscode
@@ -103,6 +104,9 @@ public final class ScriptedPasswordAuthenticator: PasswordAuthenticating, @unche
     public func set(beforeAsk: Hook?) { lock.withLock { self.beforeAsk = beforeAsk } }
     /// Runs while the ask is on screen, before its answer.
     public func set(beforeAnswer: Hook?) { lock.withLock { self.beforeAnswer = beforeAnswer } }
+    /// A cancelled ask gives its scripted answer anyway: a yes that raced the cancel. The store
+    /// must not take that yes.
+    public func set(answersWhenCancelled: Bool) { lock.withLock { self.answersWhenCancelled = answersWhenCancelled } }
 
     public func canAuthenticate() -> Bool { lock.withLock { hasPasscode } }
 
@@ -129,13 +133,14 @@ public final class ScriptedPasswordAuthenticator: PasswordAuthenticating, @unche
 
         func run(reason: String) async -> Result<Void, PasswordStoreError> {
             await owner.lock.withLock { owner.beforeAsk }?()
-            if isCancelled { return .failure(.cancelled) }
+            let races = owner.lock.withLock { owner.answersWhenCancelled }
+            if isCancelled, !races { return .failure(.cancelled) }
             let (hook, result): (Hook?, Result<Void, PasswordStoreError>) = owner.lock.withLock {
                 owner.asked.append(reason)
                 return (owner.beforeAnswer, owner.hasPasscode ? owner.answer : .failure(.noPasscode))
             }
             await hook?()
-            return isCancelled ? .failure(.cancelled) : result
+            return isCancelled && !races ? .failure(.cancelled) : result
         }
     }
 }

@@ -108,6 +108,30 @@ import Testing
         #expect(PostViewRules.post(for: tweet, final: tweet, navigation: .init(from: url("https://t.co/abc"))) != nil)
     }
 
+    /// A link from outside Plain (another app with Plain as the default browser, a widget,
+    /// Shortcuts, Handoff) loads its own page on every platform; the same link met inside Plain
+    /// still opens Post View (owner, 2026-12-09).
+    @Test func aLinkFromOutsidePlainLoadsItsPage() {
+        let posts = [
+            "https://www.instagram.com/p/C1a2B3c4D5e/", "https://www.tiktok.com/@nba/video/7255379108241198378",
+            "https://x.com/NASA/status/1383221042504638464", "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.reddit.com/r/space/comments/1bq1s8a/x/", "https://www.facebook.com/reel/1234567890123456",
+            "https://www.threads.com/@mosseri/post/C0j585AvsJq", "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8",
+        ]
+        #expect(Set(posts.compactMap { SocialLink(url($0))?.platform }) == Set(FixedChoices.postFramePlatforms), "one post per platform")
+        for address in posts {
+            let post = url(address)
+            #expect(PostViewRules.post(for: post, final: post, navigation: .init(isFromOutside: true)) == nil, "\(address)")
+            // From another site too (a share link's hop on its way in).
+            #expect(
+                PostViewRules.post(for: post, final: post, navigation: .init(from: url("https://t.co/abc"), isFromOutside: true)) == nil,
+                "\(address)"
+            )
+            #expect(PostViewRules.post(for: post, final: post, navigation: .init(from: url("https://news.example/a"))) != nil, "\(address)")
+            #expect(PostViewRules.post(for: post, final: post, navigation: .init()) != nil, "\(address)")
+        }
+    }
+
     /// The answer must come from the same platform: Instagram's own redirect to its sign-in
     /// page is still the post; a hop to another site is that site's page.
     @Test func theAnswerMustBeTheSamePlatformsSite() {

@@ -16,7 +16,7 @@
 #                                                  test Mac's alias (mac2) or an ssh host name
 #   scripts/review-account.sh reset [api]          delete the reviewer's account through the API, as the
 #                                                  app's Delete Account does (default api: production);
-#                                                  then run `railway ssh -- plain-server review setup`
+#                                                  then run `railway ssh -- ./plain-server review setup`
 #   scripts/review-account.sh address              print the reviewer's address (for App Store Connect)
 #   scripts/review-account.sh code                 copy the reviewer's code to the clipboard (not printed)
 set -eu
@@ -68,7 +68,7 @@ rotate)
   store $REVIEW "$(account_of $REVIEW)" "$r"
   store $TEAM "$(account_of $TEAM)" "$t"
   unset r t old_r old_t
-  print "new codes for $REVIEW and $TEAM (same addresses); now: railway, a redeploy, bot-keychain <host>, then railway ssh -- plain-server review unlock"
+  print "new codes for $REVIEW and $TEAM (same addresses); now: railway, a redeploy, bot-keychain <host>, then railway ssh -- ./plain-server review unlock"
   ;;
 railway)
   have $REVIEW && have $TEAM || die "run generate first"
@@ -119,12 +119,12 @@ if s != 204: sys.exit("start: %d %s (retry in a minute if rate_limited)" % (s, b
 s, b = call("/v1/auth/email/finish", {"email": email, "code": code, "allow_create": False})
 if s == 401 and b.get("error") == "email_code_expired":
     # The server stores the review code only for the marked account: none to delete.
-    print("the reviewer has no account to delete (check: railway ssh -- plain-server review status)"); sys.exit(0)
+    print("the reviewer has no account to delete (check: railway ssh -- ./plain-server review status)"); sys.exit(0)
 if s != 200: sys.exit("finish: %d %s (a wrong code: are the Keychain and Railway codes the same?)" % (s, b.get("error")))
 account = b["account"]["id"]
 s, b = call("/v1/account/delete", {}, b["session_token"])
 if s != 200: sys.exit("delete: %d %s" % (s, b.get("error")))
-print("deleted the reviewer account %s; now run: railway ssh -- plain-server review setup" % account)' "$api"
+print("deleted the reviewer account %s; now run: railway ssh -- ./plain-server review setup" % account)' "$api"
   ;;
 address)
   have $REVIEW || die "run generate first"

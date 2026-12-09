@@ -178,7 +178,7 @@ enum SiteCommentsWording {
     static let posting = String(localized: "Posting…")
     static let signIn = String(localized: "Sign In to Comment")
     static let paused = String(localized: "Commenting is paused right now.")
-    static let settingUp = String(localized: "Messages is still setting up on this iPhone. You can comment once it's ready.")
+    static let settingUp = String(localized: "Messages is still setting up. You can comment once it's ready.")
     static let deleted = String(localized: "Deleted comment")
     static let gone = String(localized: "This comment is no longer here.")
     static let moreReplies = String(localized: "More Replies")

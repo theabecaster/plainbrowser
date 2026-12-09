@@ -5,9 +5,10 @@
   refuses an upload whose code uses a required-reason API without a reason here (since 2024-05-01).
   PlainKit is linked statically, so its modules count as the app's own code. Each extension is its
   own executable and has its own manifest in its folder.
-  Collected data: what Plain's server can read and keeps for an account (Messages and Site
-  Comments only; browsing uses no server of Plain's). Never tracking. The App Store Connect
-  privacy answers repeat this table. docs/privacy.md is the policy.
+  Collected data: what Plain's server can read and keeps: for an account, Messages and Site
+  Comments; with no account or device, a summary report the person sends and the request log
+  (browsing itself uses no server of Plain's). Never tracking. The App Store Connect privacy
+  answers repeat this table (docs/app-store-submission.md, item 3). docs/privacy.md is the policy.
 -->
 <plist version="1.0">
 <dict>
@@ -114,6 +115,45 @@
 			<string>NSPrivacyCollectedDataTypeContacts</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<!-- Reporting a summary (the Report row; docs/privacy.md): the page's address, or the addresses a Browse for Me answer was written from, in the report the person sends. No account or device. Not linked. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeBrowsingHistory</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<!-- Reporting a Browse for Me summary: the search it answered, in the report the person sends. No account or device. Not linked. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeSearchHistory</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<!-- The server's request log: route, status, duration and an error code per request, with no account, device or address. Not linked. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
 			<false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>

@@ -14361,3 +14361,41 @@ Tab Layout's blocked state, cut to "This screen is too narrow for a tab list." (
 dimmed and must say why); the custom engine's "%s" line (needed to fill the field); Import's
 "Save it in Files, then choose it below." (a step); Import's destination line when the pages go
 somewhere other than this window's list ("Into Work."); About's license line.
+
+## Post View: a link from outside loads its page (2026-12-09, store-1-0 lane)
+
+Owner, 2026-12-09: "Real page for outside links." Apple's page "Preparing your app to be the
+default web browser" (read 2026-12-09) says a default browser "must navigate directly to the
+specified destination and render the expected web content. Apps that redirect to unexpected
+locations or render content not specified in the destination's source code don't meet the
+requirements". Post View shows the platform's embed in the page's place, so for a link Plain
+gets as the default browser that is a risk to the entitlement. No rejection for it was found;
+the owner chose not to be the test.
+
+- **Outside:** a link that reaches Plain through `open(externalURL:)`: another app's link with
+  Plain as the default browser, Plain's own link scheme (widgets), Shortcuts and Siri,
+  Spotlight, Handoff. The tab made for it is marked (`Tab.markArrivedFromOutside`, set in
+  `showArrival` and when a link held for an app check loads), and Post View's rule skips every
+  navigation Plain or a redirect starts in it (`PostViewRules.Navigation.isFromOutside`), so a
+  share link's hop to the post is covered too. All eight platforms.
+- **Inside, unchanged:** a link in a chat or a comment, a card, a link tapped on a page, a typed
+  or pasted address, a link dragged into the tab strip or sidebar (the person puts it there by
+  hand, as a paste). A link the user really taps on the page an outside link opened is inside
+  again (a touch on the page within the tap window: a script's `click()` does not count); so is
+  anything after the user navigates in that tab (an address, Back, Forward). A certificate
+  question's retry keeps the mark.
+- **Errs toward the page:** what the outside page does by itself (a script's redirect or
+  click, a button whose script sets the address) stays "outside", and so does a
+  `plainbrowser://open` link met on a page or in a chat, which takes the outside path. Each
+  shows the real page where Post View might have shown: the safe side of the rule.
+- **Not covered by a test:** the mark's travel through the held-for-app path, a redirecting
+  share link, a private window and a cold launch are read from the code (Codex round 3), not
+  exercised; the UI test covers a warm arrival through Plain's link scheme.
+- **Nothing is lost that was offered:** no page offers Post View by hand (there is no "Show
+  Post"), so the post's page is simply the page. An offer in the pill, as Reader's, is the way
+  to bring it back for outside links (docs/feedback.md, Open).
+- **Rejected:** keeping Post View and explaining it in the review notes (the owner's call:
+  the notes now say only that links open their destination); a setting.
+- Tests: `PostViewRulesTests.aLinkFromOutsidePlainLoadsItsPage` (one post per platform, outside
+  and inside), `PostViewTests.testALinkFromOutsideLoadsThePostsPage` (a link opened through the
+  system loads the post's page; the same post tapped on a page still opens Post View).

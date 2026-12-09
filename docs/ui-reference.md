@@ -453,7 +453,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   offline.", "Plain can't find this site.", "The site refused the connection.", "The site isn't answering.", "The site took too
   long to answer.", "This site's connection isn't private.", "This address doesn't work.",
   "This site keeps redirecting.", "The site sent something Plain can't show.", "Plain doesn't
-  open pages on this port.", "This site is restricted on this iPhone." (Screen Time), else
+  open pages on this port.", "This site is restricted on this device." (Screen Time), else
   "Plain couldn't open this page." A page Plain's own lists blocked (a `$document` rule; WebKit
   error 104) says "Plain's ad and tracker blocking stopped this page." with Go Back
   (to the page the load left, or as Back) and Open Anyway under it, never Try Again, which would only fail

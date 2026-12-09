@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Large Content Viewer on the bar (2026-12-09):** built on branch `shell-fixes`, for the next
+  TestFlight once merged. From the feature gap audit, section 2: at the accessibility text sizes a
+  long press on any glyph in the bars and the address pill (Back, Forward, Messages, Tabs, New
+  Tab, More, the sidebar toggle, Reload or Stop, Page Appearance, Site Comments, Copy Link,
+  Dictate, Browse) and the side pane's close and expand shows it large with its name. Lifting on
+  it acts as a tap; sliding off cancels. Back, Forward, Tabs, New Tab and Reload still open their
+  menus if the hold goes on. A card's close button keeps opening the card's menu, which names
+  Close Tab large. docs/decisions.md, "Large Content Viewer".
+- **Add to Home Screen (2026-12-09):** built on branch `shell-fixes`, for the next TestFlight once
+  merged. From the feature gap audit, row 3: the share sheet of a page offers it, as in Safari and
+  Chrome, with the page's title and the site's icon. iOS opens the icon as a web app of its own
+  (its default) or in the default browser. Not in private tabs. docs/decisions.md, "Add to Home
+  Screen".
 - **Sharing to Plain signed out lost the page; it could not keep pages (2026-12-09):** built on
   branch `share-saves`, for the next TestFlight once merged. From the feature gap audit: signed
   out, "Plain" in another app's share sheet offered Save for Later, which nothing ever read. Now
@@ -75,6 +88,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Default page zoom for all sites (2026-12-09, branch `shell-fixes`):** left as it is (feature
+  gap audit, row 7). A site starts at 100% and keeps the zoom you set for it. Following the
+  phone's text size would zoom the whole layout, so pages at the accessibility sizes would run off
+  the side, and pages that already follow the text size would grow twice. Why, with captures:
+  docs/decisions.md, "Default page zoom".
 - **The swipe up into the switcher "feels like an Android app" (2026-12-08):** fixed in
   TestFlight 2612082318 (branch `tab-gallery-feel`). Owner, on the Duo: "animation of the cards when I
   swipe up to go the switcher still isn't smooth, I'd describe feeling like an Android app, it
@@ -490,23 +508,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Haptics: abundant yet purposeful, every confirmation and denial:** built in TestFlight 2611280102 (phases 0–2) and 2611281401 (phases 3–5), to check on the device. Plain's haptics are rebuilt to one language of eight kinds (docs/ui-reference.md, "Haptics"; plan and inventory in docs/research/haptics.md). All five phases are on dev (phases 3–5 on 2026-11-28). Phases 0–2: the new `Haptic` (generators on each window, a throttle so one moment never plays twice, `drop` and `failed`, a firmer medium threshold), and the gestures and sheets no other lane touches. The bar swipe gives a firm tap at half-way, a tick if you go back and silence on release; a flick ticks once. The New Tab card and the swipe up into the switcher arm the same way. A gallery card gives a firm tap past its close line and a tick back under it. Reordering ticks per slot and lands with a drop. Zoom ticks per step with a light tap at 100%. A download taps as it starts (a small one that is done at once plays only its success) and plays success or a soft warning with its toast; a failed PDF warns. Find in the side pane ticks when it wraps and bumps with no matches. Settings ticks on a search engine, bumps on a bad custom address, and plays success after Clear History and Data; History's Clear plays success. The intro ticks on an icon tile and plays one success on Let's Go. Phases 3–5: a toast plays its cause's haptic as it shows (translation failed now warns); Try Again that fails again warns; Reopen is a light tap wherever a tab comes back, and Close All a soft close; site toggles tick; the sidebar's resize arms with a firm tap and ticks back; the strip and the sidebar land a reorder with one drop; a summary ends with success or the warning while its sheet shows; Close All Private Tabs plays one soft close, while going private and leaving stay silent (the chrome answers). A link dropped from outside onto the strip or sidebar, built later, lands with a firm tap. Decisions: docs/decisions.md, "Haptics, phases 3 to 5". The Duo checklist to feel it by: docs/research/haptics-checklist.md. (Haptics lane; to check on the device.)
 - **Sign-in like Safari:** passkeys on sites that support them, and saved passwords from the Passwords app and every password manager on the phone (1Password, Bitwarden and others), as easily as in Safari. Both need Apple's web-browser entitlement: granted 2026-12-02, in TestFlight 2612021530 (dev f9ecde99), with passkeys on (`FixedChoices.passkeysEnabled`). Plain Dev, signed without it, still steers sites to password sign-in, and a failed passkey attempt says why. Device checks: `docs/research/sign-in.md`. (Sign-in lane.)
 
-- **Large Content Viewer on the bar (feature-gap audit, section 2, 2026-12-09, shell-fixes):**
-  at the accessibility text sizes a long press on any glyph in the bars and the address pill
-  (Back, Forward, Messages, Tabs, New Tab, More, the sidebar toggle, Reload or Stop, Page
-  Appearance, Site Comments, Copy Link, Dictate, Browse) and the side pane's close and expand
-  shows it large with its name. Lifting on it acts as a tap; sliding off cancels. Back, Forward,
-  Tabs, New Tab and Reload still open their menus if the hold goes on. A card's close button
-  keeps opening the card's menu, which names Close Tab large. docs/decisions.md, "Large Content
-  Viewer".
-- **Add to Home Screen (feature-gap audit row 3, 2026-12-09, shell-fixes):** the share sheet of a
-  page offers it, as in Safari and Chrome, with the page's title and the site's icon. iOS opens
-  the icon as a web app of its own (its default) or in the default browser. Not in private tabs.
-  docs/decisions.md, "Add to Home Screen".
-- **Default page zoom for all sites (feature-gap audit row 7, 2026-12-09, shell-fixes):** left
-  as it is. A site starts at 100% and keeps the zoom you set for it. Following the phone's text
-  size would zoom the whole layout, so pages at the accessibility sizes would run off the side,
-  and pages that already follow the text size would grow twice. Why, with captures:
-  docs/decisions.md, "Default page zoom".
 - **AutoFill's capsule still covered the Pay button when it first showed (2026-12-08,
   autofill-polish):** the page was measured while the keyboard was still rising, so nothing
   moved. The capsule now waits for the keyboard to rest, then the page moves up and the capsule

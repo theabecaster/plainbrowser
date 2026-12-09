@@ -12,9 +12,9 @@ Lead or Gap. They fall into four groups:
 
 1. **Apple's rules.** Met, with one judgment call: Messages are end-to-end encrypted, so the
    server can't filter them (1.2, Watch).
-2. **Operations.** Production runs the server with the review variables (read 2026-12-09). Not
-   done: no moderator is set on production, so a report pushes nobody; and reports need an
-   answer within 24 hours, during review and after.
+2. **Operations.** Production must run the server with the review variables. Before submitting,
+   the lead checks that production has a moderator (else a report pushes nobody); reports need
+   an answer within 24 hours, during review and after.
 3. **Owner items.** Web-UI items only. The notification filtering entitlement no longer gates
    1.0 (owner, 2026-12-09): 1.0 ships without it and the first update after the grant adds it.
 4. **Review aids.** A sign-in video helps a reviewer who misreads the fixed code (risk 1).
@@ -190,17 +190,15 @@ How it works:
 
 ### Steps for the lead (in order)
 
-**State on 2026-12-09, read without changing anything:** steps 1 to 4 are done. Production runs
-`server-prod` 4984374b with the four `PLAIN_REVIEW_*` variables; `./plain-server review status`
-shows `@plain.review` and `@plain.team`, friends, **both with keys published**; the bot's
-LaunchAgent on test Mac 2 is running and answered the reviewer account on 2026-12-08. Sign-ups
-are open (invite gate off, 7 of 200 accounts), the away switch is off, comments are on, and
-plainbrowser.com's thread has Plain Team's comments. **Left for the lead:** the reviewer account
-already has a key from that test, so run the reset and `review setup` of step 5 last, after the
-1.0 build is attached and nobody will sign in to it again; then step 6. Also add the owner as
-a moderator (`docs/app-store-submission.md`, item 8): production has none, so no report pushes
-him today. `railway ssh` needs `./plain-server`, not `plain-server` (the binary is not on the
-container's PATH).
+**Checks before submitting (read-only):** steps 1 to 4 are done when production runs the
+current server with the four `PLAIN_REVIEW_*` variables; `./plain-server review status` shows
+`@plain.review` and `@plain.team`, friends, with keys published; the bot's LaunchAgent on the
+test Mac is running; sign-ups are open and under the `max_accounts` cap, the away
+switch is not set, comments mode is `on`, and plainbrowser.com's thread has Plain Team's comments. Run the
+reset and `review setup` of step 5 last, after the 1.0 build is attached and nobody will sign in
+to the reviewer account again; then step 6. Also confirm a moderator exists
+(`docs/app-store-submission.md`, item 8); if none does, no report pushes anyone. `railway ssh` needs `./plain-server`, not
+`plain-server` (the binary is not on the container's PATH).
 
 The codes are already generated: `scripts/review-account.sh generate` stored
 `plain-review-account` and `plain-review-team` in this Mac's login Keychain on 2026-12-07.
@@ -343,9 +341,9 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    2026-12-09). 1.0 ships without it; the notes describe what a reviewer sees. Recommendation:
    apply it the day it's granted (`docs/research/messages-notifications.md` §13) and ship it as
    the first update.
-2. **Production runs the server (closed 2026-12-09)**: the review sign-in, the word filter and
-   `/terms` are live. What is left of the lead's steps: the reset and `review setup` (step 5)
-   right before submitting, and step 6.
+2. **Production must run the server**: the review sign-in, the word filter and `/terms` live.
+   The lead's remaining steps: the reset and `review setup` (step 5) right before submitting,
+   and step 6.
 3. **The sign-in video: recorded, not attached.** One 2026 report shows a fixed code can still be
    misread as "can't receive the code". The demo is
    `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac (gitignored, so
@@ -360,8 +358,8 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    beside it, in `driver/`, for a re-recording. Recommendation: the lead attaches it in App Review
    Information (App Store Connect, or the API's `appStoreReviewAttachments`).
 4. **Someone must answer reports within 24 hours, during review and after.** Report pushes
-   reach the accounts in `moderators`, and production has none (read 2026-12-09): add the
-   owner's account first (`./plain-server moderators add @<handle>`). Recommendation: the owner
+   reach the accounts in `moderators`; the lead checks production has one and adds the
+   owner's account if not (`./plain-server moderators add @<handle>`). Recommendation: the owner
    also checks `./plain-server reports list` every day.
    Each report gets a real decision from its content, including the reviewer's test reports.
 5. **Owner web-UI items** from the submission doc: the App Privacy label, the DSA trader status,

@@ -95,15 +95,14 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
 8. **Moderation gates (Guideline 1.2, block submission):**
-   - **Word filter: on production.** Production runs `server-prod` 4984374b (deployed
-     2026-12-09), whose binary embeds the 249-word list (`go:embed`, `comments/service.go`);
-     comments mode is `on`. Read-only proof only: a live refusal needs a post. The lead's check,
-     in the app as `@plain.review` on plainbrowser.com's comments: post a word from
+   - **Word filter: must be on in production.** The deployed server binary must embed the
+     word list (`go:embed`, `comments/service.go`), and comments mode must be `on`. The lead's
+     check, in the app as `@plain.review` on plainbrowser.com's comments: post a word from
      `server/internal/comments/blocked-words.txt`; the composer must refuse it (`blocked_text`)
      and nothing must appear.
-   - **Reports reach nobody yet: blocker.** A report queues a push to every device of an
-     account in `moderators`; production has **no moderator** (read 2026-12-09: 0 rows, so 0
-     devices). The lead adds the owner's production account, with the owner signed in to Plain
+   - **Reports must reach a person: blocker until checked.** A report queues a push to every
+     device of an account in `moderators`. Before submitting, the lead checks that production
+     has at least one moderator, and adds the owner's production account if not, with the owner signed in to Plain
      (App Store or TestFlight build) on his phone with notifications allowed:
      `railway ssh -- ./plain-server moderators add @<owner's handle>` (linked to
      `plainbrowser-prod`, service `plain-server`). Then one test report from another account

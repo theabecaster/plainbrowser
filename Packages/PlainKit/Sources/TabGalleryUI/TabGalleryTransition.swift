@@ -431,10 +431,11 @@ public final class TabGalleryTransition {
         let running = settle.map { (pose: $0.pose(at: settleClock), pace: $0.velocity(at: settleClock)) }
         // A release starts now, or at the last frame's time when that is already past (a display
         // link's callback can run after the frame time it names, as on the simulator: springs
-        // started at "now" then stood still for their first frame). A turn-around starts at the
-        // time its pose was set for: from "now", the next step would move the page on by part of
-        // a frame twice.
-        let start = running == nil ? min(now, frameTime > 0 ? frameTime : now) : settleStep
+        // started at "now" then stood still for their first frame), but never more than a frame
+        // back: after a stall the last frame's time is old, and the springs would jump. A
+        // turn-around starts at the time its pose was set for: from "now", the next step would
+        // move the page on by part of a frame twice.
+        let start = running == nil ? max(min(now, frameTime), now - frameLength) : settleStep
         settle = SwitcherSettle(
             spring: Motion.galleryZoomSpring, start: start,
             from: running?.pose ?? SwitcherSwipe.Pose(progress: shownProgress, offset: offset),
@@ -454,6 +455,8 @@ public final class TabGalleryTransition {
     private var settleClock: CFTimeInterval = 0
     /// The frame time the springs' last step was set for, on the display's clock.
     private var settleStep: CFTimeInterval = 0
+    /// The display's frame length, from the link's last tick (zero before the first).
+    private var frameLength: CFTimeInterval = 0
 
     /// One frame of a finger's release: the pose at `time` (when the frame shows), set at once
     /// in every layer. Ends the run when the page is visibly at rest (`Signposts.visualSettle`).
@@ -564,6 +567,7 @@ public final class TabGalleryTransition {
     /// One frame of the running spring: ends the interval once the page on screen is at rest.
     fileprivate func settleTick(_ link: CADisplayLink) {
         frameTime = link.targetTimestamp
+        frameLength = link.targetTimestamp - link.timestamp
         // Before this frame's step: what the last frame showed, read from the presentation layers
         // (an animation on any of them would show here as a page behind what was set).
         if TransitionTrace.isOn {

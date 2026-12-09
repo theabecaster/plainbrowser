@@ -92,7 +92,7 @@ at 320 pt/s. It also decided the landing from that speed.
 
 **Not the cause.** Hitches: 0 ms/s, 0 hitches, in all ten runs before the fix (the render server
 drew every frame; half of them were the same picture). Set-up at the start:
-`gallery.showFirstFrame` 20-42 ms on the phone (after the fix; not taken before). Main-thread work per update: 0.48 ms median.
+`gallery.showFirstFrame` 22-33 ms on the phone (after the fix; not taken before). Main-thread work per update: 0.48 ms median.
 The choreography itself (a tap's zoom is smooth and monotone at 120 Hz). The Info.plist key (it
 is there).
 
@@ -112,6 +112,10 @@ is there).
   turn-around (a tap on the moving page) starts from the place and the pace on screen.
 - **One owner for the bar.** The run reports its progress each frame (`onProgress`); the shell
   moves the page's bar with it to the end, instead of starting a spring of the bar's own.
+- **The release never starts ahead of the frame being drawn.** On the simulator the display
+  link's callback runs after the frame time it names; springs started at the clock's "now" stood
+  still for their first frame there. (Counting the springs' time in frames instead stepped twice
+  into the first frame on the phone: measured, and dropped.)
 - **No bend in the mapping** past the card's size or at the top (`SwitcherSwipe.resist`: the
   resistance starts at the finger's pace). Below the start the page is at full size, an edge the
   eye sees, and resists at once as before.
@@ -135,21 +139,27 @@ scale or place changed while the finger moved (or the release ran).
 | | Before | After |
 |---|---|---|
 | Frames with a change, medium swipe | 28 of 56 (60 Hz) | 62 of 62 (120 Hz) |
-| Frames with a change, flick | 40-60 Hz | 100-120 Hz (5 of 6, 8 of 8) |
-| Frames with a change, slow drag | 181 of 241 (90 Hz) | 244 of 245 (119 Hz) |
+| Frames with a change, flick | 40-60 Hz | 100-120 Hz (4 of 4, 5 of 6) |
+| Frames with a change, slow drag | 181 of 241 (90 Hz) | 242 of 243 (119 Hz) |
 | Frames with a change, release (flick / medium / after a rest) | 60 / 87 / 120 Hz | 120 / 120 / 120 Hz |
 | Page behind the finger, median (95th) | 18 ms (27 ms) | 0 (0) |
 | Largest gap, page as shown to page as asked | 100 pt (flick) | 0.00 pt |
 | Page to the card under it, largest | 0.42 pt | 0.00 pt |
 | Still frames at a release, most | 4 | 0 |
 | Release to rest | 267-334 ms | 234-275 ms |
-| Gesture update on the main thread, median (95th) | 0.48 (0.99) ms | 0.17 (0.34) ms |
+| Gesture update on the main thread, median (95th) | 0.48 (0.99) ms | 0.16 (0.34) ms |
 | Hitch time ratio, swipe and settle | 0 ms/s | 0 ms/s |
-| `gallery.showFirstFrame`, swipe | not measured | 22-42 ms |
-| `gallery.show`, medium swipe (the finger's 0.56 s inside) | not measured | 809-834 ms |
+| `gallery.showFirstFrame`, swipe | not measured | 22-33 ms |
+| `gallery.show`, medium swipe (the finger's 0.56 s inside) | not measured | 802-833 ms |
 
 Both columns read the presentation layers. (A first after run read the model in a finger's run
-and so proved nothing; the review caught it, and the numbers above are from the run after.)
+and so proved nothing; the review caught it, and the numbers above are from the last run.) The
+one frame without a change in a slow drag and in a flick is a frame with two touches or none.
+
+On the Duo simulator a read that falls between a touch and its commit can return the page's size
+from one frame and its place from the frame before. So "page to the card under it" is checked
+per property: each shows a value that was set, in that frame or the one before, never one in
+between (0.00 pt after; up to 39 pt before, the springs' in-between values).
 
 Simulators (60 Hz; iPhone 17 and Duo closed, light and dark give the same numbers within a
 frame): behind the finger 41-42 ms before, 0 after; page to card under it 0.6-2.8 pt before, 0
@@ -160,14 +170,14 @@ The release, medium swipe on the phone (points per 120 Hz frame, bottom edge):
 
 ```
 before   0.00 -5.88  0.00 | -5.48  0.00  3.00  0.00  9.71  0.00 11.98  0.00 12.04
-after   -2.67 -2.67 -2.67 | -2.00 -1.48  2.47  4.27  5.48  6.22
+after   -2.67 -2.67 -2.67 | -2.00 -1.55  2.50  4.39  5.66  6.44
 ```
 
 After a rest of half a second (the page starts from rest; before, it stood still for two to four
 frames, then jumped):
 
 ```
-after    0.00  0.00  0.00 |  0.00 -0.42 -1.07 -1.52 -1.80 -1.97
+after    0.00  0.00  0.00 |  0.00 -0.41 -1.07 -1.52 -1.80 -1.97
 ```
 
 ## 5. What could not be measured

@@ -15013,3 +15013,37 @@ itself, its re-authentication and the trust policy are unchanged.
   request, 2026-12-09).
 - **Not done here:** `GET /v1/conversations` has no pagination; at 10,000 DMs it answers one list
   (measured in `TestTeamAtManyDMs`). The bot reads it rarely; paging is a later change if it grows.
+
+## Plain Team in the app: help on the phone first, cloud answers after one yes (2026-12-09, team-friend-design)
+
+Design: `docs/research/team-friend-design.md` (owner decisions at its top, the build contract in §18).
+
+- **Chosen:** the chat with Plain Team is the normal conversation screen with a help chat in it
+  (`FeatureUI/Messages/Team/TeamChat.swift`). What the person types there is a question, not a
+  message: it is answered at once from the help bundled with the build (`help.json`, BM25 and the
+  decision of §4.3, ported from `scripts/help-eval.py` and checked row for row against it), kept
+  in a help log on this phone only (Application Support, never in the history log or a backup),
+  and nothing leaves until Send to Abe. After one yes on the in-chat consent card, questions go to
+  Plain Team as `team_q` and the cloud's answer (`team_a`, a control body to the asking device
+  only, never a message) shows if it comes within 6 s; otherwise the phone's answer shows, with no
+  error line.
+- **Why a help log, not messages:** a question answered on the phone must not travel (§10.1), and
+  an answer belongs to the build that wrote it. Merging the log into the real messages by time
+  keeps one chat that feels like talking to a person, without faking messages.
+- **Cards inside the bubble** (`TeamCardView`): a place card (Open ›, or why it can't open now),
+  the Send to Abe card (exactly what goes, Edit, Send to Abe) and the consent card. Measured off
+  the main thread with the bubble (`TeamCardMetrics`), so the answer and its card arrive as one
+  and nothing jumps when a value is read.
+- **Who wrote what:** "Automatic" under runs of automatic answers, "Abe" under his own words,
+  "Automatic answers" (or "Answers with AI") under the name. Marks, places and bylines on Plain
+  Team's messages are honoured only while its pinned account key is the shipped one
+  (`FixedChoices.plainTeam`); otherwise its messages are plain text and nothing is sent to it.
+- **Nothing reaches Plain Team by another door:** no + button, no link cards, no typing signal,
+  Copy only in the menu (no reply, reaction or swipe), left out of Send in Plain and the share
+  sheet.
+- **Consent per device for now:** the yes, the no and AI Answers live in the help log on this
+  phone, and the bot holds the current epoch. Design §10.5 keeps it in the account's sealed
+  settings so a new phone follows; not built in this lane (a new phone asks again, which errs on
+  the side of asking).
+- **The safety line's path** is the real one: "tap their name at the top of the chat to Report or
+  Block them" (§11 named a chat menu that does not exist).

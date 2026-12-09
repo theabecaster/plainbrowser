@@ -16,8 +16,7 @@ extension MessagesServiceModel {
               service.isPlainTeam(peer.id), let account = service.account.account
         else { return nil }
         let transport = ServiceTeamTransport(service: service, conversationID: id)
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appending(path: "PlainTeam", directoryHint: .isDirectory)
+        let folder = service.teamHelpDirectory
         let chat = TeamChat(
             conversation: conversation, transport: transport,
             facts: TeamDeviceFacts(version: "", build: 0, ios: "", device: "phone-large", lang: "en"),

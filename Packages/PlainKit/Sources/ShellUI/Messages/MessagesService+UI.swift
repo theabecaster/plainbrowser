@@ -452,6 +452,8 @@ final class MessagesServiceModel: MessagesUIModel {
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
+        // Plain Team's help log goes with its chat (design §7.4).
+        teamChats.removeValue(forKey: conversation)?.clear()
         setPinned(false, for: conversation)
         run { try await self.service.deleteConversation(Self.string(conversation)) }
     }

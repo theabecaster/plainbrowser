@@ -568,7 +568,8 @@ actor MessagesEngine: MessagesBackend {
 
     func removeStoreFiles() {
         guard let directory = config.directory else { return }
-        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
+        // `PlainTeam`: the help chat's log on this phone (design §10.1) goes with the account.
+        for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments", "PlainTeam"] {
             try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
     }

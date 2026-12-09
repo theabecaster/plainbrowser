@@ -59,6 +59,9 @@ public final class MessagesService {
     @ObservationIgnored let backend: any MessagesBackend
     /// Plain Team's account and key on this server (`FixedChoices.plainTeam`); nil: none.
     @ObservationIgnored public var plainTeamAnchor: FixedChoices.PlainTeamAnchor?
+    /// Where Plain Team's help log lives on this phone: inside Messages' own folder, so signing
+    /// out or deleting the account erases it with everything else (design §10.1).
+    @ObservationIgnored public var teamHelpDirectory: URL?
     /// Plain Team's AI answers (`team_a`) as they arrive; the help chat keeps only those it waits for.
     @ObservationIgnored public var onTeamAnswer: (@MainActor (TeamAnswer) -> Void)?
     @ObservationIgnored private var threads: [String: WeakThread] = [:]

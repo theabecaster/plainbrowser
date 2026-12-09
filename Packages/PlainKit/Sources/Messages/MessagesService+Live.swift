@@ -41,6 +41,7 @@ extension MessagesService {
         let engine = MessagesEngine(configuration)
         let service = MessagesService(backend: engine)
         service.plainTeamAnchor = anchor
+        service.teamHelpDirectory = directory.appending(path: "PlainTeam", directoryHint: .isDirectory)
         return service
     }
 

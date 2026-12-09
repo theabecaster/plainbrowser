@@ -55,6 +55,7 @@ final class ChatSeenFacesView: UIButton {
             }
             view.frame = frames[index]
             view.show(person)
+            view.layoutIfNeeded()
             // The first is in front, as the typing bubble's faces are.
             view.layer.zPosition = CGFloat(-index)
             view.isHidden = waiting.contains(person.id)

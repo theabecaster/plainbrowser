@@ -124,6 +124,8 @@ extension ConversationViewController {
         face.layer.borderWidth = 1.5
         face.layer.borderColor = Palette.background.resolvedColor(with: collectionView?.traitCollection ?? .current).cgColor
         face.show(person)
+        // Round, with its initial, from its first frame: laid out before it flies.
+        face.layoutIfNeeded()
         collectionView?.addSubview(face)
         return face
     }

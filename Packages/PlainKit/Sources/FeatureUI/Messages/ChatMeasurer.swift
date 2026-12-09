@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import MessagesCore
 import UIKit
 
 /// The fonts of a conversation at one text size. Made once per measure, off the main thread.

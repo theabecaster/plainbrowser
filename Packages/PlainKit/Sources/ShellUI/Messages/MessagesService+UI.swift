@@ -6,6 +6,7 @@ import Messages
 import MessagesCore
 import Network
 import Observation
+import PerfSignposts
 import UniformTypeIdentifiers
 
 /// `MessagesService` as the Messages interface reads it (`FeatureUI.MessagesUIModel`): the one

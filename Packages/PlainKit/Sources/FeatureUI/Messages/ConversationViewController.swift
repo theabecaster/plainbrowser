@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import MessagesCore
 import PerfSignposts
 import QuickLook
 import UIKit

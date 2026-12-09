@@ -53,13 +53,13 @@ final class CountdownRingView: UIView {
         guard c.isRunning(at: now), !reduceMotion, window != nil else {
             fill.removeAllAnimations()
             animatingTo = nil
-            CATransaction.performWithoutAnimation { fill.strokeEnd = reduceMotion && c.isRunning(at: now) ? Self.minuteStep(c, now: now) : CGFloat(progress) }
+            Self.withoutAnimation { fill.strokeEnd = reduceMotion && c.isRunning(at: now) ? Self.minuteStep(c, now: now) : CGFloat(progress) }
             return
         }
         // Already on its way to this end: leave the running animation alone.
         if animatingTo == c.end, fill.animation(forKey: "fill") != nil { return }
         animatingTo = c.end
-        CATransaction.performWithoutAnimation { fill.strokeEnd = 1 }
+        Self.withoutAnimation { fill.strokeEnd = 1 }
         let animation = CABasicAnimation(keyPath: "strokeEnd")
         animation.fromValue = progress
         animation.toValue = 1
@@ -67,6 +67,13 @@ final class CountdownRingView: UIView {
         animation.timingFunction = CAMediaTimingFunction(name: .linear)
         animation.isRemovedOnCompletion = true
         fill.add(animation, forKey: "fill")
+    }
+
+    private static func withoutAnimation(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
     }
 
     /// Reduce Motion: the share at the start of the current minute (§14 A3).

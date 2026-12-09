@@ -1,0 +1,60 @@
+import Foundation
+@testable import MessagesCore
+import Testing
+
+/// Plain Team's wire shapes (docs/research/team-friend-design.md §18).
+@Suite struct TeamBodiesTests {
+    @Test func aTextsTeamMarkReads() {
+        let body = Data(#"{"t":"text","text":"Hi","team":{"v":1,"by":"owner","kind":"reply","place":"settings.autofill","in_reply_to":"r1"}}"#.utf8)
+        let mark = TeamMark.of(textBody: body)
+        #expect(mark == TeamMark(by: .owner, kind: .reply, place: "settings.autofill", inReplyTo: "r1"))
+        // The text itself still reads as any text.
+        #expect((try? Body.parse(body)) == .text(text: "Hi", mentions: []))
+    }
+
+    @Test func aBadMarkIsIgnoredNeverMalformed() {
+        for team in [#""x""#, #"{"v":2,"by":"owner","kind":"reply"}"#, #"{"v":1,"by":"someone","kind":"reply"}"#, #"{"v":1,"by":"owner"}"#] {
+            let body = Data(#"{"t":"text","text":"Hi","team":\#(team)}"#.utf8)
+            #expect(TeamMark.of(textBody: body) == nil)
+            #expect((try? Body.parse(body)) != nil)
+        }
+        #expect(TeamMark.of(textBody: Data(#"{"t":"text","text":"Hi"}"#.utf8)) == nil)
+    }
+
+    @Test func anAnswerReadsAndIsBounded() {
+        let ok = Data(#"{"t":"team_a","v":1,"in_reply_to":"q1","kind":"answer","text":"That's Settings › AutoFill.","place":"settings.autofill"}"#.utf8)
+        #expect(TeamAnswer.parse(ok) == TeamAnswer(inReplyTo: "q1", kind: "answer", text: "That's Settings › AutoFill.", place: "settings.autofill"))
+        let long = String(repeating: "a", count: 1001)
+        #expect(TeamAnswer.parse(Data(#"{"t":"team_a","v":1,"in_reply_to":"q1","kind":"answer","text":"\#(long)"}"#.utf8)) == nil)
+        #expect(TeamAnswer.parse(Data(#"{"t":"text","v":1,"in_reply_to":"q1","kind":"answer","text":"x"}"#.utf8)) == nil)
+        #expect(Body.parse2(ok) == .unknown(kind: "team_a"))
+    }
+
+    @Test func theReportCarriesExactlyWhatTheCardShows() throws {
+        let report = TeamReport(
+            id: "r1", subject: "Blank page\u{0007} after rotating", words: String(repeating: "w", count: 2100), version: "1.0", build: 2612091530,
+            ios: "27.2", device: "phone-large", lang: "en"
+        )
+        let data = TeamBodies.report(report, subjectMax: 80, wordsMax: 2000)
+        let o = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(Set(o.keys) == ["t", "v", "id", "subject", "words", "version", "build", "ios", "device", "lang", "contact"])
+        #expect(o["t"] as? String == "team_report")
+        #expect(o["subject"] as? String == "Blank page after rotating")
+        #expect((o["words"] as? String)?.count == 2000)
+        #expect(o["contact"] as? Bool == true)
+    }
+
+    @Test func questionAndConsentShapes() throws {
+        let q = try #require(try JSONSerialization.jsonObject(with: TeamBodies.question(
+            id: "q1", text: "how do I", build: 5, lang: "en", provider: "openai", epoch: 2, expires: 100, max: 500
+        )) as? [String: Any])
+        #expect(q["t"] as? String == "team_q" && q["epoch"] as? Int == 2 && q["expires"] as? Int == 100)
+        let c = try #require(try JSONSerialization.jsonObject(with: TeamBodies.consent(provider: "openai", cardVersion: 1, state: .off, epoch: 3))
+            as? [String: Any])
+        #expect(c["t"] as? String == "team_consent" && c["state"] as? String == "off" && c["card_v"] as? Int == 1)
+    }
+}
+
+private extension Body {
+    static func parse2(_ data: Data) -> Body? { try? Body.parse(data) }
+}

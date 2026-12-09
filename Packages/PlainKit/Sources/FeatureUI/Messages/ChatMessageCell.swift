@@ -207,6 +207,28 @@ final class ChatMessageCell: UICollectionViewCell {
 
     private(set) var layout: ChatRowLayout?
     private var picturedMessage: UUID?
+    /// Plain Team's cards inside the bubble, made the first time a row has some (design §6).
+    private(set) lazy var teamCardView: TeamCardView = {
+        let view = TeamCardView()
+        liftView.addSubview(view)
+        return view
+    }()
+    private var hasTeamCardView = false
+    var teamCardViewIfLoaded: TeamCardView? { hasTeamCardView && !teamCardView.isHidden ? teamCardView : nil }
+    /// "Automatic" or "Abe" under a run in Plain Team's chat.
+    private lazy var bylineLabel: UILabel = {
+        let label = UILabel()
+        label.textColor = Palette.inkSecondary
+        label.accessibilityIdentifier = "team.byline"
+        body.addSubview(label)
+        return label
+    }()
+    private var hasBylineLabel = false
+    /// Where a place card reads its value and whether it opens now; what a card's tap asks for.
+    weak var teamPlaces: (any TeamCardPlaces)?
+    var onTeamAction: ((ChatMessage, TeamCardAction) -> Void)?
+    /// VoiceOver's reading of a message with cards: the message, then each card's controls.
+    private lazy var spokenMessage = UIAccessibilityElement(accessibilityContainer: self)
     /// A hidden message's cover (`HiddenMessages`), made the first time a row needs one.
     private lazy var coverView: HiddenCoverView = {
         let view = HiddenCoverView()
@@ -329,6 +351,7 @@ final class ChatMessageCell: UICollectionViewCell {
             if case .notice(_, let text) = layout.row { lineLabel.text = text }
             timeLabel.text = nil
             isAccessibilityElement = true
+            accessibilityElements = nil
             accessibilityLabel = lineLabel.text
             accessibilityTraits = isNotice ? .staticText : .header
             return
@@ -405,6 +428,29 @@ final class ChatMessageCell: UICollectionViewCell {
             bubbleView.backgroundColor = own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
             bubbleView.layer.borderWidth = own ? 0 : 0.5
             bubbleView.layer.cornerRadius = min(MessagesDesign.bubbleRadius, frame.height / 2)
+        }
+        if let frame = layout.teamCard, let mark = message.team {
+            hasTeamCardView = true
+            teamCardView.isHidden = false
+            teamCardView.frame = placed(frame)
+            teamCardView.onAction = { [weak self] action in
+                guard let self, let message = self.message else { return }
+                self.onTeamAction?(message, action)
+            }
+            teamCardView.configure(mark, width: frame.width, fonts: fonts, places: teamPlaces)
+            liftView.bringSubviewToFront(teamCardView)
+        } else if hasTeamCardView {
+            teamCardView.isHidden = true
+        }
+        if let frame = layout.byline {
+            hasBylineLabel = true
+            bylineLabel.isHidden = false
+            bylineLabel.font = fonts.footer
+            bylineLabel.text = layout.bylineText
+            bylineLabel.frame = placed(frame)
+            bylineLabel.textAlignment = own != rtl ? .right : .left
+        } else if hasBylineLabel {
+            bylineLabel.isHidden = true
         }
         if layout.cover != nil || !coverHeld { coverPending = false }
         // No cover moving: what was held under one comes back (hidden anyway when covered).
@@ -549,6 +595,7 @@ final class ChatMessageCell: UICollectionViewCell {
         replyGlyph.center = CGPoint(x: rtl ? width - 24 : 24, y: focus.midY)
 
         isAccessibilityElement = true
+        accessibilityElements = nil
         accessibilityHint = nil
         if message.isCovered || coverPending {
             // Who and when, never what (docs/ui-reference.md, "Hidden messages").
@@ -571,8 +618,21 @@ final class ChatMessageCell: UICollectionViewCell {
         spoken.append(layout.time ?? "")
         if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
         if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
+        if let byline = layout.bylineText { spoken.append(byline) }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
+        // A message with Plain Team's cards: the message is read first, then each card's
+        // controls, each its own element (VoiceOver can reach Open, Send to Abe, Continue).
+        if let cards = teamCardViewIfLoaded {
+            spokenMessage.accessibilityLabel = accessibilityLabel
+            spokenMessage.accessibilityFrameInContainerSpace = layout.bubble.map(placed) ?? bounds
+            spokenMessage.accessibilityTraits = .staticText
+            spokenMessage.accessibilityIdentifier = accessibilityIdentifier
+            isAccessibilityElement = false
+            accessibilityElements = [spokenMessage] + cards.controls
+        } else {
+            accessibilityElements = nil
+        }
     }
 
     private func placed(_ rect: CGRect) -> CGRect {

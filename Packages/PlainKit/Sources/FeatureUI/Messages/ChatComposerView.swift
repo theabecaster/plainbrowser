@@ -319,18 +319,32 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         guard waitingLine != line else { return }
         waitingLine = line
         guard textView.isEditable else { return }
-        placeholder.text = line ?? MessagesWording.messagePlaceholder
+        placeholder.text = line ?? basePlaceholder
         textView.accessibilityLabel = placeholder.text
         // The reason is read: secondary text's contrast, as a read-only reason's.
         placeholder.textColor = line == nil ? Palette.placeholderInk : Palette.inkSecondary
         if line != nil { showWaitingLine() }
     }
 
+    /// Plain Team's chat (design §2.1): "Ask about Plain…", and no + button: nothing but words
+    /// goes there, and only through Send to Abe.
+    private(set) var isHelpChat = false
+    private var basePlaceholder: String { isHelpChat ? TeamWording.composerPlaceholder : MessagesWording.messagePlaceholder }
+
+    func setHelpChat() {
+        isHelpChat = true
+        attachSlot.isHidden = true
+        if !isReadOnly, waitingLine == nil {
+            placeholder.text = basePlaceholder
+            textView.accessibilityLabel = basePlaceholder
+        }
+    }
+
     func setReadOnly(_ readOnly: Bool, reason: ChatReadOnlyReason? = nil) {
-        let line = readOnly ? MessagesWording.readOnly(reason) : waitingLine ?? MessagesWording.messagePlaceholder
+        let line = readOnly ? MessagesWording.readOnly(reason) : waitingLine ?? basePlaceholder
         guard textView.isEditable == readOnly || placeholder.text != line else { return }
         isReadOnly = readOnly
-        attachSlot.isHidden = readOnly || isEditingMessage
+        attachSlot.isHidden = readOnly || isEditingMessage || isHelpChat
         textView.isEditable = !readOnly
         textView.isSelectable = !readOnly
         if readOnly { textView.resignFirstResponder() }
@@ -436,7 +450,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     /// Whether a paste or a drop may add photos and videos: where + shows (the composer can send
     /// and no edit is under way).
-    var takesMedia: Bool { onMedia != nil && !isReadOnly && !isEditingMessage }
+    var takesMedia: Bool { onMedia != nil && !isReadOnly && !isEditingMessage && !isHelpChat }
 
     /// Photos and videos still free in the next message (10 at most, protocol §9).
     var mediaSlotsLeft: Int { max(0, FixedChoices.messagesMaxMediaItems - attachments.filter { $0.kind != .file }.count) }
@@ -500,7 +514,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func clearContext() {
         isEditingMessage = false
         sendButton.configuration?.image = UIImage(glyph: .send)
-        attachSlot.isHidden = isReadOnly
+        attachSlot.isHidden = isReadOnly || isHelpChat
         tray.isHidden = attachments.isEmpty
         setContext(shown: false)
     }

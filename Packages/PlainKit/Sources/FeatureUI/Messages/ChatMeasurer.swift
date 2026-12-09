@@ -324,6 +324,11 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var seenFaces: [CGRect] = []
     var seenMore: CGRect?
     var seenMoreText: String?
+    /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
+    var teamCard: CGRect?
+    /// The quiet line under a run of Plain Team's messages: "Automatic" or "Abe" (design §2.1).
+    var byline: CGRect?
+    var bylineText: String?
 
     var id: ChatTimeline.RowID { row.id }
 
@@ -558,11 +563,20 @@ nonisolated enum ChatMeasurer {
                 let minWidth = ceil(fonts.body.lineHeight) + insets.top + insets.bottom - insets.left - insets.right
                 contentWidth = max(contentWidth, minWidth)
                 textSize.width = min(textSize.width, contentWidth)
-                let bubbleSize = CGSize(width: contentWidth + insets.left + insets.right, height: top + textSize.height + insets.bottom)
+                // Plain Team's cards are part of the bubble (design §6.3): the bubble takes the
+                // full width and grows by the cards, so the answer and its card arrive as one.
+                let teamCards = message.team.map { TeamCardMetrics.height($0, width: maxText, fonts: fonts) } ?? 0
+                if teamCards > 0 { contentWidth = maxText }
+                let bubbleSize = CGSize(
+                    width: contentWidth + insets.left + insets.right, height: top + textSize.height + teamCards + insets.bottom
+                )
                 let frame = place(bubbleSize, at: y)
                 layout.bubble = frame
                 if !text.isEmpty {
                     layout.text = CGRect(x: frame.minX + insets.left, y: frame.minY + top, width: contentWidth, height: textSize.height)
+                }
+                if teamCards > 0 {
+                    layout.teamCard = CGRect(x: frame.minX + insets.left, y: frame.minY + top + textSize.height, width: maxText, height: teamCards)
                 }
                 if var quote = layout.quote {
                     quote.origin.x += frame.minX
@@ -663,6 +677,16 @@ nonisolated enum ChatMeasurer {
                 layout.seenMoreText = moreText
             }
             y = strip.maxY
+        }
+        // Who wrote a run in Plain Team's chat, under its last message, where a footer sits.
+        if bubble.endsRun, let byline = message.team?.byline {
+            let text = byline == .abe ? TeamWording.abe : TeamWording.automatic
+            let size = (text as NSString).size(withAttributes: [.font: fonts.footer])
+            var frame = place(CGSize(width: ceil(size.width) + 2, height: ceil(fonts.footer.lineHeight)), at: y + 3)
+            if !own { frame.origin.x += insets.left }
+            layout.byline = frame
+            layout.bylineText = text
+            y = frame.maxY
         }
         if bubble.showsAvatar, let focus = layout.focus ?? layout.text {
             let bottom = (layout.bubble ?? layout.text ?? layout.media ?? layout.cover ?? focus).maxY

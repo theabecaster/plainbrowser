@@ -12,7 +12,7 @@ import PerfSignposts
 // history log or a backup, and only Send to Abe sends anything.
 
 /// One entry of the local help log.
-public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
+nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     public enum Role: String, Codable, Sendable { case me, assistant }
 
     /// A report card's state.
@@ -54,7 +54,7 @@ public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
 }
 
 /// What a report card shows and sends (§9.2): the subject and the person's words, editable.
-public struct TeamReportDraft: Codable, Hashable, Sendable {
+nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
     public var id: String
     public var subject: String
     public var words: String
@@ -77,7 +77,7 @@ public struct TeamReportDraft: Codable, Hashable, Sendable {
 }
 
 /// The consent card (§10.5) and the question that waits for its answer.
-public struct TeamConsentCard: Codable, Hashable, Sendable {
+nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     public enum Answer: String, Codable, Sendable { case yes, no }
     public var provider: String
     public var question: String
@@ -85,7 +85,7 @@ public struct TeamConsentCard: Codable, Hashable, Sendable {
 }
 
 /// The person's answer to the consent card, for one provider (§10.5). A new provider asks again.
-public struct TeamConsent: Codable, Hashable, Sendable {
+nonisolated public struct TeamConsent: Codable, Hashable, Sendable {
     public var provider: String
     public var yes: Bool
     public var cardVersion: Int
@@ -94,7 +94,7 @@ public struct TeamConsent: Codable, Hashable, Sendable {
 
 /// A provider as the consent card names it (§10.2, §10.5): checked against each provider's terms
 /// at build time (design §4.4); a provider not listed is never offered.
-public enum TeamProviders {
+nonisolated public enum TeamProviders {
     public struct Info: Sendable, Equatable {
         public var name: String
         /// How long the provider keeps what it is sent, in days (its terms).
@@ -128,7 +128,7 @@ public protocol TeamChatTransport: AnyObject {
 }
 
 /// Facts about this build and device that a report and a question carry (§9.2): never the model.
-public struct TeamDeviceFacts: Sendable, Equatable {
+nonisolated public struct TeamDeviceFacts: Sendable, Equatable {
     public var version: String
     public var build: Int
     public var ios: String
@@ -482,6 +482,40 @@ public final class TeamChat {
         Task { await writer.write(file, to: logURL) }
     }
 
+    // MARK: Showing
+
+    /// The conversation as the screen shows it: the real messages (the welcome, Abe's replies,
+    /// "fixed" lines) and the help log on this phone between them, in time order.
+    public func merged(_ real: [ChatMessage], me: ChatPerson, plainTeam: ChatPerson?) -> [ChatMessage] {
+        guard !entries.isEmpty else { return real }
+        let team = plainTeam ?? ChatPerson(id: conversation, name: "Plain Team", handle: "plain.team")
+        let line = facts.line
+        let local = entries.map { entry -> ChatMessage in
+            var message = ChatMessage(
+                id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me, text: entry.text, date: entry.date
+            )
+            message.team = ChatTeamMark(
+                byline: entry.role == .assistant ? .automatic : nil, places: entry.places.compactMap(HelpPlace.init(id:)), report: entry.report,
+                reportState: entry.reportState, reportLine: entry.report == nil ? nil : line, consent: entry.consent, isLocal: true
+            )
+            return message
+        }
+        // Both lists are in time order already; one merge keeps it (a tie keeps the real first).
+        var out: [ChatMessage] = []
+        out.reserveCapacity(real.count + local.count)
+        var i = 0, j = 0
+        while i < real.count || j < local.count {
+            if j >= local.count || (i < real.count && real[i].date <= local[j].date) {
+                out.append(real[i])
+                i += 1
+            } else {
+                out.append(local[j])
+                j += 1
+            }
+        }
+        return out
+    }
+
     /// Forgets the help log (the chat was deleted, or the account signed out).
     public func clear() {
         entries = []
@@ -490,7 +524,7 @@ public final class TeamChat {
 }
 
 /// The help log on disk: this phone only (§10.1).
-struct TeamLogFile: Codable, Sendable {
+nonisolated struct TeamLogFile: Codable, Sendable {
     var entries: [TeamEntry]
     var consent: TeamConsent?
     var reports: [Date]
@@ -510,7 +544,7 @@ actor TeamLogWriter {
 }
 
 /// The help chat's words (docs/ui-reference.md: every string earns its place).
-public enum TeamWording {
+nonisolated public enum TeamWording {
     public static let automaticAnswers = "Automatic answers"
     public static let answersWithAI = "Answers with AI"
     /// Under each run of automatic answers.

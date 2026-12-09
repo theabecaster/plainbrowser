@@ -711,10 +711,6 @@ extension MessagesEngine {
             "SELECT read_seq FROM member WHERE conversation_id = ? AND contact_id = (SELECT self_contact_id FROM account WHERE id = 1) AND left_version IS NULL",
             [conversationRow]
         ), seq > sent else { return [] }
-        try db.execute(
-            sql: "UPDATE member SET read_seq = ? WHERE conversation_id = ? AND contact_id = (SELECT self_contact_id FROM account WHERE id = 1) AND left_version IS NULL",
-            arguments: [seq, conversationRow]
-        )
         var seen = Set<ID16>()
         let targets = read.sorted { $0.seq > $1.seq }.map(\.client).filter { seen.insert($0).inserted }.prefix(100)
         let members = try String.fetchAll(
@@ -722,8 +718,16 @@ extension MessagesEngine {
             sql: """
                 SELECT c.account_id FROM member m JOIN contact c ON c.id = m.contact_id
                 WHERE m.conversation_id = ? AND m.left_version IS NULL AND m.contact_id != (SELECT self_contact_id FROM account WHERE id = 1)
+                  AND c.account_id NOT IN (SELECT account_id FROM block)
                 """,
             arguments: [conversationRow]
+        )
+        // Nobody to tell (everyone else left or is blocked): nothing goes, and the position is
+        // not taken as sent.
+        guard !members.isEmpty else { return [] }
+        try db.execute(
+            sql: "UPDATE member SET read_seq = ? WHERE conversation_id = ? AND contact_id = (SELECT self_contact_id FROM account WHERE id = 1) AND left_version IS NULL",
+            arguments: [seq, conversationRow]
         )
         let content = OutboxContent(
             body: BodyEncoder.receipt(.read, targets: Array(targets), seq: UInt64(seq)), envelopeClass: EnvelopeClass.control.rawValue,

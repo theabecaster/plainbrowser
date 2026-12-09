@@ -531,10 +531,12 @@ extension MessagesEngine {
     /// per device, each signed by this device and sealed to that device's current prekey.
     /// `leaving`: accounts left out of this send whatever their pin says (a refused list).
     /// Who may get a group's `read` (`.others`): the members when it was queued, not blocked
-    /// now. Nil when the store cannot be read.
-    private func readAudience(_ content: OutboxContent) async -> Set<ID16>? {
+    /// now. A store that cannot be read is tried again later, as when offline.
+    private func readAudience(_ content: OutboxContent) async throws -> Set<ID16> {
         let queued = Set((content.toAccounts ?? []).compactMap(ID16.init(uuidString:)))
-        guard let blocked = try? await store?.read({ db in Set(try String.fetchAll(db, sql: "SELECT account_id FROM block")) }) else { return nil }
+        guard let blocked = try? await store?.read({ db in Set(try String.fetchAll(db, sql: "SELECT account_id FROM block")) }) else {
+            throw SealRefusal.offline
+        }
         return queued.filter { !blocked.contains($0.uuidString) }
     }
 
@@ -554,7 +556,7 @@ extension MessagesEngine {
         // added after never learns how far anyone read before they came, and nobody this account
         // blocked (the server drops content between blocked accounts; nothing is sealed to them
         // in the first place).
-        let allowed: Set<ID16>? = content.audience == .others ? await readAudience(content) : nil
+        let allowed: Set<ID16>? = content.audience == .others ? try await readAudience(content) : nil
         let members: [ID16] = switch content.audience {
         case .everyone, .members: state.members.map(\.account)
         case .account: copyTo.map { [own.account, $0] } ?? [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }

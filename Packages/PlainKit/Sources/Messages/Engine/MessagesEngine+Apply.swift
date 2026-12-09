@@ -295,15 +295,7 @@ extension MessagesEngine {
                 // as the history log can bring it): Read, as it is on the phones that had it when
                 // the receipt came (group-seen). A member's own messages move their face at read
                 // time (`placeFaces`), so every way a message arrives counts the same.
-                if fromMe, (conversation["kind"] as Int64) == 1 {
-                    try db.execute(
-                        sql: """
-                            UPDATE message SET delivered = 1, read = 1 WHERE id = ? AND EXISTS (
-                              SELECT 1 FROM member WHERE conversation_id = ? AND contact_id != ? AND left_version IS NULL AND read_seq >= ?)
-                            """,
-                        arguments: [messageID, conversationID, author, Int64(fields.seq)]
-                    )
-                }
+                if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: fields.seq, in: db) }
                 // Photos, videos and files: their rows now, their bytes after the batch (S12.3).
                 result.loads += try Self.insertIncoming(body, messageID: messageID, nowMs: now, in: db)
                 if !fromMe {
@@ -800,6 +792,18 @@ extension MessagesEngine {
                   last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?) WHERE id = ?
                 """,
             arguments: [unread, Int64(seq), Int64(seq), Int64(at), id]
+        )
+    }
+
+    /// An own group message that a member's read position already covers is Read (the log can
+    /// bring the read before the message or its snapshot). Nothing in a DM: no positions there.
+    nonisolated static func markCoveredRead(_ messageID: Int64, conversation: Int64, author: Int64, seq: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE message SET delivered = 1, read = 1 WHERE id = ? AND read = 0 AND EXISTS (
+                  SELECT 1 FROM member WHERE conversation_id = ? AND contact_id != ? AND left_version IS NULL AND read_seq >= ?)
+                """,
+            arguments: [messageID, conversation, author, Int64(seq)]
         )
     }
 

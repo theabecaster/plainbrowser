@@ -11,9 +11,13 @@ import Testing
 /// and shows none. Three people (and a second phone, and a relaunch) on the scripted server.
 @Suite(.serialized, .timeLimit(.minutes(2))) struct GroupSeenTests {
     let server = FakeServer()
+    /// Retries wait milliseconds, not their real ladder: a bundle held back goes soon after.
+    static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func person(_ name: String, secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async throws -> TestDevice {
-        let d = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory)
+        let d = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: Self.fastSleep
+        )
         try await d.signUp(name: name, handle: name)
         try await online(d)
         return d
@@ -232,7 +236,7 @@ import Testing
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await ana.accountID))
         try secrets.store(try #require(try ana.secrets.accountKey(account)), account: account)
-        let ana2 = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets)
+        let ana2 = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: Self.fastSleep)
         try await ana2.engine.signInForDevelopment(name: "ana")
         try await eventually("ready") { await ana2.probe.account.isReady }
         try await online(ana2)
@@ -263,7 +267,7 @@ import Testing
         try await ana.engine.closeForTest()
         await ana.probe.stop()
 
-        let again = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory)
+        let again = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: Self.fastSleep)
         try await online(again)
         #expect(await faces(again, group) == ["one: ben"])
         await stop([again, ben, cy])
@@ -324,6 +328,9 @@ import Testing
         try await eventually("Ana sees Ben") { await faces(ana, group) == ["one: ben"] }
         try await eventually("Cy sees Ben") { await faces(cy, group) == ["one: ben"] }
         try await eventually("the read went") { await waitingReads(ben) == 0 }
+        // What Ben sent before this has reached Dan, had it been sealed to him.
+        _ = await ben.send("two", in: group)
+        try await eventually("two reaches Dan") { await dan.said(in: group).contains("two") }
         let store = try #require(await dan.engine.store)
         let benID = await ben.accountID
         let known = try await store.read { db in
@@ -344,22 +351,34 @@ import Testing
         _ = await ana.send("one", in: group)
         for d in [ben, cy] { try await eventually("one") { await d.said(in: group) == ["one"] } }
         await ben.engine.markRead(conversationID: group)
+        try await eventually("Ana sees Ben under one") { await faces(ana, group) == ["one: ben"] }
         let two = await cy.send("two", in: group)
-        try await eventually("two reaches Ana") { await ana.said(in: group) == ["one", "two"] }
+        try await eventually("two reaches Ana and Ben") {
+            let a = await ana.said(in: group), b = await ben.said(in: group)
+            return a == ["one", "two"] && b == ["one", "two"]
+        }
+        // Ben reads two, then Cy unsends it: Ben's and Cy's places are the unsent message, so
+        // neither face shows, never stepping back onto one.
+        await ben.engine.markRead(conversationID: group)
+        try await eventually("Ana sees Ben under two") { await faces(ana, group) == ["two: ben"] }
         try await cy.engine.unsend(messageID: two, conversationID: group)
         try await eventually("the unsend reaches Ana") { await ana.texts(in: group).contains("<unsent>") }
-        // Ben under one (his read). Cy's place is the message she unsent: her face shows nowhere,
-        // never stepping back onto one.
-        try await eventually("Ana's faces") { await faces(ana, group) == ["one: ben"] }
+        #expect(await faces(ana, group).isEmpty)
 
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await ana.accountID))
         try secrets.store(try #require(try ana.secrets.accountKey(account)), account: account)
-        let ana2 = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets)
+        let ana2 = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: Self.fastSleep)
         try await ana2.engine.signInForDevelopment(name: "ana")
         try await eventually("ready") { await ana2.probe.account.isReady }
         try await online(ana2)
-        try await eventually("the new phone shows the same faces", seconds: 60) { await faces(ana2, group) == ["one: ben"] }
+        try await eventually("the new phone has the unsent place", seconds: 60) {
+            let texts = await ana2.texts(in: group)
+            return texts.contains("one") && texts.contains("<unsent>")
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        // Had Ben's read of two been lost on the way, his face would stand under one here.
+        #expect(await faces(ana2, group).isEmpty)
         await stop([ana, ana2, ben, cy])
     }
 }

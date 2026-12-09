@@ -447,3 +447,42 @@ func TestDeletionNoticeAfterRemoval(t *testing.T) {
 		t.Fatal("cat never heard of ben's deletion")
 	}
 }
+
+// plain-server accounts cap: read, set, refuse below the active count,
+// refuse a non-number, and one ops_log row for the set.
+func TestOpsAccountsCap(t *testing.T) {
+	e := newEnv(t)
+	e.gateOff()
+	for i := 0; i < 2; i++ {
+		e.setHandle(e.emailSignIn(fmt.Sprintf("cap%d@example.com", i), 201), fmt.Sprintf("capper%d", i))
+	}
+	e.exec(`UPDATE settings SET max_accounts = 200`)
+	out := e.mustOps("accounts", "cap")
+	if !strings.Contains(out, "max_accounts: 200") || !strings.Contains(out, "active accounts: 2") {
+		t.Fatalf("read: %q", out)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log`); n != 0 {
+		t.Fatalf("a read wrote %d log rows", n)
+	}
+	if out := e.mustOps("accounts", "cap", "5000"); !strings.Contains(out, "200 -> 5000") {
+		t.Fatalf("set: %q", out)
+	}
+	if n := e.count(`SELECT max_accounts FROM settings`); n != 5000 {
+		t.Fatalf("max_accounts %d", n)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE command = 'accounts cap' AND note = '200 -> 5000'`); n != 1 {
+		t.Fatalf("%d log rows", n)
+	}
+	for _, bad := range []string{"abc", "0", "-3", "1000001", "2.5", "1"} {
+		if _, err := e.ops("accounts", "cap", bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if n := e.count(`SELECT max_accounts FROM settings`); n != 5000 {
+		t.Fatalf("max_accounts moved to %d", n)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log`); n != 1 {
+		t.Fatalf("refusals wrote log rows: %d", n)
+	}
+	e.mustOps("accounts", "cap", "2")
+}

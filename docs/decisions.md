@@ -14540,7 +14540,8 @@ Owner decision, 2026-12-09. Two numbers rise for launch.
   code reads the number.
 - **In total:** `max_accounts` goes from 200 to 5,000. It is a database setting (`settings`
   row, schema default 200 in migration 0002), not code, so this branch does not change it: the lead
-  runs `UPDATE settings SET max_accounts = 5000` on production. `accounts_cap` (90 %) follows it.
+  runs `railway ssh -- ./plain-server accounts cap 5000` on production (new operator command; no
+  number shows the cap and the active count; below the active count is refused; logged in `ops_log`). `accounts_cap` (90 %) follows it.
 - **Unchanged:** 5 accounts a day per address; the mail budget of 90 sign-in emails a day
   (`PLAIN_MAIL_DAILY_BUDGET`, Resend's free tier). Email sign-ups stay bounded by those 90 emails a
   day; passkey and Apple sign-ups are not.

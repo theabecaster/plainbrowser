@@ -219,10 +219,11 @@ extension BrowserViewController {
             sidePaneUI.divider?.place(column: nil, layout: layout)
             return
         }
-        controller.view.isHidden = false
         // What the pane shows is the state's section: a section asked for while the pane was out
-        // of sight (Messages opened on the folded phone) is the one it comes back on.
+        // of sight (Messages opened on the folded phone) is the one it comes back on. Before it
+        // shows, so it is simply there.
         if sidePaneUI.isRequested, controller.section != sidePaneUI.section { controller.show(sidePaneUI.section) }
+        controller.view.isHidden = false
         if let span = sidePaneUI.divider?.activeSpan, sidePaneUI.dragColumn != nil {
             // The divider is moving: the pane is a card as wide as the pages, laid out once and slid
             // into the column by a transform (`SidePaneDividerController.apply`); its header and

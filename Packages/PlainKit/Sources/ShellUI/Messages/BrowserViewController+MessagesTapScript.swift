@@ -22,6 +22,7 @@ import UIKit
 //   page:   a touch on the page reaches the page.
 //   form:   where Messages shows here (`pane` beside the page, `surface` over the window).
 //   chrome: the page's bar is on screen, opaque and in its place.
+//   gone:   nothing of Messages is left on screen or still moving.
 //   mid:    `ok` unless, at any frame of the run, the button's face and the state differed.
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
@@ -76,7 +77,7 @@ extension BrowserViewController {
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
                         + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) "
-                        + "form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) "
+                        + "form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) gone=\(debugMessagesGone ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
                 )
                 report.accessibilityValue = lines.joined(separator: "\n")
@@ -139,6 +140,16 @@ extension BrowserViewController {
         let seen = frame.intersection(view.bounds)
         return !seen.isNull && seen.width > frame.width - 1 && seen.height > frame.height - 1 && frame.width > 100
             && !sidePaneUI.isAnimating
+    }
+
+    /// Nothing of Messages is left: its views hidden, nothing still moving.
+    private var debugMessagesGone: Bool {
+        let surface = messagesUI.surface?.view
+        guard surface?.isHidden != false, !messagesUI.surfaceDriver.isRunning, surface?.layer.animation(forKey: "opacity") == nil else {
+            return false
+        }
+        guard messagesShowsInPane else { return true }
+        return sidePaneUI.controller?.view.isHidden != false && !sidePaneUI.isAnimating
     }
 
     /// The page's bar is there: on screen, opaque and in its place.

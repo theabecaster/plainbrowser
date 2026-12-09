@@ -184,6 +184,7 @@ final class MessagesButtonTapsTests: XCTestCase {
             if value("owner") == "0" {
                 XCTAssertEqual(value("page"), "1", "\(run): the page takes touches again (\(line))")
                 XCTAssertEqual(value("chrome"), "1", "\(run): the page's bar is back (\(line))")
+                XCTAssertEqual(value("gone"), "1", "\(run): nothing of Messages is left or still moving (\(line))")
             } else if value("form") == "surface" {
                 XCTAssertEqual(value("chrome"), "0", "\(run): the bar is out while Messages fills the window (\(line))")
             }

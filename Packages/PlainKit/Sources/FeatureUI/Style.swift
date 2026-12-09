@@ -397,17 +397,26 @@ struct ValueLabel: View {
 struct SettingsLabel: View {
     let title: String
     let glyph: String
+    /// One column for every row's symbol, so the names start in one line; it grows with the text.
+    @ScaledMetric(relativeTo: .body) private var glyphColumn: CGFloat = 28
 
     init(_ title: String, glyph: String) {
         self.title = title
         self.glyph = glyph
     }
 
+    // Not a `Label`: inside a row with a value, at the accessibility sizes, a Label's name
+    // wrapped back under its symbol (design round, 2026-12-09). The name keeps its own column.
     var body: some View {
-        Label {
-            Text(title).foregroundStyle(Style.ink)
-        } icon: {
-            Image(systemName: glyph).foregroundStyle(Style.accent).accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+            Image(systemName: glyph)
+                .foregroundStyle(Style.accent)
+                .frame(width: glyphColumn)
+                .accessibilityHidden(true)
+            Text(title)
+                .foregroundStyle(Style.ink)
+                // The row's hairline starts under the name, as under a Label's.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
     }
 }

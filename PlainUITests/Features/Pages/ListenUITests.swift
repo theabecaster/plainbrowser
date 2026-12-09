@@ -106,8 +106,7 @@ final class ListenUITests: XCTestCase {
         XCTAssertTrue(choices.firstMatch.waitFor(timeout: 3), "Speed's choices show")
         // Several sentences go by (the scripted voice's real timing).
         pause(4)
-        XCTAssertTrue(choices.firstMatch.exists, "Speed's choices are still the ones on screen")
-        XCTAssertFalse(app.buttons["listen.toggle"].firstMatch.isHittable, "the root controls did not replace Speed")
+        XCTAssertTrue(choices.firstMatch.exists && choices.firstMatch.isHittable, "Speed's choices are still the ones on screen")
     }
 
     /// Leaving the page (a link) stops the voice; a page with no article has no Listen.

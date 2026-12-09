@@ -24,6 +24,9 @@ final class ListenUIState {
     var shownFace = ListenFace.off
     /// The pill's menu: one deferred element, filled when it opens.
     var pillMenu: UIMenu?
+    /// What the open menus last showed (the face and the speed): a sentence that changes neither
+    /// leaves them alone, so a submenu the person opened (Speed) is not redrawn under them.
+    var menuState: String?
 
     isolated deinit {
         // The window went: what it was reading goes with it.
@@ -171,8 +174,13 @@ extension BrowserViewController {
             // closes, and the sheet's row turns back into Listen to Page.
             pill.listenButton?.contextMenuInteraction?.dismissMenu()
             pageSheet?.retireMenu(identified: "menu.listenControls", replacement: "menu.listen")
+            listenUI.menuState = nil
             return
         }
+        // Every sentence posts a change; the menus show only the face and the speed.
+        let state = "\(player.face) \(player.speed)"
+        guard state != listenUI.menuState else { return }
+        listenUI.menuState = state
         // An open menu shows the new state (Pause became Play) without closing: the pill's, or
         // the page sheet's row's, whose subtitle follows.
         let pillRoot = listenUI.pillMenu

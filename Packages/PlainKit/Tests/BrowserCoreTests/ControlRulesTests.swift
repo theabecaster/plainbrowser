@@ -109,20 +109,18 @@ import Testing
         #expect(rules.reload == .hidden)
     }
 
-    @Test func noTabsButClosedOrArchivedOffersThemOnTheStartScreenAndInMore() {
+    /// With nothing open the Tabs slot hides, and the start screen's shortcuts are the visible
+    /// way to the closed and archived tabs (the page sheet no longer carries them).
+    @Test func noTabsButClosedOrArchivedOffersThemOnTheStartScreen() {
         var state = Self.firstRun
         state.hasClosed = true
         state.hasArchived = true
         let rules = ControlRules(state)
         #expect(rules.tabsSlot == .hidden)
         #expect(rules.moreNewTabOpensPrivate)
-        #expect(rules.moreReopenClosedTab)
-        #expect(rules.moreArchivedTabs)
         #expect(rules.startShortcuts == [.privateTab, .reopenClosedTab, .archivedTabs])
         // Without them, only the private tab.
         let bare = ControlRules(Self.firstRun)
-        #expect(!bare.moreReopenClosedTab)
-        #expect(!bare.moreArchivedTabs)
         #expect(bare.startShortcuts == [.privateTab])
     }
 
@@ -148,13 +146,15 @@ import Testing
         #expect(rules.startShortcuts == [.regularTab])
     }
 
-    @Test func moreCarriesTheTabItemsInEveryStateWhereTheyApply() {
+    /// On a page the tabs items are the tabs menu's (and the switcher's), never the start
+    /// screen's shortcuts.
+    @Test func aPageKeepsTheTabItemsInTheTabsMenu() {
         var state = Self.page(others: 3)
         state.hasClosed = true
         let rules = ControlRules(state)
         #expect(rules.moreNewTabOpensPrivate)
-        #expect(rules.moreReopenClosedTab)
-        #expect(!rules.moreArchivedTabs)
+        #expect(rules.menuReopenClosedTab)
+        #expect(!rules.menuArchivedTabs)
         #expect(rules.startShortcuts.isEmpty, "shortcuts are for the start screen only")
     }
 
@@ -750,7 +750,6 @@ import Testing
         state.hasArchived = true
         #expect(ControlRules(state).menuReopenClosedTab)
         #expect(ControlRules(state).menuArchivedTabs)
-        #expect(ControlRules(state).moreReopenClosedTab)
     }
 
     /// Tab undo is off in private (docs/state-rules.md, "Closing a tab"): it would leave private
@@ -762,7 +761,6 @@ import Testing
         let rules = ControlRules(state)
         #expect(!rules.offersTabUndo)
         #expect(!rules.menuReopenClosedTab)
-        #expect(!rules.moreReopenClosedTab)
         #expect(!rules.allows(.reopenClosedTab))
         #expect(!rules.allows(.undoCloseTab))
         var start = Self.firstRun
@@ -775,7 +773,7 @@ import Testing
         #expect(ControlRules(state).allows(.reopenClosedTab))
     }
 
-    /// Leave Private is More's first item on every private tab, a page too (owner D2 = B).
+    /// Leave Private is in the page sheet on every private tab, a page too (owner D2 = B).
     @Test func leavePrivateOnEveryPrivateTab() {
         var state = Self.page(others: 1)
         state.isPrivate = true

@@ -228,11 +228,12 @@ final class HapticsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 5))
     }
 
-    /// A tick per zoom step, a light tap at 100% (the detent).
+    /// A tick per zoom step, a light tap at 100% (the detent). Zoom is the first row of the page
+    /// sheet's Site Settings, which stays open between steps.
     func testZoomTicksPerStepAndTapsAtActualSize() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        app.buttons["more"].tap()
+        app.openSiteSettings()
         let zoomIn = app.buttons["menu.zoomIn"]
         XCTAssertTrue(zoomIn.waitFor(timeout: 3))
         app.expectHaptics(["selection", "selection", "tap"]) {

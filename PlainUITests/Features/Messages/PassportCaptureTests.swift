@@ -149,6 +149,8 @@ final class PassportCaptureTests: XCTestCase {
         field.tap()
         field.typeText("000000")
         alert.buttons["Delete Account"].tap()
+        // The alert goes, then comes back with why.
+        _ = alert.waitForNonExistence(timeout: 3)
         _ = email.alerts.firstMatch.waitFor(timeout: 5)
         pause(0.8)
         shot("passport-delete-code-wrong")

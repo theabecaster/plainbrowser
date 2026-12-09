@@ -22,7 +22,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(toast.waitFor(timeout: 15), "the removal's toast shows at the open")
         app.buttons["toastButton"].tap()
         XCTAssertTrue(notices(app).waitFor(timeout: 10), "Show opens Notices")
-        let entry = entry(NoticeID.removed, in: app)
+        let entry = noticeEntry(NoticeID.removed, in: app)
         XCTAssertTrue(entry.waitFor(timeout: 5), "the entry is listed")
         XCTAssertTrue(entry.staticTexts["Comment Removed"].exists, "its title")
         XCTAssertTrue(entry.staticTexts["Spam and scams"].exists, "the rule by its name")
@@ -45,7 +45,7 @@ final class NoticesTests: XCTestCase {
         app.terminate()
         let passport = launchPassport("home", notices: "hidden")
         openNotices(passport)
-        let entry = entry(NoticeID.hidden, in: passport)
+        let entry = noticeEntry(NoticeID.hidden, in: passport)
         XCTAssertTrue(entry.waitFor(timeout: 5), "the hold is listed")
         XCTAssertTrue(entry.staticTexts["Comment Hidden"].exists)
         XCTAssertTrue(entry.staticTexts["Hidden after reports. A person will decide."].exists)
@@ -60,7 +60,7 @@ final class NoticesTests: XCTestCase {
         let app = launchShell("answer-later")
         openPassportFromSettings(app)
         openNotices(app)
-        let entry = entry(NoticeID.removed, in: app)
+        let entry = noticeEntry(NoticeID.removed, in: app)
         XCTAssertTrue(entry.waitFor(timeout: 5))
         type("Too short", into: entry, in: app)
         XCTAssertFalse(entry.buttons["notice.send"].isEnabled, "the arrow waits for 10 characters")
@@ -77,7 +77,7 @@ final class NoticesTests: XCTestCase {
         let toast = app.staticTexts["Plain answered your appeal"]
         XCTAssertTrue(toast.waitFor(timeout: 15), "the answer's toast")
         app.buttons["toastButton"].tap()
-        let answered = self.entry(NoticeID.removed, in: app)
+        let answered = noticeEntry(NoticeID.removed, in: app)
         XCTAssertTrue(answered.descendants(matching: .any)["notice.answered"].waitFor(timeout: 10), "the answer on the entry")
         XCTAssertTrue(answered.staticTexts["Plain kept its decision."].exists)
         XCTAssertTrue(answered.staticTexts["“The link went to a shop selling the same headphones.”"].exists, "the operator's note")
@@ -88,7 +88,7 @@ final class NoticesTests: XCTestCase {
     func testAppealFailureKeepsTheTextAndSendsAgain() throws {
         let app = launchPassport("home", notices: "fails")
         openNotices(app)
-        let entry = entry(NoticeID.removed, in: app)
+        let entry = noticeEntry(NoticeID.removed, in: app)
         type("It was my own shop, not spam.", into: entry, in: app)
         entry.buttons["notice.send"].tap()
         XCTAssertTrue(entry.staticTexts["Couldn't send. Try again."].waitFor(timeout: 10), "the failure's line")
@@ -102,7 +102,7 @@ final class NoticesTests: XCTestCase {
     func testRateLimitSaysWhen() throws {
         let app = launchPassport("home", notices: "limited")
         openNotices(app)
-        let entry = entry(NoticeID.removed, in: app)
+        let entry = noticeEntry(NoticeID.removed, in: app)
         type("It was my own shop, not spam.", into: entry, in: app)
         entry.buttons["notice.send"].tap()
         let line = entry.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'You can appeal again'")).firstMatch
@@ -115,7 +115,7 @@ final class NoticesTests: XCTestCase {
     func testDecisionThatMovedOnKeepsTheDraft() throws {
         let app = launchPassport("home", notices: "changed")
         openNotices(app)
-        let entry = entry(NoticeID.hidden, in: app)
+        let entry = noticeEntry(NoticeID.hidden, in: app)
         type("This was a fair point about the story.", into: entry, in: app)
         entry.buttons["notice.send"].tap()
         XCTAssertTrue(entry.staticTexts["Comment Removed"].waitFor(timeout: 10), "the removal shows in the hold's place")
@@ -147,7 +147,7 @@ final class NoticesTests: XCTestCase {
 
         app.buttons["banned.notices"].tap()
         XCTAssertTrue(notices(app).waitFor(timeout: 5), "the other entries")
-        let answered = entry(NoticeID.answered, in: app)
+        let answered = noticeEntry(NoticeID.answered, in: app)
         XCTAssertTrue(answered.waitFor(timeout: 5))
         XCTAssertTrue(answered.staticTexts["“The reply named a person and their street.”"].exists)
     }
@@ -192,7 +192,7 @@ final class NoticesTests: XCTestCase {
         app.descendants(matching: .any)["notices"].firstMatch
     }
 
-    private func entry(_ id: String, in app: XCUIApplication) -> XCUIElement {
+    private func noticeEntry(_ id: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["notice.\(id)"].firstMatch
     }
 

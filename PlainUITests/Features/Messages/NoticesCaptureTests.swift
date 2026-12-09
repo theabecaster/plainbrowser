@@ -45,7 +45,7 @@ final class NoticesCaptureTests: XCTestCase {
     func testCapture3Appeal() throws {
         let app = passport("home", notices: "slow")
         open(app)
-        let entry = entry("0193a000-0000-7000-8000-000000000001", in: app)
+        let entry = noticeEntry("0193a000-0000-7000-8000-000000000001", in: app)
         typeAppeal("It was my own shop's link, not spam. I sell these headphones.", entry: entry, app: app)
         pause(0.8)
         attachEveryScreen("notices-appeal-field")
@@ -60,7 +60,7 @@ final class NoticesCaptureTests: XCTestCase {
         for (scenario, name) in [("fails", "notices-appeal-failed"), ("limited", "notices-appeal-limited")] {
             let app = passport("home", notices: scenario)
             open(app)
-            let entry = entry("0193a000-0000-7000-8000-000000000001", in: app)
+            let entry = noticeEntry("0193a000-0000-7000-8000-000000000001", in: app)
             typeAppeal("It was my own shop's link, not spam.", entry: entry, app: app)
             entry.buttons["notice.send"].tap()
             _ = entry.descendants(matching: .any)["notice.failure"].waitFor(timeout: 10)
@@ -107,7 +107,7 @@ final class NoticesCaptureTests: XCTestCase {
 
         let appeal = passport("home", notices: "removed", extra: ["-PlainAnimationSpeed", "0.25"])
         open(appeal)
-        let entry = entry("0193a000-0000-7000-8000-000000000001", in: appeal)
+        let entry = noticeEntry("0193a000-0000-7000-8000-000000000001", in: appeal)
         typeAppeal("It was my own shop's link, not spam.", entry: entry, app: appeal)
         // The keyboard goes first, then the field gives way to "Appeal sent".
         entry.buttons["notice.send"].tap()
@@ -139,7 +139,7 @@ final class NoticesCaptureTests: XCTestCase {
         _ = app.descendants(matching: .any)["notices"].firstMatch.waitFor(timeout: 10)
     }
 
-    private func entry(_ id: String, in app: XCUIApplication) -> XCUIElement {
+    private func noticeEntry(_ id: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["notice.\(id)"].firstMatch
     }
 

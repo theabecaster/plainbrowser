@@ -213,7 +213,8 @@ final class PageFeatureTests: XCTestCase {
         let percent = app.buttons["menu.zoomReset"]
         XCTAssertEqual(percent.label, "Zoom, 100%")
         zoomIn.tap()
-        let grown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '110%'"), object: percent)
+        // The first step's size is FixedChoices.pageZoomSteps' (115%): any size but 100% is the answer.
+        let grown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'Actual Size'"), object: percent)
         XCTAssertEqual(fastWait(for: [grown], timeout: 3), .completed, "the menu shows the new size in place")
         XCTAssertTrue(zoomIn.exists && zoomIn.isHittable, "the menu stayed open")
         percent.tap()

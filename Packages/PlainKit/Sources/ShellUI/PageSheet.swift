@@ -404,7 +404,7 @@ final class PageSheetController: UIViewController {
         Pointer.lift(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
         if isOn { button.accessibilityTraits.insert(.selected) }
-        Self.showLarge(button, title: caption, image: action.image)
+        Self.showLarge(button, title: action.title, image: action.image)
         return button
     }
 
@@ -416,6 +416,11 @@ final class PageSheetController: UIViewController {
             Self.identify(button, as: action)
             button.isEnabled = !action.attributes.contains(.disabled)
             if action.attributes.contains(.destructive) { button.configuration?.baseForegroundColor = .systemRed }
+            // A mode that is on (a lone Hide Side Pane, a kept favorite) reads as a chip's would.
+            if action.state == .on {
+                button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in Palette.accentOnPaper }
+                button.accessibilityTraits.insert(.selected)
+            }
             return button
         case .menu(let menu):
             let button = rowButton(title: menu.title, subtitle: menu.subtitle, image: menu.image, chevron: true)
@@ -539,7 +544,8 @@ final class PageSheetController: UIViewController {
             if isOn { button.accessibilityTraits.insert(.selected) }
             button.isEnabled = !action.attributes.contains(.disabled)
         }
-        Self.showLarge(button, title: Self.caption(element.title), image: element.image)
+        // The full name, as VoiceOver hears it: a caption ("Send", "Side Pane") can drop what it does.
+        Self.showLarge(button, title: element.title, image: element.image)
         return button
     }
 

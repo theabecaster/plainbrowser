@@ -672,6 +672,7 @@
       ],
       "classes": [
         "GroupPhotoTests",
+        "MessagesButtonTapsTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",

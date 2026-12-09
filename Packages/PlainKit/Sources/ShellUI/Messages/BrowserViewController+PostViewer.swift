@@ -65,7 +65,7 @@ extension BrowserViewController {
         let key = PostViewerKey(message: post.message, url: content.url)
         let how = viewer.rules.open(key, now: Date())
         if how == .refused { return true }
-        let overMessages = controller === state.surface && state.isSurfaceShown
+        let overMessages = controller === state.surface && isMessagesSurfaceOpen
         let placement = PostViewerPlacement(messagesInSidePane: !overMessages)
         let signposter = Signposts.signposter
         let label = how == .reuseWarm ? "warm" : how == .replace ? "replace" : "load"
@@ -350,7 +350,7 @@ extension BrowserViewController {
         let firstFrame = signposter.beginInterval(Signposts.postViewerCloseFirstFrame, id: signposter.makeSignpostID())
         if !driven { Haptic.close.play(in: view) }
         let surface = viewer.placement == .overMessages ? state.surface : nil
-        guard let surface, state.isSurfaceShown, let snapshot = viewerView.snapshotView(afterScreenUpdates: false) else {
+        guard let surface, isMessagesSurfaceOpen, let snapshot = viewerView.snapshotView(afterScreenUpdates: false) else {
             signposter.endInterval(Signposts.postViewerCloseFirstFrame, firstFrame)
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                 viewerView.alpha = 0
@@ -524,10 +524,9 @@ extension BrowserViewController {
         // The viewer kept the page out of History; a tab's page belongs in it. A load still
         // running reports itself when it ends (`Tab.onVisit`, set by `show`).
         if !tab.showsPostFrame, !tab.isLoading, tab.loadError == nil, let url = tab.url { tab.onVisit?(url, tab.title) }
-        if placement == .overMessages, let surface = state.surface, state.isSurfaceShown {
+        if placement == .overMessages, let surface = state.surface, isMessagesSurfaceOpen {
             // The tab is the screen; Messages leaves, and the bar comes back.
-            state.isSurfaceShown = false
-            surface.isShown = false
+            setMessagesOpen(false, motion: .placed)
             surface.view.isHidden = true
             setChromeHiddenForGallery(false, animated: true)
         } else if placement == .pageArea {

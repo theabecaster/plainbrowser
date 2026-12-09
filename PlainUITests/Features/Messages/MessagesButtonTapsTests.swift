@@ -1,0 +1,175 @@
+import XCTest
+
+/// The bar's Messages button under fast taps (owner, 2026-12-09: "if I press the message button
+/// fast I can end up having no message tab open [while] the button shows open; it's broken when I
+/// tap it fast"). The button shows the window's one state for Messages and nothing else
+/// (docs/state-rules.md, principle 9, "A control never stores the state it shows"), so after any
+/// run of taps the button, the state and the screen agree, the last tap wins (an odd count ends
+/// open, an even one closed), nothing is left half way, and the page takes touches again once
+/// Messages is gone. A test here fails if the button's face ever differs from the state, at rest
+/// or at any frame on the way.
+///
+/// The gapped runs are pressed by the app (`-PlainMessagesTaps`): XCUITest waits for the app to
+/// be idle before each tap, so it cannot tap inside a running transition at a chosen gap. The
+/// no-wait runs are also done with real touches (`tap(withNumberOfTaps:)`).
+/// Every form: a phone (the full-screen surface), the Duo closed (the surface beside the vertical
+/// bar), an iPad or the Duo open (the side pane), upright and on its side. Reduce Motion: the same
+/// tests on a `scripts/matrix.sh` row with Reduce Motion on (`17-motion`).
+@MainActor
+final class MessagesButtonTapsTests: XCTestCase {
+    private var server: TestServer!
+
+    /// Counts 2 to 5 at no gap and at 50, 120 and 250 ms, two longer runs, a single tap, and the
+    /// page asked back (Done, the pane's close) while Messages is still arriving or leaving.
+    private static let script = ([0, 50, 120, 250].flatMap { gap in (2...5).map { "\($0)@\(gap)" } }
+        + ["7@80", "8@30", "1@0", "1@0d90", "3@60d40", "2@70d60"]).joined(separator: ";")
+
+    override func setUp() async throws {
+        continueAfterFailure = true
+        server = try TestServer()
+        try server.start()
+    }
+
+    override func tearDown() async throws {
+        XCUIDevice.shared.orientation = .portrait
+        server?.stop()
+    }
+
+    func testFastTapsEndOnTheLastTap() throws {
+        let app = launch(["-PlainMessagesTaps", Self.script])
+        check(finish(app, runs: Self.script))
+        app.terminate()
+    }
+
+    func testFastTapsEndOnTheLastTapOnItsSide() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch(["-PlainMessagesTaps", Self.script])
+        check(finish(app, runs: Self.script))
+        app.terminate()
+    }
+
+    /// The window turns while the button is tapped: each run of taps starts upright and ends on
+    /// its side, or the other way.
+    func testFastTapsWhileTheWindowTurns() throws {
+        let script = "9@220;10@220;5@300;6@300"
+        let app = launch(["-PlainMessagesTaps", script])
+        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
+        var sideways = false
+        for run in 1...4 {
+            XCTAssertTrue(waitUntil(timeout: 40) { report.label == "run \(run)" || (report.value as? String)?.hasSuffix("done") == true },
+                          "run \(run) starts")
+            sideways.toggle()
+            XCUIDevice.shared.orientation = sideways ? .landscapeLeft : .portrait
+        }
+        check(finish(app, runs: script))
+        app.terminate()
+    }
+
+    /// The app leaves the screen while Messages is on its way, and comes back: nothing is left
+    /// half way, and the button still shows the state.
+    func testLeavingTheAppMidWay() throws {
+        let script = "9@220;10@220"
+        let app = launch(["-PlainMessagesTaps", script])
+        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
+        for run in 1...2 {
+            XCTAssertTrue(waitUntil(timeout: 40) { report.label == "run \(run)" || (report.value as? String)?.hasSuffix("done") == true },
+                          "run \(run) starts")
+            XCUIDevice.shared.press(.home)
+            pause(1.2)
+            app.activate()
+        }
+        check(finish(app, runs: script))
+        app.terminate()
+    }
+
+    /// Real touches, no wait between them: two, three, four and five taps on the button. Where
+    /// the button keeps its place (beside the Duo's vertical bar) the last tap wins; where it
+    /// moves or is covered when Messages opens (the pane narrows the bar, a phone's surface
+    /// covers it) the later touches land elsewhere, and the button still shows what is there.
+    func testRealTapsWithNoWait() throws {
+        let app = launch([])
+        let button = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(button.waitFor(timeout: 20), "the bar has Messages")
+        pause(1.5)
+        var moved = false
+        for count in 2...5 {
+            guard button.exists, button.isHittable else { break }
+            button.tap(withNumberOfTaps: count, numberOfTouches: 1)
+            pause(2)
+            let shown = messagesOnScreen(app)
+            // The pane narrows the bar: the button moved from under the later touches.
+            moved = moved || app.descendants(matching: .any)["sidePane"].firstMatch.exists
+            // A phone's full-screen Messages covers the bar: its Done goes back.
+            guard button.exists, button.isHittable else {
+                XCTAssertTrue(shown, "\(count) taps: the bar is covered only by Messages")
+                app.buttons["messages.done"].firstMatch.tap()
+                pause(1.5)
+                XCTAssertFalse(messagesOnScreen(app), "\(count) taps: Done goes back to the page")
+                continue
+            }
+            XCTAssertEqual(button.isSelected, shown, "\(count) taps: the button shows what is on screen")
+            if !moved { XCTAssertEqual(shown, count % 2 == 1, "\(count) taps: the last tap wins") }
+            if shown {
+                button.tap()
+                pause(1.5)
+            }
+            XCTAssertFalse(messagesOnScreen(app), "\(count) taps: closed for the next run")
+            XCTAssertFalse(button.isSelected, "\(count) taps: the button shows the page")
+        }
+        app.terminate()
+    }
+
+    // MARK: Helpers
+
+    /// Waits for the script's end and returns its report.
+    private func finish(_ app: XCUIApplication, runs script: String) -> String {
+        let report = app.descendants(matching: .any)["debug.messagesTaps"].firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 30), "the script's report")
+        let runs = script.split(separator: ";").count
+        let finished = waitUntil(timeout: TimeInterval(60 + runs * 6)) { (report.value as? String)?.hasSuffix("done") == true }
+        let text = report.value as? String ?? ""
+        XCTAssertTrue(finished, "the script ran to its end: \(text)")
+        XCTAssertEqual(text.split(separator: "\n").filter { $0 != "done" }.count, runs, "one line per run: \(text)")
+        let attachment = XCTAttachment(string: text)
+        attachment.name = "messages-taps-report"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertFalse(messagesOnScreen(app), "closed at the end")
+        return text
+    }
+
+    /// Every run: the last intent won; the button, the state and the screen agree; they agreed
+    /// at every frame; the page takes touches once Messages is gone.
+    private func check(_ report: String) {
+        for line in report.split(separator: "\n") where line != "done" {
+            let parts = line.split(separator: " ")
+            guard let run = parts.first else { continue }
+            func value(_ key: String) -> String? {
+                parts.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+            }
+            XCTAssertEqual(value("owner"), value("want"), "\(run): the last tap wins (\(line))")
+            XCTAssertEqual(value("button"), value("owner"), "\(run): the button shows the state (\(line))")
+            XCTAssertEqual(value("shown"), value("owner"), "\(run): the screen shows the state (\(line))")
+            XCTAssertEqual(value("mid"), "ok", "\(run): the button never differed from the state (\(line))")
+            if value("owner") == "0" { XCTAssertEqual(value("page"), "1", "\(run): the page takes touches again (\(line))") }
+        }
+    }
+
+    private func messagesOnScreen(_ app: XCUIApplication) -> Bool {
+        let window = app.windows.firstMatch.frame
+        let messages = app.descendants(matching: .any)["messages"].firstMatch
+        guard messages.exists else { return false }
+        let seen = messages.frame.intersection(window)
+        return !seen.isNull && seen.width > messages.frame.width * 0.9 && seen.height > messages.frame.height * 0.5
+    }
+
+    private func launch(_ extra: [String]) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard"] + extra
+        app.launch()
+        app.go(to: server.address("/long"), heading: "Long Read")
+        return app
+    }
+}

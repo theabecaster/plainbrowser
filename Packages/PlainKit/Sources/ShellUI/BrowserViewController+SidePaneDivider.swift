@@ -727,13 +727,20 @@ extension BrowserViewController {
         let signposter = Signposts.signposter
         sidePaneUI.closeInterval = signposter.beginInterval(Signposts.sidePaneClose, id: signposter.makeSignpostID(), "divider")
         sidePaneUI.controller?.paneWillHide()
-        sidePaneUI.isRequested = false
+        // The divider moves the pane out itself; the bar draws itself from the state at once.
+        sidePaneUI.set(requested: false)
         sidePaneUI.takesOver = false
         saveSidePaneState()
     }
 
     /// The pane has left: it hides, and the bar and the page menu follow.
     func sidePaneDidCloseFromDivider() {
+        if let interval = sidePaneUI.closeInterval {
+            Signposts.signposter.endInterval(Signposts.sidePaneClose, interval)
+            sidePaneUI.closeInterval = nil
+        }
+        // Asked for again meanwhile: the pane stays (the state decides, not this run's end).
+        guard !sidePaneUI.isRequested else { return }
         sidePaneUI.controller?.view.isHidden = true
         sidePaneUI.controller?.view.alpha = 1
         // Hidden at the column it would open into, so the next open slides in from the edge as
@@ -743,10 +750,6 @@ extension BrowserViewController {
             sidePaneUI.width?.constant = column.width
         }
         sidePaneUI.controller?.view.transform = .identity
-        if let interval = sidePaneUI.closeInterval {
-            Signposts.signposter.endInterval(Signposts.sidePaneClose, interval)
-            sidePaneUI.closeInterval = nil
-        }
     }
 
     /// A hardware keyboard (any iPhone, the iPad): Control-Command-S shows or hides the pane,

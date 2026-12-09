@@ -86,16 +86,32 @@ public enum MessagesEntry {
     private static let wantsFixtures = MessagesService.wantsFixtures
 }
 
+/// How Messages' full-screen surface gets to where the state says it is.
+enum MessagesSurfaceMotion {
+    /// On its spring, from where it is now (Reduce Motion: a crossfade).
+    case animated
+    /// At once (a fold, a capture's launch, a link that takes the screen).
+    case instant
+    /// A card's zoom already put the views where they belong: nothing moves.
+    case placed
+}
+
 /// Messages' state on one browser window.
 final class MessagesShellState {
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
-    var isSurfaceShown = false {
-        didSet { if isSurfaceShown != oldValue { onSurfaceChange() } }
-    }
-    /// The bar follows (its Messages button selected; beside the Duo's vertical bar, the page's
-    /// buttons resting): set by the window.
-    var onSurfaceChange: () -> Void = {}
+    /// What the surface was last drawn for (`renderMessagesSurface`): where its motion is heading.
+    /// Not the state: whether Messages is open is `BrowserViewController.isMessagesOpen`, and
+    /// this follows it.
+    var surfaceTarget = false
+    /// The surface's place between off screen (0) and the screen (1): one value, so a tap
+    /// mid-way turns it around from where it is.
+    let surfaceDriver = SpringDriver(spring: Motion.surfaceArriveSpring, value: 0, restDistance: 0.0005)
+    /// The newest move of the surface: an older one's end does nothing.
+    var surfaceGeneration = 0
+    /// How the next draw moves it. `.animated` except inside `setMessagesOpen(_:motion:)`.
+    var surfaceMotion = MessagesSurfaceMotion.animated
+    var surfaceInterval: OSSignpostIntervalState?
     /// The card-to-tab zoom running now.
     var zoom: TabGalleryTransition?
     var zoomSource: MessagesZoomSource?
@@ -268,100 +284,247 @@ extension BrowserViewController {
         return controller
     }
 
-    /// The full-screen paper surface over the browser. A child of the browser, not a modal
-    /// sheet: a post's tab grows out of its card inside the same view, as from the switcher.
+    // MARK: One state, drawn
+
+    /// Messages is open in this window: the window's side request is open on Messages
+    /// (`SidePaneUIState`), and Messages exists here. The one fact the bar's Messages button, the
+    /// side pane and the full-screen surface are drawn from; nothing else stores it (owner,
+    /// 2026-12-09: "the app state should drive the button state, not this sync thing";
+    /// docs/decisions.md, "A control never stores the state it shows").
+    var isMessagesOpen: Bool { sidePaneUI.isRequested && sidePaneUI.section == .messages && hasMessages }
+
+    /// Where an open Messages shows is the layout's to say, not the state's: beside the page
+    /// where the side pane can show, over the whole window elsewhere.
+    var messagesShowsInPane: Bool { duo.layout?.sidePaneAvailable == true }
+
+    /// Messages is open and fills the window (a phone, the Duo closed).
+    var isMessagesSurfaceOpen: Bool { isMessagesOpen && duo.layout != nil && !messagesShowsInPane }
+
+    /// The one way Messages opens or closes. It only changes the state (`SidePaneUIState.set`);
+    /// the surface, the pane and the bar follow from the change, in the same turn
+    /// (`sideRequestDidChange`). Asked for what already is, nothing happens.
+    func setMessagesOpen(_ open: Bool, motion: MessagesSurfaceMotion = .animated) {
+        if messagesShowsInPane, motion != .placed {
+            if open {
+                openSidePane(.messages)
+            } else if isMessagesOpen {
+                closeSidePane(animated: motion == .animated)
+            }
+            return
+        }
+        let state = messagesUI
+        state.surfaceMotion = motion
+        defer { state.surfaceMotion = .animated }
+        guard open != isMessagesOpen else {
+            // Already so. Without motion, the surface is still put where the state says.
+            if motion != .animated { renderMessagesSurface() }
+            return
+        }
+        // Closed, the section stays Messages: the pane opens on what it showed last.
+        sidePaneUI.set(requested: open, section: open ? .messages : nil)
+        saveSidePaneState()
+    }
+
+    /// The window's side request changed (`SidePaneUIState.onChange`): what is drawn from it
+    /// follows now. The surface first, then the bar: the Messages button's face, the page's
+    /// buttons resting beside the Duo's vertical bar.
+    func sideRequestDidChange() {
+        // Before the first layout nothing is on screen to draw; that layout draws it.
+        guard isViewLoaded, duo.layout != nil else { return }
+        renderMessagesSurface()
+        if messagesShowsInPane {
+            // The pane is moving: only the button's face, so nothing else lays out under the
+            // spring (its end redraws the bar, `setSidePane`).
+            rules = currentRules()
+            applyMessagesEntry()
+        } else {
+            updateButtons()
+        }
+    }
+
+    /// Draws the full-screen surface from the state: on screen while Messages is open where the
+    /// pane cannot show, gone otherwise. A child of the browser, not a modal sheet: a post's tab
+    /// grows out of its card inside the same view, as from the switcher.
+    ///
+    /// Called on every change of the state and of the layout's form. It rises from the bottom
+    /// edge and leaves the same way, on one value (`surfaceDriver`): asked to turn around
+    /// mid-way, it does, from where it is. Its end only reads what was last drawn; it never
+    /// writes the state. (Before 2026-12-09 each show and hide ran its own `UIView.animate` on
+    /// the same transform with its own completion, and three fast taps left the surface off
+    /// screen with the state open.)
+    func renderMessagesSurface() {
+        let state = messagesUI
+        let motion = state.surfaceMotion
+        let wanted = isMessagesSurfaceOpen
+        let changed = wanted != state.surfaceTarget
+        guard changed || motion != .animated else { return }
+        if wanted, state.surface == nil {
+            guard let made = makeMessagesController(style: .fullScreen) else { return }
+            addChild(made)
+            made.view.frame = view.bounds
+            made.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            made.view.isHidden = true
+            view.addSubview(made.view)
+            made.didMove(toParent: self)
+            state.surface = made
+        }
+        state.surfaceTarget = wanted
+        guard let surface = state.surface else { return }
+        let signposter = Signposts.signposter
+        if changed {
+            surface.isShown = wanted
+            surface.view.accessibilityViewIsModal = wanted
+            // Leaving, it lets touches through to the page at once.
+            surface.view.isUserInteractionEnabled = wanted
+            if let interval = state.surfaceInterval {
+                signposter.endInterval(Signposts.messagesOpen, interval)
+                state.surfaceInterval = nil
+            }
+            if wanted {
+                state.surfaceInterval = signposter.beginInterval(Signposts.messagesOpen)
+            } else {
+                signposter.emitEvent(Signposts.messagesClose)
+                surface.view.endEditing(true)
+            }
+        }
+        state.surfaceGeneration += 1
+        let generation = state.surfaceGeneration
+        let target: CGFloat = wanted ? 1 : 0
+        if motion == .placed {
+            // The zoom has the views (and the bar) where they belong.
+            state.surfaceDriver.jump(to: target)
+            if let interval = state.surfaceInterval {
+                signposter.endInterval(Signposts.messagesOpen, interval)
+                state.surfaceInterval = nil
+            }
+            return
+        }
+        if wanted {
+            view.bringSubviewToFront(surface.view)
+            // Bounds and center, not frame: mid-way it has a transform.
+            surface.view.bounds.size = view.bounds.size
+            surface.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        }
+        // Messages is the screen: the bar steps out with it, and comes back with it, on the
+        // same value (no fade of its own to end at another time).
+        chromeFollowsGalleryRun()
+        let place: (CGFloat) -> Void = { [weak self, weak surface] progress in
+            guard let self, let surface else { return }
+            // The height is read each frame: a rotation mid-way keeps it on the edge.
+            let away = (1 - min(max(progress, 0), 1)) * view.bounds.height
+            surface.view.transform = away == 0 ? .identity : CGAffineTransform(translationX: 0, y: away)
+            setChromeGalleryProgress(progress)
+        }
+        let rest = { [weak self] in
+            guard let self else { return }
+            messagesSurfaceCameToRest(generation)
+        }
+        let driver = state.surfaceDriver
+        guard motion == .animated, view.window != nil else {
+            driver.jump(to: target)
+            surface.view.layer.removeAnimation(forKey: "opacity")
+            surface.view.alpha = 1
+            place(target)
+            if wanted { surface.view.isHidden = false }
+            return rest()
+        }
+        if Motion.prefersCrossfade {
+            // Reduce Motion: it fades in place, from the opacity it has.
+            if surface.view.isHidden { surface.view.alpha = 0 }
+            driver.jump(to: target)
+            surface.view.transform = .identity
+            setChromeGalleryProgress(target)
+            surface.view.isHidden = false
+            UIView.animate(
+                withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]
+            ) {
+                surface.view.alpha = target
+            } completion: { _ in rest() }
+            return
+        }
+        // A fade cut short (Reduce Motion turned off mid-way) is over: the slide shows it whole.
+        surface.view.layer.removeAnimation(forKey: "opacity")
+        surface.view.alpha = 1
+        // From rest it starts off screen, before it shows.
+        place(driver.value)
+        surface.view.isHidden = false
+        driver.animate(
+            to: target, spring: wanted ? Motion.surfaceArriveSpring : Motion.surfaceLeaveSpring, in: view,
+            onFrame: place, completion: rest
+        )
+    }
+
+    /// The app left the screen mid-way: the surface is put where the state says, so nothing
+    /// comes back half way.
+    @objc func settleMessagesSurface() {
+        let state = messagesUI
+        guard state.surface != nil, state.surfaceDriver.isRunning || state.surfaceTarget != isMessagesSurfaceOpen else { return }
+        state.surfaceMotion = .instant
+        defer { state.surfaceMotion = .animated }
+        renderMessagesSurface()
+    }
+
+    /// The surface's motion ended. Only the newest move's end acts, and on what was last drawn,
+    /// never on what its own call asked for.
+    private func messagesSurfaceCameToRest(_ generation: Int) {
+        let state = messagesUI
+        guard generation == state.surfaceGeneration, let surface = state.surface else { return }
+        if let interval = state.surfaceInterval {
+            Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
+            state.surfaceInterval = nil
+        }
+        surface.view.transform = .identity
+        surface.view.alpha = 1
+        surface.view.isHidden = !state.surfaceTarget
+        UIAccessibility.post(notification: .screenChanged, argument: state.surfaceTarget ? surface.view : nil)
+    }
+
+    /// Asks for Messages over the whole window (a phone, the Duo closed). Refused while a card's
+    /// zoom runs, under the switcher and under a sheet that is not the page sheet: then nothing
+    /// changes, the button included.
     private func showMessagesSurface(opening conversation: UUID?, animated: Bool) {
         let state = messagesUI
-        guard state.zoom == nil, !isShowingGallery else { return }
+        guard hasMessages, state.zoom == nil, !isShowingGallery else { return }
         if presentedViewController != nil, !(presentedViewController is PageSheetController) { return }
-        let interval = Signposts.signposter.beginInterval(Signposts.messagesOpen)
         if isEditingAddress { endAddressEditing() }
-        let surface: MessagesViewController
-        if let existing = state.surface {
-            surface = existing
-        } else {
-            guard let made = makeMessagesController(style: .fullScreen) else { return }
-            surface = made
-            addChild(surface)
-            surface.view.frame = view.bounds
-            surface.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            view.addSubview(surface.view)
-            surface.didMove(toParent: self)
-            state.surface = surface
-        }
-        if let conversation { surface.open(conversation, animated: false) }
-        guard !state.isSurfaceShown else {
-            return Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
-        }
-        state.isSurfaceShown = true
-        surface.isShown = true
-        view.bringSubviewToFront(surface.view)
-        surface.view.isHidden = false
-        surface.view.frame = view.bounds
-        surface.view.accessibilityViewIsModal = true
-        // Messages is the screen: the bar steps out, as under the switcher.
-        setChromeHiddenForGallery(true, animated: animated)
-        let done = { [weak self] in
-            Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
-            UIAccessibility.post(notification: .screenChanged, argument: self?.messagesUI.surface?.view)
-        }
-        guard animated else {
-            surface.view.alpha = 1
-            surface.view.transform = .identity
-            return done()
-        }
-        // It rises from the bottom edge, where the page sheet that opened it was.
-        surface.view.alpha = Motion.prefersCrossfade ? 0 : 1
-        surface.view.transform = Motion.prefersCrossfade ? .identity : CGAffineTransform(translationX: 0, y: view.bounds.height)
-        Motion.animate(Motion.surfaceArrive, crossfading: view, changes: {
-            surface.view.alpha = 1
-            surface.view.transform = .identity
-        }, completion: done)
+        setMessagesOpen(true, motion: animated ? .animated : .instant)
+        if let conversation { state.surface?.open(conversation, animated: false) }
     }
 
+    /// Asks for the page back from the full-screen Messages. Beside the page (the pane) Messages
+    /// stays: the pane has its own close.
     func hideMessagesSurface(animated: Bool) {
-        let state = messagesUI
         // Messages leaves the screen: the viewer over it goes first.
         dismissPostViewer()
-        guard let surface = state.surface, state.isSurfaceShown, state.zoom == nil else { return }
-        Signposts.signposter.emitEvent(Signposts.messagesClose)
-        state.isSurfaceShown = false
-        surface.isShown = false
-        surface.view.endEditing(true)
-        setChromeHiddenForGallery(false, animated: animated)
-        let finish = { [weak self] in
-            guard let self, !self.messagesUI.isSurfaceShown else { return }
-            surface.view.isHidden = true
-            surface.view.transform = .identity
-            surface.view.alpha = 1
-            UIAccessibility.post(notification: .screenChanged, argument: nil)
-        }
-        guard animated else { return finish() }
-        Motion.animate(Motion.surfaceLeave, crossfading: view, changes: {
-            if Motion.prefersCrossfade {
-                surface.view.alpha = 0
-            } else {
-                surface.view.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height)
-            }
-        }, completion: finish)
+        guard isMessagesSurfaceOpen, messagesUI.zoom == nil else { return }
+        setMessagesOpen(false, motion: animated ? .animated : .instant)
     }
 
-    /// The window's width changed sides (a fold, an unfold, an iPad resize): Messages moves
-    /// between the full-screen surface and the side pane with its conversation
+    /// The window's width changed sides (a fold, an unfold, an iPad resize): where Messages shows follows the layout. The state does not change (open stays
+    /// open); the conversation on screen is carried to the form that shows now
     /// (`messages-placement.md`, "Fold, unfold, iPad resize, windows").
     func messagesFollowLayout() {
         let state = messagesUI
-        guard state.zoom == nil, hasMessages else { return }
-        let wide = duo.layout?.sidePaneAvailable == true
-        if wide, state.isSurfaceShown, let surface = state.surface {
+        let wide = messagesShowsInPane
+        guard hasMessages, state.zoom == nil, view.window != nil else { return }
+        state.surfaceMotion = .instant
+        defer { state.surfaceMotion = .animated }
+        if wide, state.surfaceTarget, let surface = state.surface {
             let conversation = surface.openConversation
-            hideMessagesSurface(animated: false)
-            openSidePane(.messages)
-            if let conversation { sidePaneUI.controller?.messages?.open(conversation, animated: false) }
-        } else if !wide, !state.isSurfaceShown, sidePaneUI.isRequested, sidePaneUI.section == .messages,
-                  let pane = sidePaneUI.controller?.messages, view.window != nil {
-            showMessagesSurface(opening: pane.openConversation, animated: false)
+            dismissPostViewer()
+            renderMessagesSurface()
+            if isMessagesOpen {
+                let pane = makeSidePaneIfNeeded()
+                pane.show(.messages)
+                setSidePane(open: true, flicked: false, animated: false)
+                if let conversation { pane.messages?.open(conversation, animated: false) }
+            }
+        } else if !wide, isMessagesOpen, !state.surfaceTarget {
+            let conversation = sidePaneUI.controller?.messages?.openConversation
+            renderMessagesSurface()
+            if let conversation { state.surface?.open(conversation, animated: false) }
         }
+        updateButtons()
     }
 
     /// A comment's card or link (`SiteCommentLink`) opens its thread at that comment, over the
@@ -394,7 +557,11 @@ extension BrowserViewController {
     /// whichever comes last connects the window, once.
     public func startMessagesIfNeeded() {
         // A pane built before the service (open at a cold launch) offers Messages now.
-        if hasMessages { sidePaneUI.controller?.messagesDidArrive() }
+        if hasMessages {
+            sidePaneUI.controller?.messagesDidArrive()
+            // Messages exists from now: a pane already open on it counts as Messages open.
+            sideRequestDidChange()
+        }
         guard hasMessages, tabsUI.isLaunchDone, !messagesUI.didStart else { return }
         messagesUI.didStart = true
         loadMessagesOpeners()
@@ -474,7 +641,7 @@ extension BrowserViewController {
         // docs/research/post-viewing.md). What follows is the post tab this replaced: kept for an
         // address the viewer does not load.
         if openPostViewer(post, from: controller) { return }
-        guard controller === state.surface, state.isSurfaceShown else {
+        guard controller === state.surface, isMessagesSurfaceOpen else {
             // Beside the page: the conversation stays where it is.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
             let beside = isMessagesInPane
@@ -533,8 +700,7 @@ extension BrowserViewController {
         switch end {
         case .page:
             // The tab is the screen; Messages waits under it, at the card.
-            state.isSurfaceShown = false
-            surface.isShown = false
+            setMessagesOpen(false, motion: .placed)
             surface.view.isHidden = true
             if let tab, tab === currentTab {
                 holdMessagesPostPicture(
@@ -544,8 +710,7 @@ extension BrowserViewController {
         case .gallery:
             // Turned back to the card mid-way: the tab goes.
             if isShowingGallery {
-                state.isSurfaceShown = false
-                surface.isShown = false
+                setMessagesOpen(false, motion: .placed)
                 surface.view.isHidden = true
                 setChromeHiddenForGallery(false, animated: false)
             } else {
@@ -705,15 +870,13 @@ extension BrowserViewController {
             // The switcher came up meanwhile: it is the screen; Messages steps aside.
             guard !isShowingGallery else {
                 surface.view.isHidden = true
-                state.isSurfaceShown = false
-                surface.isShown = false
+                setMessagesOpen(false, motion: .placed)
                 setChromeHiddenForGallery(false, animated: false)
                 return
             }
             // In the card: Messages is the screen now, and the tab goes, unless it changed
             // meanwhile (navigated, Reader, another tab on screen): then it stays, under it.
-            state.isSurfaceShown = true
-            surface.isShown = true
+            setMessagesOpen(true, motion: .placed)
             view.bringSubviewToFront(surface.view)
             // The bar stays out: Messages is the screen.
             setChromeHiddenForGallery(true, animated: false)
@@ -726,8 +889,7 @@ extension BrowserViewController {
         case .page:
             // Back on the page (the swipe let go short): Messages leaves and the bar returns.
             surface.view.isHidden = true
-            state.isSurfaceShown = false
-            surface.isShown = false
+            setMessagesOpen(false, motion: .placed)
             setChromeHiddenForGallery(false, animated: true)
         }
     }

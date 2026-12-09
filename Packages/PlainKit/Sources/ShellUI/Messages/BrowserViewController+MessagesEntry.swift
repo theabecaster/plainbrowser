@@ -68,28 +68,34 @@ extension BrowserViewController {
     var isMessagesInPane: Bool { isSidePaneShown && sidePaneUI.section == .messages }
 
     /// An entry point's tap: Messages opens (the Passport signed out), beside the page where the
-    /// pane can show. The pill's glyph while Messages is already the pane's section hides the
-    /// pane, as Safari's sidebar button does.
+    /// pane can show. The bar's button while Messages is open goes back to the page, as Safari's
+    /// sidebar button hides its sidebar.
+    ///
+    /// The tap is an intent and nothing more: it reads the one state (`isMessagesOpen`), never
+    /// the button's face or a copy of the rules, and asks for the other. The button, the pane and
+    /// the surface then draw themselves from the state, so the last tap of a fast run always
+    /// wins and the button cannot show what is not there (owner, 2026-12-09).
     func messagesEntryTapped(source: String) {
         Signposts.signposter.emitEvent(Signposts.messagesEntry, "\(source, privacy: .public)")
-        // The bar's button while Messages is on screen goes back to the page, as Safari's
-        // sidebar button hides its sidebar.
-        if source == "bar", rules.messagesButtonSelected {
-            if isMessagesInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
+        if source == "bar", isMessagesOpen {
+            if messagesShowsInPane { closeSidePane(animated: true) } else { hideMessagesSurface(animated: true) }
             return
         }
         if messagesModel == nil { MessagesEntry.makeService?() }
         showMessages()
     }
 
-    /// Applies the entry points' faces: the bar's Messages button (selected while Messages is on
-    /// screen, its red dot while something is unread: the phone or top bar's button, or the Duo's
-    /// vertical bar item) and the pane's segment. Cheap: each view acts only on a change.
+    /// Draws the entry points' faces from the state: the bar's Messages button (selected while
+    /// Messages is open, its red dot while something is unread: the phone or top bar's button, or
+    /// the Duo's vertical bar item) and the pane's segment. The views keep nothing of their own
+    /// to decide by: what they show is what this last drew from `isMessagesOpen`, and it is
+    /// drawn again on every change of it (`sideRequestDidChange`). Cheap: each view acts only on
+    /// a change.
     func applyMessagesEntry() {
         // Under the full-screen Messages surface the bar is out of sight: its glyph and dots
         // change at once. Animated there, the fades never ended (a conversation read on a phone:
         // UIKit kept their animation states open, and a UI test waited 60 s a step for them).
-        if messagesUI.isSurfaceShown, UIView.areAnimationsEnabled {
+        if isMessagesSurfaceOpen, UIView.areAnimationsEnabled {
             return UIView.performWithoutAnimation(applyMessagesEntry)
         }
         let unread = MessagesUnreadWatch.unread

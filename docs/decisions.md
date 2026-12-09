@@ -14283,3 +14283,66 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## A control never stores the state it shows (2026-12-09, msg-button-taps)
+
+Owner, on his phone: "if I press the message button fast I can end up having no message tab open
+[while] the button shows open; it's broken when I tap it fast." Then: "the button shouldn't have
+this state discrepancy with the app; the app state should drive the button state, not this sync
+thing", and "research how to do this properly and fix it properly"
+(docs/research/notes.md, "A toggle and what it shows").
+
+- **What was wrong.** "Messages is open" lived in four places: `MessagesShellState.isSurfaceShown`
+  (phones, the Duo closed), the side pane's `isRequested` and `section` (the Duo open, iPad), the
+  cached `rules` the tap branched on, and the view's own place, left to one animation per tap.
+  Three fast taps on the Duo's outer screen ended with the state open, the button selected and
+  the surface off screen (`showMessagesSurface` set the view's `frame` while the hide's
+  translation was still on it). Each animation's end acted on what its own call had asked for;
+  the divider's close changed the state without telling the bar; a fold copied the fact from
+  one store to the other afterwards.
+- **Chosen: one state, drawn.** Messages is open in a window when the window's side request is
+  open on Messages (`SidePaneUIState.isRequested`, `.section`; `isMessagesOpen`). It changes only
+  through `SidePaneUIState.set(requested:section:)`, both values at once, which tells the window
+  in the same turn (`sideRequestDidChange`): the surface is drawn (`renderMessagesSurface`) and
+  the bar is drawn (`rules = currentRules()`, `applyMessagesEntry`). `isSurfaceShown` is gone.
+  - **The form is the layout's.** Open where the pane can show is the pane on Messages; open
+    elsewhere is the full-screen surface. A fold changes the form and carries the conversation;
+    the state does not move (`messagesFollowLayout` no longer writes it).
+  - **A tap is an intent.** `messagesEntryTapped` reads `isMessagesOpen` and asks for the other
+    (`setMessagesOpen`). Done, a link from a thread, a notification, the pane's close, the
+    divider, the edge swipe and the picker go through the same mutator. An intent may be refused
+    before it writes (a card's zoom is running, the switcher or a sheet is up); then nothing
+    changes anywhere.
+  - **Motion turns around.** The surface moves on one value (`SpringDriver`, the tokens
+    `surfaceArriveSpring` and `surfaceLeaveSpring`): a new target starts from where it is with
+    the speed it has, and the bar's own leaving and coming back ride the same value. Its end
+    reads what was last drawn and only then hides the view. Reduce Motion: a fade from the
+    opacity it has. The pane keeps its `UIView.animate` spring (the page lays out once inside
+    it), with one newest run whose end reads the state, and a reopen during a close no longer
+    throws the pane back off screen first.
+  - **No completion writes state or draws a face.** `setSidePane` no longer sets the button
+    after the fact; the divider's close and the edge swipe's slide back are covered by the same
+    newest-run rule.
+- **Why not `present`/`dismiss`, an animator or a library.** None of these surfaces was a
+  presented controller, so no call was being dropped; they are views Plain owns. Apps that use
+  `present` drop or queue a tap mid-way (DuckDuckGo, Signal, Firefox: notes); none turns the
+  motion around, which is what a fast second tap means. `UIViewPropertyAnimator` reverses only
+  along its own curve; the spring keeps the speed. UIKit's observation tracking
+  (`updateProperties()`, iOS 26) draws on the next update pass, one turn after the tap; the
+  window's `onChange` draws in the same turn, and a tap reads the owner either way. No TCA, no
+  coordinator (AGENTS.md).
+- **What changes for a person.** Fast taps on Messages end on the last tap, on every screen, and
+  the surface turns around mid-way instead of restarting. Closing Messages on the Duo's outer
+  screen closes the side request: unfolding then shows the page alone, where before the pane
+  came back on Messages. A launch on a phone or the Duo closed never opens Messages by itself
+  (as before); there a pane left open on Messages comes back closed.
+- **Siblings checked.** Tabs (the switcher): `isShowingGallery` and `TabGalleryTransition`, its
+  own reversible run, no stored face. The sidebar's toggle: `duo.sidebarRequest`, a newest-run
+  token, its face drawn from the layout (`applySidebarToggle`). Site Comments, Reader, Find,
+  Listen, the page sheet's chips: built from the state when shown, no selected face kept
+  between. The side pane shared the fault's shape (every run's end acting on its own `open`)
+  and is fixed here.
+- **Tests.** `MessagesButtonTapsTests`: 2 to 5 taps at 0, 50, 120 and 250 ms, 7 and 8 taps, Done
+  mid-way, upright, on its side, while the window turns, across leaving the app; real touches
+  with no wait. Each run: the last intent won, button = state = screen, at rest and at every
+  frame, and the page takes touches once Messages is gone.

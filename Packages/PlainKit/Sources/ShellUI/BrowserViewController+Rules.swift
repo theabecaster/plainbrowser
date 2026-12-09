@@ -27,8 +27,9 @@ extension BrowserViewController {
         state.hasArchived = tabs.hasArchivedTabs
         state.offersImport = offersImport
         state.offersMessages = offersMessages
-        state.isMessagesInPane = isMessagesInPane
-        state.isMessagesSurfaceOpen = messagesUI.isSurfaceShown
+        // Both from the one state (`isMessagesOpen`); which of the two is the layout's to say.
+        state.isMessagesInPane = isMessagesOpen && messagesShowsInPane
+        state.isMessagesSurfaceOpen = isMessagesSurfaceOpen
         state.usesAssistiveTech = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = isEditingAddress && Self.isSearch(pill.textField.text ?? "")

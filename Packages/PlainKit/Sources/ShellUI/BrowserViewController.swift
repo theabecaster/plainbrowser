@@ -315,8 +315,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         )
 
         buildButtons()
-        // The bar's Messages button follows Messages' full-screen surface coming and going.
-        messagesUI.onSurfaceChange = { [weak self] in self?.updateButtons() }
+        // What is open at the side is one state: the bar's Messages button and Messages'
+        // full-screen surface are drawn from it whenever it changes.
+        sidePaneUI.onChange = { [weak self] in self?.sideRequestDidChange() }
         installGestures()
         updateButtons()
         layOut()
@@ -367,6 +368,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         NotificationCenter.default.addObserver(
             self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil
+        )
+        // Left mid-way, Messages' surface is put where the state says before the app returns.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(settleMessagesSurface), name: UIApplication.didEnterBackgroundNotification, object: nil
         )
         // A page's form taking the keyboard brings the whole bar back, so it is there when the
         // keyboard leaves (state rules §7, item 8).

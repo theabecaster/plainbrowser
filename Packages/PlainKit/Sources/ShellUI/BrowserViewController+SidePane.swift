@@ -8,12 +8,36 @@ import WebEngine
 
 /// The side pane's state in one window: whether the user opened it, what it shows, its
 /// constraints and the edge swipe. One stored property on `BrowserViewController`.
+///
+/// `isRequested` and `section` are the window's one answer to "what is open at the side", and
+/// so to "is Messages open" (`BrowserViewController.isMessagesOpen`): the bar's Messages button,
+/// the pane and Messages' full-screen surface are all drawn from them, and nothing else stores
+/// it (docs/state-rules.md, principle 9; docs/decisions.md, "A control never stores the state it
+/// shows"). They change only through `set(requested:section:)`, which tells the window at once.
 final class SidePaneUIState {
     var controller: SidePaneController?
-    /// The user opened it (More, the edge swipe, History, Find on Page). It shows where the layout
-    /// allows (`DuoLayout.sidePaneColumn`), and comes back there after a fold.
-    var isRequested = false
-    var section: SidePaneSection = .reader
+    /// The user opened it (More, the edge swipe, History, Find on Page, the Messages button). It
+    /// shows where the layout allows (`DuoLayout.sidePaneColumn`), and comes back there after a
+    /// fold. On Messages, where the pane cannot show, Messages fills the window instead.
+    private(set) var isRequested = false
+    private(set) var section: SidePaneSection = .reader
+    /// The window draws what follows from the state (the bar, Messages' surface), in the same
+    /// turn as the change. Set by the window.
+    var onChange: () -> Void = {}
+
+    /// The one way the state changes: both values at once, so nothing ever sees half a change
+    /// (a pane asked for on Reader never passes through "open on Messages").
+    func set(requested: Bool? = nil, section: SidePaneSection? = nil) {
+        let requested = requested ?? isRequested
+        let section = section ?? self.section
+        guard requested != isRequested || section != self.section else { return }
+        isRequested = requested
+        self.section = section
+        onChange()
+    }
+
+    /// The newest open or close of the pane: an older run's end does nothing (`setSidePane`).
+    var motionGeneration = 0
     var leading: NSLayoutConstraint?
     var width: NSLayoutConstraint?
     /// The open and close spring is running: layout passes leave the pane's transform to it.
@@ -97,17 +121,18 @@ extension BrowserViewController {
             if focus { controller.focusSection() }
             return
         }
-        if let section { sidePaneUI.section = section }
+        let section = section ?? sidePaneUI.section
         // The pane opens beside the page at the window's width, never over it.
         sidePaneUI.takesOver = false
         let signposter = Signposts.signposter
+        if let interval = sidePaneUI.openInterval { signposter.endInterval(Signposts.sidePaneOpen, interval) }
         sidePaneUI.openInterval = signposter.beginInterval(
-            Signposts.sidePaneOpen, id: signposter.makeSignpostID(), "\(self.sidePaneUI.section.rawValue)"
+            Signposts.sidePaneOpen, id: signposter.makeSignpostID(), "\(section.rawValue)"
         )
-        controller.show(sidePaneUI.section)
+        controller.show(section)
         // In a split the pane takes the second pane's place: the first is the page it serves.
         if isSplit, session.tabs.focusedPane != 0 { focusPane(0) }
-        setSidePane(open: true, flicked: false)
+        setSidePane(open: true, section: section, flicked: false)
         if focus { controller.focusSection() }
     }
 
@@ -138,11 +163,10 @@ extension BrowserViewController {
         }
         // Messages picked in the moment before its service exists: made now, as the pill's tap does.
         if section == .messages, messagesModel == nil { MessagesEntry.makeService?() }
-        sidePaneUI.section = section
+        // The bar follows the state by itself (`sideRequestDidChange`).
+        sidePaneUI.set(section: section)
         sidePaneUI.controller?.show(section)
         saveSidePaneState()
-        // The pill's Messages glyph is selected while Messages is the section.
-        if changed, isSidePaneShown, (section == .messages) != rules.state.isMessagesInPane { updateButtons() }
     }
 
     /// The focused page changed: the pane's section follows it.
@@ -261,7 +285,7 @@ extension BrowserViewController {
         constraint.constant = value
     }
 
-    private func makeSidePaneIfNeeded() -> SidePaneController {
+    func makeSidePaneIfNeeded() -> SidePaneController {
         if let controller = sidePaneUI.controller { return controller }
         let controller = SidePaneController()
         controller.browser = self
@@ -289,19 +313,29 @@ extension BrowserViewController {
         return controller
     }
 
-    /// Opens or closes the pane: the layout is decided for the new state and laid out once inside
-    /// the spring (each web view gets one new frame), the pane slides in from or out to the
-    /// trailing edge, and the page insets follow in the completion.
-    func setSidePane(open: Bool, flicked: Bool, animated: Bool = true, completion: (() -> Void)? = nil) {
+    /// Opens or closes the pane: the state changes first (the bar draws itself from it in the
+    /// same turn), then the layout is decided for it and laid out once inside the spring (each
+    /// web view gets one new frame), the pane slides in from or out to the trailing edge, and the
+    /// page insets follow when it rests.
+    ///
+    /// A call while an earlier one still moves turns the pane around from where it is: the spring
+    /// retargets from the place on screen, and only the newest run's end does the rest work,
+    /// reading the state as it is then, never what its own call asked for. (Before 2026-12-09
+    /// every run's end acted on its own `open`, and a reopen first threw the pane back off screen.)
+    func setSidePane(open: Bool, section: SidePaneSection? = nil, flicked: Bool, animated: Bool = true, completion: (() -> Void)? = nil) {
         guard let controller = sidePaneUI.controller else { return }
-        sidePaneUI.isRequested = open
+        // Still on its way out (or in) from an earlier call: it turns around from there.
+        let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
+        sidePaneUI.motionGeneration += 1
+        let generation = sidePaneUI.motionGeneration
         sidePaneUI.isAnimating = true
+        sidePaneUI.set(requested: open, section: section)
         saveSidePaneState()
         // The column it opens into (the divider may have left the constraint at another width).
         let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil) ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
         if open {
             controller.view.isHidden = false
-            if sidePaneUI.dragColumn == nil {
+            if sidePaneUI.dragColumn == nil, !inFlight {
                 controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * offset, y: 0)
                 // Its content laid out at the open width before the spring, so only the slide
                 // moves: laid out inside it, from the closed pane's zero width, the picker and
@@ -325,21 +359,23 @@ extension BrowserViewController {
             controller.view.transform = open ? .identity : CGAffineTransform(translationX: sidePaneDirection * (width + Spacing.s), y: 0)
         }
         let done = { [weak self] in
-            guard let self else { return }
+            completion?()
+            // A newer open or close took over: its own end does the rest.
+            guard let self, generation == sidePaneUI.motionGeneration else { return }
             sidePaneUI.isAnimating = false
-            if !sidePaneUI.isRequested {
+            let isOpen = sidePaneUI.isRequested
+            if !isOpen {
                 controller.view.isHidden = true
                 controller.view.transform = .identity
             }
             updateDuoLayout()
             updatePageInsets()
             updateButtons()
-            if open { sidePaneUI.controller?.pageDidChange() }
+            if isOpen { sidePaneUI.controller?.pageDidChange() }
             if let interval = sidePaneUI.openInterval {
                 Signposts.signposter.endInterval(Signposts.sidePaneOpen, interval)
                 sidePaneUI.openInterval = nil
             }
-            completion?()
         }
         guard animated else {
             changes()
@@ -347,11 +383,6 @@ extension BrowserViewController {
             return
         }
         Motion.animate(Motion.sidebarSettle(flicked: flicked), changes: changes, completion: done)
-        // The pill's Messages glyph takes its new face as the pane starts to move: it kept the
-        // old one (filled, selected) until the spring had settled, then popped (owner,
-        // 2026-12-07: the show side pane button's transition "stutters").
-        rules = currentRules()
-        applyMessagesEntry()
     }
 
     #if DEBUG
@@ -398,18 +429,24 @@ extension BrowserViewController {
         // "open|closed:<section>[:<width>[:full]]" (the width since the divider; an older value
         // has none and opens Narrow).
         let parts = raw.split(separator: ":").map(String.init)
-        if parts.count > 1, let section = SidePaneSection(rawValue: parts[1]) { sidePaneUI.section = section }
+        let section = parts.count > 1 ? SidePaneSection(rawValue: parts[1]) : nil
         if parts.count > 2, let width = SidePaneWidth(rawValue: parts[2]) { sidePaneUI.restWidth = width }
-        guard parts.first == "open" else { return }
-        sidePaneUI.isRequested = true
+        // A launch never opens Messages over the whole window by itself: where no pane can show
+        // (a phone, the Duo closed), a pane left open on Messages comes back closed.
+        let opensMessagesOverWindow = (section ?? sidePaneUI.section) == .messages && !DuoLayout(layoutInput()).sidePaneAvailable
+        guard parts.first == "open", !opensMessagesOverWindow else { return sidePaneUI.set(section: section) }
         sidePaneUI.takesOver = parts.count > 3 && parts[3] == "full"
+        sidePaneUI.set(requested: true, section: section)
         makeSidePaneIfNeeded().show(sidePaneUI.section)
     }
 
     func saveSidePaneState() {
         guard let scene = view.window?.windowScene else { return }
-        var value = "\(sidePaneUI.isRequested ? "open" : "closed"):\(sidePaneUI.section.rawValue):\(sidePaneUI.restWidth.rawValue)"
-        if sidePaneUI.isRequested, sidePaneUI.takesOver { value += ":full" }
+        // Messages over the whole window is not a pane to bring back: only the pane's own state
+        // is kept (`restoreSidePaneIfNeeded`).
+        let open = sidePaneUI.isRequested && !isMessagesSurfaceOpen
+        var value = "\(open ? "open" : "closed"):\(sidePaneUI.section.rawValue):\(sidePaneUI.restWidth.rawValue)"
+        if open, sidePaneUI.takesOver { value += ":full" }
         SceneState.set(value, forKey: Self.sidePaneKey, in: scene.session)
     }
 
@@ -422,7 +459,7 @@ extension BrowserViewController {
     /// swipe forward, as in every browser (`FixedChoices.forwardSwipeBeforeSidePane`).
     var sidePaneSwipeMayBegin: Bool {
         duo.layout?.sidePaneAvailable == true && !sidePaneUI.isRequested && !isEditingAddress && !isShowingGallery
-            && presentedViewController == nil && !sidePaneUI.isAnimating && !edgeSwipeGoesForward && !messagesUI.isSurfaceShown
+            && presentedViewController == nil && !sidePaneUI.isAnimating && !edgeSwipeGoesForward && !isMessagesSurfaceOpen
     }
 
     /// The pane's section has a screen to go back from (a conversation over Messages' list).
@@ -485,12 +522,15 @@ extension BrowserViewController {
                 setSidePane(open: true, flicked: velocity > flick)
             } else {
                 sidePaneUI.isAnimating = true
+                sidePaneUI.motionGeneration += 1
+                let generation = sidePaneUI.motionGeneration
                 Motion.animate(Motion.sidebarSettle(flicked: false), changes: {
                     controller.view.transform = CGAffineTransform(
                         translationX: self.sidePaneDirection * self.sidePaneTravel(column), y: 0
                     )
                 }, completion: { [weak self] in
-                    guard let self else { return }
+                    // The pane was opened while it slid back out: that open's end decides.
+                    guard let self, generation == sidePaneUI.motionGeneration else { return }
                     sidePaneUI.isAnimating = false
                     sidePaneUI.dragColumn = nil
                     // The swipe built the section to show it: it lets go of what it holds.

@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Tapping the Messages button fast left the button on and nothing open (owner, 2026-12-09):**
+  fixed on branch `msg-button-taps`, for the next TestFlight once merged. Messages open is one
+  state per window; the button, the pane and the full-screen surface are drawn from it, and the
+  surface turns around mid-way, so the last tap wins (docs/decisions.md, "A control never stores
+  the state it shows"). Not run: a fold in the middle of the motion (needs the device's hinge).
+
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

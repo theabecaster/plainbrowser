@@ -69,16 +69,22 @@ import Testing
     @Test func aRecordAppliedAfterHideMediaKeepsIt() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation
+        let first = await pair.ana.send("one", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["one"] }
         try await pair.ben.engine.closeForTest()
-        // The account's record can't be reached: the change stays pending on the phone.
+        // The account's record can't be reached: the changes stay pending on the phone.
         await pair.server.fail("/account/settings", times: 1_000)
         #expect(await pair.ben.engine.setHidesMedia(true, conversationID: c))
-        // The record as a caller that read the pending list before the change would apply it.
+        #expect(await pair.ben.engine.setHidden(true, messageID: first, conversationID: c))
+        // The record as a caller that read the pending list before the changes would apply it.
         await pair.ben.engine.applySettings([:])
         let store = try #require(await pair.ben.engine.store)
         let server = try #require(ID16(uuidString: c)).uuidString
+        let message = try #require(ID16(uuidString: first)).uuidString
         let hides = try await store.read { db in try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [server]) }
         #expect(hides == 1)
+        let marks = try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [message]) }
+        #expect(marks == 1, "the hide is still shown")
         await pair.stop()
     }
 

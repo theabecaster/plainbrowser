@@ -105,7 +105,8 @@ extension MessagesEngine {
     /// No history read or upload, account-data sync (settings, profile, history), profile sync or
     /// snapshot write under way.
     var loopsWorkEnded: Bool {
-        !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !snapshotWriting && accountDataSyncs == 0
+        !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !settingsSyncing && !snapshotWriting
+            && accountDataSyncs == 0
     }
 }
 

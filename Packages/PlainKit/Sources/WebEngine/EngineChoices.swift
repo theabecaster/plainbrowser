@@ -177,7 +177,7 @@ nonisolated public enum EngineChoices {
     /// Plain's own domain: its links are handled inside Plain, never offered to an app.
     public static let plainHost = "plainbrowser.com"
 
-    // MARK: Crash recovery (docs/plan.md, "Engine rules" 5)
+    // MARK: Crash recovery (docs/plan.md, "Engine rules" 6)
 
     /// Automatic reloads after a web content crash within `crashWindow`. One more crash shows the
     /// shell's "page crashed" state instead of looping.

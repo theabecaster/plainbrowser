@@ -43,6 +43,7 @@ layout.
 | `17-ax3` | iPhone 17 | portrait | text `accessibility-extra-large` | full | An accessibility size on the standard phone: forms with the keyboard up (the keyboard pass, 2026-12-05). |
 | `duo-outer-ax3` | iPhone Duo, closed | 466x678 outer | text `accessibility-extra-large` | full | An accessibility size on the outer screen, where the keyboard takes most of the height. |
 | `17-dark` | iPhone 17 | portrait | Dark appearance | full | The dark theme on the standard phone. |
+| `se-dark` | iPhone SE (3rd generation) | 375x667 portrait | Dark appearance | full | The dark theme on the smallest screen. |
 | `duo-outer-dark` | iPhone Duo, closed | 466x678 outer | Dark appearance | full | The dark theme on Plain's primary phone layout. |
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |
 | `duo-inner-portrait-dark` | iPhone Duo, open, rotated | inner, portrait | Dark appearance | full | The dark theme on the inner screen held upright (its one-column layouts, such as the intro's). |
@@ -87,13 +88,14 @@ it, so the window controls and the window's edges show.
 
 Left out on purpose: the 390 to 393 wide phones (between `mini` and `17`, nothing in Plain's
 layout changes there), the Plus and Pro Max models other than the 18 Pro Max (the same 428 to 440
-class), the Duo partly open (the fold only moves split panes, which `DuoTests` checks), and
-Increase Contrast (Plain's colors come from its design system, checked in `AppearanceTests`).
+class), and the Duo partly open (the fold only moves split panes, which `DuoTests` checks). Increase
+Contrast runs on the standard phone only (`17-contrast`, `17-dark-contrast`); Plain's colors
+come from its design system, checked in `AppearanceTests`.
 
 ## Running it
 
 ```sh
-scripts/matrix.sh --quick --out build/matrix                    # the five quick rows
+scripts/matrix.sh --quick --out build/matrix                    # the seven quick rows
 scripts/matrix.sh --rows se,duo-inner -only-testing:PlainUITests/CaptureTests/testCaptureSheets
 scripts/matrix.sh --full                                        # every row, before a release
 ```

@@ -185,8 +185,10 @@ Simulator builds work without it. The device scripts pass `-allowProvisioningUpd
 
 ## Widgets and App Group
 
-The app embeds one extension, `PlainWidgets`: the search widget and the Control Center controls.
-`xcodegen generate` builds and embeds it; every script builds it with the app, nothing extra to run.
+The app embeds three extensions: `PlainWidgets` (the search widget and the Control Center
+controls), `PlainNotifications` (opens a message push for display) and `PlainShare` ("Plain" in
+every app's share sheet). `xcodegen generate` builds and embeds them; every script builds them with
+the app, nothing extra to run.
 
 Everything that names the app follows `PLAIN_BUNDLE_SUFFIX` (project.yml), so Plain Dev and the
 TestFlight app never share a group, a widget or a link:
@@ -195,6 +197,8 @@ TestFlight app never share a group, a widget or a link:
 |---|---|---|
 | App | `dev.abrahamgonzalez.plainbrowser` | `dev.abrahamgonzalez.plainbrowser.dev` |
 | Widget extension | `dev.abrahamgonzalez.plainbrowser.widgets` | `dev.abrahamgonzalez.plainbrowser.dev.widgets` |
+| Notification extension | `dev.abrahamgonzalez.plainbrowser.notifications` | `dev.abrahamgonzalez.plainbrowser.dev.notifications` |
+| Share extension | `dev.abrahamgonzalez.plainbrowser.share` | `dev.abrahamgonzalez.plainbrowser.dev.share` |
 | App Group (`PLAIN_APP_GROUP`) | `group.dev.abrahamgonzalez.plainbrowser` | `group.dev.abrahamgonzalez.plainbrowser.dev` |
 | Link scheme | `plainbrowser:` | `plainbrowser.dev:` |
 

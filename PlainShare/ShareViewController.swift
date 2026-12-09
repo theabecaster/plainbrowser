@@ -821,7 +821,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             self.savesRow.isHidden = !saveable
             self.noteRow.isHidden = !noteShown
             self.retryButton.isHidden = !(composing && self.notSent != nil)
-            self.laterButton.isHidden = !(self.notSent?.retry == true && self.notSent?.later == true) || self.sending
+            // While Try Again sends, Send Later from Plain steps back in its place: the card keeps
+            // its height through the wait.
+            self.laterButton.isHidden = !(self.notSent?.retry == true && self.notSent?.later == true)
+            self.laterButton.isEnabled = !self.sending
+            self.laterButton.alpha = self.sending ? 0 : 1
             self.noteLine.isHidden = !noteShown || self.notSent != nil || !self.noteWasCut
         }
         // Read Later and Add to Favorites give their place to the note and Send (and back): the
@@ -961,40 +965,44 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 
-    /// Every pick has it: the plate's arrow turns into a check, the phone marks it, and the card
-    /// goes back to the app it came from. Nothing else on the card moves.
+    /// Every pick has it: the button that sent turns its wait into a check (the plate's arrow, or
+    /// Try Again after a send that did not go), the phone marks it, and the card goes back to the
+    /// app it came from. Nothing on the card moves.
     private func sent() {
         phase = .done
-        // After Try Again the plate comes back in the field, in Try Again's place, for the check.
-        let retried = !retryButton.isHidden
-        notSent = nil
-        if retried {
-            retryButton.isHidden = true
-            laterButton.isHidden = true
-            sendButton.isHidden = false
-            noteRow.isHidden = false
+        // Try Again sent it: its own place shows the check; Send Later from Plain under it steps
+        // back without giving up its room.
+        let button: UIButton = retryButton.isHidden ? sendButton : retryButton
+        if !retryButton.isHidden {
+            laterButton.isEnabled = false
+            laterButton.alpha = 0
         }
+        notSent = nil
         notice.show(nil)
         cancelButton.isEnabled = false
         grid.allowsSelection = false
         note.isEnabled = false
-        // Still the accent plate, no longer a button.
-        sendButton.isEnabled = true
-        sendButton.isUserInteractionEnabled = false
-        sendButton.accessibilityLabel = "Sent"
-        var done = sendButton.configuration
+        // Still the accent fill, no longer a button.
+        button.isEnabled = true
+        button.isUserInteractionEnabled = false
+        button.accessibilityLabel = "Sent"
+        var done = button.configuration
         done?.showsActivityIndicator = false
         done?.image = UIImage(systemName: Self.sentSymbol)
+        if button === retryButton {
+            done?.title = "Sent"
+            done?.imagePadding = Spacing.s
+        }
         if view.window != nil {
             UIView.animate(Motion.orCrossfade(Motion.quick), changes: {
-                self.sendButton.configuration = done
-                self.sendButton.layoutIfNeeded()
+                button.configuration = done
+                button.layoutIfNeeded()
             })
         } else {
-            sendButton.configuration = done
+            button.configuration = done
         }
         // Once, for a step the person waited for (docs/ui-motion.md §2.4).
-        if !UIAccessibility.isReduceMotionEnabled { sendButton.imageView?.addSymbolEffect(.bounce, options: .nonRepeating) }
+        if !UIAccessibility.isReduceMotionEnabled { button.imageView?.addSymbolEffect(.bounce, options: .nonRepeating) }
         Haptic.success.playOutcome(in: view)
         UIAccessibility.post(notification: .announcement, argument: "Sent")
         Task { [weak self] in
@@ -1082,8 +1090,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         button.isUserInteractionEnabled = false
         button.accessibilityTraits.insert(.selected)
         other.isEnabled = false
+        // Side by side, the line takes the row (the other goes); one under the other, the other
+        // fades in its place, so the card keeps its height either way.
+        let stacked = savesRow.axis == .vertical
         let change = {
-            other.isHidden = true
+            if stacked { other.alpha = 0 } else { other.isHidden = true }
             button.configuration = done
         }
         if view.window != nil {

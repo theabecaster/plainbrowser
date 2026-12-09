@@ -38,9 +38,13 @@ final class ShareExtensionLiveTests: XCTestCase {
         // The app row: Plain's own extension, by its display name ("Plain", "Plain Dev").
         let plain = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Plain' AND elementType IN {9, 75}")).firstMatch
         var tries = 0
-        while !(plain.exists && plain.isHittable), tries < 4 {
-            // Past the first apps: the row scrolls sideways.
-            app.collectionViews.firstMatch.cells.matching(NSPredicate(format: "label == 'Messages' OR label == 'Mail'")).firstMatch.swipeLeft()
+        while plain.exists, !plain.isHittable, tries < 6 {
+            // Past the first apps (at large text, past the first two): the row scrolls sideways.
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let width = app.windows.firstMatch.frame.width
+            let row = plain.frame.midY
+            origin.withOffset(CGVector(dx: width * 0.85, dy: row))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: width * 0.15, dy: row)))
             tries += 1
         }
         guard plain.waitFor(timeout: 5) else {

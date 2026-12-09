@@ -287,8 +287,8 @@ final class ShareSheetTests: XCTestCase {
         await sheet.sendTask?.value
         XCTAssertEqual(source.sent.count, 2)
         XCTAssertEqual(source.sent.last?.1.map(\.title), ["Ana Morales"])
-        XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Sent")
-        XCTAssertTrue(sheet.notice.isHidden && sheet.laterButton.isHidden)
+        XCTAssertEqual(sheet.retryButton.accessibilityLabel, "Sent")
+        XCTAssertTrue(sheet.notice.isHidden && (sheet.laterButton.isHidden || sheet.laterButton.alpha == 0))
     }
 
     func testSendLaterHandsItToPlainAndSaysSo() async throws {
@@ -791,8 +791,8 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(source.discarded, 1)
     }
 
-    /// Try Again that goes: the plate comes back in Try Again's place with its check, with or
-    /// without a note; nothing still spins.
+    /// Try Again that goes: its own place shows the check, with or without a note; nothing still
+    /// spins and the card keeps its height.
     func testATryAgainThatGoesShowsTheCheckInPlace() async throws {
         for typed in ["", "Saturday?"] {
             let (sheet, source) = try await sheet(.ready(Self.targets))
@@ -803,13 +803,16 @@ final class ShareSheetTests: XCTestCase {
             await sheet.sendTask?.value
             XCTAssertFalse(sheet.retryButton.isHidden)
             source.failing = [:]
+            window?.layoutIfNeeded()
+            let height = sheet.card.frame.height
             sheet.retryButton.sendActions(for: .primaryActionTriggered)
             await sheet.sendTask?.value
             window?.layoutIfNeeded()
-            XCTAssertTrue(sheet.retryButton.isHidden && sheet.laterButton.isHidden, typed)
-            XCTAssertFalse(sheet.sendButton.isHidden || sheet.noteRow.isHidden, typed)
-            XCTAssertEqual(sheet.sendButton.configuration?.showsActivityIndicator, false, typed)
-            XCTAssertEqual(sheet.sendButton.configuration?.image, UIImage(systemName: ShareViewController.sentSymbol), typed)
+            XCTAssertEqual(sheet.card.frame.height, height, accuracy: 0.5, typed)
+            XCTAssertFalse(sheet.retryButton.isHidden, typed)
+            XCTAssertEqual(sheet.retryButton.configuration?.showsActivityIndicator, false, typed)
+            XCTAssertEqual(sheet.retryButton.configuration?.image, UIImage(systemName: ShareViewController.sentSymbol), typed)
+            XCTAssertEqual(sheet.retryButton.accessibilityLabel, "Sent", typed)
         }
     }
 

@@ -176,6 +176,26 @@ import Testing
         #expect(try await values.wait(timeout: 10) { $0.last == 1 }.last == 1)
     }
 
+    /// The same, one level down: the callback that commit runs does its own `INSERT … RETURNING`
+    /// read only to its first row, which commits when the fetch resets it, while callbacks run.
+    /// That commit used to wait for some later statement too.
+    @Test(arguments: WriterKind.allCases)
+    func aCommitACallbackLeavesAtTheOperationsEndIsDelivered(_ kind: WriterKind) async throws {
+        let database = try make(kind)
+        let values = countStream(database, tracking: ["syncOutbox"], removeDuplicates: false)
+        try await values.wait { $0 == [0] }
+        let inserted = Mutex<Result<String?, any Error>?>(nil)
+        try await database.writer.writeWithoutTransaction { db in
+            db.afterNextTransaction(onCommit: { db in
+                let result = Result { try String.fetchOne(db, sql: "INSERT INTO syncOutbox VALUES ('a', 'x') RETURNING entity") }
+                inserted.withLock { $0 = result }
+            }, onRollback: { _ in })
+            _ = try Int.fetchOne(db, sql: "INSERT INTO other VALUES (1) RETURNING x")
+        }
+        #expect(try inserted.withLock { $0 }?.get() == "a")
+        #expect(try await values.wait(timeout: 10) { $0.last == 1 }.last == 1)
+    }
+
     @Test(arguments: WriterKind.allCases)
     func aFetchErrorEndsTheStream(_ kind: WriterKind) async throws {
         let database = try make(kind)

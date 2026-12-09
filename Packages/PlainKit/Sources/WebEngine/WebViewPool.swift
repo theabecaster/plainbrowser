@@ -1408,7 +1408,8 @@ public final class WebViewPool {
     private func write(_ state: TabRestorationState, for id: UUID, to tabStates: TabStateStore) {
         enqueueStateWork {
             guard let data = try? await Self.encode(state) else { return }
-            try? await tabStates.write(data, for: id)
+            // Lost, the tab reopens with its previous saved history; the next change writes it again.
+            do { try await tabStates.write(data, for: id) } catch { WriteFailures.note("tabs.restorationState", error) }
         }
     }
 

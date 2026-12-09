@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PerfSignposts
 import PlainSQLite
 import Synchronization
 
@@ -287,7 +288,8 @@ extension AppDatabase {
         guard historyIndex.isMoving else { return }
         Task(priority: .utility) {
             try? await Task.sleep(for: FixedChoices.maintenanceLaunchDelay)
-            try? await self.moveHistoryIntoOrderedIndex()
+            // Lost, the move goes on from where it stopped at the next launch.
+            do { try await self.moveHistoryIntoOrderedIndex() } catch { WriteFailures.note("storage.historyIndexMove", error) }
         }
     }
 }

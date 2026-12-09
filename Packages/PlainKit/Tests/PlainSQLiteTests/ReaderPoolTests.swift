@@ -362,12 +362,22 @@ import Testing
     /// leave `retiring` once its task resumed, so the close waited on a thread it held itself (on
     /// a busy device, the cooperative pool's last free thread). The leave now runs on the
     /// reader's queue. The release runs on a one-thread executor, and the close is queued on that
-    /// thread right after the release suspends.
+    /// thread right after the release suspends. Two idle readers: the release used to queue the
+    /// second reader's close only once it resumed from the first, on the thread the close holds.
     @available(macOS 15, iOS 18, *)
     @Test func closeOnTheThreadAMemoryReleaseNeedsReturns() async throws {
         let action = Mutex<(@Sendable () -> Void)?>(nil)
         let database = try Pool(readerCount: 2, beforeRetiredClose: { action.withLock { $0.take() }?() })
+        // Open both readers: one held while a second read runs.
+        let release = DispatchSemaphore(value: 0)
+        let started = Signal()
+        let held = database.hold(release, started: started)
+        await started.wait()
         _ = try await database.count()
+        release.signal()
+        _ = try await held.value
+        try await database.until { $0.idle == 2 }
+        #expect(database.pool.readers.snapshot.idle == 2)
         let executor = OneThreadExecutor()
         let closed = Atomic(false)
         let pool = database.pool

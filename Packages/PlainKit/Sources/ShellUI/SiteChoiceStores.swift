@@ -1,6 +1,7 @@
 import BrowserCore
 import ContentBlocking
 import Foundation
+import PerfSignposts
 import Storage
 import WebEngine
 
@@ -12,6 +13,78 @@ import WebEngine
 /// The app's database, once it has opened off the main thread. Every store below works before
 /// then: reads wait for it, and the content mode map fills when it arrives.
 public typealias DatabaseProvider = @Sendable () async -> AppDatabase?
+
+/// A store's writes of a person's choices, one after another in the order they were made. A
+/// write that fails (a full disk, an I/O error, a lock held past its wait) is kept with every
+/// write after it, and they go again in order after a rest, with the next change, or at
+/// `finished()`: a choice is never left only in memory while the database can take writes.
+final class ChoiceWrites {
+    private var waiting: [(site: StaticString, run: @Sendable () async throws -> Void)] = []
+    private var lastWrite: Task<Void, Never>?
+    private var retryScheduled = false
+    /// The first waiting write is on its way now.
+    private var running = false
+    /// A clear came while the write on its way ran: if it fails, it is dropped, not retried.
+    private var clearedWhileRunning = false
+
+    func add(_ site: StaticString, _ run: @escaping @Sendable () async throws -> Void) {
+        waiting.append((site, run))
+        drain()
+    }
+
+    /// Clear History and Data deleted the stored choices: the writes still waiting are dropped
+    /// (one that failed would otherwise land after the clear and bring a choice back), and `run`
+    /// goes behind the one on its way, if any.
+    func clear(_ site: StaticString, _ run: @escaping @Sendable () async throws -> Void) {
+        waiting = running ? Array(waiting.prefix(1)) : []
+        if running { clearedWhileRunning = true }
+        add(site, run)
+    }
+
+    /// Tests: every write so far has reached Storage, or failed again.
+    func finished() async {
+        drain()
+        await lastWrite?.value
+    }
+
+    private func drain() {
+        let previous = lastWrite
+        lastWrite = Task {
+            await previous?.value
+            while let next = self.waiting.first {
+                self.running = true
+                self.clearedWhileRunning = false
+                do {
+                    try await next.run()
+                } catch {
+                    self.running = false
+                    WriteFailures.note(next.site, error)
+                    // Cleared meanwhile: what it wrote is gone with the rest, so it is not tried
+                    // again, and the clear behind it goes now.
+                    if self.clearedWhileRunning {
+                        self.clearedWhileRunning = false
+                        self.waiting.removeFirst()
+                        continue
+                    }
+                    self.retryLater()
+                    return
+                }
+                self.running = false
+                self.waiting.removeFirst()
+            }
+        }
+    }
+
+    private func retryLater() {
+        guard !retryScheduled else { return }
+        retryScheduled = true
+        Task {
+            try? await Task.sleep(for: FixedChoices.storeWriteRetryDelay)
+            self.retryScheduled = false
+            self.drain()
+        }
+    }
+}
 
 /// Runs `reset` on the main thread each time Clear History and Data has deleted the stored site
 /// choices (`LiveBrowsingDataClearer.siteSettingsCleared`). The stores live as long as the app.
@@ -32,9 +105,9 @@ final class StorageSiteContentModeStore {
     /// Choices made before the stored map arrived, applied on top of it.
     private var editsBeforeLoad: [String: ContentMode?] = [:]
     private var isLoaded = false
-    private var lastWrite: Task<Void, Never>?
+    private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
-    func writesFinished() async { await lastWrite?.value }
+    func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
 
     init(database: @escaping DatabaseProvider) {
@@ -43,18 +116,14 @@ final class StorageSiteContentModeStore {
     }
 
     /// Clear History and Data: every site follows the automatic choice again. The rows go again
-    /// behind any write still queued, so none lands after the clear; a load still under way is
-    /// not kept.
+    /// behind the write on its way, and writes still waiting are dropped, so none lands after the
+    /// clear; a load still under way is not kept.
     func removeAll() {
         modes = [:]
         editsBeforeLoad = [:]
         isLoaded = true
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.clearSiteSettings([.contentModes])
-        }
+        writes.clear("siteChoices.clearContentModes") { try await database()?.clearSiteSettings([.contentModes]) }
     }
 
     /// Reads the stored choices off the main thread. Call once, after the first frame.
@@ -75,12 +144,8 @@ final class StorageSiteContentModeStore {
     func setContentMode(_ mode: ContentMode?, forSite site: String) {
         modes[site] = mode
         if !isLoaded { editsBeforeLoad[site] = mode }
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.setSiteContentMode(mode?.rawValue, forSite: site)
-        }
+        writes.add("siteChoices.contentMode") { try await database()?.setSiteContentMode(mode?.rawValue, forSite: site) }
     }
 }
 
@@ -92,9 +157,9 @@ final class StorageSitePageZoomStore {
     /// Choices made before the stored map arrived, applied on top of it.
     private var editsBeforeLoad: [String: Double?] = [:]
     private var isLoaded = false
-    private var lastWrite: Task<Void, Never>?
+    private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
-    func writesFinished() async { await lastWrite?.value }
+    func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
 
     init(database: @escaping DatabaseProvider) {
@@ -108,12 +173,8 @@ final class StorageSitePageZoomStore {
         zooms = [:]
         editsBeforeLoad = [:]
         isLoaded = true
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.clearSiteSettings([.pageZooms])
-        }
+        writes.clear("siteChoices.clearZooms") { try await database()?.clearSiteSettings([.pageZooms]) }
     }
 
     /// Reads the stored zooms off the main thread. Call once, after the first frame.
@@ -134,12 +195,8 @@ final class StorageSitePageZoomStore {
     func setPageZoom(_ zoom: Double?, forSite site: String) {
         zooms[site] = zoom
         if !isLoaded { editsBeforeLoad[site] = .some(zoom) }
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.setSitePageZoom(zoom, forSite: site)
-        }
+        writes.add("siteChoices.zoom") { try await database()?.setSitePageZoom(zoom, forSite: site) }
     }
 }
 
@@ -161,9 +218,9 @@ final class StoragePageAppearanceStore {
     /// Choices made before the stored list arrived, applied on top of it.
     private var editsBeforeLoad: [String: PageAppearance?] = [:]
     private var isLoaded = false
-    private var lastWrite: Task<Void, Never>?
+    private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
-    func writesFinished() async { await lastWrite?.value }
+    func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
     private let defaults: UserDefaults
     private var observers: [() -> Void] = []
@@ -176,17 +233,13 @@ final class StoragePageAppearanceStore {
     }
 
     /// Clear History and Data: every site follows the default again (the default is a setting and
-    /// stays). The pools follow at once; the rows go again behind any write still queued.
+    /// stays). The pools follow at once; the rows go again behind the write on its way (`ChoiceWrites.clear`).
     func removeAllSites() {
         editsBeforeLoad = [:]
         isLoaded = true
         _ = replace(with: PageAppearanceChoices(defaultAppearance: choices.defaultAppearance, sites: [:]))
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.clearSiteSettings([.pageAppearances])
-        }
+        writes.clear("siteChoices.clearAppearances") { try await database()?.clearSiteSettings([.pageAppearances]) }
     }
 
     /// `observer` runs on the main thread after every change of the policy (each window's pool
@@ -215,12 +268,8 @@ final class StoragePageAppearanceStore {
         if !isLoaded { editsBeforeLoad[site] = .some(appearance) }
         // Every window follows; the acting pool also awaits its own pages for the crossfade.
         _ = replace(with: next)
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.setPageAppearance(appearance, forSite: site)
-        }
+        writes.add("siteChoices.appearance") { try await database()?.setPageAppearance(appearance, forSite: site) }
     }
 
     /// The default, from the settings in effect (read at launch, or saved). Returns whether it
@@ -268,9 +317,9 @@ final class StorageHiddenItemsStore {
     /// Lists set before the stored ones arrived, applied on top of them.
     private var editsBeforeLoad: [String: [String]] = [:]
     private var isLoaded = false
-    private var lastWrite: Task<Void, Never>?
+    private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
-    func writesFinished() async { await lastWrite?.value }
+    func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
     private let defaults: UserDefaults
     private var observers: [() -> Void] = []
@@ -288,18 +337,14 @@ final class StorageHiddenItemsStore {
         observers.append(observer)
     }
 
-    /// Clear History and Data: every site shows everything again; the rows go again behind any
-    /// write still queued.
+    /// Clear History and Data: every site shows everything again; the rows go again behind the
+    /// write on its way (`ChoiceWrites.clear`).
     func removeAll() {
         editsBeforeLoad = [:]
         isLoaded = true
         replace(with: HiddenItemsChoices())
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.clearSiteSettings([.hiddenItems])
-        }
+        writes.clear("siteChoices.clearHiddenItems") { try await database()?.clearSiteSettings([.hiddenItems]) }
     }
 
     /// Reads the stored lists off the main thread. Call once, after the first frame.
@@ -322,14 +367,12 @@ final class StorageHiddenItemsStore {
         let evicted = Set(choices.sites.keys).subtracting(next.sites.keys).subtracting([site])
         let kept = next.sites[site] ?? []
         replace(with: next)
-        let previous = lastWrite
         let database = database
         let now = Date().timeIntervalSince1970
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.setSiteHiddenItems(kept, forSite: site, changed: now)
-            // Sites the total cap let go of (`FixedChoices.hiddenItemsTotalLimit`).
-            for gone in evicted { try? await database()?.setSiteHiddenItems([], forSite: gone, changed: now) }
+        writes.add("siteChoices.hiddenItems") { try await database()?.setSiteHiddenItems(kept, forSite: site, changed: now) }
+        // Sites the total cap let go of (`FixedChoices.hiddenItemsTotalLimit`).
+        for gone in evicted {
+            writes.add("siteChoices.evictHiddenItems") { try await database()?.setSiteHiddenItems([], forSite: gone, changed: now) }
         }
     }
 
@@ -355,9 +398,9 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
     /// Choices made before the stored list arrived, applied on top of it.
     private var editsBeforeLoad: [String: Bool] = [:]
     private var isLoaded = false
-    private var lastWrite: Task<Void, Never>?
+    private let writes = ChoiceWrites()
     /// Tests: the writes queued so far have reached Storage.
-    func writesFinished() async { await lastWrite?.value }
+    func writesFinished() async { await writes.finished() }
     private let database: DatabaseProvider
 
     init(database: @escaping DatabaseProvider) {
@@ -371,12 +414,8 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
         offSites = []
         editsBeforeLoad = [:]
         isLoaded = true
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.clearSiteSettings([.cookieBannersOff])
-        }
+        writes.clear("siteChoices.clearCookieBanners") { try await database()?.clearSiteSettings([.cookieBannersOff]) }
     }
 
     /// Reads the stored list off the main thread. Call once, after the first frame.
@@ -396,11 +435,7 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
     func setCookieBannersOff(_ off: Bool, forSite site: String) {
         if off { offSites.insert(site) } else { offSites.remove(site) }
         if !isLoaded { editsBeforeLoad[site] = off }
-        let previous = lastWrite
         let database = database
-        lastWrite = Task {
-            await previous?.value
-            try? await database()?.setCookieBannersOff(off, forSite: site)
-        }
+        writes.add("siteChoices.cookieBanners") { try await database()?.setCookieBannersOff(off, forSite: site) }
     }
 }

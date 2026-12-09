@@ -467,7 +467,7 @@ failure.
 | # | Writer | Reader | In-memory |
 |---|---|---|---|
 | 1 | `sqlite3_open_v2(path, READWRITE\|CREATE\|NOMUTEX\|EXRESCODE)` | `READONLY\|NOMUTEX\|EXRESCODE` (R6) | `":memory:"`, `READWRITE\|CREATE\|NOMUTEX\|EXRESCODE` |
-| 2 | no busy handler | `sqlite3_busy_timeout(10_000)` | no busy handler |
+| 2 | `sqlite3_busy_timeout(5_000)` (2026-12-08, `writerBusyTimeoutMilliseconds`: a reader holds the WAL write lock for a moment when it re-reads a torn WAL index header); lifted around checkpoints | `sqlite3_busy_timeout(10_000)` | no busy handler |
 | 3 | `sqlite3_db_config(DQS_DDL, 0)`, `(DQS_DML, 0)` | same | same |
 | 4 | `PRAGMA foreign_keys = ON` | same | same |
 | 5 | authorizer; commit, rollback and update hooks (section 4) | authorizer (metadata only) | authorizer and hooks |

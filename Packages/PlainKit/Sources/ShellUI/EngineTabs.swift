@@ -714,7 +714,7 @@ final class EngineTabs {
         // Tabs in the store are kept even when their row is not written yet (a tab opened before
         // the session loaded is saved with the next change).
         let open = Set(store.tabs.keys)
-        try? await database.removeOrphanedTabStates(alsoKeeping: open, writtenBefore: cutoff)
+        do { try await database.removeOrphanedTabStates(alsoKeeping: open, writtenBefore: cutoff) } catch { WriteFailures.note("tabs.removeOrphanedStates", error) }
         guard let referenced = try? await database.referencedTabIDs() else { return }
         await pool.thumbnails.prune(keeping: referenced.union(open), writtenBefore: cutoff)
     }

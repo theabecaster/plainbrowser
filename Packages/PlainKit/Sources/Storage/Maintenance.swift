@@ -47,7 +47,8 @@ actor DatabaseMaintenance {
             await previous?.value
             try? await Task.sleep(for: delay)
             self.compactionStarted()
-            try? await AppDatabase.compact(writer)
+            // Lost, the space comes back at the next compaction; nothing is in it.
+            do { try await AppDatabase.compact(writer) } catch { WriteFailures.note("storage.compact", error) }
         }
     }
 
@@ -109,7 +110,8 @@ extension AppDatabase {
     public func scheduleDailyMaintenance() {
         Task(priority: .background) {
             try? await Task.sleep(for: FixedChoices.maintenanceLaunchDelay)
-            _ = try? await self.runDailyMaintenanceIfDue()
+            // Lost, it is due again at the next launch.
+            do { _ = try await self.runDailyMaintenanceIfDue() } catch { WriteFailures.note("storage.dailyMaintenance", error) }
         }
     }
 

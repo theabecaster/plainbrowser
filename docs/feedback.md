@@ -4,6 +4,25 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Database write failures: four areas still at dev's behavior (2026-12-08, branch
+  `write-errors-core`):** the core of `write-errors` (the `WriteFailures` log point, Storage and
+  Messages retries, acknowledging only what is committed) goes alone. Seven review rounds on
+  `write-errors` did not converge on four areas, which stay as on dev and only log a failed write:
+  (1) trust holds and trust choices (a failed pin write keeps the pin in memory, as on dev; a hold
+  or an Accept or verified code whose write fails is not retried and may not reach the account's
+  other phones); (2) the profile announcement (a rename or photo whose queueing fails waits for
+  the next message or photo check; round 7 found a photo upload clearing another conversation's
+  failed announcement); (3) drafts (a failed draft write is lost; round 7 found a retried draft
+  overwriting a stored notification reply); (4) receipts (a failed receipt flush drops those
+  receipts; the messages are stored). Also open from round 7: Downloads logs a failed save or
+  Clear List and goes on, so the entry or the clear is lost at the next launch. A queue row whose
+  pin write failed is still acknowledged, as on dev: making it wait needs the failed pin dropped
+  from memory, which is safe only once (1) is designed. Left open by the last review of
+  `write-errors-core` (round 3): a downloaded attachment whose install write fails three times
+  is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
+  history flush asked for again while a failed `history_out` delete waits can upload the same
+  batch again before the 15 s rest.
+
 - **Launch splash: the shape inside the P changed as the dawn cleared (2026-12-08, branch
   `intro-p-shape`):** fixed, not merged. As the dawn left the P's counter, its cut edge rolled
   back unevenly: fully on the left and bottom, tapering to nothing over thirty-four degrees on

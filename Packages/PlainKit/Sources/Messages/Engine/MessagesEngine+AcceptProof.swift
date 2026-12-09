@@ -192,7 +192,8 @@ extension MessagesEngine {
         // one write, just before the statement goes: a delete or a block that came first (while
         // a reply's upload was asking, say) leaves nothing to sign.
         let mark = Int64.random(in: 1...Int64.max)
-        let marked = (try? await store?.write { db -> Bool in
+        // Not stored: nothing is signed or sent, and the Accept fails for the person to try again.
+        let marked = (await store?.attempt("messages.acceptOwed") { db -> Bool in
             try db.execute(
                 sql: "UPDATE conversation AS c SET accept_owed = ? WHERE c.server_id = ? AND c.kind = 0 AND c.state IN (0, 1) AND \(Self.notBlockedSQL)",
                 arguments: [mark, conversation.uuidString]
@@ -221,7 +222,9 @@ extension MessagesEngine {
 
     /// Only the debt of that one accept.
     private func clearOwedAccept(_ conversation: ID16, mark: Int64) async {
-        _ = try? await store?.write { db in
+        // Lost, the statement is offered again at the next connect (`sendOwedAccepts`), which
+        // the server answers as it answered this one.
+        await store?.attempt("messages.clearOwedAccept") { db -> Void in
             try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE server_id = ? AND accept_owed = ?", arguments: [conversation.uuidString, mark])
         }
     }
@@ -277,7 +280,8 @@ extension MessagesEngine {
     func autoAccept(_ conversation: ID16) async {
         guard let store else { return }
         let mark = Int64.random(in: 1...Int64.max)
-        let marked = (try? await store.write { db -> Bool in
+        // Lost, nothing is signed; the DM is looked at again when it is next written to.
+        let marked = (await store.attempt("messages.autoAccept") { db -> Bool in
             try db.execute(
                 sql: """
                     UPDATE conversation AS c SET accept_owed = ? WHERE c.server_id = ? AND c.kind = 0 AND c.state = 0 AND c.accept_owed = 0

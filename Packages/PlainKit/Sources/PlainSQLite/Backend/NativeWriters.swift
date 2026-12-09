@@ -18,13 +18,14 @@ final class NativeDatabasePool: DatabaseWriter {
         path: String,
         label: String,
         readerCount: Int = defaultReaderCount,
+        writerBusyTimeout: Int32 = writerBusyTimeoutMilliseconds,
         afterPendingIssued: (@Sendable (UInt64) async -> Void)? = nil,
         openReader: (@Sendable () throws -> Void)? = nil,
         beforeRetiredClose: (@Sendable () -> Void)? = nil,
         prepare: @escaping @Sendable (Database) throws -> Void
     ) throws {
         writer = try SerialConnection.openSync(label: "\(label).writer", hops: hops) {
-            try NativeConnection.open(path: path, role: .writer, prepare: prepare)
+            try NativeConnection.open(path: path, role: .writer, busyTimeout: writerBusyTimeout, prepare: prepare)
         }
         readers = ReaderPool(maximumCount: readerCount, label: label, hops: hops, afterPendingIssued: afterPendingIssued, beforeRetiredClose: beforeRetiredClose) {
             try openReader?()

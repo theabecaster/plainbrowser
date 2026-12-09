@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PerfSignposts
 import PlainSQLite
 
 /// The one writer of history. Buffers changes from page loads and writes them in batches, and
@@ -20,6 +21,8 @@ public actor HistoryRecorder {
     private let batchSize: Int
     private var pending: [HistoryChange] = []
     private var scheduledFlush: Task<Void, Never>?
+    /// A failed batch waits in `carry`; it goes again after a rest even if nothing new comes.
+    private var retryScheduled = false
     /// The newest write; each write waits for the one before it, so they land in order.
     private var lastWrite: Task<Void, Never>?
     /// The last batch write error, kept so a failure is visible in debugging instead of lost.
@@ -77,6 +80,16 @@ public actor HistoryRecorder {
     private var clears: [Clear] = []
     /// When each site's history was last deleted (a page of it), for the same reason.
     private var deletedSites: [String: Date] = [:]
+    /// A batch that failed to write (it rolled back whole), taken by the next batch write, which
+    /// runs after it in the chain: so it lands before every change that came after it.
+    private var carry: [HistoryChange] = []
+    /// What each delete or clear removes, by the generation it made, so a batch that was on its
+    /// way during one and failed keeps only what that delete left. Kept while a batch taken
+    /// before it is still on its way (`inFlight`), then let go.
+    private var removals: [(generation: Int, removes: (HistoryChange) -> Bool)] = []
+    /// The generation each batch on its way was taken at, by batch.
+    private var inFlight: [Int: Int] = [:]
+    private var batches = 0
 
     /// Queues an address-bar pick: the user typed `input` and picked the suggestion for `url`
     /// (adaptive history, see `InputHistory`).
@@ -95,7 +108,7 @@ public actor HistoryRecorder {
         generation += 1
         let site = url.host().map(PrivacyReportSite.name(forHost:))
         if let site { deletedSites[site] = Date() }
-        pending.removeAll {
+        remove {
             if case .trackers(_, let tracked, _) = $0 { return tracked == site }
             return $0.url == url
         }
@@ -110,7 +123,7 @@ public actor HistoryRecorder {
         // A judgement takes well under a second; the last few clears are plenty.
         if clears.count > 8 { clears.removeFirst(clears.count - 8) }
         if let start {
-            pending.removeAll {
+            remove {
                 switch $0 {
                 case .visit(let visit): visit.visitedAt >= start
                 case .pick(_, _, let date): date >= start
@@ -119,13 +132,21 @@ public actor HistoryRecorder {
                 }
             }
         } else {
-            pending.removeAll()
+            remove { _ in true }
         }
         if pending.isEmpty {
             scheduledFlush?.cancel()
             scheduledFlush = nil
         }
         try await afterPendingWrites { try await AppDatabase.clearHistory(since: start, in: $0) }
+    }
+
+    /// A delete or clear: from the buffer, from a failed batch waiting to go again, and from a
+    /// batch on its way now should it fail (`removals`).
+    private func remove(_ removes: @escaping (HistoryChange) -> Bool) {
+        pending.removeAll(where: removes)
+        carry.removeAll(where: removes)
+        if !inFlight.isEmpty { removals.append((generation, removes)) }
     }
 
     private func enqueue(_ change: HistoryChange) {
@@ -146,19 +167,63 @@ public actor HistoryRecorder {
     private func startBatchWrite() {
         scheduledFlush?.cancel()
         scheduledFlush = nil
-        guard !pending.isEmpty else { return }
-        let batch = pending
+        guard !pending.isEmpty || !carry.isEmpty else { return }
+        let buffered = pending
         pending = []
         let previous = lastWrite
         let writer = writer
+        // The buffer was filtered by every delete up to now; a failed batch in `carry`, by every
+        // delete up to when it is taken (`remove`).
+        let started = generation
+        batches += 1
+        let number = batches
+        inFlight[number] = started
         lastWrite = Task {
             await previous?.value
+            // A failed batch before this one goes first, so a newer title is never overwritten.
+            let batch = self.carry + buffered
+            self.carry = []
             do {
                 try await AppDatabase.apply(batch, to: writer)
             } catch {
                 self.lastError = error
+                WriteFailures.note("history.batch", error)
+                self.keepFailed(batch, from: started)
+                self.retryLater()
             }
+            self.landed(number)
         }
+    }
+
+    /// A failed batch goes again after `storeWriteRetryDelay`, with whatever came meanwhile.
+    private func retryLater() {
+        guard !retryScheduled else { return }
+        retryScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.storeWriteRetryDelay)
+            await self?.retryCarry()
+        }
+    }
+
+    private func retryCarry() {
+        retryScheduled = false
+        if !carry.isEmpty { startBatchWrite() }
+    }
+
+    /// A batch that did not commit (it rolled back whole) is kept, so a visit is not lost to a
+    /// full disk or a lock held too long, and goes with the next batch write or `flush()`. What a
+    /// delete or clear made since it was taken removes is left out.
+    private func keepFailed(_ batch: [HistoryChange], from started: Int) {
+        var kept = batch
+        for removal in removals where removal.generation > started { kept.removeAll(where: removal.removes) }
+        carry = kept + carry
+    }
+
+    /// A batch is done: deletes no batch on its way predates are let go.
+    private func landed(_ number: Int) {
+        inFlight[number] = nil
+        let oldest = inFlight.values.min()
+        removals.removeAll { removal in oldest.map { removal.generation <= $0 } ?? true }
     }
 
     /// Writes the buffer, then runs `operation` after it and every write already started, in the

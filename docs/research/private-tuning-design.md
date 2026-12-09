@@ -272,3 +272,11 @@ or a cut value passes as a prefix (now in "Parsing"). Minors taken: the Railway 
 friends, review mode in overlay form from P1, `NOTICE.txt` beside the file, test additions. For
 the implementation, not the design: both request-accept paths (`brain.go`, `receive.go`) in the
 private test; a new-to-old binary rollback with kept state.
+
+Round 3: Codex 0 blocking, 5 minor, carried into the implementation: `set-words.sh` names the
+service and environment for the redeploy and checks which build it restarts; `DEPLOYED` is
+written only after a proven start, so "last good" is always its newest entry; a refusal whose
+count cannot be saved answers a server error, never `blocked_text`; `plain-ops/scripts/test.sh`
+runs the three-form check on every proposed list; the private bot's gates (both accept paths,
+two configurations at once, a rollback to the old binary with kept state) pass before any
+install. Decision 4 stays open.

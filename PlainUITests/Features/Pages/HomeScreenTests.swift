@@ -78,12 +78,15 @@ final class HomeScreenTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         let icons = springboard.icons.matching(identifier: unique)
         XCTAssertTrue(icons.firstMatch.waitFor(timeout: 8), "the icon is on the Home Screen")
-        attachMainScreen("home-screen")
         // What the icon opens is the system's (a web app of its own, with the default on): shown,
-        // not asserted. The icon on a Home Screen page, not the App Library's (no frame).
-        if let icon = icons.allElementsBoundByIndex.first(where: { $0.frame.width > 0 }) {
+        // not asserted. A new icon lands on the last Home Screen page.
+        let icon = icons.firstMatch
+        for _ in 0..<3 where !icon.isHittable { springboard.swipeLeft() }
+        if icon.isHittable {
+            attachMainScreen("icon")
             icon.tap()
-            pause(3)
+            // The web app loads the page on its own (a capture's pacing).
+            pause(6)
             attachMainScreen("after-icon")
         }
     }

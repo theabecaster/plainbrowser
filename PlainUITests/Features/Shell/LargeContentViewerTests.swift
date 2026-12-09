@@ -59,17 +59,18 @@ final class LargeContentViewerTests: XCTestCase {
             XCTAssertTrue(app.buttons["back"].firstMatch.isHittable, "nothing covers the page")
         }
 
-        // Reload: the hold opens its menu (on Page B: with Forward in the bar too, the pill has no
-        // room for Reload at this size).
+        // Reload: the hold opens its menu. On Page B: with Forward in the bar too the pill has no
+        // room for Reload at this size, and on the smallest phones it has none even here.
         let reload = app.buttons["pill.reload"].firstMatch
-        XCTAssertTrue(reload.waitFor(timeout: 3))
-        mark("reload")
-        reload.press(forDuration: 2.5)
-        let noCache = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reload Without Cache'")).firstMatch
-        XCTAssertTrue(noCache.waitFor(timeout: 3), "Reload's menu opens")
-        attachMainScreen("reload-menu")
-        dismissMenu(app)
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "still on Page B")
+        if reload.waitFor(timeout: 3) {
+            mark("reload")
+            reload.press(forDuration: 2.5)
+            let noCache = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reload Without Cache'")).firstMatch
+            XCTAssertTrue(noCache.waitFor(timeout: 3), "Reload's menu opens")
+            attachMainScreen("reload-menu")
+            dismissMenu(app)
+            XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "still on Page B")
+        }
 
         // Back: the hold opens its history menu and does not go back by itself.
         let back = app.buttons["back"].firstMatch

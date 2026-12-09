@@ -83,7 +83,7 @@ Source keys (all `developer.apple.com` unless noted):
 | Can app code change a `liveactivity` push before it shows? | **No documented hook.** The NSE runs only for alert pushes with `mutable-content` [NSE]; the system decodes `content-state` with default JSON and "wakes the widget extension to render the UI" [PUSH]. The activity's view "runs in its own sandbox … can't access the network" [LIVE] | | VERIFIED as "not documented"; treat as impossible |
 | Can the view read the App Group? | Neither documented nor forbidden; no documented re-render when the store changes | | UNVERIFIED |
 | Broadcast channels | Up to 10,000 channels per environment, created with `POST /1/apps/<bundle>/channels`; one push updates every subscriber. "You can't use broadcast push notifications to start a Live Activity": start per device with `input-push-channel`, then update or end on the channel. Apple aims channels at large audiences (flights, sports) | 18 | VERIFIED [PUSH], [CHAN], [BCAST] |
-| Review rules | Guideline 4.5.3: "Do not use Apple Services to spam, phish, or send unsolicited messages to customers, including … Push Notifications, Live Activities". HIG: only for "tasks and events that have a defined beginning and end … don't exceed eight hours"; no ads or promotions; alert only for essential updates; let people turn them off in the app; end promptly (15 to 30 minutes' dismissal is typical) | | VERIFIED [ARG], [HIGLA] |
+| Review rules | HIG: "don't use push notifications alongside Live Activities for the same updates"; "Always end a Live Activity immediately when the task or event ends"; a dismissal "15 to 30 minutes is adequate" (read 2026-12-09). Guideline 4.5.3: "Do not use Apple Services to spam, phish, or send unsolicited messages to customers, including … Push Notifications, Live Activities". HIG: only for "tasks and events that have a defined beginning and end … don't exceed eight hours"; no ads or promotions; alert only for essential updates; let people turn them off in the app; end promptly (15 to 30 minutes' dismissal is typical) | | VERIFIED [ARG], [HIGLA] |
 
 So **a friend's phone can show a countdown on its Lock Screen in three documented ways**: Plain is
 open on that phone (it starts the activity, or schedules its start, itself); the person taps a
@@ -183,7 +183,7 @@ ran). Undo Send stays as for any message.
 
 | Moment | Tier A (no server change) | Adds in tier B |
 |---|---|---|
-| Sent | The message's ordinary notification, under today's rules (sound gates, mute): "Abe: I'm on", subtitle "10 min", buttons **I'm In**, **Late**, **Can't**, which answer without opening Plain. The sender's own phone starts its Live Activity and schedules its own reminder | A Live Activity starts on every eligible friend's Lock Screen and Dynamic Island, with In / Late / Can't on it. Its start lights the screen (an alert is required); no sound |
+| Sent | The message's ordinary notification, under today's rules (sound gates, mute): "Abe: I'm on", subtitle "10 min", buttons **I'm In**, **Late**, **Can't**, which answer without opening Plain. The sender's own phone starts its Live Activity and schedules its own reminder | A Live Activity starts on every eligible friend's Lock Screen and Dynamic Island, with In / Late / Can't on it. Its start is the alert (it lights the screen; sound: P1); the message's row arrives passive beside it |
 | A friend answers In or Late | Plain (launched in the background by the button, or open) sends the answer and **schedules this phone's reminder for zero**. If Plain is open, the Live Activity starts now; after a button tap, it starts the next time Plain opens before zero | The activity is already there; Can't ends it |
 | A friend answers Can't, or nothing | No reminder, no Live Activity. Can't removes both if an earlier In set them | Can't ends the activity on that phone; no answer leaves it to count down and end |
 | Answers arrive at the sender | Faces update when Plain runs; at most one quiet, silent row ("Ana: 👍") as reactions do today | — |
@@ -191,11 +191,10 @@ ran). Undo Send stays as for any message.
 | Zero | **One reminder**, on the phones of people who answered In or Late: "Abe: I'm on", "Now", Time Sensitive, short distinct sound; on the sender's, "Now · Ana, Leo in" with **Nudge**. Shown even while Plain is open (§5.2). The bubble flips to "Now"; the Live Activity reads 0:00, or "Now" if iOS redraws it at its stale date (P2) | Same |
 | After | The bubble settles; the app ends its Live Activity when it next runs (if it never does, iOS removes it after 8 h on the Dynamic Island, 12 h on the Lock Screen) | The server sends the end 15 min after zero |
 
-At most two alerts reach a person per countdown, the message and the reminder they asked for,
+At most two alerts reach a person per countdown (tier B too), the start and the reminder they asked for,
 plus a quiet row (no sound, no banner) for each +5 Min or Cancel, and a nudge if the sender sends
 one. Old builds show changes as ordinary messages, with sound per today's gates.
-Tier B adds the activity's start, which lights the screen once (no sound requested; whether that
-is silent is P1).
+In tier B the activity's start takes the message's place as the first alert.
 
 ### 4.3 "Playful, a bit annoying": where the line is
 
@@ -354,15 +353,22 @@ launch.
 - **Capability.** Broadcast push notifications are enabled for the App ID on
   developer.apple.com (not in Xcode); channels are managed on `api-manage-broadcast.push.apple.com`
   (sandbox: `…sandbox…`) with the same provider token [CHAN].
-- **New routes.** `POST /v1/conversations/{id}/countdowns` (idem) `{"countdown_id", "seq",
-  "duration_s"}`: `seq` names the sender's own countdown message, which must be this device's
-  accepted `message` bundle in this conversation, at most 60 s old; the server sets the end from
-  that row's `at`, like the phones. `PATCH …/countdowns/{countdown_id}` `{"add_s": 300}` (3 at
+- **The start rides on the message.** `POST /v1/bundles` gains optional `countdown`
+  `{"countdown_id", "duration_s"}` beside the sealed envelopes, so the server learns it in the
+  same request that delivers the message, sets the end from that row's `at` like the phones, and
+  needs no window to bind the two. One more effect: for devices that will get the activity, the
+  message's own push goes **passive** (list only, no sound), so the activity's start is the one
+  alert, as the HIG asks ("don't use push notifications alongside Live Activities for the same
+  updates"); devices without an activity token get the message's push as today. Routes for the
+  rest: `PATCH …/countdowns/{countdown_id}` `{"add_s": 300}` (3 at
   most) and `DELETE …` from the creating account only, while it runs. A new start by the same
   sender in the same chat ends the previous one. Idempotency keys as everywhere. **What it cannot
   check**: that the message really carries a countdown or the same duration; a modified client can
-  start activities for any of its own recent messages, inside the quotas, and the recipients can
-  see that message, its sender, and Can't, Mute and Block.
+  attach an activity to any message it sends, inside the quotas, and the recipients can see that
+  message, its sender, and Can't, Mute and Block. If a phone's activity does not appear (Live
+  Activities turned off since its token was sent, the Lock Screen prompt refused: P1), that phone
+  got only a passive row for the message: the cost of the one-alert rule, and a reason P1 gates
+  tier B.
 - **Quotas** (server, atomic with the insert): 4 starts an hour per sender per conversation,
   12 a day per sender; a recipient device gets at most 6 activity starts an hour (the rest are
   skipped); 3 PATCH per countdown.
@@ -381,8 +387,8 @@ launch.
   `{"c": countdown_id}`, `content-state` `{"e": ends_at}`, `stale-date` = ends_at, `alert` with
   `loc-key` "COUNTDOWN" (a word in the app's strings, "Countdown") and no `sound` key, priority 10.
   Whether that start alert is then silent: UNVERIFIED (P1).
-- **One truth.** The encrypted messages are the truth; the routes follow them. The sender's outbox
-  makes each REST call after the matching message is accepted, with its own idempotency key and
+- **One truth.** The encrypted messages are the truth; the server's copy follows them. The sender's
+  outbox makes each PATCH or DELETE after the matching change message is accepted, with its own idempotency key and
   retries; a phone that sees the activity and the bubble disagree trusts the bubble and corrects
   the activity when Plain runs. `countdown.aid` is a UUID, unique per (conversation, sender); the
   app finds an activity's message by `aid` among that sender's messages in that chat.
@@ -404,7 +410,7 @@ launch.
   if Plain added one) until Plain runs there (then the app ends it) or the end push. Apple aims channels at large
   audiences; for 2 to 32 people it works but is off the intended path (P3).
 - **What the server learns** (new): who started a countdown in which chat, which message it is
-  (the route names its `seq`), its duration and end, each change and cancel, and which devices have
+  (the countdown rides on its bundle), its duration and end, each change and cancel, and which devices have
   Live Activities on. Knowing which message is a countdown, it can also read meaning into what it
   already sees today: who reacted to that message during the countdown (that someone answered, not
   what), and whom a later mention pinged. **Apple's push service** sees the end time and countdown
@@ -417,8 +423,8 @@ launch.
   anyone answered."
 - **Retention.** A `countdowns` row is deleted with its channel (at most 15 minutes after zero, and
   8 h); activity tokens go with the device's push token (sign-out, revocation, Delete Account).
-- **Presentations per person** in tier B: the message, the activity's start (lights the screen),
-  and the reminder if they asked: three, one of them silent.
+- **Presentations per person** in tier B: the activity's start (lights the screen; the message's
+  row arrives passive beside it) and the reminder if they asked: two alerts, as in tier A.
 
 ### 5.4 Old builds
 

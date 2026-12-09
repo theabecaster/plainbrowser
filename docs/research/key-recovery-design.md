@@ -61,7 +61,7 @@ shows a row instead, whose glyph and title are the card's current ones; a tap op
 | Setting up (first 10 s, or a device with the key enrolling) | spinner | Setting up Messages | none | none |
 | Looking, the account can be joined (step 2) | spinner | Looking for your messages | With iCloud Keychain on, they arrive by themselves from your devices on this Apple Account. | **Use Another Device** (filled), Start Fresh (plain) |
 | Looking, it cannot (no device left signed in, a review account, or before step 2) | spinner | Looking for your messages | the same | **Start Fresh** (filled) |
-| Offline | `offline` | the state's title | You're offline. | the state's buttons, dimmed; it resumes by itself (the one still, buttonless wait: the network, not Plain) |
+| Offline | `offline` | the state's title | You're offline. | the state's buttons, dimmed, none active; it resumes by itself (the one still wait without an active button: the network, not Plain) |
 | Server unreachable | spinner | the state's title | Can't reach Plain. Trying again. | the state's buttons, dimmed |
 | Too many devices | `notSent` | Messages is on too many devices | Sign out of Messages on a device you don't use, then try again. | **Try Again** (filled), Start Fresh (plain: it makes a one-device list, so it is never blocked by the cap) |
 | Ready | `checked`, then the card folds away | — | — | — |
@@ -77,7 +77,10 @@ Rules:
 - **Use Another Device only when a join can work.** The server answers `can_join` with the
   account status an unbound session already reads (§4.5): true when any device of the account is
   not signed out (dormant counts: an idle phone in a drawer still holds the key), false for review
-  accounts and when none is left. An older server sends no field: the button is not offered.
+  accounts and when none is left. An older server sends no field: the button is not offered. If
+  none of those devices runs a build that can scan (each device reports `joins` with its account
+  status reads), the QR screen's line becomes "Update Plain on your other device, then open
+  Messages and tap Scan Code."; the updated device finds the live code by itself (§4.1).
 - **While the card shows, the phone keeps looking** in iCloud Keychain every 2 s, on every screen
   of this flow (the QR screen too). The key arriving ends any join in progress and goes to Ready.
 
@@ -109,10 +112,10 @@ Motion (`docs/ui-motion.md` tokens only):
 | J5 | **Another Apple Account, the old device at hand** (the owner's case) | the card, **Use Another Device**; the QR screen; on the old device, the row "Scan Code for New iPhone" is already on top of its Messages list; scan, Allow; the new phone: "Bringing your messages", then ready | 3 taps and a scan (§4) | the card; the QR screen closes when Plain leaves the front (its join is cancelled) |
 | J6 | **Another Apple Account, the old device exists but is not here** | the card; the person leaves it. Browsing, tabs, favorites and reading Site Comments are untouched | come back with the device: the same card, the same choice | the card, while the sign-in lives (24 h unbound, auth §7.2), then "Sign in again", then the card |
 | J7 | **No other device left** | the card with **Start Fresh** filled | Start Fresh, confirm (§5) | — |
-| J8 | **Reinstall on the same phone** | Keychain items outlive the app, and Plain keeps the account key on a fresh install (`FreshInstallSecrets` drops only the session), so J2 even with iCloud Keychain off. A phone that was let in by a scan drops that copy on a fresh install (§7.3), so it is J5 | as J2 | — |
-| J9 | **Signed out, then in again** | Sign Out keeps the synced key (protocol §4 rule 4): J2 with no wait. A phone let in by a scan forgets its copy at Sign Out (a borrowed phone keeps nothing), after §7.3's warning when it holds the last copy | none, or one scan | — |
+| J8 | **Reinstall on the same phone** | Keychain items outlive the app, and Plain keeps the account key on a fresh install (`FreshInstallSecrets` drops only the session), so J2 even with iCloud Keychain off; a key that came by a scan stays too (§7.3). A phone that was erased or replaced: J4, J5 or J7 | as J2 | — |
+| J9 | **Signed out, then in again** | Sign Out keeps the synced key (protocol §4 rule 4): J2 with no wait. A phone let in by a scan forgets its copy at Sign Out (a borrowed phone keeps nothing), after §7.3's question | none, or one scan | — |
 | J10 | **Two phones on two Apple Accounts, used in turn** | before step 2: each Start Fresh signs the other out (§6). From step 2: one scan, both stay in | one scan | both ready |
-| J11 | **The key arrives while the confirmation is up** | the confirmation stays until answered; Start Fresh then does nothing; the card is gone (new-device-keys §4.3) | — | ready |
+| J11 | **The key arrives while the confirmation is up** | the confirmation closes by itself and the card goes to Ready (the engine still refuses a late Start Fresh, new-device-keys §4.3) | — | ready |
 | J12 | **The replaced key reappears in iCloud Keychain after Start Fresh** | nothing; the device that replaced it rewrites the synced slot with the current key, only if the stray one is exactly the key it replaced (§7.3) | none | ready |
 | J13 | **Offline during setup** | the card's line "You're offline."; resumes by itself | none | the card |
 | J14 | **Server down** | "Can't reach Plain. Trying again.", retried every 10 s in front (`messagesEnrollRetryDelay`) | none | the card |
@@ -135,8 +138,9 @@ tapped without any scan. Only Plain's scanner reads it.
 
 The old device needs nothing to find: **when the new device shows its code, every signed-in
 device of the account gets a row on top of its Messages list and on its Passport, "Scan Code for
-New iPhone"**, live for as long as the code is (it arrives by the event stream, `join`; a device
-that opens Plain later reads it with its account status). A tap opens the scanner. Add Friends'
+New iPhone"**, live for as long as the code is: it arrives by the event stream (`join`, with `expires_at`), goes
+with `join_ended` (cancelled, replaced, used, or failed) or at `expires_at`, and a device that
+opens Plain later reads `GET /v1/account/joins/live`. A tap opens the scanner. Add Friends'
 Scan a Code reads the code too. The row only opens a camera: a stranger who triggers it gains
 nothing without a code in front of that camera and an Allow.
 
@@ -154,15 +158,22 @@ New device, Use Another Device:
 ```
 
 - One line: where to go, and which account. It matches the old device's row word for word.
-- The code and its join live 10 minutes. At 9.5 minutes a new one replaces it on the server
-  first, then crossfades in (`Motion.crossfadeDuration`), so the code on screen is always the
-  live one. Cancel and leaving Plain delete the join; the card returns with Start Fresh under it.
+- The code and its join live 10 minutes. At 9.5 minutes a new one is registered and crossfades in
+  (`Motion.crossfadeDuration`); the old join stays valid, and polled, until its own 10 minutes
+  end, so a scan made just before the swap still lands. Cancel and leaving Plain delete the
+  session's joins; the card returns with Start Fresh under it. While the code shows, Auto-Lock is
+  held off (`isIdleTimerDisabled`, restored when the screen goes), so the phone does not lock while
+  the person fetches the other device. Once the blob is read, leaving Plain no longer cancels:
+  enrollment finishes on the next return.
 - States: offline (the code dims, "You're offline."; it comes back with the network); server
   error ("Can't reach Plain. Trying again."); the sign-in older than 24 h ("Sign in again", then
-  the card); too many codes ("Too many codes. Try again in 5 min." with the card's buttons).
+  the card); too many codes ("Too many codes. Try again in N min.", N from the server's `retry_after_s`;
+  it clears by itself when the time is up).
 - Allowed: the code crossfades to a spinner and "Bringing your messages", then the card's Ready.
-  If opening or enrolling fails: back to the code screen with a new code and the line "That didn't
-  work. Scan again." If the account is at its device cap: the card's too-many state.
+  A failed enrollment after the key is stored (network, server) retries by itself; the key is
+  already here. A blob that does not open or verify: back to the code screen with a new code and
+  "That didn't work. Scan again." (`join_ended` `failed` tells the old device). At the device cap:
+  the card's too-many state.
 - VoiceOver: "Code for your other device. On another device signed in as @abe, open Messages in
   Plain and tap Scan Code." Reduce Motion: the code changes by crossfade only.
 
@@ -171,8 +182,8 @@ Old device, after the scan:
 ```
    Let Another iPhone In?
    It signed in with your email 2 min ago.
-   It will see all your messages. Allow only if
-   you're holding it.
+   It will be able to read your messages. Allow
+   only if you're holding it.
 
    [ Allow ]          (Face ID or the passcode)
      Cancel
@@ -184,15 +195,18 @@ Old device, after the scan:
 - Allow asks for Face ID, Touch ID or the passcode (`LAContext`, `.deviceOwnerAuthentication`).
   On a device with no passcode the Allow tap itself is the confirmation: that device already
   gives its key to anyone who holds it unlocked.
-- After Allow: the sheet shows a spinner and "Sending to your iPhone" until the new device joins
-  the account's list (the stream's `device_list` event), then `checked`, `success` haptic,
-  "Your iPhone has your messages.", and closes itself after 1 s. If 2 minutes pass first: "Your
-  iPhone didn't finish. Scan its new code." with OK.
+- After Allow: the sheet shows a spinner and "Sending to your iPhone" until the account's list
+  holds the scanned `Dn` (the stream's `device_list` event, with a read every 10 s in case the
+  stream drops), then `checked`, `success` haptic, "Your iPhone is set up.", and closes itself
+  after 1 s. On `join_ended` `failed`: "Your iPhone couldn't finish. Check it." with OK. After 2
+  minutes with neither: "Your iPhone didn't finish yet. Check it." with OK.
 - Refusals, one line each, with OK: "This code is for another account." / "This code has
   expired. Scan the new one." / "Messages is on too many devices. Sign out of Messages on a
   device you don't use, then try again." / "Finish setting up Messages on this iPhone first." (the
   scanner is set up but its own key is missing) / "Sign in to Messages first." (signed out: the
-  code names no handle).
+  code names no handle) / "This code was already used." / "This code doesn't match. Scan it
+  again." (commit mismatch) / "You're offline." / "Couldn't send. Try again." (server error or
+  rate limit).
 - VoiceOver reads the title, both lines, then the buttons.
 
 ### 4.3 What people coming from other apps expect
@@ -218,15 +232,18 @@ From new-device-keys §3.4, settled here. `label(x)` is the protocol's domain la
 
 1. **New device** (unbound session of the account) makes `join_id` (16 random bytes), a 32-byte
    secret `S`, an X25519 key pair `En`, and its device key `Dn` (Ed25519). It registers:
-   `POST /v1/account/joins {join_id, kind, commit}`, `kind` ∈ {`iphone`, `ipad`},
-   `commit` = SHA-256(`label("plain.devicejoin.commit.v1")` ‖ `join_id` ‖ `En.pub` ‖ `Dn.pub` ‖
-   `kind`). The server keeps one live join per session (a new one replaces it).
-2. **The code**: version byte `1` ‖ `account_id` (16) ‖ `join_id` (16) ‖ `S` (32) ‖ `En.pub` (32) ‖
-   `Dn.pub` (32) ‖ `kind` (1), base64url in a QR code. `S` and `En` travel only through the camera.
+   `POST /v1/account/joins {join_id, kind, commit}`, `kind` one byte, `1` iPhone, `2` iPad (the
+   same byte in the code and the commit), `commit` =
+   SHA-256(`label("plain.devicejoin.commit.v1")` ‖ `join_id` ‖ `En.pub` ‖ `Dn.pub` ‖ `kind`). A
+   session holds at most 2 live joins (the current code and the one it just replaced).
+2. **The code**: the text `plainjoin1:` then unpadded base64url of `account_id` (16) ‖ `join_id`
+   (16) ‖ `S` (32) ‖ `En.pub` (32) ‖ `Dn.pub` (32) ‖ `kind` (1). The prefix lets Plain's scanner
+   tell it from a friend's code. `S` and `En` travel only through the camera.
 3. **Old device** (bound, holding the current account key): refuses another account; reads
    `GET /v1/account/joins/{join_id}` (`kind`, `commit`, sign-in `method` and time); recomputes the
    commit from the code and refuses a mismatch, so the screen's description belongs to this code;
-   checks the 5-device cap; asks; after Allow seals with **HPKE PSK mode** (RFC 9180; CryptoKit
+   reads the server's live `at_cap` from the same answer (the server's own rule, dormant devices
+   included) and refuses at the cap; asks; after Allow seals with **HPKE PSK mode** (RFC 9180; CryptoKit
    `HPKE.Sender(recipientKey:ciphersuite:info:presharedKey:presharedKeyIdentifier:)`), suite
    `Curve25519_SHA256_ChachaPoly` (DHKEM X25519 HKDF-SHA256, HKDF-SHA256, ChaCha20-Poly1305),
    `psk` = `S`, `psk_id` = `label("plain.devicejoin.psk.v1")`, `info` =
@@ -238,13 +255,16 @@ From new-device-keys §3.4, settled here. `label(x)` is the protocol's domain la
    enrolls, sends `DELETE`, or the 10 minutes end, so a lost answer is read again. The device
    opens the blob, checks that the seed's public key signs the server's head list **and** that the
    head is at or after the checkpoint and chains to it (`GET …/devices/history`), so a server
-   replaying an older list is refused. It stores the seed **device-only**, marked `joined`
-   (§7.3), then enrolls with `POST /v1/devices`; enrolling deletes the account's joins.
-5. **History stays with its key.** Any device that enrolls under a key other than the one its
-   local store was written under (a join, a key that came by iCloud after a Start Fresh, a
-   returning phone) keeps its local messages for itself and never uploads them to the history log
-   (`history_seed` skipped). Only a device that keeps the key it had seeds. So no one who gains a
-   key ever reads what another key protected.
+   replaying an older list is refused (an unbound session may read its account's list history
+   already, auth §7.2). It stores the seed **device-only**, marked `joined` (§7.3), then enrolls
+   with `POST /v1/devices`; enrolling deletes that session's joins (`join_ended` `used`), not
+   another session's.
+5. **History stays with its key.** A device seeds the history log (`history_seed`) only under a
+   key it made itself or got from its own iCloud Keychain (provenance `synced`, §7.3): the same
+   person, by the same Apple Account. Under a `joined` key it keeps its local messages for itself
+   and uploads none, so a device that lets another in never hands it what an earlier key
+   protected, and the device that was let in never pushes its old store to the device that let it
+   in. Builds before step 2 cannot hold a joined key, so they never break this.
 6. **Fixtures:** the code bytes, `commit`, the HPKE `info` and a sealed blob for fixed inputs go in
    the protocol fixtures, for the Swift tests and the future Android app.
 
@@ -262,21 +282,22 @@ What each party can do:
 - **Migration** `00NN_device_joins.sql`, the next free number when it lands. Today dev's last is
   `0029_accept_proof.sql`; branch `report-alerts` holds `0030_report_alerts.sql`; expect 0031.
   Shipped migrations are never edited. `device_joins`: `join_id` (pk), `account_id`, `session_id`
-  (unique: one live join per session), `kind` (`iphone`/`ipad`, checked), `commit` (32 bytes),
+  (at most 2 live per session, checked in the insert), `kind` (1 or 2, checked), `commit` (32 bytes),
   `method`, `signed_in_at`, `enc`, `blob` (≤ 512 bytes), `expires_at` (now + 10 min). Every read
-  checks `expires_at`; a job deletes expired rows every minute; enrollment of the registering
-  session, account deletion and `identity/replace` delete the account's rows.
+  checks `expires_at`; a job deletes expired rows every minute; enrollment deletes the enrolling
+  session's rows; account deletion and `identity/replace` delete the account's rows.
 - **Routes:**
-  - `POST /v1/account/joins` `{join_id, kind, commit}`: unbound session with a handle; replaces
-    the session's earlier unwritten join; 201. 403 `join_unavailable` for review accounts. Sends
-    `join {join_id, kind}` to the account's streams.
-  - `DELETE /v1/account/joins/{join_id}`: the registering session; 204.
+  - `POST /v1/account/joins` `{join_id, kind, commit}`: unbound session with a handle; with 2
+    live for the session, the older is deleted first; 201. 403 `join_unavailable` for review
+    accounts. Sends `join {join_id, kind, expires_at}` to the account's streams.
+  - `DELETE /v1/account/joins/{join_id}` `{reason}` (`cancelled` or `failed`): the registering
+    session; 204. Every deletion other than expiry sends `join_ended {join_id, reason}`.
   - `GET /v1/account/joins/{join_id}`: a bound session of the account; `{kind, commit, method,
-    signed_in_at}`; one 404 `not_found` for expired, used or another account.
+    signed_in_at, at_cap}`; one 404 `not_found` for expired, used or another account.
   - `GET /v1/account/joins/live`: a bound session; the live joins, for a device that opens Plain
     after the event.
   - `PUT /v1/account/joins/{join_id}` `{enc, blob}`: a bound session in the account's current
-    list; once (409 `join_used`).
+    list, the join of the same account and not expired; once (409 `join_used`).
   - `GET /v1/account/joins/{join_id}/blob`: the registering session; 204 until written, then 200
     `{enc, blob}` until it ends.
   - `can_join` joins the account status an unbound session reads (auth §7.2 "Account").
@@ -302,9 +323,10 @@ phone's, so it says so):
   reset.**
 - Buttons: **Start Fresh** (destructive), **Cancel**.
 
-Re-authentication: a sign-in under 5 minutes old covers it. Later, Start Fresh from any place
-(the list, the intro, Site Comments) opens the Passport's card with the confirmation, and the
-Passport asks for the email code or Apple's sheet first, then replaces. No route ends in "Try
+Re-authentication: a sign-in under 5 minutes old covers it. Later, Start Fresh from the list or
+Site Comments opens the Passport's card with the confirmation, and the Passport asks for the
+email code or Apple's sheet first, then replaces. The intro runs the same re-authentication in
+place (the code alert or Apple's sheet over the intro), then replaces and goes on. No route ends in "Try
 again" without the way to do it.
 
 The first minutes after:
@@ -369,20 +391,23 @@ The account key can live in two slots, each with its provenance:
 
 - **Synced** (today): the iCloud Keychain item. Written only by a device that made the key
   (sign-up, Start Fresh) or got it from that same slot.
+- **Made here** (new): a device that makes a key by Start Fresh also keeps it device-only, marked
+  `made`, with the public key of the key it replaced. A Start Fresh deletes any `joined` copy.
 - **Device-only** (new): `account-key-local.<account id>`, marked `joined`. Written only by a join.
-  **A joined key is never written to the synced slot**, under any condition.
+  **A joined key is never written to the synced slot**, under any condition. Like the synced key,
+  it outlives a reinstall (Keychain items outlive the app, and `FreshInstallSecrets` drops only
+  the session), so deleting Plain never destroys it silently.
 
 Reads prefer the slot whose key signs the server's head list. A synced key that does not sign it
-is ignored, except one case: a device that did a Start Fresh remembers the key it replaced, and if
-exactly that key reappears in the synced slot (a late iCloud copy), it writes the current key back
-(J12). Nothing else is ever overwritten.
+is ignored, except one case: when the synced slot holds exactly the key a `made` copy replaced (a late
+iCloud copy), the device writes its `made` key back to the synced slot (J12). Nothing else is ever overwritten.
 
 Sign Out keeps the synced key (today) and deletes the joined one, so a borrowed phone keeps
-nothing. When this device holds the joined key and the account has no other device that is not
-signed out, Sign Out asks first: **"Sign out of Messages? This iPhone has the only key to your
-messages. Signing in again later starts fresh."** with Sign Out (destructive) and Cancel. A fresh
-install drops the joined key with the session; Delete Account and a replacement elsewhere delete
-it too.
+nothing. Because the server cannot know whether another usable copy exists (a lost phone still
+looks signed in), Sign Out on a device holding a joined key always asks first: **"Sign out of
+Messages?"**, line **"This iPhone forgets the key to your messages. Signing in again here needs
+your other device."**, Sign Out (destructive) and Cancel. Delete Account and a replacement
+elsewhere delete the joined key too.
 
 ## 8. Build plan
 
@@ -443,11 +468,11 @@ With iCloud Keychain on, …            Scan This Code              for New iPho
 
 ALLOW (old device)               ALLOW · sending                  CONFIRM START FRESH
 Let Another iPhone In?           [spin] Sending to your iPhone    Start fresh on this iPhone?
-It signed in with your email     → [check] Your iPhone has your   Earlier messages stay only on
-2 min ago.                       messages.                        devices that already have them.
-It will see all your messages.                                    Your other devices will be signed
-Allow only if you're holding it.                                  out, friends will see a new key,
-[ Allow ]                                                         and your Messages settings and
+It signed in with your email     → [check] Your iPhone is set up. Earlier messages stay only on
+2 min ago.                                                        devices that already have them.
+It will be able to read your                                      Your other devices will be signed
+messages. Allow only if you're                                    out, friends will see a new key,
+holding it.  [ Allow ]                                            and your Messages settings and
   Cancel                                                          verified friends reset.
                                                                   [ Start Fresh ] (destructive)
                                                                     Cancel
@@ -459,11 +484,11 @@ QR · allowed (new device)        SIGNED-OUT DEVICE                EMPTY CHAT AF
                                  this iPhone.
                                  [ Sign In Again ]
 
-SIGN OUT, last joined copy       SITE COMMENTS (not ready)        SHARE SHEET (not ready)
+SIGN OUT, a joined key           SITE COMMENTS (not ready)        SHARE SHEET (not ready)
 Sign out of Messages?            … comments …                     Finish setting up Messages in
-This iPhone has the only key to  [ Finish Setting Up to Comment ] Plain.
+This iPhone forgets the key to   [ Finish Setting Up to Comment ] Plain.
 your messages. Signing in again                                   (Read Later, Add to Favorites)
-later starts fresh.
+here needs your other device.
 [ Sign Out ] (destructive)
   Cancel
 ```
@@ -539,9 +564,9 @@ minor. Neon: 13 blocking, 6 minor. Taken, all of them except where noted:
 - **Start Fresh's line understated the loss; Read Receipts silently On; verified marks dropped**
   (both): the new line names all three; Read Receipts Off when the choice is unknown (§5).
 - **History crossing keys** (Codex, via iCloud after an inbox attacker's Start Fresh): partly
-  refuted (an inbox attacker cannot place a key in the person's iCloud Keychain), and taken anyway
-  as the simpler rule: no device seeds history under a key it did not have (§4.4 rule 5). It also
-  keeps §6's "Your messages here stay on this iPhone." true (Neon).
+  refuted (an inbox attacker cannot place a key in the person's iCloud Keychain); the rule for
+  joins is §4.4 rule 5 (narrowed in round 2). Local messages are never deleted by a key change, so
+  §6's "Your messages here stay on this iPhone." holds (Neon).
 - **The 3-a-day limit breaks App Review** (Neon): review accounts exempt (§7.1).
 - **HPKE suite, `psk_id`, encodings** (both): specified, with fixtures (§4.4).
 - **No passcode blocks Allow** (Neon): the tap is the confirmation there (§4.2).
@@ -551,3 +576,30 @@ minor. Neon: 13 blocking, 6 minor. Taken, all of them except where noted:
   kind from the code; "Another iPhone"; "with Apple"; `userInterfaceIdiom`; sweep every minute;
   the Keychain search runs on the QR screen; title and line as one VoiceOver element with sibling
   buttons; the intro in §9; the email in step 1b in both places; the list row mirrors the card.
+
+Round 2 (`r2-*.md`). Codex: 4 blocking, 2 minor. Taken:
+
+- **Sign Out could not know it held the last copy** (a lost phone looks signed in): it now always
+  asks when it holds a joined key (§7.3).
+- **A reinstall dropped the joined key silently**: it now outlives a reinstall, as the synced key
+  does (§7.3, J8).
+- **`can_join` counted devices on builds that cannot scan**: devices report `joins`; with none
+  able, the QR screen says to update Plain there (§2).
+- **History isolation would ship after the 1.0 notice**: refuted as a 1.0 problem (before step 2
+  a device only seeds under a key it made or got from its own iCloud Keychain, so the same
+  person), and the rule is now stated by provenance (§4.4 rule 5): never seed under a joined key.
+- **Minors:** "It will be able to read your messages"; "Your iPhone is set up."; the retry delay
+  from the server.
+
+Neon round 2 (same revision as Codex's; 8 blocking, 5 minor). Already fixed by Codex's round 2:
+capable devices for `can_join`, Sign Out always asks, the joined key outlives a reinstall, the
+retry delay. Taken: the Start Fresh key kept device-only (`made`) so a late iCloud copy cannot
+lose it (§7.3); joins overlap during the swap and enrollment ends only the enrolling session's
+joins (§4.2, §4.5); `join_ended` and `expires_at` so the old device's row never lingers (§4.1);
+the device history read is already open to an unbound session (auth §7.2) and `PUT` checks the
+account and expiry; the cap from the server (`at_cap`), automatic enrollment retry, the old device
+waits for `Dn` with a fallback read and hears `failed`; Auto-Lock held off while the code shows;
+old-device error lines; the kind byte, prefix and unpadded encoding; the intro's in-place
+re-authentication; the stale confirmation closes on Ready; the offline row's wording. Refuted:
+"move the history rule into 1.0" (as Codex's: before step 2 no device can hold a joined key, and
+a reseed under a key the same person made only restores their own messages).

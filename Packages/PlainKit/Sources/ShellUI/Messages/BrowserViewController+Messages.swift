@@ -234,6 +234,11 @@ extension BrowserViewController {
             }
         }
         #if DEBUG
+        // `-PlainPassport setup-list` beside the made-up data: the list's Start Fresh opens the
+        // scripted Passport with its confirmation, as the engine's list does (the UI test).
+        if MessagesEntry.designScenario != nil, PassportHost.debugScenario == PassportHost.listDebugScenario, controller.onStartFresh == nil {
+            controller.onStartFresh = { PassportHost.shared.present()?.askStartFresh() }
+        }
         // The made-up data's captures show the header as a signed-in person sees it: the Passport's
         // picture trailing (it opens nothing there).
         if MessagesEntry.designScenario != nil, controller.onShowPassport == nil { controller.onShowPassport = {} }

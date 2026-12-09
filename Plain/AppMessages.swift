@@ -189,10 +189,13 @@ extension AppServices {
     /// follow it (another account never sees this one's entries).
     private func watchNoticesAccount(service: MessagesService, notices: NoticesCenter) {
         noticesWatch = NoticesAccountWatch(service: service) { [weak self] before, now in
-            // Only a change of whose account it is, or of banned, reads again.
-            let other = now.account?.id != before?.account?.id
-            guard other || (now == .banned) != (before == .banned) || now == .signedOut else { return }
-            if other, before?.account != nil, !Self.noticesFixtures { notices.reset() }
+            // Only a change of whose account it is, or of banned, reads again. A ban keeps the
+            // account (its state has no id), so only two different ids are another account.
+            let ids = (before?.account?.id, now.account?.id)
+            let other = ids.0 != nil && ids.1 != nil && ids.0 != ids.1
+            let arrived = ids.0 == nil && ids.1 != nil
+            guard other || arrived || (now == .banned) != (before == .banned) || now == .signedOut else { return }
+            if other, !Self.noticesFixtures { notices.reset() }
             self?.checkNotices(service: service)
         }
     }

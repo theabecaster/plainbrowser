@@ -98,9 +98,23 @@ extension MessagesEngine {
 
     /// Every accepted conversation hears the new name and photo (they never reach the server in
     /// the clear, protocol §9 `profile`).
+    /// Not stored: owed in the session (`profileAnnounceOwed`), tried again after a rest and at
+    /// every connect.
     func announceProfile(removed: Bool = false) async {
         guard let store else { return }
-        await store.attempt("messages.profileResend") { db -> Void in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }
+        if session?.profileAnnounceOwed != true {
+            session?.profileAnnounceOwed = true
+            saveSession()
+        }
+        guard await store.attempt("messages.profileResend", { db -> Void in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }) != nil else {
+            Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                if await self?.session?.profileAnnounceOwed == true { await self?.announceProfile(removed: removed) }
+            }
+            return
+        }
+        session?.profileAnnounceOwed = nil
+        saveSession()
         let conversations = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0") }) ?? []
         for c in conversations.compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c, removed: removed) }
     }

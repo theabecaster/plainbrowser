@@ -842,13 +842,17 @@ extension MessagesEngine {
     /// whose keys are gone is final; no answer throws, so the record waits (review N8).
     private func historySender(_ account: ID16, _ device: ID16) async throws(APIError) -> HistorySender {
         if let key = await pin(of: account)?.historicalDeviceKey(device) { return .key(key) }
+        // A pin fetched but not stored is no refusal: the record waits, as for no answer, and
+        // this account is fetched again on the next pass.
+        let failures = trustWriteFailures
+        defer { if trustWriteFailures != failures { historyRefreshed.remove(account) } }
         if !historyRefreshed.contains(account) {
             historyRefreshed.insert(account)
             do { try await refreshDevices(account) } catch {
                 if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
                 // A refusal about the account itself (404: no such account, or one deleted
                 // more than 90 days ago whose keys the server removed).
-                if trust[account] == nil { return .gone }
+                if trust[account] == nil, trustWriteFailures == failures { return .gone }
             }
             if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
             if var t = trust[account] {
@@ -877,6 +881,10 @@ extension MessagesEngine {
                     }
                 }
             }
+        }
+        if trustWriteFailures != failures {
+            retryHistoryAfterWriteFailure(flush: false)
+            throw .transport
         }
         // No pin after this pass's fetch: the server refused it (an unknown outcome throws).
         guard let t = trust[account] else { return .gone }

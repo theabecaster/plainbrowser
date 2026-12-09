@@ -701,6 +701,7 @@ extension MessagesEngine {
     /// bootstrap): a fetch that failed for want of the network throws, so the row waits and is
     /// tried again (review M6). An account the server refuses stays without a pin.
     func requirePins(_ accounts: some Sequence<ID16>) async throws(APIError) {
+        let failures = trustWriteFailures
         for account in Set(accounts) where await pin(of: account) == nil {
             do { try await refreshDevices(account) } catch {
                 // No answer, a server error, a rate limit or a session to renew: wait. A refusal
@@ -708,6 +709,8 @@ extension MessagesEngine {
                 if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
             }
         }
+        // A pin fetched but not stored is no refusal: the row waits, as for no answer.
+        if trustWriteFailures != failures { throw .transport }
     }
 
     /// The conversation's chain: cached, else rebuilt from the stored commits.

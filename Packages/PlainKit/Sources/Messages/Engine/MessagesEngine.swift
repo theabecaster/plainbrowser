@@ -78,6 +78,9 @@ struct StoredSession: Codable, Sendable, Equatable {
     var ended: MessagesSessionEnd?
     /// The prekeys of the enrollment request in flight (`enrollmentKey`).
     var enrollmentPrekeys: [SavedPrekey]?
+    /// A new name or photo that every conversation is still owed (`announceProfile`): its write
+    /// failed, or the run ended first. Kept here, beside the name, so it outlives the run.
+    var profileAnnounceOwed: Bool?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").

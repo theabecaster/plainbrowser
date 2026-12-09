@@ -391,6 +391,14 @@ extension MessagesEngine {
             else { continue }
             await reconcileTrust(a, key: key, verified: entry["verified"] as? Bool ?? false, auto: entry["auto"] as? Bool ?? false)
         }
+        // Keys verified here that the account never heard of (their note was not stored, or the
+        // run ended first): the account hears them now. Usually none, one small read.
+        let named = Set(((record["trust"] as? [String: Any]) ?? [:]).keys)
+        let verifiedHere = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM contact WHERE key_state = 1") }) ?? []
+        for account in verifiedHere where !named.contains(account) {
+            guard let a = ID16(uuidString: account), a != own?.account else { continue }
+            await noteTrustChoice(a)
+        }
         await publishAll()
     }
 

@@ -13884,9 +13884,12 @@ Chrome say so and let the user open it. Owner approved the audit items, 2026-12-
   reported: there is nothing to show. Only http(s) and blob addresses are kept, at most
   `FixedChoices.popupMaxURLLength`. It must run in the page's world to see the page's calls; a
   page that posts its own report can only make Plain offer a window the page could have asked the
-  user to open anyway. Every frame, from document start. WebKit's 2022 change (bug 236254)
-  permits Apple Pay with injected scripts; the audit's Apple Pay device check covers this script
-  too.
+  user to open anyway. Every frame, from document start. It leaves Apple Pay on: WebKit
+  dropped the rule that injected scripts disable Apple Pay in 2022, for the page world too
+  (docs/research/notes.md, "Apple Pay and injected scripts"); the audit's Apple Pay device check
+  covers this script as well. A page can see the wrapper or replace `window.open` itself; then
+  its refusals go unsaid, as before this change, and a forged report can only offer a window the
+  page could have asked the user to open anyway.
 - **One notice per page load** (`PagePopups`): "Pop-up blocked" (or "3 pop-ups blocked"), Open.
   The toast's place and time (4 s), so it never covers the page's own controls longer. Later
   refusals on the page are counted silently; the notice comes back only for one held back within

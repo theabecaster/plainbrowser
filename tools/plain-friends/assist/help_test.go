@@ -131,3 +131,23 @@ func TestHelpJSONAndDirSource(t *testing.T) {
 		t.Fatal("default line")
 	}
 }
+
+// The shipped bundle is language first, with small talk nested (scripts/help-build.sh).
+func TestParseHelpJSONLanguageFirst(t *testing.T) {
+	data := []byte(`{"build": 3, "articles": [{"id":"a","title":"A","keys":{"en":["a"],"es":[]},"place":null,"kind":"howto","since":0,"answer":{"en":"A.","es":"A."},"body":{"en":"A.","es":""}}],
+	 "phrases": {"en": {"safety": ["hurt me"], "smalltalk": {"thanks": ["thanks"]}}, "es": {"safety": ["hacerme daño"]}},
+	 "lines": {"en": {"offTopic": "Only Plain.", "safety": "Get help."}, "es": {"offTopic": "Solo Plain."}}}`)
+	h, err := ParseHelpJSON(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Line("offTopic", "es") != "Solo Plain." || h.Line("safety", "en") != "Get help." {
+		t.Fatalf("lines %v", h.Lines)
+	}
+	if !h.matchesPhrase("danger", "en", "they said they would hurt me") || !h.matchesPhrase("danger", "es", "va a hacerme daño") {
+		t.Fatalf("phrases %v", h.Phrases)
+	}
+	if len(h.Phrases["thanks"]["en"]) != 1 {
+		t.Fatalf("small talk %v", h.Phrases)
+	}
+}

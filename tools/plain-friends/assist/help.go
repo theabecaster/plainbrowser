@@ -76,7 +76,30 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 	}
 	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings,
 		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}}
+	// The shipped bundle (scripts/help-build.sh) is language first: phrases[lang][group] with
+	// small talk nested one level (phrases[lang]["smalltalk"][group]) and lines[lang][key]. Older
+	// and hand-made bundles are group first: phrases[group][lang], lines[key][lang] or a string.
 	for name, v := range raw.Phrases {
+		if isLang(name) {
+			var groups map[string]json.RawMessage
+			if json.Unmarshal(v, &groups) != nil {
+				continue
+			}
+			for group, gv := range groups {
+				var list []string
+				if json.Unmarshal(gv, &list) == nil {
+					addPhrases(h, group, name, list)
+					continue
+				}
+				var nested map[string][]string
+				if json.Unmarshal(gv, &nested) == nil {
+					for inner, list := range nested {
+						addPhrases(h, inner, name, list)
+					}
+				}
+			}
+			continue
+		}
 		var byLang map[string][]string
 		if json.Unmarshal(v, &byLang) == nil {
 			h.Phrases[name] = byLang
@@ -88,6 +111,18 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 		}
 	}
 	for name, v := range raw.Lines {
+		if isLang(name) {
+			var byKey map[string]string
+			if json.Unmarshal(v, &byKey) == nil {
+				for key, line := range byKey {
+					if h.Lines[key] == nil {
+						h.Lines[key] = map[string]string{}
+					}
+					h.Lines[key][name] = line
+				}
+			}
+			continue
+		}
 		var byLang map[string]string
 		if json.Unmarshal(v, &byLang) == nil {
 			h.Lines[name] = byLang
@@ -98,8 +133,22 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 			h.Lines[name] = map[string]string{"en": s}
 		}
 	}
+	// The bundle calls the danger list "safety"; the checks below read "danger".
+	if h.Phrases["danger"] == nil && h.Phrases["safety"] != nil {
+		h.Phrases["danger"] = h.Phrases["safety"]
+	}
 	h.prepare()
 	return h, nil
+}
+
+// isLang reports whether a bundle key is a language code (the shipped bundle's first level).
+func isLang(key string) bool { return key == "en" || key == "es" }
+
+func addPhrases(h *Help, group, lang string, list []string) {
+	if h.Phrases[group] == nil {
+		h.Phrases[group] = map[string][]string{}
+	}
+	h.Phrases[group][lang] = append(h.Phrases[group][lang], list...)
 }
 
 // ParseHelpSeed reads docs/research/team-friend-help-seed.txt: blocks of

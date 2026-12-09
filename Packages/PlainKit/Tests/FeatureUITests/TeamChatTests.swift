@@ -28,7 +28,7 @@ import Testing
         func kinds() -> [String] { sent.compactMap { $0["t"] as? String } }
     }
 
-    static let help = HelpBundle(
+    nonisolated static let help = HelpBundle(
         build: 0,
         articles: [
             HelpArticle(
@@ -40,7 +40,7 @@ import Testing
         lines: [:]
     )
 
-    static func data() -> Data? { try? JSONEncoder().encode(help) }
+    nonisolated static func data() -> Data? { try? JSONEncoder().encode(help) }
 
     func make(_ recorder: Recorder) async -> TeamChat {
         let chat = TeamChat(

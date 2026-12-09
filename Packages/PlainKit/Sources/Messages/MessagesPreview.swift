@@ -31,6 +31,7 @@ actor PreviewBackend: MessagesBackend {
     private var drafts: [String: String] = [:]
     private var receipts = true
     private var groupMembers: [String: [GroupMember]] = [:]
+    private var groupPhotos: [String: ProfilePhotoFile] = [:]
     private var method: SignInMethod?
     private var profile = MessagesProfile()
     private var minted: [Invite] = []
@@ -543,10 +544,27 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func renameGroup(conversationID: String, name: String) throws {
+    func renameGroup(conversationID: String, name: String) throws -> Bool {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
         byID[conversationID]?.summary.title = name.isEmpty ? "Group" : name
         publishLists()
+        return true
+    }
+
+    /// The fixtures' group photos, kept as files in the temporary folder (avatars read files).
+    func setGroupPhoto(conversationID: String, jpeg: Data?) throws -> Bool {
+        guard byID[conversationID] != nil else { throw MessagesError.notFound }
+        if let jpeg {
+            let id = Crypto.sha256(jpeg).hex
+            let url = FileManager.default.temporaryDirectory.appending(path: "plain-preview-group-\(id).jpg")
+            try? jpeg.write(to: url, options: .atomic)
+            groupPhotos[conversationID.lowercased()] = ProfilePhotoFile(url: url, id: id)
+        } else {
+            groupPhotos[conversationID.lowercased()] = nil
+        }
+        // This one photo only: the people's photos stay.
+        emit(.photo(id: ProfilePhotos.groupKey(conversationID), file: groupPhotos[conversationID.lowercased()]))
+        return true
     }
 
     func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {

@@ -71,6 +71,9 @@ public enum MessagesEntry {
         #endif
         if let scenario = requestedDesign {
             made = MessagesFixtureModel(scenario)
+            #if DEBUG
+            if let made { FixturePhotos.installGroupPhotoIfRequested(in: made.conversations) }
+            #endif
         } else {
             if service == nil, wantsFixtures { service = MessagesService.preview() }
             made = service.map { MessagesServiceModel(service: $0) }

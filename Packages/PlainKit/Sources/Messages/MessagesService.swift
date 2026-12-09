@@ -108,6 +108,8 @@ public final class MessagesService {
             if profile != value { profile = value }
         case .photos(let files):
             ProfilePhotos.shared.set(files)
+        case .photo(let id, let file):
+            ProfilePhotos.shared.put(file, for: id)
         case .unsentCount(let count):
             if unsentCount != count { unsentCount = count }
         case .codeFingerprint(let value):

@@ -67,6 +67,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | People Nearby, looking | `nearby`, `looking` | `person.wave.2`, `dot.radiowaves.left.and.right` |
 | Photo, Camera, Play, Back to a stack | `photo`, `camera`, `play`, `stack` | `photo`, `camera`, `play.fill`, `rectangle.stack` |
 | Listen to Page (the page sheet's row; the pill's glyph while it reads) | `listen`, `listenPlaying` | `headphones`; while it speaks, `headphones.circle.fill` (state in shape as well as color; not `speaker.wave.2`: the intro's music) |
+| Pop-ups (the notice's Allow Pop-ups, Site Settings' Pop-ups) | `popups` | `rectangle.on.rectangle.angled` (a window over the page; `macwindow.on.rectangle` is Other Windows) |
 | AutoFill: a saved address, a saved card, Scan Card | `address`, `card`, `scanCard` | `person.text.rectangle`, `creditcard`, `creditcard.viewfinder` |
 
 Rules:

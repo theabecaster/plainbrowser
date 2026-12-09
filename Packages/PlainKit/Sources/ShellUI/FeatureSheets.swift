@@ -356,9 +356,10 @@ nonisolated struct ShellPrivacyReportStore: PrivacyReportStoring {
 
 /// Settings > Clear History and Data: history (after the visits the shell has queued, through
 /// the one history writer), cached site icons, every site's remembered choices (permissions,
-/// desktop or mobile, zoom, blocking and cookie banners off, page appearance; docs/privacy.md),
-/// then every cookie, cache and storage entry in the website data store the web views share, then
-/// what the system holds for Plain (`cleared`). Open tabs, favorites and the reading list stay.
+/// desktop or mobile, zoom, blocking and cookie banners off, page appearance, pop-ups allowed;
+/// docs/privacy.md), then every cookie, cache and storage entry in the website data store the web
+/// views share, then what the system holds for Plain (`cleared`). Open tabs, favorites and the
+/// reading list stay.
 nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
     /// Posted on the main thread once the stored site choices are gone: the in-memory site stores
     /// and the content blocker empty themselves (`SiteStores`, `BrowserSession`), each behind its
@@ -390,6 +391,8 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         }
         // The site choices live in the main database only.
         try await database.clearSiteSettings()
+        // Pop-ups' allowed sites live in the settings table (`SiteSettings.swift`).
+        try await database.savePopupsAllowedSites([])
         await MainActor.run { NotificationCenter.default.post(name: Self.siteSettingsCleared, object: nil) }
         #if os(iOS)
         await Self.removeWebsiteData(profiles: others.map(\.0))

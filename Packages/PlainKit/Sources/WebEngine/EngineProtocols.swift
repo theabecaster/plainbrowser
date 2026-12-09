@@ -376,8 +376,9 @@ extension LinkMenuPresenter {
 }
 
 /// Everything the shell implements for the engine. `LinkMenuPresenter`, `SignInPresenter`,
-/// `SystemAccessPresenter` and `AutoFillPresenter` have defaults for every requirement.
+/// `SystemAccessPresenter`, `AutoFillPresenter` and `PopupPresenter` have defaults for every
+/// requirement.
 public typealias EngineHost = TabPresenter & JavaScriptDialogPresenter & AuthenticationPresenter
     & ExternalAppPresenter & PermissionPresenter & DownloadPresenter & LinkMenuPresenter
-    & SignInPresenter & SystemAccessPresenter & AutoFillPresenter
+    & SignInPresenter & SystemAccessPresenter & AutoFillPresenter & PopupPresenter
 #endif

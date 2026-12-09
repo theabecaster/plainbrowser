@@ -6,11 +6,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **Save-password offer (owner, 2026-12-09: "Build Plain's own store", without getting in the way of iOS Passwords):** designed and reviewed, storage layer built on branch `passwords`, nothing wired or merged. The research found that iOS 26.2+ lets an entitled browser save into the user's own password manager, which the decision did not know. Open, owner's call (D1) after the lead's device check of that system call: hand saves to iOS (recommended) or keep Plain's own store. docs/research/passwords-design.md, docs/decisions.md ("Passwords: two ways to save").
 
+- **Pop-ups held back without a tap (2026-12-09):** built on branch `popup-notice`, for the next
+  TestFlight once merged. From the feature gap audit, row 11: a page that opens a pop-up without a
+  tap gets one quiet toast, "Pop-up blocked", with Open (opens it as the page's tab); a long press
+  on Open, or Site Settings' Pop-ups, allows the site, remembered. docs/decisions.md, "Pop-ups".
 - **Inline completion: Browse for Me above the completed row (2026-12-09, branch
   `inline-completion`), owner's call, later.** While the field shows a completed address the
   Browse for Me row still sits first, above the completed page's row (the design round's minor:
   it weakens "the completed page is nearest the field"). Kept as is for now; one option is to
   fade Browse for Me while a completion shows, keeping its space.
+- **The three dots menu is getting complicated (owner, 2026-12-09):** built on branch
+  `more-menu`, for the next TestFlight once merged. More keeps every feature but shows fewer,
+  calmer blocks in one fixed order: the address row, the four tiles, one row of the page's chips
+  (Favorite, Read Later, Send, Comments), Site Settings (now with Zoom and Hide Distracting
+  Items, everything Plain remembers for the site), and the places (New Tab on a phone, History,
+  Reading List, Favorites, Settings). New Private Tab, Reopen Closed Tab and Archived Tabs moved
+  to the tabs they act on (the tabs button's long press, the switcher, the start screen).
+  docs/decisions.md, "The page sheet, simplified".
 - **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
   the device pass (the simulator has no real voice output or lock screen): the voice's rate at
   0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and
@@ -123,6 +135,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
+  branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a
+  profile pic; any member should be able to change it, along with the name." In a group's Info
+  the picture is the control (Choose Photo, Take Photo, Remove Photo, the profile's own picker and
+  crop), with the Group Name row under it; both for any member. It shows in the list, the header,
+  Info, the share pickers and notifications, end-to-end encrypted like a profile photo, with one
+  quiet line in the chat. No server change. Phones on an older build show no group photo and keep
+  the old name when a member who is no admin renames. (docs/decisions.md, "Messages: group
+  photos")
 - **Default page zoom for all sites (2026-12-09, branch `shell-fixes`):** left as it is (feature
   gap audit, row 7). A site starts at 100% and keeps the zoom you set for it. Following the
   phone's text size would zoom the whole layout, so pages at the accessibility sizes would run off

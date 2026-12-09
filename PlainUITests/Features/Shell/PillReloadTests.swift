@@ -186,7 +186,8 @@ final class PillReloadTests: XCTestCase {
         app.buttons["more"].tap()
         let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
         if site.waitFor(timeout: 2) { site.tap() }
-        let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page Appearance'")).firstMatch
+        // Captioned "Appearance" there, under the site's name (`menu.pageAppearance`).
+        let menu = app.buttons["menu.pageAppearance"].firstMatch
         XCTAssertTrue(menu.waitFor(timeout: 3), "Site Settings offers Page Appearance")
         menu.tap()
         let dark = app.buttons["pageAppearance.dark"]
@@ -356,9 +357,9 @@ final class PillReloadCaptureTests: XCTestCase {
         shot("11-long-host")
 
         // Private.
-        if more.waitFor(timeout: 2) {
-            more.tap()
-            let privateTab = app.buttons["more.newPrivateTab"]
+        if app.buttons["tabs"].firstMatch.waitFor(timeout: 2) {
+            app.buttons["tabs"].firstMatch.press(forDuration: 1)
+            let privateTab = app.buttons["menu.newPrivateTab"]
             if privateTab.waitFor(timeout: 3) {
                 privateTab.tap()
                 // Page B: "/a" typed after the article would complete to "/article".

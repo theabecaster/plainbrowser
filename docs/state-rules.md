@@ -111,8 +111,9 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
 | Side tabs in effect (Left, Right) | The sidebar's toggle: `sidebar.leading` at the bar's leading end before Back (Left), `sidebar.trailing` at its trailing end after the pill (Right); "Hide Sidebar" / "Show Sidebar" | Hides the sidebar, or brings it back at the width it last rested at (Rail during a split, a book pose or with the side pane open) | The sidebar is the tab list, so the slot toggles it rather than opening the gallery (M3 lane, D6 B); owner, 2026-12-01: "there should be a toggle that shows on the address bar to toggle it too same as the tab switcher does now". The long press keeps the tabs menu. The bar beside the sidebar is the skinny bar (below): New Tab, the mode, All Tabs and More are in the sidebar. The swipe up is off: the sidebar is the switcher. |
 
 - **The tabs items are never only behind a long press** (owner, 2026-11-26). New Private Tab,
-  Reopen Closed Tab and Archived Tabs are in More's top section in every state where they apply,
-  one visible tap away, and the start screen shows them as small shortcuts under the mark. The
+  Reopen Closed Tab and Archived Tabs are in the switcher in every state where they apply (its
+  Private side and "+", its More menu and archive notice), and the start screen shows them as
+  small shortcuts under the mark; until 2026-12-09 More carried them too (§4). The
   long press on the tabs slot is a shortcut to the same items, as Safari keeps Recently Closed
   behind a long press on its New Tab button. The Reopen toast after every close is the visible
   way back.
@@ -323,20 +324,45 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 
 ## 4. The page sheet (More, and a long press on the pill)
 
-Order is fixed (docs/ui-reference.md, "Page sheet"). Columns are states of the tab on screen.
+Order is fixed (docs/ui-reference.md, "Page sheet"; docs/decisions.md, "The page sheet,
+simplified", 2026-12-09). Columns are states of the tab on screen.
+
+**The sheet's rules** (owner, 2026-12-09: "simplify it without getting rid of features"):
+
+1. One order everywhere: address row, tiles, page chips, page rows, window chips, Leave Private,
+   Downloads, places. A block with nothing that applies drops out; nothing moves to another block
+   in another state, so the hand learns one sheet.
+2. Every item shows only in the state where it applies (the table below); nothing is dimmed for
+   being out of place, only at a limit (Back, Forward, a zoom end).
+3. At most four tiles, five chips per row (the narrowest phone's measured width). A block left
+   with one chip shows it as a full row.
+4. What acts on something else lives there: tab items with the tabs (the tabs menu, the switcher,
+   the start screen), per-site choices in Site Settings. The sheet keeps only what acts on the
+   page on screen, plus the app's places (Settings has no other touch path).
+5. No "More" inside More: only Site Settings, Other Windows and, while a page is read, Listen's
+   controls open a menu. A new page action
+   takes a tile only if it is used more than Find, Reader or Share; otherwise it is a page row
+   that shows only where it applies (Listen to Page, above Site Settings).
+6. The default sheet on a page fits the SE and the Duo's outer screen at the default text size
+   without scrolling.
+
 Layout: the address row first (Back and Forward, dimmed at a limit; the host, a tap edits the
 address, with the window's profile under it once there are two or more ("Work", and "Not
 Secure" after it on an http page); Copy Link; Reload, or Stop (`stop.circle`, never an X, which
-reads as closing the sheet) while loading); then at most four captioned tiles: Find on Page, Show Reader,
-Translate Page (or Show Original, captioned "Translated"), and Share last; a tile whose mode is on (Hide Reader, Show Original) shows in the accent; then Send in Plain; then Listen to Page (its controls while this page is read); then keeping the page as one captioned row:
-Add to Favorites, Read Later (Remove from Reading List once saved) and Site Settings (a menu when
-two or more of Desktop Site, blocking, cookie banners and Dark Pages apply; a choice there closes
-the sheet); then Zoom (− % +), Save PDF to Files, the pane items, Downloads; then the tabs items
-(New Tab first where the bar has no "+": the phone bar, on a page, `ControlRules.moreNewTab`; then
-New Private Tab, Reopen Closed Tab, Archived Tabs) as captioned chips when two or more apply,
-and History, Reading List, Favorites and Settings as a row of four. Print and
-Save as PDF are in the share sheet (Share), as in Safari and Chrome. The whole sheet fits the
-Duo's outer screen. Without a page (the start screen) it holds the rows from the pane items on.
+reads as closing the sheet) while loading); then at most four captioned tiles: Find on Page, Show
+Reader, Summarize Page or Translate Page (or Show Original, captioned "Translated"), and Share
+last; a tile whose mode is on (Hide Reader, Show Original) shows in the accent; then the page's
+chips: Add to Favorites, Read Later (Remove from Reading List once saved), Send in Plain ("Send")
+and Site Comments ("Comments"); then the page's rows: Listen to Page on an article (while this
+page is read, the same row is its controls), Site Settings (Zoom, Hide Distracting Items, Desktop Site, blocking,
+cookie banners, Page Appearance captioned "Appearance" under the site's name, permissions; a
+choice closes the sheet, a zoom step keeps it open and redraws it),
+Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
+Pane, Other Windows) where a wide screen has them; then Leave Private on a private tab;
+Downloads; then the places: New Tab first where the bar has no "+" (the phone bar, on a page,
+`ControlRules.moreNewTab`), History, Reading List, Favorites and Settings. Print and Save as PDF
+are in the share sheet (Share), as in Safari and Chrome. Without a page (the start screen) it
+holds the rows from the window's chips on.
 
 | Item | Start | Loading | Loaded | Failed / offline | Crashed | Reader open | Notes |
 |---|---|---|---|---|---|---|---|
@@ -349,24 +375,26 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Translate Page / Show Original | — | Show Original while translated | Translate Page when the page's language is one the user doesn't read and the device can translate it; Show Original while translated | — | — | Translate Page on a foreign page; Show Original while translated (acts on the article and the page) | Subtitled with the pair ("French to English"), "Translating…" while the first text is on its way. The tab keeps translating its next pages in that language until Show Original. The reader follows the page's translation; its meta-line site name is never translated. One toast the first time ever a foreign page shows, then only the menu. |
 | Print, Save as PDF (share sheet) | — | — | shown (http(s) or a PDF; Save as PDF not on a PDF, which has Save PDF to Files) | — | — | shown (prints the article) | In the share sheet as Plain's own actions, wherever Share opens it (page menu, the inner screen's Share button). Nothing finished to print while loading; an error page is Plain's message, not the site's. |
 | Add to Home Screen (share sheet) | — | shown | shown | shown (the address tried) | shown | shown (the page) | Wherever Share opens on an http(s) address, never in a private tab. The system's own action (`SFAddToHomeScreenActivityItem`), as in Safari and Chrome: the page's title as the name, the site's icon. Never in a private tab: an icon is a lasting trace of the page. docs/decisions.md, "Add to Home Screen". |
-| Hide Distracting Items ("Hide Items" chip in the keep row) | — | — | web page | — | — | — | Safari's page menu item. Once the site has hidden items the chip shows in the accent ("Hidden") and opens a menu: Hide More Items, Show Hidden Items (with the count). Picking: the bar stands aside as for Find and a glass bar takes the bottom: Cancel, "Tap Items to Hide" (then "2 Items Hidden"), Done. Ends as Done when the page leaves the screen (another tab, page, the switcher, the reader, a sheet, the lock); Escape cancels. Remembered per site, app-wide like every per-site choice; private tabs: for the private session only. Clear History and Data forgets them. |
+| Hide Distracting Items (Site Settings, under Zoom) | — | — | web page | — | — | — | Safari's page menu item. Once the site has hidden items it is Hidden Items, a submenu ("2 items"): Hide More Items, Show Hidden Items (with the count). Picking: the bar stands aside as for Find and a glass bar takes the bottom: Cancel, "Tap Items to Hide" (then "2 Items Hidden"), Done. Ends as Done when the page leaves the screen (another tab, page, the switcher, the reader, a sheet, the lock); Escape cancels. Remembered per site, app-wide like every per-site choice; private tabs: for the private session only. Clear History and Data forgets them. |
 | Full Page (the screenshot editor, not a menu item) | — | — | web page | — | — | shown (the article) | `ControlRules.fullPage`: what finished loading; none on a PDF, the switcher, a sheet or the private lock; the focused pane in a split. |
 | Share, Copy Link | — | shown | shown | shown (the address tried) | shown | shown (the page's address) | |
-| Zoom row (magnifier −, %, magnifier +) | — | shown | shown; − / + dim at the ends; the % always in ink, a tap resets it, no tap at 100 % | — | — | — | Zoom acts on the page, which is hidden under the reader. VoiceOver hears the row as "Zoom". |
+| Zoom (Site Settings' first row: magnifier −, %, magnifier +) | — | shown | shown; − / + dim at the ends; the % always in ink, a tap resets it, nothing at 100 % | — | — | — | Zoom acts on the page, which is hidden under the reader. Remembered per site, so it lives with the site's other remembered choices; a step keeps the menu open and shows the new size (⌘+ ⌘− ⌘0 as before). VoiceOver hears "Zoom, 100%" on the percent. |
 | Desktop Site (checked while on) | — | http(s) | http(s) | http(s) | — | — | A remembered Desktop Site choice can be why a page fails, so the switch back stays (it retries the load). Under the reader it would act out of sight. Site Settings' items are named for the thing they control and checked while it is on; a tap switches it (clarity audit 20). Checked when the page that shows is the desktop site (set when a page commits, corrected for a page from the back-forward cache), so after a fold it reads what the page is, not what the next page will be. A choice is remembered for the site and wins over the fold (§7). |
 | Content Blocking (checked while on) | — | http(s) | http(s) | http(s) (blocking can cause the failure) | — | — | Applies by reloading. Private tabs: shown, kept for the private session only (never saved; a site a private tab has not decided follows the regular choice). Off for a site stops ad and tracker blocking; the cookie list follows Cookie Banner Blocking. |
 | Open Blocked Pages (Site Settings, under Content Blocking) | — | on a site where the user chose Open Anyway, blocking on | on a site where the user chose Open Anyway, blocking on | — | — | — (Site Settings is not under the reader) | Checked while the site is remembered; a tap forgets it and reloads, so a blocked page shows its error page again. Absent everywhere else: nothing to undo. Private tabs: the private session's choice (`ContentBlocker.openPageAnyway`; docs/decisions.md, "Open Anyway on a page Plain blocked"). |
 | Privacy Report (Site Settings, under Content Blocking) | — | when a tracker was blocked on this page | when a tracker was blocked on this page | — | — | — (Site Settings is not under the reader) | Subtitle "3 trackers blocked". Hidden at 0 and where blocking is off for the site: nothing to report (a page with no trackers is the normal case, not news). Opens the page's report (the trackers by domain); in a regular tab its "Last 30 Days" row opens the 30-day report, which a private tab never shows. Private tabs: the page's count shows, kept in memory only, never stored. The count is honest: only loads Plain's rules blocked for certain (docs/decisions.md, "Privacy Report"). |
 | Cookie Banner Blocking (checked while on) | — | http(s) | http(s) | — | — | — | In Site Settings. Applies by reloading. Private tabs: shown, kept for the private session only. Off for a site stops answering its banner and leaves the EasyList Cookie List out (its own compiled list), while ad and tracker blocking stays. |
 | Page Appearance (Site Settings, a submenu) | — | as Loaded | On every web page, in any colors of Plain's: the control's menu (Dark, Light, Off; Use for All Sites) | — | — | — | The way in while the pill shows no control (the page as made). Hidden on error pages and under the reader. Private tabs: shown, kept for the private session only, never the default. |
+| Pop-ups (Site Settings; checked while allowed, subtitle Allowed or Blocked) | — | as Loaded | While the site is allowed, or once this page load held one back (`PagePopups.showsSiteSetting`); before the permissions | — | — | — | A site that never tried has no row, as a permission it never asked for. A tap allows or takes it back from the next pop-up on, without a reload. Allowed, the site's own pop-ups open by themselves as its child tabs, at most `FixedChoices.popupsOpenedPerPage` per page load, and never take the screen from a page out of sight (a background tab's wait beside it in the list). Private tabs: read through the regular choice, their own kept for the private session only. Not synced, as no site choice is; Clear History and Data forgets it. |
 | Site permissions (Camera, Microphone, Location, Motion) | — | as Loaded | In Site Settings, only the permissions this site asked for, each with its value: Allowed (checked), Not Allowed Here, Off in Settings (iOS has it off for Plain: a tap opens Settings), Restricted (Screen Time: dimmed) | — | — | — | Read when the page commits, so the menu lists them at once. Allowed and Not Allowed switch with a tap; taking one back reloads the page. A site that asked while the feature was off for Plain (WebKit refused it, nobody was asked) still gets its row, Off in Settings, for the session. A site that never asked has no row. Private tabs: their own answers, for the private session only. |
 | Add to / Remove from Favorites | — | — | recordable page | — | — | shown (the page's address) | A page that never loaded is not a favorite. |
 | Read Later / Remove from Reading List | — | — | recordable page | — (≠ its saved copy opens instead, below) | — | shown (the page's address; on a saved copy: Remove) | Same predicate as Add to Favorites (`ControlRules.readLater`). Saves the article as a reader copy when the readerable check said yes, else the link. Follows Add to Favorites. |
 | Saved copy (reader over the error) | — | — | — | when the failed page is in the reading list with a copy and the failure is the network's (offline, host not found, not answering, timed out; not a certificate error) | — | it is the reader | Automatic, no switch (`ControlRules.opensSavedCopy`). Back or Hide Reader shows the error and Try Again. |
-| Open in Other Pane | — | Duo split possible | Duo split possible | — | — | — | Only where width and height are both regular (plan, section 6). Not while the side pane is open (it holds the second pane's place). A split pairs one mode and one profile (D9): never offered for a tab of another profile, a drop of one on a pane is not taken, and it never moves the window to another profile (F14). With no other tab to keep the first pane, it keeps an empty tab (a split's empty pane is a tab, never nil). |
-| Swap Panes, Close Pane | while a split shows | ← same | ← | ← | ← | ← | Not while the side pane covers the second pane. |
-| Show / Hide Side Pane | where the side pane can show | ← same | ← | ← | ← | ← | The top bar's screens only (the Duo's inner screen, both size classes regular). Hide while it is open. Start screen too: History is useful there. |
-| New Private Tab, Reopen Closed Tab, Archived Tabs (top section) | New Private Tab on a regular tab; on every private tab, a page too, it reads "Leave Private" (owner D2 = B, 2026-11-30; until then only on an empty private tab): an empty regular tab shows with its field (the regular fallback when it is the tab seen last), an empty private tab left goes with no trace, a private page stays in its list; New Private Tab is then the tabs menu's, the "+"'s and the New Tab chip's. Reopen Closed Tab with `closed`, never in private; Archived Tabs with `archived` | ← same | ← | ← | ← | ← | The tabs menu's other items, one visible tap away in every state (owner). Without them, closed and archived tabs could not be reached with no tab open. |
+| Open in Other Pane (window chip "Other Pane") | — | Duo split possible | Duo split possible | — | — | — | Only where width and height are both regular (plan, section 6). Not while the side pane is open (it holds the second pane's place). A split pairs one mode and one profile (D9): never offered for a tab of another profile, a drop of one on a pane is not taken, and it never moves the window to another profile (F14). With no other tab to keep the first pane, it keeps an empty tab (a split's empty pane is a tab, never nil). |
+| Swap Panes, Close Pane (window chips) | while a split shows | ← same | ← | ← | ← | ← | Not while the side pane covers the second pane. |
+| Show / Hide Side Pane (window chip "Side Pane", in the accent while open) | where the side pane can show | ← same | ← | ← | ← | ← | The top bar's screens only (the Duo's inner screen, both size classes regular). Hide while it is open. Start screen too: History is useful there. |
+| Leave Private (a row above Downloads) | — on a regular tab; on every private tab, a page too (owner D2 = B, 2026-11-30) | ← same | ← | ← | ← | ← | An empty regular tab shows with its field (the regular fallback when it is the tab seen last), an empty private tab left goes with no trace, a private page stays in its list. The way out where the strip and the sidebar have none. A row, not a chip: the places keep one row on the SE. |
+| New Private Tab, Reopen Closed Tab, Archived Tabs | not in the sheet (2026-12-09) | — | — | — | — | — | With the tabs they act on: the tabs menu (long press on Tabs), the switcher (its Private side and "+", its More menu: Reopen Closed Tab, Archived Tabs; its archive notice), the start screen's shortcuts (Private Tab, Reopen Tab, Archive: the visible way when nothing is open and the Tabs slot hides), the close toast's Reopen, ⌘⇧N, ⌘⇧T. One more tap than before from a page (Tabs, then the switcher's item), or one long press. Until 2026-12-09 they were the sheet's tab chips ("one visible tap away", owner 2026-11-26); the switcher keeps them visible, so the long press is still never the only way. |
 | Downloads | while the Downloads list has a row (running, or finished this launch or an earlier one while its file exists) | ← same | ← | ← | ← | ← | Subtitle "1 in progress" while one runs. Clear List empties it and the row goes. |
 | Reading List | shown | shown | shown | shown | shown | shown | Above the History row. Always there, like History: its empty state says how to fill it. Dims while the database opens. |
 | History, Favorites, Settings | shown | shown | shown | shown | shown | shown | Dim only in the first moments while the database opens. History opens in the side pane where the pane can show, a sheet elsewhere. |
@@ -617,6 +645,7 @@ can get annoying"; `docs/research/lobby-music.md`).
 | Camera / Microphone / Location is off for Plain — Settings | The page on screen asked for a feature iOS has off for Plain (WebKit denied it without asking). Once per site until the switch changes, in memory only; never right after the user said no in iOS's own prompt (that page was already loaded without the watch). "Location Services are off" when they are off for the phone. Screen Time: "… is restricted", no button. Never for background tabs. |
 | Saving to Photos is off for Plain — Settings | Save Image while Photos is off for Plain: every time (the user's own action), with the "nothing there" haptic. Screen Time: no button. |
 | Page Appearance suggestion (a card: "Page Appearance", "Show every website dark, even ones made only in light?", No Thanks / Use Dark; in Plain's light colors over a dark-only page the mirror: "Show every website light, even ones made only in dark?", No Thanks / Use Light) | The page on screen could be converted (`available`): made only in light while Plain's colors are dark, or made only in dark while they are light (never a page that is dark for what it shows: a player, a map, a gallery, an editor), no page appearance chosen yet, 2 s after it was checked, if still the same page, the bar whole, the settings read, a regular tab, nothing else up (keyboard, sheet, gallery, reader, Find, another toast). Above the pill at the bottom, under it in the top bar. Gone after 8 s (not while VoiceOver runs), or at once on a navigation, a tab or pane-focus change, a sheet, the keyboard, the bar collapsing, a layout change or another toast. Use Dark (or Use Light) makes it the default page appearance and never touches Plain's own Appearance; No Thanks is final, for both wordings; untouched, it shows again on another site in a later session. Any page appearance chosen anywhere also ends it. `DarkPagesSuggestion`. |
+| Pop-up blocked — Open ("3 pop-ups blocked" once several were); a long press on Open: Allow Pop-ups (the site's name under it) | The page on screen tried to open a window without a tap and the browser refused it (WebKit's own judgement of a tap: `javaScriptCanOpenWindowsAutomatically` off; Plain hears of it through `PopupWatch`). Once per page load: later ones are counted, not said, unless one comes within 5 s of a tap on the page (`FixedChoices.popupRetellAfterTap`: the user may be waiting for what the tap asked for). Above the pill at the bottom, under it in the top bar, the toast's place; a toast's time (`FixedChoices.toastDuration`, 4 s), not while its menu is open. Open opens the one the notice spoke for as the page's child tab, with its opener (a sign-in needs it), and only that one; the rest are let go. Allow Pop-ups (offered only for a pop-up of the page's own site) remembers the site (Site Settings' Pop-ups) and opens that one too. No haptic: nothing the user did was refused. Signposts `popup.held`, `popup.notice`, `popup.open`. docs/decisions.md, "Pop-ups". | For a tab not on screen, under a sheet, the gallery or an alert (the next one asks again); for a blank window (`window.open()` with no address) or an address that is not a web page's or a blob the page made; for a site the user allowed, while under `FixedChoices.popupsOpenedPerPage` (3) per page load: those open by themselves, from the site's own frames only (a frame of another site is held back as anywhere). |
 | Passkeys aren't available in Plain yet. Use your password. | A page on screen asked for a passkey and Plain refused it (no web-browser entitlement yet, so WebKit would too). Once per site per launch; never for silent (conditional) requests or background tabs. Never in the TestFlight app since the entitlement (2026-12-02): only Plain Dev, which signs without it (`WebBrowserEntitlement`), shows it. |
 
 ### Links that belong to an app (docs/research/app-links.md)
@@ -711,6 +740,29 @@ hidden behave exactly as before.
 Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.show`,
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
 `messages.hidden.ask` (interval).
+
+### Messages: group photos (2026-12-09, group-photo lane)
+
+Rules: docs/decisions.md, "Messages: group photos". Code: `GroupPhotoControl`,
+`MessagesEngine+GroupPhoto`.
+
+| What | Shows when | Never |
+|---|---|---|
+| A group's photo in an avatar (list row, pinned tile, search, the header, Info, Send in Plain, the Share sheet, a notification) | The group has one, this phone has fetched it, and this account accepted the group | In a request (the glyph until Accept); for a DM (the person's own photo) |
+| The group glyph on its wash | A group with no photo, as before | |
+| The picture as a button, and "Add Photo" / "Change Photo" under it (Info) | A group, to any current member (admin or not), while the group takes changes | A DM; a group this account left or was removed from; a group that can't be verified |
+| Choose Photo, Take Photo | The menu, always (Take Photo only with a camera) | |
+| Remove Photo | The menu, while the group has a photo | With none |
+| The picked photo (for Remove Photo, the photo that goes), dimmed, with a spinner | From Choose in the crop circle (or Remove Photo) until the group has the change or it failed | Afterwards |
+| The photo menu, enabled | No change is on its way | While one is (one at a time) |
+| "You're offline. The photo didn't change." / "Couldn't change the photo." | Under the picture after a change that could not be sent, until the next try or the sheet closes | A toast or an alert |
+| "The photo changes once it's sent." | Under the picture when a change is still on its way after 20 s, until the next try or the sheet closes | When it failed or landed |
+| The Group Name row (Info) | A group, to any current member | A DM; a group that takes no changes |
+| "… changed the group photo." / "… removed the group photo." | Once in the conversation, where it happened; several in a row by one person as one line | For the same photo sent again; as unread; as the list's preview |
+| Add People, Remove, admin marks | Admins only, as before | |
+
+Signposts: `messages.groupPhoto.menu` (event), `messages.groupPhoto.load`,
+`messages.groupPhoto.crop`, `messages.groupPhoto.set` (intervals).
 
 ### Messages safety (2026-12-05, msg-safety lane)
 
@@ -927,7 +979,8 @@ tab leaves, or Safari's empty tab overview text. The rules above do not depend o
 
 Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
 
-- **The page sheet's row** ("Site Comments" over the host, after Zoom): a regular tab whose page
+- **The page sheet's chip** ("Comments", after Send; VoiceOver "Site Comments"; a full row
+  until 2026-12-09): a regular tab whose page
   is loaded, or whose Reader is open, and whose address has a thread (`CommentHost.key`: web
   schemes, default port, a public host; `www.` folds). Hidden in private tabs, on the start
   screen, while loading, on failed and crashed pages, on pages without a key, and in a window
@@ -1011,7 +1064,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Messages button (the bar's) | See "Every bar control". A tap: the Passport signed out, else Messages (the pane on wide screens); while Messages is on screen, back to the page. The page sheet's chip, the pill's glyph and the start screen's shortcut are gone (2026-12-07) | `messages.entry` ("bar"), then `messages.open` |
 | A link or card in a thread beside the page (the pane) | Opens in a new tab in the page. With the pane wider than Narrow or at the whole width, the pane steps down to Narrow on the divider's spring (the user's resize is the undo); already Narrow (or a split's one rest), the page comes out from under the pane: 28 pt and from 60 % opacity, `Motion.surfaceArrive` (Reduce Motion: the fade alone). Owner, 2026-12-07: "if I'm full screen chat I don't even realize it went" | `messages.linkBeside` ("narrowed", "arrival") |
 | Messages section (side pane, fourth segment) | The side pane can show and the app has Messages | `messages.open` |
-| Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation. The sheet: the page's card, a search field, then the people grid of the share sheet above (the same faces, sizes and rules, most recent first, a pinned chat not moved up); "Add a message" and Send rise from the bottom once someone is picked. Opens at 72% of the screen's height (full at the accessibility sizes). No row of other actions under the grid: Copy Link and Share sit beside Send in Plain wherever it opens | `messages.sendPage`, `messages.sendPage.sent`, `messages.share.pick`, `messages.share.search` |
+| Send in Plain (page sheet chip "Send", beside Favorite and Read Later; a row until 2026-12-09) | A regular page that can be shared, not private, with at least one conversation. The sheet: the page's card, a search field, then the people grid of the share sheet above (the same faces, sizes and rules, most recent first, a pinned chat not moved up); "Add a message" and Send rise from the bottom once someone is picked. Opens at 72% of the screen's height (full at the accessibility sizes). No row of other actions under the grid: Copy Link and Share sit beside Send in Plain wherever it opens | `messages.sendPage`, `messages.sendPage.sent`, `messages.share.pick`, `messages.share.search` |
 | Done (list) | Full screen only; the pane has its own close | `messages.close` |
 | New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
 | New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |

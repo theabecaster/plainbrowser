@@ -34,6 +34,24 @@ These are the key facts from seven research reports, kept for builders. The plan
 - **iOS 27.2:** a device-only `WKWebView` safe-area regression is reported (forum 853762).
 - **SwiftUI `WebPage` lacks:** a `createWebViewWith` hook, a `WKDownload` delegate, a media permission callback, `interactionState`, `takeSnapshot` and scroll-view access. This is why we use `WKWebView`.
 
+## Apple Pay and injected scripts (checked 2026-12-09, popup-notice lane)
+
+- The 2019 rule (WebKit blog, "Apple Pay in WKWebView"; bug 197751: Payment APIs disabled in
+  web views with injected user scripts) is gone. WebKit commit aa041a623cf4 (247095@main,
+  2022-02-10, bug 236254, "Permit simultaneous Apple Pay and script injection") deleted
+  `Document::hasEvaluatedUserAgentScripts`, `PaymentCoordinator::shouldEnableApplePayAPIs` and
+  `setApplePayIsActiveIfAllowed`, and `PaymentSession::enabledForContext`, and renamed the API
+  tests to `UserScriptAtDocumentStartDoesNotDisableApplePay`,
+  `UserScriptAtDocumentEndDoesNotDisableApplePay` and
+  `UserAgentScriptEvaluationDoesNotDisableApplePay`, expecting the APIs available. Those tests
+  inject with `initWithSource:injectionTime:forMainFrameOnly:`, which runs in the page world.
+- WebKit `main` (PaymentCoordinator.cpp last changed 2026-12-02) has no script check left: a
+  page-world or an isolated-world WKUserScript, or `evaluateJavaScript`, leaves Apple Pay on.
+  Not yet seen on a device with a Wallet card (feature gap audit, section 1).
+- No public API reports a window WebKit refused (iOS 27.2 SDK: nothing in `WKUIDelegate`,
+  `WKPreferences`, `WKWebpagePreferences`), and `javaScriptCanOpenWindowsAutomatically` lives on
+  the `WKPreferences` every web view's configuration shares.
+
 ## Browser edge cases: open-source references
 
 - **firefox-ios (MPL-2.0):**

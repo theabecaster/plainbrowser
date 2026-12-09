@@ -241,6 +241,30 @@ actor MessagesEngine: MessagesBackend {
     var photoUploading = false
     /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
+    /// Groups whose photo this device is sending again right now (`repeatGroupPhoto`).
+    var groupPhotoRepeats: Set<String> = []
+    /// This device's changes to a group's photo or name that are waited on right now
+    /// (`groupChangeLanded`), and the ones of them the server refused.
+    var groupChangesWaiting: Set<ID16> = []
+    var groupChangesRefused: Set<ID16> = []
+    /// Attachments this device uploaded for a group's photo, with the picture each was uploaded
+    /// as: only these are taken from this device's own file when their change comes back
+    /// (another member's ref is downloaded and opened, so a ref that does not hold the picture
+    /// is never kept). An entry leaves when its change lands, is refused, or was never queued.
+    var groupPhotoUploads: [ID16: Bytes32] = [:]
+    /// `publishAll` (its pump): the number of the newest call, the newest call a finished round
+    /// covered, the task running rounds, and the calls waiting with the number each waits for.
+    var publishRequested: UInt64 = 0
+    var publishCovered: UInt64 = 0
+    var publishPump: Task<Void, Never>?
+    var publishWaiters: [(target: UInt64, done: CheckedContinuation<Void, Never>)] = []
+    /// Tests only: called in each round of `publishAll` before its read (false: the read fails)
+    /// and between its read and its lists going out.
+    var publishHook: (@Sendable (PublishStage) async -> Bool)?
+    func setPublishHook(_ hook: (@Sendable (PublishStage) async -> Bool)?) { publishHook = hook }
+    /// Tests only: called in a sweep between its read of what names the files and its removals.
+    var sweepHook: (@Sendable () async -> Void)?
+    func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.
@@ -699,4 +723,12 @@ actor MessagesEngine: MessagesBackend {
         guard let session, session.enrolled, !session.invalid else { return nil }
         return token
     }
+}
+
+/// Where a round of `publishAll` is (its test hook).
+enum PublishStage: Sendable { case beforeRead, afterRead }
+
+/// Whether the running task is inside a round of `publishAll`.
+enum PublishRound {
+    @TaskLocal static var inside = false
 }

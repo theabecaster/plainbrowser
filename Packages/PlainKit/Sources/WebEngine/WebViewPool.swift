@@ -109,6 +109,8 @@ public final class WebViewPool {
     /// Whether a wide pane gets desktop sites without a site's choice (not on an iPhone).
     let widePanesGetDesktop: Bool
     private let pageZooms: any SitePageZoomStore
+    /// The sites the user let open pop-ups by themselves (`WebViewPool+Popups`).
+    private let popupStore: any SitePopupStore
     private let darkPages: any PageAppearanceStore
     /// The items hidden per site (Hide Distracting Items), the app's.
     let hiddenItems: any HiddenItemsStore
@@ -281,6 +283,7 @@ public final class WebViewPool {
         downloadDirectory: URL? = nil,
         downloads: DownloadCoordinator? = nil,
         pageZooms: any SitePageZoomStore = InMemorySitePageZoomStore(),
+        popups: any SitePopupStore = InMemorySitePopupStore(),
         passkeysEnabled: Bool = FixedChoices.passkeysEnabled && WebBrowserEntitlement.isPresent,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
         hiddenItems: any HiddenItemsStore = InMemoryHiddenItemsStore(),
@@ -303,6 +306,7 @@ public final class WebViewPool {
         self.permissionStore = permissionStore
         self.contentModes = contentModes
         self.pageZooms = pageZooms
+        popupStore = popups
         self.darkPages = darkPages
         self.hiddenItems = hiddenItems
         // What the first pages get (the launch copy): a later change is told against it.
@@ -420,6 +424,8 @@ public final class WebViewPool {
     /// sites where it is off.
     private func installScripts(in controller: WKUserContentController, isPrivate: Bool) {
         controller.addUserScript(UserScripts.preconnect)
+        // Pop-ups the browser refuses for want of a tap; its handler is added by the tab's `Slot`.
+        controller.addUserScript(PopupWatch.script)
         UserScripts.pressScripts(allowsSynthetic: allowsSyntheticPresses).forEach(controller.addUserScript)
         // Its message handler is added by the tab's `Slot`, which receives the reports, like dark pages'.
         controller.addUserScript(UserScripts.media)
@@ -1227,6 +1233,11 @@ public final class WebViewPool {
         slots[tab.id]?.container != nil
     }
 
+    /// Whether `tab`'s page is in a pane on screen now.
+    public func isOnScreen(_ tab: Tab) -> Bool {
+        isAttached(tab)
+    }
+
     /// Sets the page appearance of the tab's site (the control in the pill, Site Settings), or
     /// clears it (nil: the site follows the default); remembered like the other per-site choices
     /// (a private tab's for its session only). Applies to the pages on screen at once, without a
@@ -1713,15 +1724,16 @@ public final class WebViewPool {
 
     /// The per-site stores a tab reads and writes: the persistent ones, or for a private tab
     /// in-memory ones for this private session (reading falls back to the persistent choices).
-    private func siteChoices(for tab: Tab) -> SiteChoices {
+    func siteChoices(for tab: Tab) -> SiteChoices {
         guard tab.isPrivate else {
-            return SiteChoices(contentModes: contentModes, pageZooms: pageZooms, permissions: permissionStore)
+            return SiteChoices(contentModes: contentModes, pageZooms: pageZooms, permissions: permissionStore, popups: popupStore)
         }
         if let privateSiteChoices { return privateSiteChoices }
         let choices = SiteChoices(
             contentModes: LayeredContentModeStore(base: contentModes),
             pageZooms: LayeredPageZoomStore(base: pageZooms),
-            permissions: InMemorySitePermissionStore()
+            permissions: InMemorySitePermissionStore(),
+            popups: LayeredPopupStore(base: popupStore)
         )
         privateSiteChoices = choices
         return choices
@@ -1933,7 +1945,9 @@ public final class WebViewPool {
     /// `createWebViewWith`: a popup, `window.open` or `target=_blank`. The new web view must use
     /// the configuration WebKit passes in, or `window.opener` breaks. It gets its own controller.
     func openChild(configuration: WKWebViewConfiguration, from opener: Tab) -> WKWebView? {
-        guard let host, popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
+        // Plain's own open of a held-back pop-up passes the page's rate limit (one child, by its gate).
+        let gate = mayOpenChild(from: opener)
+        guard let host, gate.allowed, gate.replaying || popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
         let controller = makeController(isPrivate: opener.isPrivate)
         configuration.userContentController = controller
         let webView = makeWebView(configuration: configuration, controller: controller, isPrivate: opener.isPrivate)
@@ -1942,6 +1956,7 @@ public final class WebViewPool {
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
         let slot = Slot(tab: child, webView: webView, controller: controller, pool: self)
+        slot.popups.openedByItself = gate.byItself || (self.slot(for: opener)?.popups.openedByItself ?? false)
         slot.lastUse = tick()
         slots[child.id] = slot
         child.tier = .live
@@ -1999,6 +2014,7 @@ public final class WebViewPool {
     /// the UI process) and restores in place on attach. A visible tab reloads now, or when the app
     /// is active again; only those reloads count toward the crash-loop limit.
     func webContentProcessDidTerminate(_ tab: Tab) {
+        if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
         guard let slot = slots[tab.id] else { return }
         slot.clearMediaReports()
@@ -2189,6 +2205,8 @@ extension WebViewPool {
         var translation = SlotTranslation()
         /// AutoFill: the focused form, the offer and what a sent form held (`WebViewPool+AutoFill`).
         var autoFill = SlotAutoFill()
+        /// Pop-ups the page load held back (`WebViewPool+Popups`).
+        var popups = SlotPopups()
         /// What each frame's media script last reported, by the frame's own id.
         private var frameMedia: [String: (playing: Bool, audible: Bool, pictureInPicture: Bool)] = [:]
         private var afterRestore: [(WKWebView) -> Void] = []
@@ -2213,6 +2231,7 @@ extension WebViewPool {
                 TranslationMessageHandler(slot: self), contentWorld: PageTranslation.world, name: PageTranslation.handlerName
             )
             controller.add(AutoFillMessageHandler(slot: self), contentWorld: AutoFillScripts.world, name: AutoFillScripts.handlerName)
+            controller.add(PopupMessageHandler(slot: self), contentWorld: .page, name: PopupWatch.handlerName)
             setWatchesAccess(!pool.accessWatch.isEmpty)
             observe()
             pool.installTapWatch(on: self)

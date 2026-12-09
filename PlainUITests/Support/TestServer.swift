@@ -553,6 +553,15 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
+        case "/popper":
+            // A page that opens a window by itself, a moment after it shows, with no tap
+            // (PopupNoticeTests): Plain holds it back and says so once.
+            let paragraphs = (1...30).map { "<p>Line \($0) of a page that opens a pop-up by itself.</p>" }
+            return ("200 OK", html("Plain Popper", "<h1>Popper Page</h1>" + paragraphs.joined()
+                + "<script>setTimeout(() => window.open('/popped'), 1200)</script>"))
+        case "/popped":
+            return ("200 OK", html("Plain Popped", "<h1>Popped Page</h1><p id=\"opener\"></p>"
+                + "<script>document.getElementById('opener').textContent = window.opener ? 'Has its opener' : 'No opener'</script>"))
         case "/schemes":
             let later = { (id: String) in "setTimeout(() => document.getElementById('\(id)').click(), 2500)" }
             return ("200 OK", html("Plain Schemes", """

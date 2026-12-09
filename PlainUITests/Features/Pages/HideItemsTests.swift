@@ -27,9 +27,9 @@ final class HideItemsTests: XCTestCase {
     }
 
     private func startPicking(_ app: XCUIApplication) {
-        openPageMenu(app)
+        app.openSiteSettings()
         let hide = app.buttons["menu.hideItems"]
-        XCTAssertTrue(hide.waitFor(timeout: 2), "Hide Distracting Items is in the page sheet")
+        XCTAssertTrue(hide.waitFor(timeout: 2), "Hide Distracting Items is in the page sheet's Site Settings")
         hide.tap()
         XCTAssertTrue(app.otherElements["hideItems.bar"].waitFor(timeout: 3) || app.buttons["hideItems.done"].waitFor(timeout: 1))
         XCTAssertEqual(app.staticTexts["hideItems.status"].label, "Tap Items to Hide")
@@ -70,10 +70,10 @@ final class HideItemsTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Cluttered Page"].waitFor(timeout: 10))
         XCTAssertFalse(app.webViews.staticTexts["Big Promo Box"].exists, "still hidden after a reload")
 
-        // Show Hidden Items, from the chip's menu.
-        openPageMenu(app)
+        // Show Hidden Items, from Site Settings' Hidden Items.
+        app.openSiteSettings()
         let hidden = app.buttons["menu.hiddenItems"]
-        XCTAssertTrue(hidden.waitFor(timeout: 2), "the chip opens a menu once the site has hidden items")
+        XCTAssertTrue(hidden.waitFor(timeout: 2), "Hidden Items once the site has hidden items")
         attachEveryScreen("h3-sheet-hidden-chip")
         hidden.tap()
         let show = app.buttons["menu.showHiddenItems"]
@@ -91,9 +91,9 @@ final class HideItemsTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Sidebar Ad"].waitForNonExistence(timeout: 3))
         app.buttons["hideItems.cancel"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Sidebar Ad"].waitFor(timeout: 3), "Cancel brings it back")
-        openPageMenu(app)
+        app.openSiteSettings()
+        XCTAssertTrue(app.buttons["menu.hideItems"].waitFor(timeout: 2))
         XCTAssertFalse(app.buttons["menu.hiddenItems"].exists, "nothing was kept")
-        XCTAssertTrue(app.buttons["menu.hideItems"].exists)
     }
 
     func testFullPageForAPageAndNothingOnTheStartScreen() throws {

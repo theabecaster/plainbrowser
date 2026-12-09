@@ -7,7 +7,7 @@ enum BodyEncoder {
     /// NFC, with the controls the protocol strips (§9 "JSON rules").
     static func clean(_ s: String) -> String { MessageText.sanitized(s.precomposedStringWithCanonicalMapping) }
 
-    private static func json(_ object: [String: Any]) -> Data {
+    static func json(_ object: [String: Any]) -> Data {
         // Keys sorted so the same content gives the same bytes; the signature covers the bytes.
         (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
@@ -118,8 +118,36 @@ enum BodyEncoder {
     }
 
     /// `commit` is the hash of the commit the name describes: the envelope's own membership hash.
-    static func groupMeta(commit: Bytes32, name: String) -> Data {
-        json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))])
+    /// `of`: the `seq` of the name this only says again (a repeat); nil for a new name.
+    static func groupMeta(commit: Bytes32, name: String, of: UInt64? = nil) -> Data {
+        var o: [String: Any] = [
+            "t": "group_meta", "commit": Base64URL.encode(commit.raw), "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64))),
+        ]
+        if let of { o["of"] = of }
+        return json(o)
+    }
+
+    /// The group's photo (`ref`: an attachment ref's JSON; `hash`: the SHA-256 of the picture's
+    /// bytes), or with `ref` nil that it has none. No `name`: the name stays, and a build before
+    /// group photos refuses the body and changes nothing (protocol §9 `group_meta`).
+    /// `of`: the `seq` of the change this only says again (a repeat); nil for a change.
+    static func groupPhoto(commit: Bytes32, ref: Data?, hash: Bytes32?, of: UInt64? = nil) -> Data {
+        var o: [String: Any] = ["t": "group_meta", "commit": Base64URL.encode(commit.raw)]
+        if let of { o["of"] = of }
+        if let ref, let hash, let photo = try? JSONSerialization.jsonObject(with: ref) {
+            o["photo"] = photo
+            o["photo_hash"] = Base64URL.encode(hash.raw)
+        } else {
+            o["no_photo"] = true
+        }
+        return json(o)
+    }
+
+    /// An ask for the group's photo (protocol §9 `group_meta`, `want_photo`), as a build of
+    /// 2026-12-09 sent it. Nothing sends it now and nobody answers; kept for the tests that
+    /// prove it is ignored.
+    static func groupPhotoWanted(commit: Bytes32) -> Data {
+        json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "want_photo": true])
     }
 
     static func syncPrefs(readReceipts: Bool) -> Data {

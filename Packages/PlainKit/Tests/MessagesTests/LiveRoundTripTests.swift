@@ -206,9 +206,8 @@ struct LiveRoundTripTests {
         #expect(await cara.item("Me", in: group)?.sender.handle == "mgben\(run)")
         #expect(Set(await cara.engine.members(conversationID: group).map(\.id)) == [anaID, benID, caraID])
 
-        // Only an admin changes the group.
+        // Only an admin changes who is in the group (its name and photo are any member's).
         await #expect(throws: MessagesError.notAllowed) { try await ben.engine.changeGroup(conversationID: group, change: .add([danID])) }
-        await #expect(throws: MessagesError.notAllowed) { try await ben.engine.renameGroup(conversationID: group, name: "Mine") }
 
         // Add Dan, make Ben an admin, rename.
         try await ana.engine.changeGroup(conversationID: group, change: .add([danID]))

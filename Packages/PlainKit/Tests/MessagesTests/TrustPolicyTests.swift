@@ -423,6 +423,61 @@ import Testing
         await g.pair.stop()
     }
 
+    /// Group photo, final review 4. Ben is removed by a commit that had to wait for its actor's
+    /// key. When it is applied (not from the queue's own path), his phone keeps nothing of the
+    /// group's photo or name: no row with the key, no file, no title, no line that says them.
+    @Test func final4_leftViaAHeldCommitDropsPhotoKeyFileAndTitle() async throws {
+        let pair = try await Pair.make()
+        let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
+        let benAccount = try #require(ID16(uuidString: await pair.ben.accountID))
+        try await verify(pair.ben, pair.ana, handle: "ana")
+        let groupID = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [benAccount.uuidString])
+        let group = try #require(ID16(uuidString: groupID))
+        try await eventually("Ben has the group") { await pair.ben.engine.chain(of: group) != nil }
+        if await pair.ben.probe.requests.contains(where: { $0.id == groupID }) { try await pair.ben.engine.accept(requestID: groupID) }
+        try await pair.ana.engine.setGroupPhoto(conversationID: groupID, jpeg: ProfilePhotoTests.photo(red: 0.5))
+        try await eventually("Ben holds the photo and the name") {
+            let photo = await count(pair.ben, "SELECT count(*) FROM attachment WHERE kind = 3 AND state = 2")
+            let named = await count(pair.ben, "SELECT count(*) FROM conversation WHERE server_id = '\(groupID)' AND title = 'Trip' AND title_seq > 0")
+            return photo == 1 && named == 1
+        }
+        let state = try #require(await pair.ben.engine.chain(of: group)).receiveState
+
+        await pair.ana.engine.setActive(false)
+        let ana2 = try await pair.replaceKey(of: "ana")
+        let device = try #require(await ana2.engine.own?.device)
+        let key = try #require(try ana2.secrets.deviceKey())
+        try await eventually("Ben sees the change") {
+            _ = try? await pair.ben.engine.refreshDevices(anaAccount)
+            return await pair.ben.engine.pin(of: anaAccount)?.state == .changed
+        }
+        // Ana's new phone removes Ben: signed by her new key, which Ben has not accepted.
+        let remove = try SignedCommit(
+            signing: try Commit(
+                conversationID: group, kind: .group, predVersion: state.version, predHash: state.hash, op: .remove, actorAccount: anaAccount,
+                actorDevice: device, issuedAt: pair.clock.now, targets: [benAccount], members: state.members.filter { $0.account != benAccount }
+            ),
+            with: key
+        )
+        await pair.server.injectCommit(group, commit: remove, to: "ben")
+        try await eventually("the removal waits") { await count(pair.ben, "SELECT count(*) FROM held_commit") == 1 }
+        #expect(await count(pair.ben, "SELECT count(*) FROM attachment WHERE kind = 3") == 1)
+
+        await pair.ben.engine.acceptKeyChange(accountID: anaAccount.uuidString, devicesOnly: false)
+        try await eventually("applied after the Accept") { await count(pair.ben, "SELECT count(*) FROM held_commit") == 0 }
+        try await eventually("Ben is out") { await count(pair.ben, "SELECT state FROM conversation WHERE server_id = '\(groupID)'") == StoredConversationState.left.rawValue }
+        #expect(await count(pair.ben, "SELECT count(*) FROM attachment WHERE kind = 3") == 0)
+        #expect(await count(pair.ben, "SELECT count(*) FROM conversation WHERE server_id = '\(groupID)' AND (title IS NOT NULL OR title_seq != 0 OR photo_seq != 0 OR photo_hash IS NOT NULL OR avatar_attachment_id IS NOT NULL)") == 0)
+        #expect(await count(pair.ben, "SELECT count(*) FROM message WHERE kind = 3 AND (instr(CAST(card_data AS TEXT), '\"renamed\"') > 0 OR instr(CAST(card_data AS TEXT), '\"photo\"') > 0)") == 0)
+        let folder = try #require(await pair.ben.engine.attachmentsDirectory())
+        try await eventually("the photo's file is gone") {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("avatar-") }.isEmpty
+        }
+        await ana2.engine.setActive(false)
+        await ana2.probe.stop()
+        await pair.stop()
+    }
+
     /// N12: a group change that waits on a verified friend's new key waits past 30 days without
     /// killing the group, and applies once Ben accepts.
     @Test func aChangeHeldForAnAcceptNeverAgesOut() async throws {

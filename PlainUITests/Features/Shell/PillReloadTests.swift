@@ -361,8 +361,9 @@ final class PillReloadCaptureTests: XCTestCase {
             let privateTab = app.buttons["more.newPrivateTab"]
             if privateTab.waitFor(timeout: 3) {
                 privateTab.tap()
-                open(app, server.address("/a"))
-                _ = app.webViews.staticTexts["Page A"].waitFor(timeout: 10)
+                // Page B: "/a" typed after the article would complete to "/article".
+                open(app, server.address("/b"))
+                _ = app.webViews.staticTexts["Page B"].waitFor(timeout: 10)
                 pause(1.5)
                 shot("9-private")
             }

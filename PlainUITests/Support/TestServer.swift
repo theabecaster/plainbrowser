@@ -686,11 +686,13 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", styled("Plain Light Theme", "body{margin:0;background:#fff;color:#1d1d1f}main{padding:0 16px}",
                                      "<main><h1>Light Theme</h1>" + paragraphs.joined() + "</main>",
                                      head: "<meta name=\"theme-color\" content=\"#ffffff\">"))
-        case "/light-sticky", "/light-sticky-glass", "/light-sticky-theme":
+        case "/light-sticky", "/sticky-solid", "/light-sticky-glass", "/light-sticky-theme":
             // A light-only page with a white sticky header, solid or translucent glass (a
             // documentation site's local nav). Darkened by Page Appearance, the status area above
             // the header must follow its converted color, not its own white.
-            let glass = path != "/light-sticky"
+            // "/sticky-solid": the solid page under an address no other one starts with, for a
+            // test that types it after the glass one (the field would complete "-glass").
+            let glass = path != "/light-sticky" && path != "/sticky-solid"
             let ground = glass ? "background:rgba(255,255,255,.72);-webkit-backdrop-filter:saturate(180%) blur(20px)" : "background:#fff"
             let header = "<header style=\"position:sticky;top:0;height:52px;\(ground);border-bottom:1px solid #d2d2d7;"
                 + "color:#1d1d1f;font-weight:600;display:flex;align-items:center;padding:0 16px;z-index:2\">Sticky Nav</header>"

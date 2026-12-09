@@ -49,7 +49,8 @@ final class ReadingListTests: XCTestCase {
         // Show Reader waits for the article check; Read Later saves the article with it.
         pause(1.5)
         save(app)
-        app.go(to: server.address("/a"), heading: "Page A")
+        // Page B, not A: typed after the article, "/a" completes to "/article" (as in Safari).
+        app.go(to: server.address("/b"), heading: "Page B")
         save(app)
 
         openPageMenu(app)
@@ -106,7 +107,8 @@ final class ReadingListTests: XCTestCase {
         // Show Reader waits for the article check; Read Later saves the article with it.
         pause(1.5)
         save(app)
-        app.go(to: server.address("/a"), heading: "Page A")
+        // Page B, not A: typed after the article, "/a" completes to "/article" (as in Safari).
+        app.go(to: server.address("/b"), heading: "Page B")
         // The site goes away: opening the saved page fails, and its copy shows in the reader.
         server.stop()
         _ = openReadingList(app)
@@ -120,7 +122,7 @@ final class ReadingListTests: XCTestCase {
         XCTAssertTrue(toast.waitFor(timeout: 4), "a toast says why the page reads as the reader")
         attachMainScreen("r5-offline-copy")
         XCTAssertTrue(reader.staticTexts["The Quiet Page"].waitFor(timeout: 5))
-        // The menu acts on the saved page, not on Page A still under the error.
+        // The menu acts on the saved page, not on Page B still under the error.
         openPageMenu(app)
         let item = app.buttons["menu.readLater"]
         XCTAssertTrue(item.waitFor(timeout: 3))

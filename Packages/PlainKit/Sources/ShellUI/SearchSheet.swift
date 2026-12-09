@@ -39,6 +39,14 @@ enum SheetItem: Hashable {
     static func recent(url: URL, title: String?) -> SheetItem {
         .suggestion(.page(url: url, title: title, isFavorite: false))
     }
+
+    /// The address key of the page a page or tab row opens (`AddressBarSuggestions.addressKey`).
+    var pageKey: String? {
+        switch self {
+        case .suggestion(.page(let url, _, _, _)), .openTab(_, let url, _, _): AddressBarSuggestions.addressKey(url)
+        default: nil
+        }
+    }
 }
 
 /// Where the open search sheet sits, in the sheet's own coordinates (the root view's). The shell

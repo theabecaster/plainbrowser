@@ -104,6 +104,9 @@ public enum Signposts {
     public static let searchSheetDrag: StaticString = "urlBar.sheetDrag"
     /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm").
     public static let fieldOption: StaticString = "urlBar.fieldOption"
+    /// Event: the address field's inline completion was used: "accept" (Right Arrow, End or Tab),
+    /// "dismiss" (Escape or Forward Delete), "backspace" (taken away), "return" (Return opened it).
+    public static let inlineCompletion: StaticString = "urlBar.completion"
     /// The part of `urlBar.ready` before the keyboard starts rising: a tap on the URL pill to
     /// `keyboardWillShow` (the shell's work, the commit of that frame and the keyboard's setup).
     /// The rest of `urlBar.ready` is the system keyboard's own rise. Reported beside `focusMs`.

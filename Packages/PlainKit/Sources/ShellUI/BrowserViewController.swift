@@ -267,6 +267,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.onBrowse = { [weak self] in self?.toggleBrowseArmed() }
         pill.onMic = { [weak self] in self?.toggleDictation() }
         pill.onEscape = { [weak self] in self?.dismissSearchSheet(.escape) }
+        installInlineCompletion()
         pill.onDisplay = { [weak self] url, lead, isPrivate in self?.duo.top.band.display(url: url, lead: lead, isPrivate: isPrivate) }
         pill.searchQuery = { [weak self] url in self?.data.searchEngine.query(inResults: url) }
         pill.onLongPress = { [weak self] in
@@ -951,6 +952,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldDidEndEditing(_ textField: UITextField) {
+        focusUI.completion?.reset()
         suggestionTask?.cancel()
         data.cancelSuggestions()
         sheet.session += 1
@@ -989,6 +991,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             browseForMe(query)
             return false
         }
+        // An inline completion goes where the field and the row nearest it say.
+        if let completion = focusUI.completion?.current {
+            signposter.endInterval(Signposts.addressSubmit, state, "completed")
+            signposter.emitEvent(Signposts.inlineCompletion, "return")
+            openCompletion(completion)
+            return false
+        }
         let text = textField.text ?? ""
         guard let input = AddressBarInput(text),
               let url = input.destination(searchingWith: data.searchEngine)
@@ -1010,6 +1019,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     public func textField(
         _ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String
     ) -> Bool {
+        focusUI.completion?.willChange(
+            textField.text ?? "", range: range, replacement: string, isPaste: pill.isPasting,
+            isDictation: textField.textInputMode?.primaryLanguage == "dictation"
+        )
         if let opened = focusUI.pendingSelection {
             focusUI.pendingSelection = nil
             if textField.text == opened, textField.markedTextRange == nil {
@@ -1036,6 +1049,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldDidChangeSelection(_ textField: UITextField) {
+        focusUI.completion?.selectionDidChange()
         // The user put the caret somewhere during the open: their choice, not the selection
         // Plain was about to make. (Opening leaves the caret at the end; only a move counts.)
         guard focusUI.pendingSelection != nil, let range = textField.selectedTextRange else { return }
@@ -1046,6 +1060,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldShouldClear(_ textField: UITextField) -> Bool {
+        focusUI.completion?.reset()
         // Cleared: a new query.
         if focusUI.intent != nil { setFieldIntent(.newQuery) }
         return true
@@ -1053,6 +1068,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     @objc func queryChanged() {
         let query = pill.textField.text ?? ""
+        // Narrowed at once by a character typed along it, or gone (`InlineCompletionController`).
+        let completion = focusUI.completion
+        completion?.textDidChange()
         suggestionTask?.cancel()
         // Emptied without a keystroke the delegate saw: a new query too.
         if query.isEmpty, focusUI.intent != nil { setFieldIntent(.newQuery) }
@@ -1065,6 +1083,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateFieldAccessory()
         updateBrowseForMe(query: isCurrentAddress ? "" : query)
         guard !isCurrentAddress, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            completion?.reset()
             // Before typing: never empty (docs/decisions.md, "Address focus").
             focusUI.shownTabMatches = nil
             let items = focusItems()
@@ -1082,6 +1101,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Open tabs that match ("Switch to Tab"), from memory on this keystroke; they lead the
         // rows and take page rows' places (`OpenTabSuggestions`).
         let tabs = openTabMatches(for: query, isPrivate: isPrivate)
+        // The inline completion's sources besides the page rows: the open tabs, never a private
+        // field's (a page seen only in a private tab is never completed), and never a search.
+        let completes = completion != nil && !focusUI.browseArmed
+        let tabPages = isPrivate ? [] : tabs.map(\.candidate.url)
+        let engines = SearchEngine.catalog + [data.searchEngine]
         // Immediate: the body runs now, inside this keystroke's handling, up to the database
         // read, so the read overlaps the rest of UIKit's work on the keystroke instead of waiting
         // for it in the main queue first. Only the rows' arrival waits for the main thread.
@@ -1089,7 +1113,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             var shown = false
             await data.suggestions(for: query, isPrivate: isPrivate) { suggestions in
                 guard let self, !Task.isCancelled else { return }
-                self.sheet.show(items: Self.rows(tabs: tabs, suggestions: suggestions))
+                // The completion comes from these rows, and its row goes nearest the field, so
+                // the two always agree and Return opens what both show.
+                var leading: InlineCompletion?
+                if completes {
+                    let pages = suggestions.compactMap { if case .page(let url, _, _, _) = $0 { url } else { nil } }
+                    let candidate = InlineCompletion.make(typed: query, pages: pages, tabs: tabPages, engines: engines)
+                    leading = completion?.offer(candidate, for: query)
+                }
+                self.sheet.show(items: Self.rows(tabs: tabs, suggestions: suggestions, leading: leading?.key))
                 if !shown {
                     shown = true
                     signposter.endInterval(Signposts.suggestionsShown, interval)
@@ -1101,6 +1133,41 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     func loadFavorites() {
         refreshFocusContent()
+    }
+
+    /// The field's inline completion (docs/decisions.md, "Inline completion"): drawn by the pill's
+    /// field, decided by `InlineCompletionController`, its keys and Backspace caught by the field.
+    private func installInlineCompletion() {
+        let completion = InlineCompletionController(field: pill.completionField) { text in
+            // VoiceOver hears the address once per new completion, after what it is already
+            // saying (the typed letter), and never over it.
+            guard UIAccessibility.isVoiceOverRunning else { return }
+            UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: text, attributes: [
+                .accessibilitySpeechAnnouncementPriority: UIAccessibilityPriority.low,
+            ]))
+        }
+        focusUI.completion = completion
+        pill.onDeleteBackward = {
+            guard completion.deleteBackward() else { return false }
+            Signposts.signposter.emitEvent(Signposts.inlineCompletion, "backspace")
+            return true
+        }
+        pill.onCompletionKey = { [weak self] key in
+            guard completion.handle(key) else { return false }
+            Signposts.signposter.emitEvent(Signposts.inlineCompletion, key == .accept ? "accept" : "dismiss")
+            // Taken: the rows follow the whole address, as if it had been typed.
+            if key == .accept { self?.queryChanged() }
+            return true
+        }
+    }
+
+    /// Return on an inline completion: the page its row names, in this tab, learned for the text
+    /// typed (as a picked row is).
+    private func openCompletion(_ completion: InlineCompletion) {
+        if currentTab?.isPrivate != true {
+            data.suggestionPicked(input: completion.typed, url: completion.url)
+        }
+        load(completion.url, kind: .typed)
     }
 
     private func open(_ pick: SearchPick) {

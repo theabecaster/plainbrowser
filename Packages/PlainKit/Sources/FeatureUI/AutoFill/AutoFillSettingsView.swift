@@ -478,7 +478,7 @@ private struct EditorBack: View {
 
 /// An empty field's name in the sheets' secondary ink: the system's placeholder grey read as a
 /// disabled field on paper and on Deep Lagoon (design review, 2026-12-09).
-func fieldPrompt(_ title: String) -> Text {
+private func fieldPrompt(_ title: String) -> Text {
     Text(title).foregroundStyle(Style.inkSecondary)
 }
 

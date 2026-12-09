@@ -195,7 +195,20 @@ after    0.00  0.00  0.00 |  0.00 -0.41 -1.07 -1.52 -1.80 -1.97
   through the UIKit stepping measured here at 60 Hz for a run's first second. Only this gesture
   was measured.
 
-## 6. Tests
+## 6. Left as it was
+
+The design review of the frame strips (Codex) called two things that this change did not touch,
+both there before and after:
+
+- **The page's bar fades in place.** As the page lifts, its bar stays at the bottom of the screen
+  and fades there, over the backdrop, instead of leaving with the page.
+- **The cards show before their controls.** The cards behind the page are there from the start;
+  the switcher's bar and the cards' titles fade in later, so a held half-way pose shows a
+  switcher with no controls.
+
+Both are choreography, not pacing. They are the owner's and the design lead's call.
+
+## 7. Tests
 
 - `SwitcherSwipeTests` (TabGalleryLayoutTests): the pace never jumps under a steady finger; the
   pose is the finger's alone; the release starts at the finger's pace; a turn-around keeps the

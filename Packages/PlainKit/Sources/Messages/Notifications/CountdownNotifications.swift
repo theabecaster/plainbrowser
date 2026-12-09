@@ -82,15 +82,19 @@ public enum CountdownNotifications {
         for request in pending where request.identifier.hasPrefix(reminderPrefix) {
             let info = request.content.userInfo
             guard info[NotificationChoices.conversationKey] as? String == conversation, let sender = info[senderKey] as? String,
-                  let storedSeq = (info[seqKey] as? NSNumber)?.uint64Value, let end = (info[endKey] as? NSNumber)?.uint64Value,
-                  let key = info[keyKey] as? String
+                  let storedSeq = (info[seqKey] as? NSNumber)?.uint64Value, info[endKey] is NSNumber,
+                  let key = info[keyKey] as? String,
+                  // The extension has no server time. The reminder's own fire date is the end the
+                  // app set from server time on this phone's clock: a change that lands before it
+                  // was accepted (`at` ≤ its arrival) before the end, within the app's clock sample.
+                  let fires = (request.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate(),
+                  Double(nowMs) / 1000 < fires.timeIntervalSince1970
             else { continue }
             switch countdown {
             case .change(let target, let by, let seq, let isCancel):
-                // At ≤ arrival: a cancel that arrives before the stored end was sent before it.
-                if isCancel, key == target, by.uuidString == sender, seq > storedSeq, nowMs < end { out.append(request.identifier) }
+                if isCancel, key == target, by.uuidString == sender, seq > storedSeq { out.append(request.identifier) }
             case .countdown(let newKey, _, _, let by, let seq):
-                if newKey != key, by.uuidString == sender, seq > storedSeq, nowMs < end { out.append(request.identifier) }
+                if newKey != key, by.uuidString == sender, seq > storedSeq { out.append(request.identifier) }
             }
         }
         return out

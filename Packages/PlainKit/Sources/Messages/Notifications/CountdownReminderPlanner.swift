@@ -116,37 +116,49 @@ public enum CountdownReminderPlanner {
     ) -> Plan {
         var plan = Plan()
         var wanted: [(CountdownReminderInput, Bool)] = []
+        var known = Set<String>()
         for input in inputs {
             let id = CountdownNotifications.reminderID(input.key)
+            known.insert(id)
             let isPending = pending.contains(id)
-            // R3: armed by Plain and gone without Plain removing it: fired, or the extension, or iOS.
-            if input.armed, !isPending, !input.consumed {
-                plan.consumed.append(input.key)
-                // A delivered one stays until the chat opens or settle (R26).
-                if openConversation == input.conversationID, delivered.contains(id) { plan.removeDelivered.append(id) }
-                continue
-            }
-            if input.consumed {
-                if delivered.contains(id), openConversation == input.conversationID || input.phase != .ended || input.endServerMs + settle <= now {
-                    plan.removeDelivered.append(id)
-                }
-                continue
+            // What stops it apart from time (R16, R18): stopped, Can't or no answer, a leave, a block.
+            let stopped = input.phase == .stopped || !input.asked || !input.allowed
+            // A delivered row goes when the chat opens, at settle, and at anything that stops it or
+            // hides its words (R16, R9), fired or not.
+            if delivered.contains(id),
+               stopped || input.isHidden || openConversation == input.conversationID || input.endServerMs + settle <= now {
+                plan.removeDelivered.append(id)
             }
             // R4: a leave or a block suppresses what was asked, until a tap here.
             if input.asked, !input.suppressed, !input.member || input.senderBlocked { plan.suppressed.append(input.key) }
-            let remindable = input.asked && input.allowed && input.phase == .running && input.endServerMs > now
-            if remindable {
-                // R26: the lead time only decides arming; an armed one is kept.
-                let lead = input.endServerMs - now
-                if isPending || lead >= CountdownChoices.reminderMinLeadMs { wanted.append((input, isPending)) }
-            } else if isPending {
-                plan.removePending.append(id)
-                if delivered.contains(id) { plan.removeDelivered.append(id) }
-            } else if delivered.contains(id), input.phase == .stopped || !input.allowed || !input.asked {
-                plan.removeDelivered.append(id)
+            // R3: armed by Plain and gone without Plain removing it: fired, the extension, or iOS.
+            if input.armed, !isPending {
+                if !input.consumed { plan.consumed.append(input.key) }
+                continue
             }
+            if input.consumed {
+                if isPending { plan.removePending.append(id) }
+                continue
+            }
+            if stopped {
+                if isPending { plan.removePending.append(id) }
+                continue
+            }
+            // R26: an armed one is kept across zero (the system may deliver it a moment late);
+            // arming needs the lead time.
+            let running = input.phase == .running && input.endServerMs > now
+            if isPending, input.armed {
+                if running { wanted.append((input, true)) }
+                continue
+            }
+            if running, input.endServerMs - now >= CountdownChoices.reminderMinLeadMs { wanted.append((input, isPending)) }
+            else if isPending { plan.removePending.append(id) }
         }
-        // S21: the soonest ends within the budget; the rest wait (or go).
+        // Countdowns that left the inputs (a deleted chat or message, settled, void): their
+        // reminders go too (R16).
+        for id in pending.subtracting(known).sorted() { plan.removePending.append(id) }
+        for id in delivered.subtracting(known).sorted() { plan.removeDelivered.append(id) }
+        // S21: at most the budget, the soonest ends; the rest wait (or go).
         let sorted = wanted.sorted { ($0.0.endServerMs, $0.0.key) < ($1.0.endServerMs, $1.0.key) }
         for (index, (input, isPending)) in sorted.enumerated() {
             let id = CountdownNotifications.reminderID(input.key)

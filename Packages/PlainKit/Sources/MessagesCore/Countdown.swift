@@ -212,6 +212,8 @@ public enum CountdownTimeline {
         public var answers: [ID16: CountdownAnswer] = [:]
         /// The `seq` of the newest change accepted (for the record and the tests).
         public var lastChangeSeq: UInt64?
+        /// Every change the fold accepted, by `seq`: only these are drawn as the change's line.
+        public var acceptedChanges: Set<UInt64> = []
 
         public func phase(now: UInt64) -> Phase {
             switch terminal {
@@ -247,10 +249,12 @@ public enum CountdownTimeline {
                 state.extensions += 1
                 state.end += MessagesRules.countdownExtendSeconds * 1000
                 state.lastChangeSeq = e.seq
+                state.acceptedChanges.insert(e.seq)
             case .cancel:
                 guard e.account == origin.sender else { continue }
                 state.terminal = .cancelled
                 state.lastChangeSeq = e.seq
+                state.acceptedChanges.insert(e.seq)
             case .replacedBy:
                 guard e.account == origin.sender else { continue }
                 state.terminal = .replaced

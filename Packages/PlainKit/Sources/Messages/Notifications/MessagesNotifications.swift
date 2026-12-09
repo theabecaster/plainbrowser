@@ -48,6 +48,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var clearedRequests: Set<String>?
     /// The countdowns' reminders are being reconciled (one at a time; another run follows).
     private var countdownTask: Task<Void, Never>?
+    private var countdownRunning = false
+    private var clearedCountdowns = false
+    private var countdownDirty = false
     private var timeObserver: (any NSObjectProtocol)?
 
     /// - Parameters:
@@ -215,6 +218,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             clear(conversations: read)
             followHiding()
             reconcileRequests()
+            // Read here so every change of messages (a local answer, a drain) reconciles.
+            _ = service.countdownRevision
             reconcileCountdowns()
         }
         let badge = NotificationBadge.rule(account: service.account, connection: service.connection, unread: service.unreadCount)
@@ -224,6 +229,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             asked = false
             registeredFor = nil
             clearedRequests = nil
+            // Its countdowns' reminders and cards go with it (chat-timer-plan §14 P11).
+            if !clearedCountdowns {
+                clearedCountdowns = true
+                clearCountdowns()
+            }
+        } else {
+            clearedCountdowns = false
         }
         applyBadge(badge)
     }
@@ -280,21 +292,34 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// The reminders at zero follow the countdowns (chat-timer-plan §13.3): coalesced, so a burst
     /// of changes makes one pass. `force`: every pending one is set again (a time change, R21).
+    /// One pass at a time: a request during a pass marks it dirty and one more pass follows, so an
+    /// older pass never lands after a newer one. `force` is accepted for the time change: every
+    /// pass sets each armed reminder again from server time anyway (R21).
     func reconcileCountdowns(force: Bool = false) {
         guard !TestIsolation.isActive else { return }
-        countdownTask?.cancel()
+        countdownDirty = true
+        guard !countdownRunning else { return }
+        countdownRunning = true
         countdownTask = Task { @MainActor [weak self] in
+            // Coalesced: a burst of changes (a drain) makes one pass after it settles.
             try? await Task.sleep(for: .milliseconds(300))
-            guard let self, !Task.isCancelled else { return }
-            if force {
-                let ids = await self.center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
-                // Plain's own removal: the planner arms them again with the new interval.
-                self.center.removePendingNotificationRequests(withIdentifiers: ids)
-                await self.service.noteCountdownReminders(
-                    armed: [:], cleared: ids.map { String($0.dropFirst(CountdownNotifications.reminderPrefix.count)) }, consumed: [], suppressed: []
-                )
+            while let self, self.countdownDirty {
+                self.countdownDirty = false
+                await CountdownReminders.reconcile(service: self.service, center: self.center, openConversation: self.service.visibleConversationID)
             }
-            await CountdownReminders.reconcile(service: self.service, center: self.center)
+            self?.countdownRunning = false
+        }
+    }
+
+    /// Signed out (or the session ended): every reminder and card of the account goes (§14 P11).
+    func clearCountdowns() {
+        guard !TestIsolation.isActive else { return }
+        Task { @MainActor in
+            let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
+            let delivered = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(CountdownNotifications.reminderPrefix) }
+            center.removePendingNotificationRequests(withIdentifiers: pending)
+            center.removeDeliveredNotifications(withIdentifiers: delivered)
+            CountdownReminders.passed?()
         }
     }
 

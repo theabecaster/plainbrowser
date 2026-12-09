@@ -12,6 +12,8 @@ final class CountdownRingView: UIView {
     private let track = CAShapeLayer()
     private let fill = CAShapeLayer()
     private var animatingTo: Date?
+    /// The countdown shown: a cell configured before it is on screen starts its fill once it is.
+    private var shown: (countdown: ChatCountdown, reduceMotion: Bool)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -49,6 +51,7 @@ final class CountdownRingView: UIView {
     /// Shows the countdown at `now`: running, the fill moves to full by itself at `end`
     /// (`reduceMotion`: held at the current minute's share, stepped by `step`); otherwise full.
     func show(_ c: ChatCountdown, now: Date, reduceMotion: Bool) {
+        shown = (c, reduceMotion)
         let progress = c.isRunning(at: now) ? c.progress(at: now) : 1
         guard c.isRunning(at: now), !reduceMotion, window != nil else {
             fill.removeAllAnimations()
@@ -91,6 +94,8 @@ final class CountdownRingView: UIView {
         if window == nil {
             fill.removeAllAnimations()
             animatingTo = nil
+        } else if let shown {
+            show(shown.countdown, now: Date(), reduceMotion: shown.reduceMotion)
         }
     }
 }

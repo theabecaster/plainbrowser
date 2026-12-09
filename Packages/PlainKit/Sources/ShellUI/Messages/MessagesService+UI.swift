@@ -32,7 +32,7 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var drafts: [UUID: String] = [:]
     /// Countdowns this account sent in the last day (the sender's cap, chat-timer-plan §14.8 R20),
     /// read when a conversation opens and after each one sent.
-    private var countdownsToday = 0
+    private var countdownCounts: [UUID: (hour: Int, day: Int)] = [:]
     private(set) var failure: ChatFailure?
 
     /// Where pins lived before they belonged to the account: moved to the account once.
@@ -161,7 +161,7 @@ final class MessagesServiceModel: MessagesUIModel {
         if visible {
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
-            Task { self.countdownsToday = await self.service.ownCountdownsToday() }
+            Task { self.countdownCounts[conversation] = await self.service.ownCountdownCounts(conversationID: Self.string(conversation)) }
         }
     }
 
@@ -341,16 +341,16 @@ final class MessagesServiceModel: MessagesUIModel {
             countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
         )
         let id = service.send(outgoing, in: Self.string(conversation))
-        countdownsToday += 1
+        let counts = countdownCounts[conversation] ?? (0, 0)
+        countdownCounts[conversation] = (counts.hour + 1, counts.day + 1)
         return UUID(uuidString: id) ?? UUID()
     }
 
     /// The sender's caps (chat-timer-plan §14.8 R20): 4 an hour in this chat, from what this
     /// phone shows of it.
     func canStartCountdown(in conversation: UUID) -> Bool {
-        let hourAgo = Date().addingTimeInterval(-3600)
-        let recent = messages(in: conversation).filter { $0.isOwn && $0.countdown != nil && $0.date > hourAgo }.count
-        return recent < MessagesRules.countdownsPerHour && countdownsToday < FixedChoices.messagesCountdownsPerDay
+        let counts = countdownCounts[conversation] ?? (0, 0)
+        return counts.hour < MessagesRules.countdownsPerHour && counts.day < FixedChoices.messagesCountdownsPerDay
     }
 
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {

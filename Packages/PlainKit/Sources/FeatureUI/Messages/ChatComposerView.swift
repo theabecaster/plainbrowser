@@ -380,10 +380,17 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             return onSendAttachments(trimmed, attachments)
         }
         if isEditingMessage { return onSend(trimmed, nil) }
-        // A countdown picked under + goes with this message (its card waits like any card's).
-        if let seconds = pendingCountdown, let onSendCountdown {
-            setPendingCountdown(nil)
-            return onSendCountdown(trimmed, card, seconds)
+        // A countdown picked under + (or held) goes with this message; its card waits like any
+        // card's (code review 25).
+        let countdownSeconds = onSendCountdown == nil ? nil : pendingCountdown
+        if countdownSeconds != nil { setPendingCountdown(nil) }
+        let go: (String, PostCard?) -> Void = { [weak self] text, card in
+            guard let self else { return }
+            if let countdownSeconds, let onSendCountdown = self.onSendCountdown {
+                onSendCountdown(text, card, countdownSeconds)
+            } else {
+                self.onSend(text, card)
+            }
         }
         // A link whose card is still being read: Send waits for it, but only
         // `FixedChoices.messagesCardSendWait`. The message then goes with what is ready (the
@@ -416,12 +423,12 @@ final class ChatComposerView: UIView, UITextViewDelegate {
                     // The draft changed while Send waited (more typing, an edit begun): that tap
                     // is over, and nothing goes until Send is tapped again.
                     guard self.trimmed == text, !self.isEditingMessage, !self.isReadOnly else { return }
-                    self.onSend(text, self.cardURL == url ? self.card : nil)
+                    go(text, self.cardURL == url ? self.card : nil)
                 }
                 return
             }
         }
-        onSend(trimmed, card)
+        go(trimmed, card)
     }
 
     /// Counts the messages written here: it moves when the composer is emptied (a send, a

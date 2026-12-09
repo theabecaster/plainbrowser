@@ -25,13 +25,28 @@ extension ConversationViewController {
     /// Nudge (§4.1, L5): the mentions of who said Late or nothing go into the composer, for the
     /// sender to finish and send. Nothing is sent by itself.
     func nudge(for message: ChatMessage) {
-        guard let c = message.countdown, !c.nudgeHandles.isEmpty else { return }
-        Signposts.signposter.emitEvent(Signposts.messagesCountdownNudge, "\(c.nudgeHandles.count)")
-        let mentions = c.nudgeHandles.map { "@" + $0 }.joined(separator: " ") + " "
+        let handles = nudgeHandles(for: message)
+        guard !handles.isEmpty else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownNudge, "\(handles.count)")
+        let mentions = handles.map { "@" + $0 }.joined(separator: " ") + " "
         let current = composer.textView.text ?? ""
         composer.textView.text = current.isEmpty ? mentions : current + (current.hasSuffix(" ") ? "" : " ") + mentions
         composer.textViewDidChange(composer.textView)
         composer.textView.becomeFirstResponder()
+    }
+
+    /// Who a Nudge names (§14 L5): the sender's countdown from zero until settle, the current
+    /// members who said Late or nothing. Read from the chat's members now, so it is there the moment
+    /// zero passes on screen (code review 19), with the engine's list as it read it.
+    func nudgeHandles(for message: ChatMessage) -> [String] {
+        guard let c = message.countdown, c.isMine, c.isNow(at: Date()) else { return [] }
+        let answered = Dictionary(c.answers.map { ($0.person.id, $0.answer) }, uniquingKeysWith: { a, _ in a })
+        let members = model.members(of: conversationID).filter { !$0.isMe }
+        let fromMembers = members.compactMap { m -> String? in
+            let a = answered[m.person.id]
+            return a == nil || a == .late ? m.person.handle : nil
+        }
+        return Array(Set(fromMembers.isEmpty ? c.nudgeHandles : fromMembers)).sorted()
     }
 
     /// The menu's countdown items (§4.1): the sender's +5 Min, Cancel Countdown and Nudge; a
@@ -55,7 +70,7 @@ extension ConversationViewController {
                 cancel.accessibilityIdentifier = "chat.menu.countdown.cancel"
                 items.append(cancel)
             }
-            if !c.nudgeHandles.isEmpty {
+            if !nudgeHandles(for: message).isEmpty {
                 let nudge = UIAction(title: CountdownWording.nudge, image: UIImage(systemName: "hand.wave")) { [weak self] _ in
                     self?.nudge(for: message)
                 }
@@ -106,7 +121,11 @@ extension ConversationViewController {
         }
         if c.canExtend, c.isRunning(at: now) { add(CountdownWording.addFive) { [weak self] in self?.changeCountdown(.extend, of: message) } }
         if c.canCancel, c.isRunning(at: now) { add(CountdownWording.cancel) { [weak self] in self?.changeCountdown(.cancel, of: message) } }
-        if !c.nudgeHandles.isEmpty { add(CountdownWording.nudge) { [weak self] in self?.nudge(for: message) } }
+        if !nudgeHandles(for: message).isEmpty { add(CountdownWording.nudge) { [weak self] in self?.nudge(for: message) } }
+        if !c.answers.isEmpty {
+            // Answers' menu to VoiceOver: the names by answer, said.
+            add(CountdownWording.answers) { UIAccessibility.post(notification: .announcement, argument: CountdownWording.answersSpoken(c)) }
+        }
         return out
     }
 
@@ -142,17 +161,24 @@ extension ConversationViewController {
         var remeasure = false
         let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownTick)
         var touched = 0
+        var counting = false
         for cell in collectionView.visibleCells {
-            guard let cell = cell as? ChatMessageCell, cell.countdown != nil else { continue }
+            guard let cell = cell as? ChatMessageCell, let c = cell.countdown else { continue }
             touched += 1
             if cell.tickCountdown(now: now) { remeasure = true }
+            if c.isRunning(at: now) || c.isNow(at: now) { counting = true }
         }
         Signposts.signposter.endInterval(Signposts.messagesCountdownTick, interval, "\(touched)")
         if remeasure {
             animateNextLayout = true
             measure(shownMessages(), width: columnWidth)
         }
-        updateCountdownTicker()
+        // Nothing on screen counts: the ticker stops; a scroll or a change starts it again
+        // (`updateCountdownTicker`), never the whole history read every second (code review 22).
+        if !counting {
+            countdownTicker?.invalidate()
+            countdownTicker = nil
+        }
     }
 }
 #endif

@@ -172,7 +172,7 @@ protocol MessagesBackend: Sendable {
     func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async
     func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String]
-    func ownCountdownsToday() async -> Int
+    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int)
     func deleteLocally(messageID: String, conversationID: String) async
     /// Loads an attachment that waits for a tap (a large video, a file) or failed for the
     /// network; nothing for one already here or gone.
@@ -208,5 +208,5 @@ extension MessagesBackend {
     func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async {}
     func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async {}
     func countdownNudgeHandles(key: String, conversationID: String) async -> [String] { [] }
-    func ownCountdownsToday() async -> Int { 0 }
+    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) { (0, 0) }
 }

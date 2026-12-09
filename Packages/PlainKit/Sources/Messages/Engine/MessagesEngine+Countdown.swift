@@ -18,6 +18,11 @@ extension MessagesEngine {
     /// Server now, ms (chat-timer-plan §14 G2): the engine's clock until the server's `Date` came.
     var serverNowMs: UInt64 { ServerTime.shared.now(wallMs: nowMs) }
 
+    /// The once-only records beside the store (a sign-out erases the store, not them).
+    var countdownTombstones: CountdownTombstones {
+        CountdownTombstones(url: config.directory.map { $0.deletingLastPathComponent().appending(path: $0.lastPathComponent + ".countdowns.json") })
+    }
+
     // MARK: Storing (inside the apply or send transaction)
 
     /// A text or card message just stored: its countdown member, if it carries a valid one.
@@ -79,6 +84,25 @@ extension MessagesEngine {
             arguments: [
                 reactor.uuidString, client.bytes, conversationRow, row["sender_account"] as String, row["client_id"] as Data,
                 StoredCountdownEvent.reaction.rawValue, answer?.rawValue, Int64(seq), Int64(at),
+            ]
+        )
+    }
+
+    /// A reaction whose target has not arrived: its event, in case the target is a countdown. The
+    /// fold reads it only for a countdown; the row it adds otherwise is never read.
+    nonisolated static func recordReactionEvent(
+        _ body: Data, emoji: String, remove: Bool, conversationRow: Int64, targetSender: ID16, targetClient: ID16, reactor: ID16, client: ID16,
+        seq: UInt64, at: UInt64, in db: Database
+    ) throws {
+        let answer = CountdownBody.answer(inBody: body, emoji: emoji, remove: remove)
+        try db.execute(
+            sql: """
+                INSERT OR IGNORE INTO countdown_event (account, client_id, conversation_id, target_sender, target_client, kind, answer, seq, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                reactor.uuidString, client.bytes, conversationRow, targetSender.uuidString, targetClient.bytes, StoredCountdownEvent.reaction.rawValue,
+                answer?.rawValue, Int64(seq), Int64(at),
             ]
         )
     }
@@ -183,12 +207,19 @@ extension MessagesEngine {
                 if unsent { events.append(.init(seq: UInt64.max, at: UInt64.max, account: sender, kind: .unsend)) }
                 read.state = CountdownTimeline.fold(origin, events: events)
             }
-            if let mine = try Row.fetchOne(
+            // This account's answer: the fold's, unless this device's own answer is still on its
+            // way (an outbox row not failed or expired): that one counts here at once (§14.8 R11).
+            if let meID = ID16(uuidString: me) { read.myAnswer = read.state?.answers[meID] }
+            if let pending = try Row.fetchOne(
                 db,
-                sql: "SELECT r.answer FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.message_id = ? AND c.account_id = ? AND r.emoji IS NOT NULL",
+                sql: """
+                    SELECT r.answer, r.emoji FROM reaction r JOIN contact c ON c.id = r.reactor_id
+                    JOIN outbox o ON o.client_id = r.client_id AND o.kind = 3 AND o.state IN (0, 1, 2)
+                    WHERE r.message_id = ? AND c.account_id = ?
+                    """,
                 arguments: [messageID, me]
             ) {
-                read.myAnswer = (mine["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:))
+                read.myAnswer = (pending["emoji"] as String?) == nil ? nil : (pending["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:))
             }
             out[messageID] = read
         }
@@ -333,6 +364,7 @@ extension MessagesEngine {
             try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             // A tap here is fresh consent: it ends a leave's or a block's suppression (§14.8 R28).
             try db.execute(sql: "UPDATE countdown_local SET suppressed = 0 WHERE key = ?", arguments: [read.key])
+            try db.execute(sql: "DELETE FROM countdown_suppressed WHERE message_id = ?", arguments: [ref.rowID])
             return nil
         }
         if let outcome { throw outcome }
@@ -349,6 +381,10 @@ extension MessagesEngine {
         let me = own.account.uuidString
         let serverNow = serverNowMs
         let settleMs = UInt64(CountdownChoices.settleSeconds) * 1000
+        let tombstones = countdownTombstones.read(nowMs: serverNow)
+        // Only countdowns that can still matter: sent in the last 6 hours (4 h, three +5 and the
+        // settle fit), so a pass never folds the whole history (code review, minor 23).
+        let recent = Int64(nowMs) - Int64(6 * MessagesRules.hourMs)
         return (try? await store.read { db -> [CountdownReminderInput] in
             let conversations = try Row.fetchAll(
                 db,
@@ -361,7 +397,10 @@ extension MessagesEngine {
             var out = [CountdownReminderInput]()
             for c in conversations {
                 let row: Int64 = c["id"]
-                let ids = try Int64.fetchAll(db, sql: "SELECT message_id FROM countdown WHERE conversation_id = ? AND void = 0", arguments: [row])
+                let ids = try Int64.fetchAll(
+                    db, sql: "SELECT d.message_id FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.conversation_id = ? AND d.void = 0 AND m.sent_at > ?",
+                    arguments: [row, recent]
+                )
                 let reads = try Self.readCountdowns(ids, conversationRow: row, me: me, in: db)
                 for (messageID, read) in reads {
                     guard let state = read.state, state.end + settleMs > serverNow else { continue }
@@ -396,8 +435,11 @@ extension MessagesEngine {
                         seq: read.origin?.seq ?? 0, goingNames: names,
                         member: (c["state"] as Int64) == StoredConversationState.active.rawValue,
                         senderBlocked: (m["contact_state"] as Int64) == 2,
-                        armed: (local?["scheduled_for"] as Int64?) != nil, consumed: (local?["fired"] as Int64?) == 1,
-                        suppressed: (local?["suppressed"] as Int64?) == 1, dismissed: (local?["dismissed"] as Int64?) == 1
+                        armed: (local?["scheduled_for"] as Int64?) != nil,
+                        consumed: (local?["fired"] as Int64?) == 1 || tombstones.consumed.contains(read.key),
+                        suppressed: (local?["suppressed"] as Int64?) == 1
+                            || (try db.int("SELECT 1 FROM countdown_suppressed WHERE message_id = ?", [messageID])) != nil,
+                        dismissed: (local?["dismissed"] as Int64?) == 1 || tombstones.dismissed.contains(read.key)
                     )
                     input.messageID = read.client.uuidString
                     input.startServerMs = read.origin?.at ?? 0
@@ -444,22 +486,34 @@ extension MessagesEngine {
         return (people, members)
     }
 
-    /// How many countdowns this account sent in the last 24 hours, across chats (the sender's
-    /// own daily cap, §14.8 R20).
-    func ownCountdownsToday() async -> Int {
-        guard let store, let own else { return 0 }
-        let since = Int64(nowMs) - Int64(MessagesRules.dayMs)
-        return (try? await store.read { db in
-            try db.int(
-                "SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.sender_account = ? AND m.sent_at > ?",
-                [own.account.uuidString, since]
+    /// How many countdowns this account sent in this chat in the last hour, and in the last 24
+    /// hours across chats, from the store (unsent ones count: the fold counts them, §14.8 R12):
+    /// the sender's own caps (R20).
+    func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return (0, 0) }
+        let now = Int64(nowMs)
+        return (try? await store.read { db -> (Int, Int) in
+            let me = own.account.uuidString
+            let day = try db.int(
+                "SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.sender_account = ? AND d.void = 0 AND m.sent_at > ?",
+                [me, now - Int64(MessagesRules.dayMs)]
             ) ?? 0
-        }).map(Int.init) ?? 0
+            let row = try db.conversationRowID(conversation) ?? -1
+            let hour = try db.int(
+                """
+                SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id
+                WHERE d.sender_account = ? AND d.void = 0 AND d.conversation_id = ? AND m.sent_at > ?
+                """,
+                [me, row, now - Int64(MessagesRules.countdownCapWindowMs)]
+            ) ?? 0
+            return (Int(hour), Int(day))
+        }) ?? (0, 0)
     }
 
     /// A Live Activity this phone started or saw go (§13.4): its id, or a seen dismissal (R8).
     func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async {
         guard let store else { return }
+        if dismissed { countdownTombstones.add(dismissed: key, untilMs: serverNowMs + 2 * MessagesRules.dayMs) }
         try? await store.write { db in
             try db.execute(
                 sql: """
@@ -475,6 +529,9 @@ extension MessagesEngine {
     /// consumed (vanished while armed, §14.8 R3), and suppressed (a leave or a block, R4).
     func noteCountdownReminders(armed: [String: UInt64], cleared: [String], consumed: [String], suppressed: [String]) async {
         guard let store else { return }
+        // Also outside the store, so a sign-out and back never arms them again (R29).
+        let until = serverNowMs + 2 * MessagesRules.dayMs
+        for key in consumed { countdownTombstones.add(consumed: key, untilMs: until) }
         try? await store.write { db in
             for (key, end) in armed {
                 try db.execute(
@@ -518,4 +575,46 @@ public enum CountdownChoices {
     public static let reminderBudget = 20
     /// At most this many Plain countdown Live Activities on a phone, the soonest ends (§14 L2).
     public static let maxActivities = 2
+}
+
+/// Once-only records that outlive a sign-out (§14.8 R29): consumed reminders and dismissed cards
+/// by countdown key, each kept until two days after it was noted (a countdown lives at most about
+/// five hours). A small file beside the Messages store, which a sign-out erases; never read for
+/// anything else.
+final class CountdownTombstones: @unchecked Sendable {
+    struct Entries: Codable {
+        var consumed: [String: UInt64] = [:]
+        var dismissed: [String: UInt64] = [:]
+    }
+
+    private let url: URL?
+    private let lock = NSLock()
+
+    init(url: URL?) { self.url = url }
+
+    func read(nowMs: UInt64) -> (consumed: Set<String>, dismissed: Set<String>) {
+        lock.withLock {
+            let e = load()
+            return (Set(e.consumed.filter { $0.value > nowMs }.keys), Set(e.dismissed.filter { $0.value > nowMs }.keys))
+        }
+    }
+
+    func add(consumed key: String? = nil, dismissed: String? = nil, untilMs: UInt64) {
+        lock.withLock {
+            var e = load()
+            if let key { e.consumed[key] = untilMs }
+            if let dismissed { e.dismissed[dismissed] = untilMs }
+            // Expired ones go at every write.
+            let now = untilMs - 2 * MessagesRules.dayMs
+            e.consumed = e.consumed.filter { $0.value > now }
+            e.dismissed = e.dismissed.filter { $0.value > now }
+            guard let url, let data = try? JSONEncoder().encode(e) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func load() -> Entries {
+        guard let url, let data = try? Data(contentsOf: url) else { return Entries() }
+        return (try? JSONDecoder().decode(Entries.self, from: data)) ?? Entries()
+    }
 }

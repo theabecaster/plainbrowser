@@ -367,6 +367,12 @@ extension MessagesEngine {
 
             case .reaction(let targetClient, let targetAuthor, let emoji, let remove):
                 guard let message = try target(targetClient, author: targetAuthor) else {
+                    // Its countdown event is kept now, with this row's own server time: the parked
+                    // copy is applied later without it (chat-timer-plan §13.2).
+                    try Self.recordReactionEvent(
+                        opened.plaintext.body, emoji: emoji, remove: remove, conversationRow: conversationID, targetSender: targetAuthor,
+                        targetClient: targetClient, reactor: fields.senderAccount, client: fields.clientID, seq: fields.seq, at: fields.at, in: db
+                    )
                     try park(targetClient, author: targetAuthor)
                     return result
                 }

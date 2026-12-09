@@ -313,6 +313,18 @@ final class MessagesStore: Sendable {
                   suppressed INTEGER NOT NULL DEFAULT 0
                 ) WITHOUT ROWID;
                 ALTER TABLE reaction ADD COLUMN answer TEXT;
+                -- A leave or a block suppresses every countdown of that chat or sender on this
+                -- phone, in the same transaction (§14.8 R4, R13 of the code review): only a tap
+                -- here clears it, never an unblock or a rejoin.
+                CREATE TABLE countdown_suppressed (message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE);
+                CREATE TRIGGER countdown_suppress_left AFTER UPDATE OF state ON conversation
+                  WHEN NEW.state = 2 AND OLD.state != 2 BEGIN
+                  INSERT OR IGNORE INTO countdown_suppressed (message_id) SELECT message_id FROM countdown WHERE conversation_id = NEW.id;
+                END;
+                CREATE TRIGGER countdown_suppress_blocked AFTER UPDATE OF state ON contact
+                  WHEN NEW.state = 2 AND OLD.state != 2 BEGIN
+                  INSERT OR IGNORE INTO countdown_suppressed (message_id) SELECT message_id FROM countdown WHERE sender_account = NEW.account_id;
+                END;
                 """)
         }
         return m

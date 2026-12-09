@@ -136,6 +136,26 @@ import Testing
     }
 
     /// R17: a hidden message's reminder never shows its words.
+    /// Code review 8: a reminder whose countdown left the inputs (a deleted chat or message) goes.
+    @Test func orphansRemoved() {
+        let p = Self.plan([], pending: [Self.id], delivered: [Self.id])
+        #expect(p.removePending == [Self.id])
+        #expect(p.removeDelivered == [Self.id])
+    }
+
+    /// Code review 10, R26: an armed one still pending across zero is kept.
+    @Test func armedKeptAcrossZero() {
+        let p = Self.plan([Self.input(phase: .ended, endIn: -500, armed: true)], pending: [Self.id])
+        #expect(p.removePending.isEmpty)
+        #expect(p.schedule.isEmpty)
+    }
+
+    /// Code review 9: a fired one's row goes at Hide and at a block.
+    @Test func consumedRowFollowsPrivacy() {
+        #expect(Self.plan([Self.input(consumed: true, hidden: true)], delivered: [Self.id]).removeDelivered == [Self.id])
+        #expect(Self.plan([Self.input(blocked: true, consumed: true)], delivered: [Self.id]).removeDelivered == [Self.id])
+    }
+
     @Test func hiddenRedacts() {
         let r = Self.plan([Self.input(hidden: true, group: true)]).schedule.first
         #expect(r?.body == "Ana: Countdown")

@@ -17,6 +17,12 @@ enum CountdownActivities {
     private static var task: Task<Void, Never>?
     private static var watched: Set<String> = []
     private static var ending: Set<String> = []
+    private static var running = false
+    private static var dirty = false
+    /// The records last written, so an unchanged set is never written again.
+    private static var written: [String: CountdownActivityRecord]?
+    /// The next moment a card changes by itself (zero, settle): a pass runs then, Plain open.
+    private static var boundary: Task<Void, Never>?
 
     static func install(service: MessagesService) {
         self.service = service
@@ -24,7 +30,14 @@ enum CountdownActivities {
         CountdownActivityActions.answer = { key, raw in
             guard let service = Self.service, let answer = CountdownAnswer(rawValue: raw) else { return }
             let inputs = await service.countdownReminderInputs()
-            guard let input = inputs.first(where: { $0.key == key }) else { return }
+            guard let input = inputs.first(where: { $0.key == key }), input.phase == .running else {
+                // A button on a card whose countdown ended or stopped: the card goes (§14.8 R14).
+                for activity in Activity<CountdownActivityAttributes>.activities where activity.attributes.c == key {
+                    nonisolated(unsafe) let target = activity
+                    await target.end(nil, dismissalPolicy: .immediate)
+                }
+                return
+            }
             Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
             try? await service.answerCountdown(answer, messageID: input.messageID, conversationID: input.conversationID)
             _ = await service.sendDueNow(within: 15)
@@ -36,17 +49,24 @@ enum CountdownActivities {
         schedule()
     }
 
-    /// Coalesced: a burst of changes makes one pass.
+    /// Coalesced, one pass at a time: a request during a pass makes one more after it.
     static func schedule() {
-        task?.cancel()
+        dirty = true
+        guard !running else { return }
+        running = true
         task = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            await reconcile()
+            while dirty {
+                dirty = false
+                await pass()
+            }
+            running = false
         }
     }
 
-    static func reconcile() async {
+    static func reconcile() async { schedule() }
+
+    private static func pass() async {
         guard let service, !TestIsolation.isActive else { return }
         let inputs = await service.countdownReminderInputs()
         let activities = Activity<CountdownActivityAttributes>.activities
@@ -70,7 +90,10 @@ enum CountdownActivities {
                 canAnswer: !i.isMine && i.phase == .running, answer: i.myAnswer?.rawValue
             )
         }
-        CountdownActivityRecords.write(records)
+        // The records first (the cards read them when they draw), off the main thread, only when
+        // they changed (code review 15).
+        await write(records)
+        var shown: [String: CountdownActivityRecord] = [:]
         for key in plan.end {
             for activity in activities where activity.attributes.c == key {
                 ending.insert(activity.id)
@@ -88,12 +111,14 @@ enum CountdownActivities {
                 // Redrawn with the record and the end as the bubble has them (G1: the bubble wins).
                 nonisolated(unsafe) let target = activity
                 await target.update(ActivityContent(state: state, staleDate: staleDate))
+                shown[i.key] = records[i.key]
             } else {
                 do {
                     let activity = try Activity.request(
                         attributes: CountdownActivityAttributes(c: i.key), content: ActivityContent(state: state, staleDate: staleDate), pushType: nil
                     )
                     watch(activity)
+                    shown[i.key] = records[i.key]
                     await service.noteCountdownActivity(key: i.key, activityID: activity.id, dismissed: false)
                     Signposts.signposter.emitEvent(Signposts.messagesCountdownActivityStart, "local")
                 } catch {
@@ -101,6 +126,26 @@ enum CountdownActivities {
                 }
             }
         }
+        // Only the cards that exist keep a record (code review 16).
+        if shown != records { await write(shown) }
+        // The next zero or settle among them: one pass then, while Plain is open (code review 17).
+        boundary?.cancel()
+        let moments = plan.show.flatMap { [$0.input.endServerMs, $0.input.endServerMs + UInt64(CountdownChoices.settleSeconds) * 1000] }
+            .filter { $0 > serverNow }
+        if let next = moments.min() {
+            let wait = Double(next - serverNow) / 1000 + 0.5
+            boundary = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                schedule()
+            }
+        }
+    }
+
+    private static func write(_ records: [String: CountdownActivityRecord]) async {
+        guard records != written else { return }
+        written = records
+        await Task.detached(priority: .utility) { CountdownActivityRecords.write(records) }.value
     }
 
     /// A card the person swiped away is never started again for that countdown (§14.8 R8): only
@@ -115,6 +160,8 @@ enum CountdownActivities {
                 let byUs = ending.remove(id) != nil
                 if state == .dismissed, !byUs { await service?.noteCountdownActivity(key: key, activityID: nil, dismissed: true) }
                 watched.remove(id)
+                // Its record goes with it.
+                schedule()
                 return
             }
         }

@@ -966,6 +966,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 self.showHidden(message.id)
                 return true
             }
+            // A countdown scrolled onto the screen starts the ticker again.
+            if countdownTicker == nil, cell.countdown != nil { updateCountdownTicker() }
             cell.answersMenu = { [weak self, weak cell] in
                 guard let self, let message = cell?.message else { return [] }
                 return self.answersMenuItems(for: message)

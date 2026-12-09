@@ -21,6 +21,7 @@ nonisolated public enum CountdownWording {
     public static let nudge = String(localized: "Nudge")
     public static let answers = String(localized: "Answers")
     public static let removeCountdown = String(localized: "Remove Countdown")
+    public static let endedAnnouncement = String(localized: "Countdown ended")
     /// The change messages' words (what every phone, old builds too, reads).
     public static let addedFive = String(localized: "+5 min")
     public static let cancelled = String(localized: "Cancelled the countdown")

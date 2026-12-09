@@ -261,6 +261,8 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The countdown shown, and whether its time already said "Now" (the flip plays once).
     private(set) var countdown: ChatCountdown?
     private var countdownSaidNow = false
+    /// What VoiceOver hears around the countdown's own words, which change as it counts (§14 A1).
+    private var spokenAround: (before: [String], after: [String])?
     /// The cover is moving between the message's size and its own (`beginCover`, `beginReveal`):
     /// a reconfigure leaves its frame to the transition.
     private var coverHeld = false
@@ -608,12 +610,15 @@ final class ChatMessageCell: UICollectionViewCell {
         if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
         // A countdown (§14 A1): where it stands and who answered; its actions are the
         // conversation's (`ConversationViewController.countdownActions`).
+        spokenAround = nil
         if let c = message.countdown {
             let now = Date()
-            spoken.append(CountdownWording.spoken(c, at: now))
+            var after: [String] = []
             let answers = CountdownWording.answersSpoken(c)
-            if !answers.isEmpty { spoken.append(answers) }
-            if let mine = c.myAnswer { spoken.append(CountdownWording.yourAnswer(mine)) }
+            if !answers.isEmpty { after.append(answers) }
+            if let mine = c.myAnswer { after.append(CountdownWording.yourAnswer(mine)) }
+            spokenAround = (spoken, after)
+            spoken += [CountdownWording.spoken(c, at: now)] + after
         }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
@@ -1054,16 +1059,23 @@ final class ChatMessageCell: UICollectionViewCell {
     func tickCountdown(now: Date) -> Bool {
         guard let c = countdown, !countdownTime.isHidden, layout?.countdownRing != nil else { return false }
         if Motion.prefersCrossfade, c.isRunning(at: now) { countdownRing.show(c, now: now, reduceMotion: true) }
+        // VoiceOver hears the time as it is now when it reads the bubble, not as it was.
+        if let around = spokenAround {
+            accessibilityLabel = (around.before + [CountdownWording.spoken(c, at: now)] + around.after).filter { !$0.isEmpty }.joined(separator: ", ")
+        }
         if c.isNow(at: now) {
             guard !countdownSaidNow else { return false }
             countdownSaidNow = true
             Signposts.signposter.emitEvent(Signposts.messagesCountdownZero)
+            // One announcement at zero, only for a chat on screen (§14 A1).
+            if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: CountdownWording.endedAnnouncement) }
             UIView.transition(with: countdownTime, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .beginFromCurrentState]) {
                 self.countdownTime.text = CountdownWording.now
             }
             countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
             flash()
-            return false
+            // Zero changes what the row offers (the capsules go): measured again once.
+            return true
         }
         if c.isRunning(at: now) {
             countdownTime.text = CountdownWording.clock(c.end.timeIntervalSince(now))

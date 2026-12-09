@@ -423,18 +423,27 @@ extension MessagesEngine {
             let media = try Self.attachments(of: ids, directory: attachments, in: db)
             // Countdowns on this page (chat-timer-plan §13): the fold for each, and who the people are.
             let countdowns = try Self.readCountdowns(ids, conversationRow: conversationRow, me: me, in: db)
-            // Change messages (+5, cancel) on this page: drawn as a line, not a bubble.
+            // Change messages (+5, cancel) on this page: drawn as a line only when their countdown's
+            // fold accepted them (§13.1); any other stays the reply it is.
             var changes = [Int64: CountdownChange]()
-            for r in try Row.fetchAll(
+            let changeRows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT m.id, e.kind FROM message m JOIN contact a ON a.id = m.author_id
+                    SELECT m.id, m.seq, e.kind, (SELECT t.id FROM message t JOIN contact ta ON ta.id = t.author_id
+                      WHERE t.conversation_id = m.conversation_id AND ta.account_id = e.target_sender AND t.client_id = e.target_client) AS target
+                    FROM message m JOIN contact a ON a.id = m.author_id
                     JOIN countdown_event e ON e.account = a.account_id AND e.client_id = m.client_id
-                    WHERE m.id IN (\(marks)) AND e.kind IN (1, 2)
+                    WHERE m.id IN (\(marks)) AND e.kind IN (1, 2) AND m.seq IS NOT NULL
                     """,
                 arguments: idArguments
-            ) {
-                changes[r["id"]] = (r["kind"] as Int64) == StoredCountdownEvent.extend.rawValue ? .extend : .cancel
+            )
+            if !changeRows.isEmpty {
+                let targets = try Self.readCountdowns(changeRows.compactMap { $0["target"] as Int64? }, conversationRow: conversationRow, me: me, in: db)
+                for r in changeRows {
+                    guard let target = r["target"] as Int64?, let state = targets[target]?.state,
+                          state.acceptedChanges.contains(UInt64(r["seq"] as Int64)) else { continue }
+                    changes[r["id"]] = (r["kind"] as Int64) == StoredCountdownEvent.extend.rawValue ? .extend : .cancel
+                }
             }
             var countdownPeople = [String: MessageItem.Sender]()
             var countdownMembers = Set<String>()

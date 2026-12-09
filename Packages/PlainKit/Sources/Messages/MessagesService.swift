@@ -120,6 +120,8 @@ public final class MessagesService {
             if sessionEnd != end { sessionEnd = end }
         case .messagesChanged(let id):
             threads[id]?.thread?.reload()
+            // Countdowns' reminders and cards follow every change of messages (chat-timer-plan §13.3).
+            countdownRevision &+= 1
         case .transfer(_, let message, let fraction):
             if transfers[message] != fraction { transfers[message] = fraction }
         case .typing(let id, let people):
@@ -435,7 +437,9 @@ public final class MessagesService {
         await backend.noteCountdownReminders(armed: armed, cleared: cleared, consumed: consumed, suppressed: suppressed)
     }
 
-    public func ownCountdownsToday() async -> Int { await backend.ownCountdownsToday() }
+    public func ownCountdownCounts(conversationID: String) async -> (hour: Int, day: Int) {
+        await backend.ownCountdownCounts(conversationID: conversationID)
+    }
 
     public func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
         await backend.countdownNudgeHandles(key: key, conversationID: conversationID)
@@ -476,6 +480,9 @@ public final class MessagesService {
         if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
         Task { await backend.setVisible(visible, conversationID: conversationID) }
     }
+
+    /// Moves with every change of messages: the countdowns' reminder pass observes it.
+    public private(set) var countdownRevision = 0
 
     /// The conversation on screen now, if any: a countdown's reminder is not shown over its own chat
     /// (chat-timer-plan §5.2), where the bubble's "Now" says it.

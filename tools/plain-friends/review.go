@@ -23,7 +23,9 @@ package main
 // the code). Read only to sign in, never written or logged.
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -114,7 +116,10 @@ func (f *Friend) isReviewer(ctx context.Context, a proto.ID) bool {
 }
 
 // reviewTick says hello to a review account that has keys and has not
-// been greeted, and seeds the comments once.
+// been greeted under them, and seeds the comments once. The greeting is
+// per account key (docs/research/new-device-keys.md §3.6): a reviewer who
+// signs in on another phone and starts fresh gets a new key, an empty
+// chat, and so the hello again.
 func (f *Friend) reviewTick(ctx context.Context) {
 	if !f.st.CommentsSeeded && f.cfg.Review.CommentsHost != "" && time.Since(f.seedTried) > time.Hour {
 		f.seedTried = time.Now()
@@ -127,19 +132,41 @@ func (f *Friend) reviewTick(ctx context.Context) {
 	}
 	f.devicesLooked = time.Now()
 	id := f.reviewer(ctx)
-	if id.IsZero() || f.st.Welcomed[id.String()] {
+	if id.IsZero() {
 		return
 	}
 	devs, err := f.c.Devices(ctx, id)
 	if err != nil || devs.List == nil {
 		return // no keys yet: the reviewer has not signed in on a phone
 	}
-	if err := f.welcome(ctx, id); err != nil {
-		f.logf("hello to @%s: %v", f.cfg.Review.Handle, err)
+	list, err := devs.List.Open()
+	if err != nil || list.AccountID != id {
 		return
 	}
-	f.st.Welcomed[id.String()] = true
-	f.st.save()
+	mark := welcomeMark(id, list.AccountKey)
+	if f.st.Welcomed[mark] || f.greeting == mark {
+		return
+	}
+	// A state from before the greeting was per key: greeted under the key
+	// pinned then.
+	if pin := f.st.Pins[id]; f.st.Welcomed[id.String()] && pin != nil && bytes.Equal(pin.AccountKey, list.AccountKey) {
+		f.st.Welcomed[mark] = true
+		f.st.save()
+		return
+	}
+	f.greeting = mark
+	if err := f.welcome(ctx, id, mark); err != nil {
+		f.greeting = ""
+		f.logf("hello to @%s: %v", f.cfg.Review.Handle, err)
+	}
+}
+
+// helloJob names the hello's jobs (a fatal stop does not send them).
+const helloJob = "hello"
+
+// welcomeMark names one greeting: the account under one account key.
+func welcomeMark(id proto.ID, accountKey []byte) string {
+	return id.String() + "/" + hex.EncodeToString(accountKey)
 }
 
 // reviewHello is the first message, said in two lines.
@@ -149,8 +176,9 @@ var reviewHello = []string{
 }
 
 // welcome opens the DM with the reviewer (or uses the one they opened)
-// and says hello.
-func (f *Friend) welcome(ctx context.Context, id proto.ID) error {
+// and says hello. The greeting is recorded once its last line was sent; a
+// line that fails is said again from the start at a later tick.
+func (f *Friend) welcome(ctx context.Context, id proto.ID, mark string) error {
 	dm := proto.DMConversationID(f.st.AccountID, id)
 	if f.conv(dm).Head() == nil {
 		if _, err := f.createDM(ctx, id); err != nil {
@@ -162,8 +190,21 @@ func (f *Friend) welcome(ctx context.Context, id proto.ID) error {
 		f.logf("opened the DM %s", dm)
 	}
 	for i, line := range reviewHello {
-		line := line
-		f.later(time.Duration(1+2*i)*time.Second, "hello", func(ctx context.Context) error { return f.say(ctx, dm, line, nil) })
+		line, last := line, i == len(reviewHello)-1
+		f.later(time.Duration(1+2*i)*time.Second, helloJob, func(ctx context.Context) error {
+			if f.greeting != mark {
+				return nil // an earlier line failed: the hello starts over
+			}
+			if err := f.say(ctx, dm, line, nil); err != nil {
+				f.greeting = ""
+				return err
+			}
+			if last {
+				f.st.Welcomed[mark] = true
+				f.greeting = ""
+			}
+			return nil
+		})
 	}
 	return nil
 }

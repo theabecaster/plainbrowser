@@ -32,13 +32,18 @@ New items go under "Open" or "New".
 - Device pass: the Paste button enabled (a link copied in another app), solid Lagoon with white
   text, on the Duo's outer screen; the simulator captures show it dimmed (inert fixture).
 
-- **Settings and AutoFill (2026-12-09, autofill-quiet design round 2, minor, pre-existing):** each
-  Settings row is its own card with a section gap after it, so related rows read apart and the SE
-  shows fewer of them; group them (Search Engine, Tab Layout, Archive Tabs; Appearance, Page
-  Appearance, App Icon). Page Appearance's "Off" doesn't say what is off; a clearer value name
-  ("As Made"?) is the fix, not a footer. At the SE's accessibility sizes the AutoFill rows' and
+- **Settings and AutoFill (2026-12-09, autofill-quiet design round 2, minor, pre-existing):** the
+  one-row cards and Page Appearance's "Off" are fixed on branch `settings-clean` (grouped cards;
+  "Original"). Left: at the SE's accessibility sizes the AutoFill rows' and
   Import summary's glyphs nearly touch their text. A saved card's chevron is darker than the
   other rows' (it is a drawn glyph in a Button, the others are NavigationLink's).
+- **Settings, simplified (2026-12-09, settings-clean design round 1, minor):** `apps.iphone`
+  (App Icon) reads narrow and busy beside the other glyphs; the half-filled circle and shield
+  carry more weight than the outlines (kept: they are the suggestion's and the report's own).
+  The gaps above the person card and between cards make the SE's list long; trim modestly. At the
+  accessibility sizes the signed-out person row grows tall with its line. The dimmed Tab Layout
+  value is faint in dark (pre-existing). The Duo's inner screen was not captured in the after
+  run (Device Hub not driven); the iPad mini stood in.
 ### iCloud sync (2026-12-03, sync lane reviews)
 
 - After an account switch, history from before the switch is kept out of the new account's clears

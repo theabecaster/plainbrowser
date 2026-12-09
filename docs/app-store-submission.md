@@ -95,10 +95,10 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
 8. **Moderation gates (Guideline 1.2, block submission):**
-   - **Word filter: must be on in production.** The deployed server binary must embed the
-     word list (`go:embed`, `comments/service.go`), and comments mode must be `on`. The lead's
-     check, in the app as `@plain.review` on plainbrowser.com's comments: post a word from
-     `server/internal/comments/blocked-words.txt`; the composer must refuse it (`blocked_text`)
+   - **Word filter: must be on in production.** The deployed server must load its word list
+     from `PLAIN_BLOCKED_WORDS` (`docs/messages-prod-deploy.md` section 10), and comments mode must
+     be `on`. The lead's check, in the app as `@plain.review` on plainbrowser.com's comments: post a word from
+     `server/internal/wordlist/blocked-words.txt`; the composer must refuse it (`blocked_text`)
      and nothing must appear.
    - **Reports must reach a person: blocker until checked.** A report queues a push to every
      device of an account in `moderators`. Before submitting, the lead checks that production
@@ -537,7 +537,7 @@ None of these can be done from the repo. Each is read-only unless it says otherw
    - Last, after the build is attached: `scripts/review-account.sh reset`, then
      `railway ssh -- ./plain-server review setup` (writes; the reviewer then starts with no key).
    - The word filter: as `@plain.review` before that reset, post a word from
-     `server/internal/comments/blocked-words.txt` on plainbrowser.com's comments: refused.
+     `server/internal/wordlist/blocked-words.txt` on plainbrowser.com's comments: refused.
 3. **A fresh install of the 1.0 Release build**, on an iPhone and an iPad simulator (through the
    job queue) or the test iPhone, each from a deleted app:
    - Airplane mode: launch, the intro, Skip, type an address (the error page, no crash); turn the

@@ -31,6 +31,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupWaiting = "setup-waiting"
         /// The key did not come: the standard world restored so far, with the line to the choices.
         case setupMissing = "setup-missing"
+        /// The key did not come on a phone with nothing on it yet: the ask, with Start Fresh.
+        case setupFresh = "setup-fresh"
         /// The App Store screenshots' world (`scripts/store-shots.sh`): a few friends and a group,
         /// everything delivered, no link cards (they show other companies' names) and no error.
         case store
@@ -93,8 +95,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         self.now = now
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
-        setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing ? .keyMissing : nil
-        guard scenario != .empty, scenario != .setupWaiting else { return }
+        setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing || scenario == .setupFresh ? .keyMissing : nil
+        guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh else { return }
         if scenario == .media || scenario == .hidden {
             buildMedia()
             if scenario == .hidden { buildHidden() }

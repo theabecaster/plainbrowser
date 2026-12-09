@@ -356,6 +356,30 @@ final class PerfTests: XCTestCase {
 
     /// A tap on the address pill until the keyboard rests under the focused field (`urlBar.ready`).
     /// Each iteration then loads the other page from the field, which closes the search sheet.
+    /// Settings, from the page sheet's Settings until its sheet is on screen and settled
+    /// (`settings.show`). Measured, not budgeted (not in the Perf plan): run it by name to compare
+    /// two builds on one host, as the settings-clean lane did (2026-12-09).
+    func testSettingsOpen() throws {
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = launchOnPage(server, "/a", heading: "Page A")
+        let metric = XCTOSSignpostMetric(
+            subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.settingsShow)
+        )
+        let sheet = app.otherElements["settingsSheet"]
+        measure(metrics: [metric], options: options) {
+            app.buttons["more"].tap()
+            XCTAssertTrue(app.buttons["menu.settings"].waitForExistence(timeout: 3))
+            app.buttons["menu.settings"].tap()
+            // The sheet rises; `settings.show` ends inside this wait. No query meanwhile.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "sheet up")], timeout: 1.2)
+            XCTAssertTrue(sheet.waitForExistence(timeout: 3), "Settings did not open")
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))
+        }
+    }
+
     func testAddressBarFocus() throws {
         let server = try TestServer()
         try server.start()

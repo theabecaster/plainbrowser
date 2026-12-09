@@ -166,19 +166,24 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// Everything that moves with a swipe (the times stay behind, at the trailing edge).
     private let body = UIView()
+    /// The message itself: its card, photos, bubble, quote, text, reactions and cover. A hold
+    /// lifts this view and nothing else, so the row's furniture (the sender's name and face, the
+    /// footer, who has read it, earlier versions) stays where it is behind the menu. It fills
+    /// `body`, so its parts keep the row's own coordinates.
+    let liftView = LiftView()
     private let lineLabel = UILabel()
     private let nameLabel = UILabel()
     private let avatar = ChatAvatarView()
     private(set) lazy var cardView: MessageCardView = {
         let view = MessageCardView()
-        body.insertSubview(view, at: 0)
+        liftView.insertSubview(view, at: 0)
         return view
     }()
     private var hasCardView = false
     /// Photos, videos or a file (`ChatMediaView`), made the first time a row shows some.
     private(set) lazy var mediaView: ChatMediaView = {
         let view = ChatMediaView()
-        body.insertSubview(view, at: 0)
+        liftView.insertSubview(view, at: 0)
         return view
     }()
     private var hasMediaView = false
@@ -205,7 +210,7 @@ final class ChatMessageCell: UICollectionViewCell {
     /// A hidden message's cover (`HiddenMessages`), made the first time a row needs one.
     private lazy var coverView: HiddenCoverView = {
         let view = HiddenCoverView()
-        body.addSubview(view)
+        liftView.addSubview(view)
         return view
     }()
     private var hasCoverView = false
@@ -255,8 +260,12 @@ final class ChatMessageCell: UICollectionViewCell {
         replyGlyph.tintColor = Palette.inkSecondary
         replyGlyph.contentMode = .center
         replyGlyph.alpha = 0
-        for view in [lineLabel, nameLabel, avatar, bubbleView, quoteRule, quoteAuthor, quoteText, textLabel, reactions, footerLabel] {
+        liftView.home = body
+        for view in [lineLabel, nameLabel, avatar, liftView, footerLabel] {
             body.addSubview(view)
+        }
+        for view in [bubbleView, quoteRule, quoteAuthor, quoteText, textLabel, reactions] {
+            liftView.addSubview(view)
         }
     }
 
@@ -306,6 +315,8 @@ final class ChatMessageCell: UICollectionViewCell {
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect { self.placed(rect) }
         body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
+        // Lifted into a menu, it is the menu's to place until it lands.
+        if liftView.superview === body { liftView.frame = body.bounds }
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
@@ -325,6 +336,7 @@ final class ChatMessageCell: UICollectionViewCell {
         let message = bubble.message
         let own = message.isOwn
         lineLabel.isHidden = true
+        liftView.isHidden = false
 
         nameLabel.isHidden = layout.name == nil
         if let frame = layout.name {
@@ -406,12 +418,12 @@ final class ChatMessageCell: UICollectionViewCell {
                 coverView.alpha = 1
                 coverView.setGlyphShown(true)
             }
-            body.bringSubviewToFront(coverView)
+            liftView.bringSubviewToFront(coverView)
         } else if hasCoverView, !coverHeld {
             coverView.isHidden = true
         } else if hasCoverView, coverHeld {
             // Show, mid-way: the message waits under its cover until the cover lifts (below).
-            body.bringSubviewToFront(coverView)
+            liftView.bringSubviewToFront(coverView)
         }
         textLabel.isHidden = layout.text == nil
         if let frame = layout.text {
@@ -591,7 +603,7 @@ final class ChatMessageCell: UICollectionViewCell {
         coverView.alpha = 1
         coverView.frame = placed(content)
         coverView.setGlyphShown(true)
-        body.bringSubviewToFront(coverView)
+        liftView.bringSubviewToFront(coverView)
         // Nothing of the message shows around the cover either (its reactions, an edit's bubbles).
         holdContent()
     }
@@ -799,7 +811,7 @@ final class ChatMessageCell: UICollectionViewCell {
         ]
         let slop = -CGFloat(FixedChoices.messagesReplySwipeSlop)
         return parts.contains { part in
-            guard let part, !part.isHidden, part.superview === body else { return false }
+            guard let part, !part.isHidden, part.superview === liftView else { return false }
             return part.frame.insetBy(dx: slop, dy: slop).contains(inBody)
         }
     }
@@ -866,6 +878,35 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The caption's bubble, when a message with photos has one (a lifted message shows both).
     var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
 
+    /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover)
+    /// in its own corners, with a photo's caption (they are one message) and the reactions' pill
+    /// (it overlaps the bubble's foot). `hasPlate`: false for text that has no bubble behind it.
+    func liftPath() -> (path: UIBezierPath, hasPlate: Bool)? {
+        guard let view = focusView else { return nil }
+        let frame = view.convert(view.bounds, to: liftView)
+        let radius = max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0)
+        let path = UIBezierPath(roundedRect: frame, cornerRadius: min(radius, frame.height / 2))
+        if let caption = captionView {
+            path.append(UIBezierPath(roundedRect: caption.convert(caption.bounds, to: liftView), cornerRadius: caption.layer.cornerRadius))
+        }
+        if let pill = reactionsView {
+            let pillFrame = pill.convert(pill.bounds, to: liftView)
+            path.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
+        }
+        return (path, view !== textLabel)
+    }
+
+    /// The row's furniture a hold leaves in place, where the row shows it (tests read it).
+    var furnitureViews: [UIView] {
+        var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner]
+        if hasSeenView { views.append(seenView) }
+        for (bubble, label) in editBubbles { views += [bubble, label] }
+        return views.filter { !$0.isHidden && $0.superview != nil }
+    }
+
+    /// The sender's face beside the last message of their run (a group), when the row shows it.
+    var avatarView: UIView? { avatar.isHidden ? nil : avatar }
+
     /// A short pulse on the bubble a quote jumped to.
     func flash() {
         guard let view = focusView else { return }
@@ -876,6 +917,17 @@ final class ChatMessageCell: UICollectionViewCell {
         } completion: {
             Motion.animate(Motion.zoomReturn) { view.transform = .identity }
         }
+    }
+}
+
+/// The part of a row a hold lifts. The system may keep it for the length of a menu; back in its
+/// row it fills the row again, whatever the row became meanwhile.
+final class LiftView: UIView {
+    weak var home: UIView?
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if let home, superview === home, frame != home.bounds { frame = home.bounds }
     }
 }
 

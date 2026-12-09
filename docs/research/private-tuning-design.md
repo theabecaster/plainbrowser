@@ -59,8 +59,10 @@ no scheme, path or port; replace or merge), and today's 12 shorteners are generi
   the hash. `config.Load` and `comments` both use it, so validation uses the matcher's own
   folding and still runs before any database work.
 - **Parsing.** Trim white space around the value (a paste or `--stdin` adds a line feed). Accept
-  the base64 forms `config.decodeBase64` accepts. Read the gzip through a 256 KiB limit and check
-  its close (checksum; no decompression bomb). Strip a leading byte-order mark. Limits: 64 KiB
+  the base64 forms `config.decodeBase64` accepts. Read at most 256 KiB + 1 byte from the gzip
+  reader: more is refused (no decompression bomb), and the read must reach the reader's own end
+  of stream without an error, which is where Go checks the checksum and length; a cut value
+  never yields an accepted prefix. A leading byte-order mark is dropped, not an error. Limits: 64 KiB
   encoded, 256 KiB decoded, 10,000 entries, 100 bytes an entry.
 - **Malformed is refused in every environment**, before migrations: not base64, not gzip, bad
   checksum, over a limit, not UTF-8, no entry, or **any entry that folds to nothing**
@@ -92,19 +94,32 @@ no scheme, path or port; replace or merge), and today's 12 shorteners are generi
   (`comments/write.go:179`, limits from `:203`), so a refused post costs nothing and anyone can
   test a dictionary at full speed. A private list is worth little while that holds. So: each
   `blocked_text` refusal counts in `comment_blocked`, per account, committed outside the post's
-  transaction (as `auth`'s failure counters). Past 10 in a day, posting answers the usual 429
-  until the next day. The number stays public: a 429 shows it. A person rarely trips the filter
+  transaction and after it has rolled back, so no second connection is held (as `auth`'s failure
+  counters). Past 10 in a day, posting answers the usual 429 until the next day. The count is
+  checked before the word check and is the only place it is checked (`blockedWord` has one
+  caller, `write.go:179`). A retry of a comment that was already stored still answers that
+  comment, as today (the retry check comes first). The number stays public: a 429 shows it. A person rarely trips the filter
   10 times a day; the app already handles this 429.
 - **Built-in list** (public, after step c): about 25 entries, a subset of today's file, so
-  `NOTICE.txt` stays true and dev, tests, CI and a self-hoster have a working filter.
+  `NOTICE.txt` (it moves to `wordlist` beside the file) stays true and dev, tests, CI and a self-hoster have a working filter.
 - **Documents:** `docs/messages-prod-deploy.md` §2 and `server/.env.example` gain the variable and
   `builtin`.
 - **The private list's home:** the operator repository (section 4), `tuning/blocked-words.txt`.
-  Its history is the record of every value. `scripts/set-words.sh` first encodes into a shell
-  variable and stops on any error or an empty result; only then it runs
-  `railway variable set PLAIN_BLOCKED_WORDS --stdin --skip-deploys -s plain-server -e production`.
-  A pipe from the encoder straight into Railway is never used: a failed encoder would set an
-  empty value. Back out: check out the previous commit of the list and run the script again.
+  Its history is the record of every value, and the file `tuning/DEPLOYED` records the commit and
+  hash of the list production last started with. `scripts/set-words.sh`:
+  1. checks that the directory is linked to the production project (`railway status`), and stops
+     if not;
+  2. encodes with `go run ./cmd/plain-server words encode` in `$PLAIN_REPO/server` (default
+     `~/plainbrowser`; a worktree can be named) into a shell variable, and stops on any error or
+     an empty result. A pipe from the encoder straight into Railway is never used: a failed
+     encoder would set an empty value;
+  3. runs `railway variable set PLAIN_BLOCKED_WORDS --stdin --skip-deploys -s plain-server
+     -e production`, and prints that **no deploy was started**.
+  The value is read only at a start. So every change after step a is: `set-words.sh`, then
+  redeploy the current `server-prod` build (`railway redeploy`), then check `/readyz`, the log's
+  hash and one live refusal, then update `DEPLOYED`. Back out: check out the commit in
+  `DEPLOYED`'s previous entry, and the same three steps. A container that cannot start because
+  the variable is gone: the same, from `DEPLOYED`.
 
 ## 3. Rollout
 
@@ -113,11 +128,11 @@ happens.
 
 | Step | Action | Proof | Back out |
 |---|---|---|---|
-| 0 | `git diff origin/server-prod origin/dev -- server/internal/comments/blocked-words.txt` is empty. Commit that file to `plain-ops/tuning/`, **plus one canary entry**: a made-up token no list holds | Count 250 | — |
+| 0 | `git diff origin/server-prod origin/dev -- server/internal/comments/blocked-words.txt` is empty. Commit that file to `plain-ops/tuning/`, **plus one canary entry**: a made-up token no list holds | Count 250. A private check: the decoded value equals the 249 plus the canary, and every entry is refused in the three forms of today's `TestBlockedWordsRefuseEveryEntry` (the lint of `words encode` runs the innocent sentences) | — |
 | a | `set-words.sh` sets the variable on production, without a deploy. The running build ignores it | `railway run -e production -s plain-server -- go run ./cmd/plain-server check-config` from the new branch: `source=env entries=250` and the hash `words encode` printed | Delete the variable, with `--skip-deploys` |
-| b | Promote the build that reads the variable. It still embeds the full 249 | The start log: `source=env entries=250`, the same hash. Live, by the lead: the **canary** is refused (`blocked_text`): only the variable holds it, so this proves the variable is enforced. One listed word is refused. One clean comment is accepted, then deleted | A deploy that fails at config: fix the variable, redeploy; the old deployment never stopped. After a good deploy: fix forward (§9). This change adds no migration |
+| b | Promote the build that reads the variable. It still embeds the full 249 | The start log: `source=env entries=250`, the same hash. Live, by the lead: the **canary** is refused (`blocked_text`): only the variable holds it, so this proves the variable is enforced. One listed word is refused. One clean comment is accepted, then deleted | A deploy that fails at config: fix the variable, redeploy; the old deployment never stopped. After a good deploy: fix forward (`docs/messages-prod-deploy.md` §9). This change adds no migration |
 | c | After b is proven: a commit swaps the embedded file for the small built-in list. Promote | The same log line. Live: the canary and one word that is in the private list and **not** in the built-in list are both refused | Revert the commit |
-| d | Change the private list: remove the canary, add entries (below) | A new hash in the log; one new entry refused live | The previous commit of the list, `set-words.sh` |
+| d | Change the private list: remove the canary, add entries (below). `set-words.sh`, **then redeploy** | A new hash in the start log; one new entry refused live | The last good commit of the list (`DEPLOYED`), `set-words.sh`, redeploy |
 
 **Stated plainly:** git history and every fork keep today's 249 entries forever. Step c hides
 nothing that is already out; it only stops the tip from carrying the list. The value is in what
@@ -170,9 +185,9 @@ for one user); or an **overlay**, recommended:
   seeds nothing.
 
 **Scripts in `plain-ops`.** `review-bot-status.sh` streams `plain-ops/scripts/launchagent.sh`.
-That script keeps today's interface, **including `--review` and the `-review` argument in the
-plist and in `new-device`**: the installed binary and a rolled-back one need it, and without it
-the agent would start the dev friends. Host aliases (`mac2`) resolve through the public
+That script keeps today's interface, **including the `-review` argument in the plist and in
+`new-device`**: the installed binary and a rolled-back one need it. It always acts on
+`plain-review-friend`, with or without `--review`, so it can never touch the dev friends' agent. Host aliases (`mac2`) resolve through the public
 repository's `scripts/lib/plain-remote.zsh`, found by `PLAIN_REPO` (default `~/plainbrowser`); an
 alias that does not resolve is an error, never a silent `ssh mac2`. `install` keeps the replaced
 binary under a dated name (the last 3; nothing to keep on a first install); `rollback` stops the
@@ -190,8 +205,10 @@ document moves. After P2 this design's section 4 moves to `plain-ops` as well.
 **The running bot keeps working.** Its binary and LaunchAgent on the test Mac do not depend on
 the source. **Do not reinstall it while the app is in App Review.**
 
-**Order.** P1, public: the hooks, with review mode still in the tree and using them; the hook
-test; all tests pass. Then `plain-ops` is prepared from P1 and its `test.sh` passes; status and
+**Order.** P1, public: the hooks, with review mode still in the tree but already in the overlay's
+form (its own files, owning the `-review` flag and the `team` voice through `init`), so the same
+files copy to `plain-ops` unchanged; the hook test; all tests pass. Then `plain-ops` is prepared from P1 and its `test.sh` passes (it starts the local server itself and fails if `TestReviewE2E` is skipped;
+it runs again with `PUBLIC_SHA` at P2); status and
 `bot-keychain` routing are smoke-tested from `plain-ops` (read-only `health`). Only then P2,
 public: remove review mode, the two scripts, the `--review` branch and the runbook sections, and
 fix every reference: `docs/app-store-submission.md:231-232,510,536-541,583-584`,
@@ -206,13 +223,13 @@ move.
 
 | Failure | Test |
 |---|---|
-| The filter fails open | `wordlist` tests: each malformed value is an error (bad base64, bad gzip, cut gzip, a bomb under 64 KiB that expands past 256 KiB, bad UTF-8, a byte-order mark, no entry, a list with one valid and one Hangul-filler entry, each limit). An empty list given to `app.Start` is an error and the database is never opened |
+| The filter fails open | `wordlist` tests: each malformed value is an error (bad base64, bad gzip, cut gzip, a bomb under 64 KiB that expands past 256 KiB, bad UTF-8, no entry, a list with one valid and one Hangul-filler entry, each limit, a value of exactly 256 KiB accepted, a valid prefix followed by overflow refused). A byte-order mark before a `#` line is dropped and makes no entry. An empty list given to `app.Start` is an error and the database is never opened |
 | The variable is parsed but not enforced | A flow test through `config.Load` and the app: a made-up word only in the variable is refused; a built-in word absent from the variable is accepted (replace, not merge). Rollout: the canary |
 | The deploy refuses to start | Config tests: unset in dev, unset in prod (the error names `builtin`), `builtin` in prod. The order 0, a, b. `check-config` against production before the promote, required for this promotion |
 | A word leaks | Tests capture the log, every error, `check-config` and `words encode` output for made-up entries: none appears |
 | `words encode` | Round trip with `config.Load`; runs with no environment and no database; refuses folded duplicates and an innocent-sentence hit; exit codes |
 | `set-words.sh` sets an empty value | A test with a stub `railway` on `PATH`: a failing encoder never calls it |
-| Probing limit | Flow test: 10 refusals, then 429 for a clean post too; a refused post's counter survives its rolled-back transaction; clean posts never count |
+| Probing limit | Flow test: 10 refusals, then 429 for a clean post too; a refused post's counter survives its rolled-back transaction; clean posts never count; a retry of a stored comment still succeeds past the limit; concurrent refusals; the next day |
 | The test friends lose a dependency | Public `tools/plain-friends`: `go vet ./... && go test ./...` after P1 and after P2; the hook test; `TestE2E` against `with-local-server.sh` |
 | The review bot stops building or misbehaves | `plain-ops/scripts/test.sh` (section 4, "Private tests") |
 | Documents or scripts point at moved things | After P2, `git grep -nE 'review-account|review-bot-status|-review\b|review mode|plain-review-|Keeping Plain Team up|The review accounts'` over `scripts/`, `docs/`, `.github/`, `server/`, `tools/` shows only `docs/decisions.md` history, the server's own review sign-in, and this file. Separately, a search for the moved facts ("no moderator", the bot's host). `.github/`, `scripts/testflight.sh`, the release scripts and `build/lane-rules.md` have no reference today |
@@ -247,3 +264,11 @@ deferred; the canary for the equality proof; no pipe into Railway; fixtures and 
 export; scripts rewired; hooks per `Config` with a public test; `words` dispatched without
 configuration; limits on the gzip; free probing (Codex), answered by the probing limit. Not
 taken as given: Codex's "keep the 249 public" is decision 4.
+
+Round 2: Neon 0 blocking, 7 minor. Codex 2 blocking, 5 minor: a list change needs a redeploy to
+take effect (now in `set-words.sh`'s steps and step d); the gzip must be read to its real end,
+or a cut value passes as a prefix (now in "Parsing"). Minors taken: the Railway link check, the
+`DEPLOYED` record, the counter after the rollback, the launch script that cannot touch the dev
+friends, review mode in overlay form from P1, `NOTICE.txt` beside the file, test additions. For
+the implementation, not the design: both request-accept paths (`brain.go`, `receive.go`) in the
+private test; a new-to-old binary rollback with kept state.

@@ -46,6 +46,16 @@ then. Read this before every Messages release; remove an entry only when its fix
   the name; (c) an add that waited for its actor's key (a held commit) sends no photo or name
   when it is applied: the people added ask; (d) Info keeps "The photo changes once it's sent."
   after the photo landed, until Info is opened again.
+- **Group photo, minors left by the lead's narrowed review (2026-12-09):** a ref's `expires_at`
+  is not bounded from below, so a member can make phones upload fresh copies early; each photo
+  word starts its own fetch task with no cap; a change still on its way when the chat is
+  deleted can leave its picture's file for up to a minute (the sweep's grace); the App Group
+  copy made for a photo that stopped being wanted mid-fetch is covered by code, not by a test.
+- **A group this account was removed from shows no photo** (it showed the last one until
+  2026-12-09): the phone drops the photo with its key when it learns it is out.
+- **A deleted group that comes back has no name until it is told:** the name leaves the disk
+  with the chat; the phone asks, and up to three members answer with the name and the photo.
+  With all of them offline it shows the members' names meanwhile.
 - **A group with no photo is asked about 3 times by each phone:** a phone can't tell "no photo
   yet" from "I missed it", so each phone asks such a group up to 3 times, ever (after a history
   read or a connect check), and nobody answers. Small, once.

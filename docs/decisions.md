@@ -13561,6 +13561,29 @@ it, along with the name."
   message (a photo change read from the log sat above it). (8) The extensions' snapshot is
   written again when a name or a photo changes, so a photo that left does not stay in the App
   Group. Not fixed, see `messages-followups.md`.
+- **The lead's narrowed review (2026-12-09, ship-stopping classes only).** No way was found for
+  a non-member to read or forge. Fixed: (1) **People's and groups' photos never share a key.**
+  A group's id is chosen by whoever creates it, and the one map every avatar reads was keyed by
+  account id for people and by conversation id for groups: a group made with a friend's
+  account id as its own id would have put its photo in that friend's place everywhere. Groups
+  now sit under `ProfilePhotos.groupKey`. Names never shared a place (a contact's name and a
+  conversation's title are different fields), and the App Group's avatar files are named by
+  the picture's own hash. (2) **What shows is what the word names.** The picture before the
+  newest stays on screen only while the newest is on its way; once that fails for good (gone
+  from the server, refused, not the picture named, not an image) the group shows none, and
+  the old picture's row and file go. Lists and the extensions' snapshot publish only a picture
+  whose file is the one `photo_hash` names. Two phones that hold the same word show the same.
+  (3) **The asks' budget is the group's, whatever pictures are named:** at most two asks in an
+  hour, then one an hour while a named picture is missing; a word whose ref is already gone
+  asks nothing on arrival; one second-ask wait per group. Before, each new hash started the
+  count again, so one member could make every phone ask the whole group at will. (4)
+  **Leave, decline and delete leave nothing:** leaving forgets the group's records in the
+  history log as deleting does; a phone that learns its account is out of a group drops the
+  photo, key and file; a deleted chat keeps no name on disk and ignores a later name or photo
+  whole, before anything is kept for the history log; a photo is copied to the App Group only
+  once the store says it is still wanted. A deleted group that comes back asks, and the answer
+  now brings its name with its photo. A group this account was removed from shows no photo
+  (it showed the last one before).
 - **A refused change says so at once.** The outbox drops a refused control and tells the change
   that waits, which is registered before its row can go out, so Info says "Couldn't change the
   photo." and never "still on its way" (final review, Neon 8).

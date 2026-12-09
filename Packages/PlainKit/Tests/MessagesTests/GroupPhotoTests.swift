@@ -93,7 +93,7 @@ import Testing
 
     /// The photo `d` shows for the group, as bytes.
     private func photo(_ d: TestDevice, of group: String) async -> Data? {
-        guard let file = await d.probe.photos[group.lowercased()] else { return nil }
+        guard let file = await d.probe.photos[ProfilePhotos.groupKey(group)] else { return nil }
         return try? Data(contentsOf: file.url)
     }
 
@@ -362,8 +362,10 @@ import Testing
         try await cy.engine.setGroupPhoto(conversationID: group, jpeg: after)
         try await eventually("ana has the new one", seconds: 30) { await photo(ana, of: group) == after }
         try await reconnect(ben)
-        // Ben keeps what he had: the photo from while he was in.
-        #expect(await photo(ben, of: group) == before)
+        // Ben is out: the group's photo, with its key and file, left his phone.
+        #expect(await photo(ben, of: group) == nil)
+        let his = try #require(await ben.engine.store)
+        #expect(try await his.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3") } == 0)
         #expect(await lines(ben, group) == ["ana changed"])
         await stop(ana, ben, cy)
     }
@@ -452,9 +454,11 @@ import Testing
 
     // MARK: A ref that lies, and the extensions
 
-    /// A `group_meta` whose attachment is another picture than the hash it names is dropped: the
-    /// group keeps the photo it had.
-    @Test func aPhotoThatIsNotTheOneNamedIsDropped() async throws {
+    /// Final review 3, convergence. A `group_meta` whose attachment is another picture than the
+    /// hash it names is dropped, and the group then shows no photo: the one it had is not the
+    /// one the newest word names, so a phone that still showed it would differ from a phone
+    /// that never had it. Every phone that holds the word shows the same.
+    @Test func final3_aPhotoThatFailsForGoodLeavesNoPhotoOnEveryPhone() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana"), ben = try await signUp("ben")
         let group = try await group(ana, ben)
@@ -481,7 +485,15 @@ import Testing
         try await eventually("ben dropped it", seconds: 30) {
             (try? await benStore.read { db in try db.int("SELECT 1 FROM attachment WHERE kind = 3 AND state = 3") }) ?? nil != nil
         }
-        #expect(await photo(ben, of: group) == honest)
+        try await eventually("ben shows none", seconds: 30) { await photo(ben, of: group) == nil }
+        try await eventually("ana shows none", seconds: 30) { await photo(ana, of: group) == nil }
+        #expect(try await benStore.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND avatar_attachment_id IS NOT NULL", [group]) } == 0)
+        // The same for a word whose ref was already gone when it came.
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: honest)
+        try await eventually("ben has a photo again", seconds: 30) { await photo(ben, of: group) == honest }
+        try await say(ben, group, try made(5, expires: 1), seq: 9_000, of: nil)
+        await ben.engine.publishAll()
+        try await eventually("ben shows none again", seconds: 30) { await photo(ben, of: group) == nil }
         await stop(ana, ben)
     }
 
@@ -1234,8 +1246,8 @@ import Testing
 
     /// Last round, Neon 3 and 4, Codex minor 2. The three asks are spaced whatever makes the
     /// phone want to ask: the second half a minute after the first, the third past the hour in
-    /// which a member answers one asker once. Another picture named starts the count again.
-    @Test func final_neon4_asksAreSpacedAndStartAgainForAnotherPicture() async throws {
+    /// which a member answers one asker once. Naming other pictures never starts the count again.
+    @Test func final_neon4_final3_asksAreSpacedWhateverPicturesAreNamed() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana"), ben = try await signUp("ben")
         let group = try await group(ana, ben)
@@ -1265,15 +1277,125 @@ import Testing
         clock.advance(400)
         for _ in 0..<5 { await ben.engine.askForGroupPhotos([conversation]) }
         #expect(await asked() == 3)
+        // The picture is named and missing: one more ask for each hour, no faster.
         clock.advance(86_400)
-        await ben.engine.askForGroupPhotos([conversation])
-        #expect(await asked() == 3)
-        // Another picture is named, with a ref that is gone: asked for afresh.
-        try await say(ben, group, try made(7, expires: 1), seq: 5_000, of: nil)
-        #expect(await asked() == 0)
-        await ben.engine.askForGroupPhotos([conversation])
-        #expect(await asked() == 1)
+        for _ in 0..<5 { await ben.engine.askForGroupPhotos([conversation]) }
+        #expect(await asked() == 4)
+        // Final review 3, amplification. A member names picture after picture with refs that
+        // are gone: the budget does not start again, nothing is asked on arrival, and at most
+        // one second-ask wait exists for the group.
+        let queued = try await store.read { db in try db.int("SELECT count(*) FROM outbox") } ?? 0
+        for n in 0..<20 { try await say(ben, group, try made(UInt8(20 + n), expires: 1), seq: UInt64(5_000 + n), of: nil) }
+        for _ in 0..<5 { await ben.engine.askForGroupPhotos([conversation]) }
+        #expect(await asked() == 4)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM outbox") } ?? 0 <= queued)
+        #expect(await ben.engine.groupPhotoAskTimers.count <= 1)
         await stop(ana, ben)
+    }
+
+    // MARK: Final review 3
+
+    /// Final review 3, spoofing. A group's id is chosen by whoever creates it. A group whose
+    /// id is a friend's account id does not put its photo in that friend's place: people's
+    /// and groups' photos never share a key.
+    @Test func final3_aGroupNeverTakesTheKeyOfAPersonsPhoto() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.9, blue: 0.1)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        #expect(await ben.probe.photos[group.lowercased()] == nil)
+        #expect(ProfilePhotos.groupKey(group) != group.lowercased())
+        // Ben's phone, as if the group had been made with Ana's account id as its own.
+        let anaID = (await ana.accountID).lowercased()
+        let store = try #require(await ben.engine.store)
+        try await store.write { db in try db.execute(sql: "UPDATE conversation SET server_id = ? WHERE server_id = ?", arguments: [anaID, group]) }
+        await ben.engine.publishAll()
+        try await eventually("the group's photo is under the group's key", seconds: 30) { await ben.probe.photos[ProfilePhotos.groupKey(anaID)] != nil }
+        // Where Ana's own photo would be, there is nothing of the group.
+        #expect(await ben.probe.photos[anaID] == nil)
+        await stop(ana, ben)
+    }
+
+    /// Final review 3, leftovers (a). Leaving a group forgets its records in the account's
+    /// history log as deleting does, and the account's other phone drops the photo, its key
+    /// and its file when the leave reaches it.
+    @Test func final3_leavingForgetsTheRecordsAndTheOtherPhoneDropsThePhoto() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        await ben.engine.flushHistory()
+        let jpeg = ProfilePhotoTests.photo(red: 0.45, green: 0.15)
+        let before = await server.historyCount("ben")
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        try await eventually("the change is in ben's log", seconds: 30) {
+            await ben.engine.flushHistory()
+            return await server.historyCount("ben") > before
+        }
+        let ben2 = try await phone(of: ben, name: "ben")
+        try await eventually("ben's other phone has it", seconds: 30) { await photo(ben2, of: group) == jpeg }
+        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+        try await eventually("the records left ben's log", seconds: 30) {
+            await ben.engine.flushHistory()
+            return await server.historyCount("ben") <= before
+        }
+        let other = try #require(await ben2.engine.store)
+        try await eventually("the other phone dropped the photo", seconds: 30) {
+            let rows = try? await other.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3") }
+            return rows == 0
+        }
+        await ben2.engine.publishAll()
+        try await eventually("and shows none", seconds: 30) { await photo(ben2, of: group) == nil }
+        let folder = try #require(await ben2.engine.attachmentsDirectory())
+        try await eventually("its file is gone", seconds: 30) {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("avatar-") }.isEmpty
+        }
+        await stop(ana, ben, ben2)
+    }
+
+    /// Final review 3, leftovers (b), and Codex 2. A deleted chat keeps no name on disk, and a
+    /// name or photo given later is ignored whole: no title, no line, no photo word, and
+    /// nothing for the history log.
+    @Test func final3_aDeletedChatKeepsNoNameAndIgnoresLaterNamesAndPhotos() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben"), cy = try await signUp("cy")
+        let group = try await group(ana, ben, cy)
+        try await ben.engine.deleteConversation(conversationID: group)
+        let store = try #require(await ben.engine.store)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND (title IS NOT NULL OR title_seq != 0)", [group]) } == 0)
+        // The log at rest (the deletion's own record has gone up).
+        var before = -1
+        for _ in 0..<100 {
+            await ben.engine.flushHistory()
+            try await Task.sleep(for: .milliseconds(300))
+            let count = await server.historyCount("ben")
+            if count == before { break }
+            before = count
+        }
+        let waiting = try await store.read { db in try db.int("SELECT count(*) FROM history_out") } ?? 0
+        try await ana.engine.renameGroup(conversationID: group, name: "Later")
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.33, green: 0.66))
+        try await eventually("cy has both", seconds: 30) {
+            let t = await title(cy, group), p = await photo(cy, of: group)
+            return t == "Later" && p != nil
+        }
+        // Ben's phone got the same envelopes (he is still a member) and kept nothing of them.
+        let conversation = try #require(ID16(uuidString: group))
+        let reached = try #require(await cy.engine.chain(of: conversation)).lastRowSeq
+        try await eventually("ben's queue is past them", seconds: 30) {
+            (((try? await store.read { db in try db.int("SELECT ingest_seq FROM conversation WHERE server_id = ?", [group]) }) ?? 0) ?? 0) >= Int64(reached)
+        }
+        #expect(try await store.read { db in
+            try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND (title IS NOT NULL OR title_seq != 0 OR photo_seq != 0 OR photo_hash IS NOT NULL)", [group])
+        } == 0)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM message") } == 0)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3") } == 0)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM history_out") } ?? 0 == waiting)
+        await ben.engine.flushHistory()
+        #expect(await server.historyCount("ben") == before)
+        await stop(ana, ben, cy)
     }
 
     /// The notification's and the share sheet's picture of the group: its photo is in the App

@@ -14894,3 +14894,31 @@ in the root list; history, bookmarks and downloads are never in Settings.
 - **Feel.** `settings.show` (new interval): from the page sheet's Settings until the sheet has
   settled; `settings.passport` (event) for the row's tap, before the Passport's own
   `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
+
+## Moderation notices in the app (2026-12-09, mod-notices-app)
+
+The app side of design step 3 (`docs/research/mod-notices-design.md`, branch `mod-notices`),
+coded against `docs/messages-api.md` §12b with a fixture server, not merged with the server lane.
+
+- **Where Notices live: the Passport, only while there is an entry.** One row, no count, no
+  dot, no empty state; the 99% never see it (owner: "don't overdo it"). The Passport is the
+  account's one place (Settings opens it too) and where a banned person already lands; a second
+  place (Settings, Messages) would be clutter. The toast's Show and the account push open it.
+- **An entry is drawn only after the server agrees it was shown** (`seen` before draw): the
+  appeal window starts when the person could read it, a retracted slip never shows, and seen
+  is per revision, so another device's later change still shows here. The cost is a moment's
+  wait for a new entry, which arrives in place.
+- **Each activation reads once** (design §7); in-app opens read at most every 30 s
+  (`FixedChoices.noticesRefreshInterval`). A read is one of 120 an hour.
+- **One toast per open, the gravest, no haptic.** A hold and a report's outcome are quiet. The
+  shell's toast and its 4 s; it waits under a sheet or the gallery.
+- **The appeal is a field in place,** with every limit the server keeps mirrored in
+  `FixedChoices` (10 to 1,000 characters, the counter only from 900). No local draft store: a
+  draft lives in memory until sent (an appeal is short and rare; writing it to disk would keep
+  a person's case on the phone after a sign-out).
+- **Any session of the account** (`MessagesBackend.accountData`), banned or unbound: the routes
+  are `NeedBanOK`; a 401 ends the session as any call does, nothing else does.
+- **A server without Notices hides everything** (`404` on the list or `seen`): no row, no
+  toast, and the banned Passport keeps its support link.
+- **Not in this lane:** the terms and privacy sentences of design §10 (R3) belong with the server
+  lane's `docs/privacy.md` edits; Spanish strings come with the catalog pass.

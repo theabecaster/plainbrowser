@@ -603,3 +603,47 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
   action (design review 1). Hide Media is a switch row under Mute in the chat's Info.
 - **VoiceOver:** a cover reads "Hidden message", then the sender and time; its hint "Double-tap
   to show." Its actions are its menu's.
+
+## Notices (2026-12-09, mod-notices-app lane)
+
+Design: `docs/research/mod-notices-design.md` §3, §4 (on `mod-notices`); contract: `docs/messages-api.md`
+§12b. Rules: docs/state-rules.md, "Notices"; decision: "Moderation notices in the app".
+
+- **Where it lives: the Passport, and only while there is something.** A "Notices" row
+  (`envelope.open`) in its own card after Add Friends, shown only while the server has Notices and
+  the account has an entry; no count, no dot, no empty state. The 99% who never have a notice
+  never see a row. The screen is pushed in the Passport's sheet (Back to the Passport). The
+  toast's Show and the account push open it directly. A banned account reaches it from its ban
+  notice. Why the Passport: it is the account's one place (Settings opens it too), a notice is
+  about the account, and the banned Passport is already where a banned person lands.
+- **One calm list,** the server's order (the standing ban, waiting appeals, unseen, then the
+  rest; newest change first). An entry: its title and date; the site; the person's own words in
+  quotes (six lines, a tap shows them whole); the rule by its name with Rules (the terms); who
+  decided; then where it stands, with at most one action.
+- **State is shown, not explained:** Appeal with "Appeal by <date>"; a clock and "Appeal sent
+  <date>"; "Plain kept its decision." with the answer and the operator's note; a check beside
+  "Decision Reversed". When no appeal is open, "Questions: plainbrowser.com/support", so no
+  entry is a dead end.
+- **The appeal opens in place:** the field slides open under the entry (`Motion.reveal`) and
+  Appeal becomes Cancel where it stood; the send arrow sits inside the field's end, off until
+  10 characters; the counter shows only in the last 100 of 1,000. Sent: the field closes and
+  "Appeal sent" lands with its clock (one bounce, `success`). A failure keeps the words with one
+  line under the field (`failed`). No second screen, no confirmation.
+- **The toast** is the shell's (4 s, Show), at most one per open, never for a hold or a report's
+  outcome, never twice for one change. No haptic: nothing the person did was refused.
+
+| Where | String |
+|---|---|
+| Passport row, screen title | Notices |
+| Entry titles | Comment Removed · Comment Hidden · Account Closed · Decision Reversed · Report Reviewed · Notice (a kind this build doesn't know) |
+| Who decided | A person at Plain decided this. · Hidden after reports. A person will decide. (automatic hold) · A person at Plain will decide. (a hold by hand) |
+| A ban | You can't use Messages or post comments. Your comments are hidden. · For messages you sent. · For comments you posted. · For how the account was used. |
+| The rule | <Rule> · Rules (Rules opens the terms; rules 10 and 11 now named: Others' work, Explicit content in public) |
+| Standing | Appeal · Appeal by Mar 9 · Appeal sent Dec 9 · Plain kept its decision. · This broke the rule named above. · Plain looked at the comments around it. · “<note>” · Your comment is back. · Your account is open again. · You deleted this comment. · Questions: plainbrowser.com/support |
+| A report's outcome | Plain acted on it. · No rule was broken. |
+| The field | What did Plain get wrong? (prompt) · Cancel · Send Appeal / Sending (VoiceOver) · <n> characters left (VoiceOver) |
+| A failed send | Couldn't send. Try again. · You're offline. · You can appeal again at 4:30 PM. (another day: "…again Dec 10, 4:30 PM.") |
+| The screen | Couldn't load. · You're offline. · Try Again |
+| Banned Passport | Think it's a mistake? Ask for a Review (opens the field; the support page when Notices can't) · Notices |
+| Toasts (Show) | Plain closed your account · Plain removed your comment on example.com · Plain restored your comment on example.com · Plain reversed its decision on your comment · Your account is open again · Plain answered your appeal |
+| Push (server's, shown as is) | An update about your account |

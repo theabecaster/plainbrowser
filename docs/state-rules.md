@@ -1204,3 +1204,28 @@ Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRul
 | Settings > AutoFill (row valued "1 address, 2 cards", empty with nothing saved) | Always | A switch |
 | Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed; with no passcode one line under it says "Set a passcode to save cards." (the section's only line) | A footer that explains (where cards live, what syncs, Face ID, the security code): Settings > AutoFill has none |
 | A card's row | Brand, last four, "Expires 03/29" or "Expired 03/24". A tap asks, then opens the card | The number in the list |
+
+## Notices (2026-12-09, mod-notices-app lane)
+
+Design: `docs/research/mod-notices-design.md` §3, §4, §8 (branch `mod-notices`); contract: `docs/messages-api.md` §12b.
+Code: `Messages/Notices/` (client, rules, fixture server), `FeatureUI/Notices/` (center, screen,
+banned appeal), `ShellUI/Passport/BrowserViewController+Notices.swift` (toast). One predicate
+each, tested (`NoticeRulesTests`, `NoticesCenterTests`, `NoticesClientTests`, `NoticesTests`).
+
+| Control | Shows when | Never |
+|---|---|---|
+| The list is read | Each time Plain becomes active with any session of the account (signed in, setting up, without a username, banned); the Passport and the screen read again at most every 30 s | At launch before the first activation; signed out (everything is forgotten) |
+| Passport's Notices row | The server has Notices (`GET` answered 200) and the account has at least one entry | A server without Notices (`404`: an old server or the routes off); no entry; a count, a dot or an empty state |
+| An entry on the screen | The server says it was seen at its revision, or this app's acknowledgment (`seen`) for that revision came back: an unseen entry arrives in place a moment after the screen opens (`Motion.content`, a fade under Reduce Motion) | Before its acknowledgment; an entry the answer left out (retracted) |
+| The toast | After an open's read, the gravest entry with the server's `toast` that is not seen: a closed account, then a removal, then answers and reversals. Shown once the server agrees to its acknowledgment, when nothing else is up (a sheet, the gallery: it waits) | A hold; a report's outcome; a value this build doesn't know; a second toast in one open; a change already seen (on any device) |
+| Appeal (and "Appeal by <date>") | The server's `can_appeal`: active, not appealed, shown, inside 90 days | Any other state (one appeal per decision, ever) |
+| The field's send arrow | The field is open, 10 to 1,000 characters after the server's cleaning, not sending, and no "You're offline." line (editing re-arms it) | — |
+| The counter | The last 100 characters before 1,000 (red past it) | Earlier |
+| "Appeal sent <date>" with the clock | The decision's appeal waits | — |
+| The answer | The decision stands after its appeal: "Plain kept its decision.", the code's line, the operator's note, the support line | — |
+| "Questions: plainbrowser.com/support" | No appeal open: the window closed, closed by the person, answered, a report's outcome, or a value this build doesn't know | — |
+| A failure's line under the field | "Couldn't send. Try again." (a server failure), "You're offline." (no route), "You can appeal again at <time>." (429); the words stay | — |
+| A decision that moved on (`409 changed`) | The new decision replaces the entry (acknowledged at once); the draft stays and the field stays open if the new decision can be appealed | — |
+| Banned Passport's appeal | The ban's entry, once acknowledged: what the ban stops and what it was for, then its standing (the review link opens the field; "Appeal sent"; the answer); the support link otherwise. Its place is held while the server is asked, so nothing swaps | — |
+| Banned Passport's Notices row | The account has entries besides the standing ban | — |
+| The account push's tap | Opens Notices on the Passport (the Passport alone where the server has no Notices) | — |

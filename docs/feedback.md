@@ -4,6 +4,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Moderation should tell the right people, with a screen and an appeal (owner, 2026-12-09):**
+  "the appropriate ones should notify the appropriate parties… don't overdo it, sometimes people
+  don't have to know. Or also through a notification in our app and maybe some sort of screen
+  that shows what happened; others can appeal etc." App side built on branch `mod-notices-app`
+  (server side on `mod-notices`; both unmerged): Passport > Notices only while there is an entry,
+  one quiet toast per change at the next open (never for a hold), an appeal in place, the banned
+  Passport's appeal, and the account push opening Notices. docs/ui-reference.md, "Notices";
+  decision: "Moderation notices in the app".
 - **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
   there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
   don't remove features, just think about it and clean it up; seems a bit complex right now."

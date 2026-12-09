@@ -26,27 +26,29 @@ enum CountdownActivities {
 
     static func install(service: MessagesService) {
         self.service = service
-        // A card's button runs here (`CountdownAnswerIntent`), even with Plain not open.
-        CountdownActivityActions.answer = { key, raw in
-            guard let service = Self.service, let answer = CountdownAnswer(rawValue: raw) else { return }
-            let inputs = await service.countdownReminderInputs()
-            guard let input = inputs.first(where: { $0.key == key }), input.phase == .running else {
-                // A button on a card whose countdown ended or stopped: the card goes (§14.8 R14).
-                for activity in Activity<CountdownActivityAttributes>.activities where activity.attributes.c == key {
-                    nonisolated(unsafe) let target = activity
-                    await target.end(nil, dismissalPolicy: .immediate)
-                }
-                return
-            }
-            Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
-            try? await service.answerCountdown(answer, messageID: input.messageID, conversationID: input.conversationID)
-            _ = await service.sendDueNow(within: 15)
-            await reconcile()
-        }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in schedule() }
         }
         schedule()
+    }
+
+    /// A card's button (`CountdownAnswerIntent`, through `CountdownActivityActions`), even with
+    /// Plain not open.
+    static func answer(key: String, raw: String) async {
+        guard let service = Self.service, let answer = CountdownAnswer(rawValue: raw) else { return }
+        let inputs = await service.countdownReminderInputs()
+        guard let input = inputs.first(where: { $0.key == key }), input.phase == .running else {
+            // A button on a card whose countdown ended or stopped: the card goes (§14.8 R14).
+            for activity in Activity<CountdownActivityAttributes>.activities where activity.attributes.c == key {
+                nonisolated(unsafe) let target = activity
+                await target.end(nil, dismissalPolicy: .immediate)
+            }
+            return
+        }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
+        try? await service.answerCountdown(answer, messageID: input.messageID, conversationID: input.conversationID)
+        _ = await service.sendDueNow(within: 15)
+        await reconcile()
     }
 
     /// Coalesced, one pass at a time: a request during a pass makes one more after it.

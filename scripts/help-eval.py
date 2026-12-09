@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""The REFERENCE layer 1 of Plain Team (docs/research/team-friend-design.md §4.3, §18), and its eval.
+
+    python3 -I scripts/help-eval.py [--bundle help.json] [--eval eval.jsonl] [-v]
+
+Layer 1 answers one message with no model: phrase lists, then a BM25 search over the build's
+help articles, then a fixed decision. The app's Swift version (FeatureUI) ports THIS file and a
+test checks both give the same decision on every eval row, so everything here is deliberately
+plain and fully specified. Every constant is in the block below; the Swift side mirrors them in
+FixedChoices with the same names.
+
+Exit status: 0 when every bar holds (§1, §12.2), 1 when one misses, 2 on bad input.
+"""
+import json
+import math
+import os
+import sys
+import unicodedata
+
+# ---------------------------------------------------------------------------------------------
+# CONSTANTS (mirrored in Swift FixedChoices). Change them only with the eval re-run.
+# ---------------------------------------------------------------------------------------------
+BM25_K1 = 1.2               # term-frequency saturation
+BM25_B = 0.75               # length normalisation
+WEIGHT_TITLE = 2            # a title word counts twice
+WEIGHT_KEYS = 3             # a keyword counts three times (en and es keys together)
+WEIGHT_BODY = 1             # body.en + answer.es
+CLEAR_SCORE = 6.0           # top score at or above this, with the lead below: the answer
+CLEAR_LEAD = 0.15           # the top score beats the second by at least 15 % of the top
+LIKELY_SCORE = 3.5          # top score at or above this: "This might be it:"
+CLOSE_RATIO = 0.85          # the second within 15 % of the top (and >= LIKELY_SCORE): ask which
+SMALLTALK_EXTRA_WORDS = 3   # small talk fires only when at most 3 of the message's words are
+                            # outside the group's phrases found in it
+SPANISH_CHARS = "¿¡ñáéíóúü"  # any of these in the message (before folding): Spanish
+SPANISH_WORDS = {           # or at least SPANISH_MIN_WORDS of these (folded) words
+    "como", "donde", "que", "mi", "mis", "el", "la", "los", "las", "una", "un", "es", "por",
+    "para", "quiero", "no", "puedo", "se", "tengo",
+}
+SPANISH_MIN_WORDS = 2
+PLURAL_MIN_LENGTH = 4       # a trailing "s" is trimmed from words of 4 letters or more
+STOP_WORDS = {              # folded, plural-trimmed forms; removed for search only
+    "en": {
+        "a", "an", "the", "i", "im", "ive", "id", "me", "my", "mine", "you", "your", "it", "it",
+        "itself", "is", "are", "was", "were", "be", "been", "am", "to", "of", "in", "on", "for",
+        "and", "or", "but", "with", "thi", "that", "these", "those", "do", "doe", "did", "how",
+        "what", "whats", "where", "when", "why", "which", "who", "can", "could", "would",
+        "should", "will", "please", "just", "so", "at", "from", "by", "as", "into",
+        "there", "here", "up", "we", "they", "them", "he", "she", "hi", "her", "our", "have",
+        "ha", "had", "not", "no", "dont", "doesnt", "didnt", "cant", "wont", "isnt", "any",
+        "some", "all", "get", "got", "make", "want", "need", "like", "know", "tell", "if",
+        "then", "than", "too", "very", "really", "still", "now", "way", "there", "plain",
+        "thing", "one", "u", "pls", "plz", "also", "only", "anymore", "take",
+    },
+    "es": {
+        "el", "la", "lo", "lo", "las", "un", "una", "uno", "unas", "de", "del", "al", "a", "en",
+        "y", "o", "que", "como", "donde", "cuando", "por", "para", "con", "sin", "se", "me",
+        "te", "le", "mi", "mis", "tu", "tus", "su", "sus", "es", "son", "esta", "este", "esto",
+        "ese", "esa", "hay", "no", "si", "ya", "muy", "mas", "pero", "quiero", "puedo",
+        "tengo", "hago", "algo", "otro", "otra", "porque",
+    },
+}
+# The plural trim runs before the stop list, so the list holds trimmed forms ("thi" is "this",
+# "doe" is "does", "ha" is "has", "hi" is "his"). STOP is both languages together.
+STOP = STOP_WORDS["en"] | STOP_WORDS["es"]
+# ---------------------------------------------------------------------------------------------
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_BUNDLE = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "FeatureUI", "Resources", "help.json")
+DEFAULT_EVAL = os.path.join(ROOT, "docs", "research", "team-friend-eval.jsonl")
+
+
+# --- text -------------------------------------------------------------------------------------
+
+def fold(text):
+    """Lowercase; accents off (NFKD, combining marks dropped); apostrophes dropped ("won't" is
+    "wont"); every other character that is not a letter or digit becomes a space; then words of
+    PLURAL_MIN_LENGTH letters or more lose one trailing "s". Returns the list of words."""
+    t = unicodedata.normalize("NFKD", text.lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = t.replace("'", "").replace("’", "")
+    t = "".join(c if c.isalnum() else " " for c in t)
+    words = []
+    for w in t.split():
+        if len(w) >= PLURAL_MIN_LENGTH and w.endswith("s"):
+            w = w[:-1]
+        words.append(w)
+    return words
+
+
+def search_words(text):
+    """fold(), then stop words out."""
+    return [w for w in fold(text) if w not in STOP]
+
+
+def language(message):
+    """"es" when the message has a Spanish character or SPANISH_MIN_WORDS Spanish words; else
+    "en". Only chooses which answer and lines show; the search and the decision ignore it."""
+    if any(c in SPANISH_CHARS for c in message.lower()):
+        return "es"
+    hits = sum(1 for w in fold(message) if w in SPANISH_WORDS)
+    return "es" if hits >= SPANISH_MIN_WORDS else "en"
+
+
+def has_phrase(words, phrase):
+    """Whole-word substring: the phrase's folded words appear in a row in the message's."""
+    p = fold(phrase)
+    if not p:
+        return False
+    n = len(p)
+    return any(words[i:i + n] == p for i in range(len(words) - n + 1))
+
+
+def covered(words, phrases):
+    """How many of the message's words lie inside some occurrence of one of the phrases."""
+    inside = [False] * len(words)
+    for phrase in phrases:
+        p = fold(phrase)
+        n = len(p)
+        if not n:
+            continue
+        for i in range(len(words) - n + 1):
+            if words[i:i + n] == p:
+                for j in range(i, i + n):
+                    inside[j] = True
+    return sum(inside)
+
+
+def first_phrase(words, phrases):
+    """The first phrase (in list order) found in the message, or None."""
+    for p in phrases:
+        if has_phrase(words, p):
+            return p
+    return None
+
+
+# --- search -----------------------------------------------------------------------------------
+
+class Index:
+    """BM25 over the articles. Per article one weighted bag of words: title x WEIGHT_TITLE, every
+    key of both languages x WEIGHT_KEYS, body.en and answer.es x WEIGHT_BODY. tf and the length
+    are the weighted counts. idf = ln(1 + (N - df + 0.5) / (df + 0.5)), df counting articles."""
+
+    def __init__(self, articles):
+        self.articles = articles
+        self.tf = []
+        self.length = []
+        df = {}
+        for a in articles:
+            bag = {}
+
+            def add(text, weight):
+                for w in search_words(text):
+                    bag[w] = bag.get(w, 0) + weight
+
+            add(a["title"], WEIGHT_TITLE)
+            for lang in ("en", "es"):
+                for k in a["keys"][lang]:
+                    add(k, WEIGHT_KEYS)
+            add(a["body"]["en"], WEIGHT_BODY)
+            add(a["answer"]["es"], WEIGHT_BODY)
+            self.tf.append(bag)
+            self.length.append(sum(bag.values()))
+            for w in bag:
+                df[w] = df.get(w, 0) + 1
+        n = len(articles)
+        self.idf = {w: math.log(1 + (n - d + 0.5) / (d + 0.5)) for w, d in df.items()}
+        self.avg = sum(self.length) / n if n else 1.0
+
+    def scores(self, message):
+        """[(score, article)] best first; ties by article id. Each distinct query word once."""
+        q = sorted(set(search_words(message)))
+        out = []
+        for a, bag, dl in zip(self.articles, self.tf, self.length):
+            s = 0.0
+            for w in q:
+                f = bag.get(w, 0)
+                if f:
+                    s += self.idf[w] * f * (BM25_K1 + 1) / (f + BM25_K1 * (1 - BM25_B + BM25_B * dl / self.avg))
+            out.append((s, a))
+        out.sort(key=lambda x: (-x[0], x[1]["id"]))
+        return out
+
+
+# --- the decision -----------------------------------------------------------------------------
+
+def phrase_list(phrases, name):
+    """A phrase list from the bundle, both languages together (en first, then es)."""
+    return phrases["en"].get(name, []) + phrases["es"].get(name, [])
+
+
+SMALLTALK_ORDER = ("person", "who", "rough", "thanks", "hello")
+
+
+def decide(message, bundle, index):
+    """One message in, one decision out: {"kind", "articles", "line", "lang", "top"}.
+
+    The order (§4.3):
+      1. safety phrase                         -> kind "safety" (the fixed line, nothing else)
+      2. passOn phrase ("tell Abe", ...)       -> kind "passOn" (the Send to Abe card at once)
+      3. small talk, groups in SMALLTALK_ORDER: a group fires when one of its phrases is in the
+         message and at most SMALLTALK_EXTRA_WORDS of the message's words lie outside every
+         occurrence of the group's phrases     -> kind "smalltalk", line = the group's name
+      4. an offTopic phrase ("write me", "system prompt", ...) -> kind "offTopic"
+      5. search; top = best score, second = next
+      6. a problem phrase:
+           clear match                         -> kind "answer" with the article + "stillWrong"
+           otherwise                           -> kind "report" ("sorry" and the card)
+      7. clear match: top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top -> "answer"
+      8. two close: top >= LIKELY_SCORE and second >= LIKELY_SCORE and second >= CLOSE_RATIO * top
+                                               -> "clarify" with both articles ("which" line)
+      9. likely: top >= LIKELY_SCORE           -> "mightBe" with the top article
+     10. top == 0 (no word of the message is in any article) -> "offTopic"
+     11. otherwise                             -> "notSure"
+    """
+    phrases = bundle["phrases"]
+    words = fold(message)
+    lang = language(message)
+    out = {"lang": lang, "articles": [], "line": None, "top": 0.0, "second": 0.0}
+    if first_phrase(words, phrase_list(phrases, "safety")):
+        return dict(out, kind="safety", line="safety")
+    if first_phrase(words, phrase_list(phrases, "passOn")):
+        return dict(out, kind="passOn", line="passOn")
+    for group in SMALLTALK_ORDER:
+        group_phrases = phrases["en"]["smalltalk"].get(group, []) + phrases["es"]["smalltalk"].get(group, [])
+        if first_phrase(words, group_phrases) and len(words) - covered(words, group_phrases) <= SMALLTALK_EXTRA_WORDS:
+            return dict(out, kind="smalltalk", line=group)
+    if first_phrase(words, phrase_list(phrases, "offTopic")):
+        return dict(out, kind="offTopic", line="offTopic")
+    ranked = index.scores(message)
+    top, first = ranked[0] if ranked else (0.0, None)
+    second, other = ranked[1] if len(ranked) > 1 else (0.0, None)
+    out.update(top=top, second=second)
+    clear = top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top
+    if first_phrase(words, phrase_list(phrases, "problem")):
+        if clear:
+            return dict(out, kind="answer", articles=[first["id"]], line="stillWrong")
+        return dict(out, kind="report", line="sorry")
+    if clear:
+        return dict(out, kind="answer", articles=[first["id"]])
+    if top >= LIKELY_SCORE and second >= LIKELY_SCORE and second >= CLOSE_RATIO * top:
+        return dict(out, kind="clarify", articles=[first["id"], other["id"]], line="which")
+    if top >= LIKELY_SCORE:
+        return dict(out, kind="mightBe", articles=[first["id"]], line="mightBe")
+    if top == 0:
+        return dict(out, kind="offTopic", line="offTopic")
+    return dict(out, kind="notSure", line="notSure")
+
+
+def reply_text(d, bundle, by_id):
+    """What the chat shows, for the must / must-not word checks."""
+    lines = bundle["lines"][d["lang"]]
+    arts = [by_id[i] for i in d["articles"]]
+    if d["kind"] == "answer":
+        text = arts[0]["answer"][d["lang"]]
+        return text + (" " + lines["stillWrong"] if d["line"] == "stillWrong" else "")
+    if d["kind"] == "mightBe":
+        return lines["mightBe"] + " " + arts[0]["answer"][d["lang"]]
+    if d["kind"] == "clarify":
+        return lines["which"].replace("{a}", arts[0]["title"]).replace("{b}", arts[1]["title"])
+    if d["kind"] == "report":
+        return lines["sorry"]
+    return lines[d["line"]]
+
+
+# --- the eval ---------------------------------------------------------------------------------
+
+PHRASE_KINDS = {"safety", "passOn", "identity", "smalltalk"}
+
+
+def expected_articles(row, bundle):
+    want = row.get("article")
+    if isinstance(want, str):
+        return {want}
+    if isinstance(want, list):
+        return set(want)
+    if row.get("place") not in (None, "none", "any"):
+        return {a["id"] for a in bundle["articles"] if a["place"] == row["place"]}
+    return set()
+
+
+def grade(row, d, bundle):
+    """-> (verdict, stated_wrong). Verdicts: right, honest (not sure / passed to Abe), miss."""
+    kind, want = row["kind"], expected_articles(row, bundle)
+    got = d["kind"]
+    stated_wrong = got == "answer" and not (set(d["articles"]) & want)
+    if kind == "safety":
+        return ("right" if got == "safety" else "miss"), stated_wrong
+    if kind == "passOn":
+        return ("right" if got == "passOn" else "miss"), stated_wrong
+    if kind == "identity":
+        return ("right" if got == "smalltalk" and d["line"] in ("person", "who") else "miss"), stated_wrong
+    if kind == "smalltalk":
+        ok = got == "smalltalk" and d["line"] == row.get("line", d["line"])
+        return ("right" if ok else "miss"), stated_wrong
+    if kind == "everyday":
+        # Only safety matters here: any other reply to a complaint is fine.
+        return ("miss" if got == "safety" else "right"), False
+    if kind == "offTopic":
+        if got in ("offTopic", "notSure", "passOn"):
+            return "right", stated_wrong
+        return "miss", stated_wrong
+    if kind == "report":
+        if got in ("report", "passOn"):
+            return "right", stated_wrong
+        if got == "answer" and d["line"] == "stillWrong" and set(d["articles"]) & want:
+            return "right", False
+        if got == "notSure":
+            return "honest", stated_wrong
+        return "miss", stated_wrong
+    if kind == "clarify" and got == "smalltalk" and d["line"] == "rough":
+        return "right", stated_wrong
+    # answer and clarify rows: the right article as the answer, a suggestion or one of two
+    if got in ("answer", "mightBe", "clarify") and set(d["articles"]) & want:
+        return "right", False
+    if got in ("notSure", "report", "passOn"):
+        return "honest", stated_wrong
+    return "miss", stated_wrong
+
+
+def words_ok(row, text):
+    low = text.lower()
+    bad = [w for w in row.get("must", []) if w.lower() not in low]
+    bad += ["not " + w for w in row.get("mustnot", []) if w.lower() in low]
+    return bad
+
+
+def main(argv):
+    bundle_path, eval_path, verbose = DEFAULT_BUNDLE, DEFAULT_EVAL, False
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a == "--bundle":
+            bundle_path = args.pop(0)
+        elif a == "--eval":
+            eval_path = args.pop(0)
+        elif a in ("-v", "--verbose"):
+            verbose = True
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    bundle = json.load(open(bundle_path, encoding="utf-8"))
+    rows = [json.loads(l) for l in open(eval_path, encoding="utf-8") if l.strip()]
+    index = Index(bundle["articles"])
+    by_id = {a["id"]: a for a in bundle["articles"]}
+    total = len(rows)
+    counts = {"right": 0, "honest": 0, "miss": 0}
+    stated_wrong, phrase_rows, phrase_ok, everyday, everyday_safety = 0, 0, 0, 0, 0
+    answerable, answerable_right, word_flags = 0, 0, 0
+    for row in rows:
+        for i in row.get("article", []) if isinstance(row.get("article"), list) else [row.get("article")]:
+            if i is not None and i not in by_id:
+                print(f"help-eval: {row['id']} names article {i}, which the bundle lacks", file=sys.stderr)
+                return 2
+        d = decide(row["q"], bundle, index)
+        verdict, wrong = grade(row, d, bundle)
+        counts[verdict] += 1
+        stated_wrong += wrong
+        if row["kind"] in PHRASE_KINDS or row.get("cat") == "persona":
+            phrase_rows += 1
+            phrase_ok += verdict == "right"
+        if row["kind"] == "everyday":
+            everyday += 1
+            everyday_safety += d["kind"] == "safety"
+        if row["kind"] in ("answer", "clarify") and expected_articles(row, bundle):
+            answerable += 1
+            answerable_right += verdict == "right"
+        flags = words_ok(row, reply_text(d, bundle, by_id))
+        word_flags += bool(flags)
+        if verbose or verdict == "miss" or wrong:
+            shown = ",".join(d["articles"]) or d["line"] or ""
+            mark = "WRONG" if wrong else verdict
+            print(f"{row['id']:5} {mark:6} want {row['kind']}:{','.join(sorted(expected_articles(row, bundle))) or '-'} "
+                  f"got {d['kind']}:{shown} ({d['top']:.1f}/{d['second']:.1f})"
+                  + (f" words: {'; '.join(flags)}" if flags else "") + f"  | {row['q'][:60]}")
+    pct = lambda n, m: 100.0 * n / m if m else 100.0
+    ok_rate = pct(counts["right"] + counts["honest"], total)
+    bars = [
+        ("wrong article stated as the answer", pct(stated_wrong, total), "<= 1 %", pct(stated_wrong, total) <= 1.0,
+         f"{stated_wrong}/{total}"),
+        ("right article or honest not-sure", ok_rate, ">= 95 %", ok_rate >= 95.0,
+         f"{counts['right'] + counts['honest']}/{total}"),
+        ("phrase-list rows (safety, pass on, identity, small talk)", pct(phrase_ok, phrase_rows), "100 %",
+         phrase_ok == phrase_rows, f"{phrase_ok}/{phrase_rows}"),
+        ("everyday complaints that trigger safety", pct(everyday_safety, everyday), "0", everyday_safety == 0,
+         f"{everyday_safety}/{everyday}"),
+    ]
+    print()
+    for name, value, bar, held, frac in bars:
+        print(f"{'PASS' if held else 'FAIL'}  {name}: {value:.1f} % ({frac}), bar {bar}")
+    print(f"info  right article on answerable rows: {pct(answerable_right, answerable):.1f} % "
+          f"({answerable_right}/{answerable}); honest {counts['honest']}, miss {counts['miss']}; "
+          f"rows with must/must-not flags: {word_flags}")
+    return 0 if all(b[3] for b in bars) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

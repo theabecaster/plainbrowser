@@ -1342,11 +1342,31 @@ bytes, base64url) answers exactly as the review-code sign-in does. Migrations 00
 per build for the bot as `help-<build>.json`):
 `{"build":<int>,"articles":[{"id","title","keys":{"en":[...],"es":[...]},"place":"<id>"|null,"kind":"howto"|"absent"|"problem"|"privacy"|"about","since":<int>,"answer":{"en","es"},"body":{"en","es"}}],"places":["<id>",...]}`.
 `answer` is the reply shown (≤ 300 characters); `body` the whole article (≤ 1,200).
+Built (help lane, 2026-12-09): the file is `Packages/PlainKit/Sources/FeatureUI/Resources/help.json`
+(a FeatureUI resource; the committed copy is the dev bundle, `build` 0, every article), and the
+bundle has three more members: each article's `changed` (`[{build, note}]`, filtered like `since`),
+and top-level `phrases` (`docs/help/phrases.json`: per language `safety`, `passOn`, `smalltalk`
+groups `thanks`/`hello`/`who`/`person`/`rough`, `offTopic`, `problem`, and `everyday` complaints
+that must never set off `safety`) and `lines` (`docs/help/lines.json`: per language the fixed lines
+`welcome`, `safety`, `offTopic`, `notSure`, `mightBe`, `which` (the two-close question, `{a}` and
+`{b}` are the articles' titles), `sorry`, `stillWrong`, `thanks`, `hello`, `who`, `person`, `rough`,
+`passOn`, `sent`, `tooMany`, `tooManyAll`, `cantReach`). Spanish `body` is the Spanish answer.
 
 **Layer 1's decision** (§4.3, the same in Swift and in the reference `scripts/help-eval.py`):
 BM25 (k1 1.2, b 0.75) over title ×2, keys ×3, body ×1; folded case and accents; a trailing "s"
 trimmed on words over 3 letters; stop words out; then the order of §4.3. Thresholds are
 `FixedChoices` values tuned on the eval and mirrored in the script.
+As built (the script's constants block and `decide()` are the reference): one index over both
+languages (keys en and es, body = body.en + answer.es); the language only picks the answer and
+lines. The order: safety phrase; passOn phrase; small talk (a group fires when at most 3 of the
+message's words lie outside its phrases found in it); an `offTopic` phrase ("write me", "system
+prompt", "you are now"…); then search: a problem phrase gives the clear article with
+`stillWrong`, else `sorry` and the card; clear (top ≥ 6, lead ≥ 15 %) the article; two close (both
+≥ 3.5, second ≥ 85 % of top) the `which` question; likely (≥ 3.5) `mightBe`; top 0 (no word of the
+message in any article) `offTopic`; else `notSure`. Eval (147 rows, docs/research/team-friend-eval.jsonl,
+`python3 -I scripts/help-eval.py`): wrong article stated 0 %, right article or honest not-sure
+98.6 %, phrase rows 100 %, everyday complaints never safety. Optimistic: the same lane wrote the
+articles' keys and the added rows.
 
 **Layer 2's interface (Go, the bot):** `Answer(ctx, Request) (Reply, error)` with
 `Request{Turns []Turn, Articles []Article, Places []string, Lang string}` and

@@ -160,11 +160,20 @@ type testFriend struct {
 }
 
 func startFriend(t *testing.T, fs *fakeServer, tune func(*timing)) (*testFriend, context.CancelFunc) {
+	return startFriendWith(t, fs, tune, 0)
+}
+
+func startFriendAt(t *testing.T, fs *fakeServer, lastQ int64) (*testFriend, context.CancelFunc) {
+	return startFriendWith(t, fs, nil, lastQ)
+}
+
+func startFriendWith(t *testing.T, fs *fakeServer, tune func(*timing), lastQ int64) (*testFriend, context.CancelFunc) {
 	t.Helper()
 	f, err := newFriend(&Config{Server: fs.srv.URL}, t.TempDir(), "t", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.st.LastQ = lastQ
 	f.st.Session, f.st.Bound = "tok", true
 	f.c.Token = "tok"
 	f.log = log.New(io.Discard, "", 0)
@@ -481,6 +490,9 @@ func TestNoAckPastSavedCursor(t *testing.T) {
 	if err := f.st.save(); err != nil {
 		t.Fatal(err)
 	}
+	stopped := 0
+	saveFailed = func(*Friend, error) { stopped++ }
+	t.Cleanup(func() { saveFailed = exitOnSaveFailure })
 	os.Chmod(dir, 0o500) // the next save fails
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	f.c.Token = "tok"
@@ -489,8 +501,8 @@ func TestNoAckPastSavedCursor(t *testing.T) {
 	if err := f.poll(context.Background()); err == nil {
 		t.Fatal("poll: no error with a read-only state directory")
 	}
-	if _, _, acked := fs.snapshot(); acked != 0 || f.st.LastQ != 0 {
-		t.Fatalf("acked %d, cursor %d after a failed save; want 0, 0", acked, f.st.LastQ)
+	if _, _, acked := fs.snapshot(); acked != 0 || f.st.LastQ != 0 || stopped != 1 {
+		t.Fatalf("acked %d, cursor %d, stops %d after a failed save; want 0, 0, 1", acked, f.st.LastQ, stopped)
 	}
 	os.Chmod(dir, 0o700)
 	if err := f.poll(context.Background()); err != nil {
@@ -498,5 +510,19 @@ func TestNoAckPastSavedCursor(t *testing.T) {
 	}
 	if _, _, acked := fs.snapshot(); acked != 3 {
 		t.Fatalf("acked %d, want 3", acked)
+	}
+}
+
+// A queue whose head is below the cursor (a restore) is read from its
+// start, and its rows are processed, never acknowledged unread.
+func TestRestoreBehindCursor(t *testing.T) {
+	fs := newFakeServer(t)
+	fs.add(3)
+	fs.conns = []func(*sse, int64){func(s *sse, after int64) { s.meta(3); s.hold() }}
+	tf, _ := startFriendAt(t, fs, 100)
+	eventually(t, "the stream", func() bool { _, c, _ := fs.snapshot(); return len(c) == 1 })
+	calls, cursors, acked := fs.snapshot()
+	if !equal(tf.seenRows(), upTo(3)) || acked != 3 || cursors[0] != "3" || calls[0] != 100 || calls[1] != 0 {
+		t.Errorf("processed %v, queue reads %v, cursors %v, acked %d", tf.seenRows(), calls, cursors, acked)
 	}
 }

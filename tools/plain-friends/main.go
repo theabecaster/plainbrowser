@@ -112,10 +112,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	var wg sync.WaitGroup
-	var replaced atomic.Bool
+	var replaced atomic.Int64
 	for i, n := range cfg.Names {
 		f, err := newFriend(cfg, *stateDir, n, i)
 		if err != nil {
@@ -124,14 +122,15 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// A replaced friend stops alone: with two instances, each keeps
+			// the friends it still holds, and only one that holds none exits.
 			if errors.Is(f.run(ctx), errReplaced) {
-				replaced.Store(true)
-				cancel()
+				replaced.Add(1)
 			}
 		}()
 	}
 	wg.Wait()
-	if replaced.Load() {
+	if replaced.Load() == int64(len(cfg.Names)) {
 		// Exit 0, the only clean exit: the LaunchAgent restarts every other
 		// one (launchagent.sh), so two instances never take turns.
 		log.Print("stopped: another instance of this bot opened the event stream with the same state; " +

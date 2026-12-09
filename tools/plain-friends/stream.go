@@ -268,6 +268,9 @@ func (f *Friend) backoff(n int) time.Duration {
 // onEvent handles one event and any rows already waiting behind it.
 func (f *Friend) onEvent(ctx context.Context, ev api.Event) error {
 	r := &f.rx
+	if r.sc == nil {
+		return nil // the stream was dropped while the events before this one were handled
+	}
 	now := time.Now()
 	r.lastSync = now
 	if r.sc.upAt.IsZero() {
@@ -292,8 +295,8 @@ func (f *Friend) onEvent(ctx context.Context, ev api.Event) error {
 		var m struct {
 			ExpiredThrough int64 `json:"expired_through"`
 		}
-		if json.Unmarshal(ev.Data, &m) == nil && m.ExpiredThrough > f.st.LastQ {
-			f.st.LastQ = m.ExpiredThrough
+		if json.Unmarshal(ev.Data, &m) == nil {
+			f.skipExpired(m.ExpiredThrough)
 		}
 	case "row":
 		rows, next := f.gatherRows(ev)
@@ -392,8 +395,7 @@ func (f *Friend) streamEnded(ctx context.Context) error {
 	if api.Code(err) == "ack_ahead" {
 		// The server's queue is behind the cursor (a restore). Read it
 		// from its start: the replay records drop what was seen before.
-		f.logf("event stream: the server's queue is behind row %d; reading it from the start", f.st.LastQ)
-		f.st.LastQ, r.acked = 0, 0
+		f.restoreReset()
 		r.needCatchUp, r.catchUpAt, r.connectedSince = true, time.Now(), time.Time{}
 		return nil
 	}
@@ -444,6 +446,7 @@ func (f *Friend) pageToHead(ctx context.Context) (done bool, err error) {
 		if f.st.LastQ == before {
 			return false, fmt.Errorf("queue: no progress past row %d", before)
 		}
+		f.beat(false)
 	}
 	return false, nil
 }
@@ -459,11 +462,50 @@ func (f *Friend) page(ctx context.Context) (*api.Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	if page.ExpiredThrough > f.st.LastQ {
-		f.st.LastQ = page.ExpiredThrough
+	if page.Head < f.st.LastQ {
+		// The server's queue is behind the cursor (a restore).
+		f.restoreReset()
+		if page, err = f.c.Queue(ctx, 0); err != nil {
+			return nil, err
+		}
 	}
+	f.skipExpired(page.ExpiredThrough)
 	return page, f.take(ctx, page.Rows)
 }
+
+// skipExpired moves the cursor past rows the server expired (wire §6
+// rule 3), saved before anything acknowledges it.
+func (f *Friend) skipExpired(through int64) {
+	if through <= f.st.LastQ {
+		return
+	}
+	before := f.st.LastQ
+	f.st.LastQ = through
+	if err := f.st.save(); err != nil {
+		f.st.LastQ = before
+		f.saveFailed(err)
+	}
+}
+
+// restoreReset reads the queue from its start after the server's queue
+// fell behind the cursor (a database restore); the replay records drop
+// what was seen before.
+func (f *Friend) restoreReset() {
+	f.logf("the server's queue is behind row %d; reading it from the start", f.st.LastQ)
+	f.st.LastQ, f.rx.acked = 0, 0
+}
+
+// saveFailed ends the process: what the friend did is ahead of its saved
+// state (cursor, replay records, jobs), and only a restart from the disk
+// can't answer a message twice. The LaunchAgent restarts it (exit 1).
+var saveFailed = exitOnSaveFailure
+
+func exitOnSaveFailure(f *Friend, err error) {
+	f.logf("cannot save the state, stopping: %v", err)
+	os.Exit(1)
+}
+
+func (f *Friend) saveFailed(err error) { saveFailed(f, err) }
 
 // take processes rows in order, skipping any already processed, saves the
 // cursor and acknowledges through it (wire §6 rule 1). It stops at a row
@@ -489,6 +531,7 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 		}
 		done = row.Q
 		f.rx.lastRow = time.Now()
+		f.beat(false)
 		if f.seenRow != nil {
 			f.seenRow(row)
 		}
@@ -497,9 +540,9 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 		before := f.st.LastQ
 		f.st.LastQ = done
 		if err := f.st.save(); err != nil {
-			// Never acknowledge past the saved cursor: the rows come again,
-			// and the replay records drop those already answered.
+			// Never acknowledge past the saved cursor.
 			f.st.LastQ = before
+			f.saveFailed(err)
 			return errRowLater{fmt.Errorf("save: %w", err)}
 		}
 	}
@@ -516,6 +559,11 @@ func (f *Friend) ackPending(ctx context.Context) error {
 		return nil
 	}
 	if err := f.c.Ack(ctx, f.st.LastQ); err != nil {
+		if api.Code(err) == "ack_ahead" {
+			f.restoreReset()
+			f.rx.needCatchUp, f.rx.catchUpAt = true, time.Now()
+			f.endStream()
+		}
 		return err
 	}
 	f.rx.acked = f.st.LastQ

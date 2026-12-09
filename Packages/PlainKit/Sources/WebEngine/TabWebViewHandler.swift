@@ -195,6 +195,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.set(\.isPDF, slot.pendingNavigationIsPDF)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: true)
             slot.appLinks.toldOpenFailed = false
+            pool.popupsPageDidCommit(slot)
             pool.contentModeDidCommit(slot)
             slot.pendingNavigationIsPDF = false
             // The old document's frames, and their media, are gone; the new one reports its own

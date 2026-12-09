@@ -71,6 +71,18 @@ import Testing
         #expect(try await database.settings() == .defaults)
     }
 
+    @Test func popupsAllowedSitesSaveWholeApartFromPagesOpenedAnyway() async throws {
+        let database = try AppDatabase.inMemory()
+        #expect(try await database.popupsAllowedSites().isEmpty)
+        try await database.savePopupsAllowedSites(["a.example", "b.example"])
+        try await database.saveOpenedBlockedPages(["c.example"])
+        #expect(try await database.popupsAllowedSites() == ["a.example", "b.example"])
+        #expect(try await database.openedBlockedPages() == ["c.example"])
+        try await database.savePopupsAllowedSites([])
+        #expect(try await database.popupsAllowedSites().isEmpty)
+        #expect(try await database.settings() == .defaults)
+    }
+
     @Test func sitePageAppearancesAreRemembered() async throws {
         let database = try AppDatabase.inMemory()
         #expect(try await database.sitePageAppearances().isEmpty)

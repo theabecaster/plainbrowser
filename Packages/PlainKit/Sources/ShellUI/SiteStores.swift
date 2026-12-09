@@ -67,6 +67,7 @@ extension StorageSiteContentModeStore: SiteContentModeStore {}
 extension StorageSitePageZoomStore: SitePageZoomStore {}
 extension StoragePageAppearanceStore: PageAppearanceStore {}
 extension StorageHiddenItemsStore: HiddenItemsStore {}
+extension StorageSitePopupStore: SitePopupStore {}
 
 /// `CookieBanners` already has `PageScripts`' one method.
 extension CookieBanners: PageScripts {}

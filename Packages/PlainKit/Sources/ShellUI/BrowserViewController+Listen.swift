@@ -24,8 +24,9 @@ final class ListenUIState {
     var shownFace = ListenFace.off
     /// The pill's menu: one deferred element, filled when it opens.
     var pillMenu: UIMenu?
-    /// What the open menus last showed (the face and the speed): a sentence that changes neither
-    /// leaves them alone, so a submenu the person opened (Speed) is not redrawn under them.
+    /// What the open menus last showed (the page, the face and the speed): a sentence that
+    /// changes none leaves them alone, so a submenu the person opened (Speed) is not redrawn
+    /// under them.
     var menuState: String?
 
     isolated deinit {
@@ -177,8 +178,11 @@ extension BrowserViewController {
             listenUI.menuState = nil
             return
         }
-        // Every sentence posts a change; the menus show only the face and the speed.
-        let state = "\(player.face) \(player.speed)"
+        // Every sentence posts a change; the menus show only the page (its title in the pill's),
+        // the face and the speed. A new Listen on another page, at the same face and speed, is a
+        // change.
+        let page = player.page.map { "\($0.tabID) \($0.title)" } ?? ""
+        let state = "\(page) \(player.face) \(player.speed)"
         guard state != listenUI.menuState else { return }
         listenUI.menuState = state
         // An open menu shows the new state (Pause became Play) without closing: the pill's, or

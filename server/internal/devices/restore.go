@@ -26,7 +26,7 @@ func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.T
 		`UPDATE prekeys p SET retired_at = $1, watermark = coalesce((SELECT last_q FROM device_queues q WHERE q.device_id = p.device_id), 0)
 			WHERE p.retired_at IS NULL`,
 		`UPDATE devices SET signed_out_at = coalesce(signed_out_at, $1), push_token = NULL, push_environment = NULL,
-			push_secret = NULL, push_filtering = false WHERE $1::timestamptz IS NOT NULL`,
+			push_secret = NULL, push_filtering = false, activity_token = NULL, activity_token_at = NULL WHERE $1::timestamptz IS NOT NULL`,
 	} {
 		if _, err := tx.Exec(ctx, q, now); err != nil {
 			return err

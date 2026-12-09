@@ -163,6 +163,9 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 		if kind == "" || (kind == "x" && !in.filtering) {
 			continue
 		}
+		// A device that gets the countdown's push-to-start gets the message's
+		// own push passive: list only, no sound (plan §5.3, the HIG's one alert).
+		quiet = quiet || d.passive[t.device]
 		jobSeq, due := seq, now
 		switch {
 		case kind == "x":
@@ -544,7 +547,9 @@ func (s *Service) finishPush(ctx context.Context, o outgoing, res apns.Result, s
 	case res.TokenGone():
 		// The token is forgotten, only if it is still the one that was used.
 		return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
+			// The activity token follows the push token's environment, so it goes too.
+			if _, err := tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
+				activity_token = NULL, activity_token_at = NULL
 				WHERE device_id = $1 AND push_token = $2`, o.job.Device, o.n.Token); err != nil {
 				return err
 			}
@@ -608,7 +613,9 @@ func (s *Service) RunPush(ctx context.Context) {
 		if err != nil {
 			s.Log.Error("push", slog.String("kind", "worker"))
 		}
-		if n == pushBatch && err == nil {
+		// Countdown jobs (countdowns.go) share this worker and its wake.
+		c := s.runCountdownsInPush(ctx)
+		if (n == pushBatch && err == nil) || c == countdownBatch {
 			continue
 		}
 		select {

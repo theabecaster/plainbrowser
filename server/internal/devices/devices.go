@@ -59,6 +59,14 @@ type Service struct {
 	Stream        StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
+	// Countdowns is PLAIN_COUNTDOWNS (tier B, plan §5.3): on, a bundle's
+	// `countdown` starts Live Activities and PUT push stores activity
+	// tokens; off, no new starts, while live countdowns still get their
+	// changes, zero, end and sweep (S18).
+	Countdowns bool
+	// Broadcast manages channels and sends on them. Nil: Push's, when it
+	// implements apns.Broadcaster.
+	Broadcast apns.Broadcaster
 	// ReportStored is called after a report commits (the alert job's
 	// wake). It must not block. Nil: nothing.
 	ReportStored func()
@@ -541,8 +549,8 @@ func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, c
 	if column == "removed_at" {
 		set = `removed_at = $2, in_list = false`
 	}
-	_, err := tx.Exec(ctx, `UPDATE devices SET `+set+`, push_token = NULL, push_environment = NULL, push_secret = NULL
-		WHERE device_id = ANY($1)`, sorted, now)
+	_, err := tx.Exec(ctx, `UPDATE devices SET `+set+`, push_token = NULL, push_environment = NULL, push_secret = NULL,
+		activity_token = NULL, activity_token_at = NULL WHERE device_id = ANY($1)`, sorted, now)
 	return err
 }
 
@@ -793,6 +801,11 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	// at, so no queue number disappears.
 	if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
 		WHERE sender_account = $1 AND kind = 'envelope'`, account); err != nil {
+		return err
+	}
+	// Countdowns (plan §5.3, P10): its countdowns go at once, their channels
+	// are ended and deleted at APNs by purge jobs.
+	if err := deleteAccountCountdowns(ctx, tx, account, now); err != nil {
 		return err
 	}
 	// Site Comments (site-comments §11), after the wire's locks: its likes

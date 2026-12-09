@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -538,6 +539,12 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 }
 
 // HandlePutPush is PUT /v1/devices/me/push.
+//
+// activity_token (countdowns tier B, plan §5.3, S16, S17) is the Live
+// Activities push-to-start token, hex: absent keeps the stored one, JSON
+// null clears it, a string sets it. It follows the device's environment.
+// With the countdowns flag off a string is not stored (S18); null still
+// clears.
 func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -550,7 +557,11 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		PushSecret  B64    `json:"push_secret"`
 		Filtering   bool   `json:"filtering"`
 	}
-	if err := httpx.Body(w, r, httpx.DefaultBodyLimit, &req); err != nil {
+	body, err := httpx.ReadBody(w, r, httpx.DefaultBodyLimit)
+	if err != nil {
+		return err
+	}
+	if err := httpx.DecodeJSON(body, &req); err != nil {
 		return err
 	}
 	raw, err := hex.DecodeString(req.Token)
@@ -558,16 +569,42 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrMalformed
 	}
 	token := hex.EncodeToString(raw)
+	// The activity token: three states. A value of the wrong shape is
+	// malformed, as the push token's is.
+	activity, setActivity, clearActivity := "", false, false
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return httpx.ErrMalformed
+	}
+	if v, ok := top["activity_token"]; ok {
+		if string(bytes.TrimSpace(v)) == "null" {
+			clearActivity = true
+		} else {
+			var h string
+			if json.Unmarshal(v, &h) != nil {
+				return httpx.ErrMalformed
+			}
+			a, err := hex.DecodeString(h)
+			if err != nil || len(a) < 16 || len(a) > 128 {
+				return httpx.ErrMalformed
+			}
+			activity, setActivity = hex.EncodeToString(a), s.Countdowns
+		}
+	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		// Two devices registering one token at once take turns, so the
 		// second one's cleanup sees the first one's row.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "push_token:"+token); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5
+		now := s.now()
+		tag, err := tx.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5,
+				activity_token = CASE WHEN $8 THEN $9 WHEN $10 THEN NULL ELSE activity_token END,
+				activity_token_at = CASE WHEN $8 THEN $7 WHEN $10 THEN NULL ELSE activity_token_at END
 			WHERE device_id = $1 AND in_list AND signed_out_at IS NULL
 			  AND EXISTS (SELECT 1 FROM sessions WHERE id = $6 AND device_id = $1 AND expires_at > $7)`,
-			*sess.Device, token, req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, s.now())
+			*sess.Device, token, req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, now,
+			setActivity, activity, clearActivity)
 		if err != nil {
 			return err
 		}
@@ -577,9 +614,16 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		// One token, one device: an APNs token names one install of the app, so
 		// a device row that still holds it (another account signed in on this
 		// phone before, and its sign-out never reached the server) loses it,
-		// and that account's messages stop alerting this phone.
-		_, err = tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
+		// and that account's messages stop alerting this phone. Its activity
+		// token is the same install's, so it goes too.
+		_, err = tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
+				activity_token = NULL, activity_token_at = NULL
 			WHERE push_token = $2 AND device_id <> $1`, *sess.Device, token)
+		if err != nil || !setActivity {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE devices SET activity_token = NULL, activity_token_at = NULL WHERE activity_token = $2 AND device_id <> $1`,
+			*sess.Device, activity)
 		return err
 	})
 	if err != nil {
@@ -589,14 +633,15 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleDeletePush is DELETE /v1/devices/me/push.
+// HandleDeletePush is DELETE /v1/devices/me/push. The activity token goes
+// with the push token.
 func (s *Service) HandleDeletePush(w http.ResponseWriter, r *http.Request) error {
 	sess, err := s.Auth.Authenticate(r.Context(), r, auth.NeedBound)
 	if err != nil {
 		return err
 	}
-	if _, err := s.Pool.Exec(r.Context(), `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
-		WHERE device_id = $1`, *sess.Device); err != nil {
+	if _, err := s.Pool.Exec(r.Context(), `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
+		activity_token = NULL, activity_token_at = NULL WHERE device_id = $1`, *sess.Device); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

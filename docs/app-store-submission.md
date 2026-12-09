@@ -5,7 +5,8 @@ shippable build exists, the owner picks the build and submits. The audit behind 
 `docs/app-store-readiness.md` (privacy label, age rating, guidelines, proofs).
 
 App: ASC app `6839659861`, bundle `dev.abrahamgonzalez.plainbrowser`, team `R2PVQ496X7`, SKU `002`,
-primary locale en-US. Version: iOS `1.0`, state Prepare for Submission.
+primary locale en-US. Version: iOS `1.0`, state Prepare for Submission. Audited again against
+`dev` on 2026-12-09 ("Audit of 2026-12-09", at the end).
 
 Status words: **Done (API)** set through the App Store Connect API and read back on 2026-12-07;
 **Owner** only the owner can do it (web UI, an agreement, a decision); **At submit** happens when
@@ -22,18 +23,21 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
 
 Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with 9 data types), 4 (Digital Services Act, declared non-trader, active) and 5 (Free Apps Agreement active until 2027-04-07; the Paid Apps Agreement is not needed) are done. If a later change adds a data type (for example a report on an AI summary), publish App Privacy again. China mainland shows two rows with missing information (Security Assessment, AI Generated or Synthetic Content); they affect only that storefront.
 
-0. **Blocker: the notification filtering entitlement.** The App Store 1.0 release waits for Apple
-   to grant `com.apple.developer.usernotifications.filtering`, request **N86APMPNY9**, for the
-   notification extension. Nothing can check it through the API. The owner watches his email and
-   the developer portal for the grant. When it comes, apply it with the checklist in
-   `docs/research/messages-notifications.md` §13, before the 1.0 build. What App Review sees with and without it:
-   `docs/app-review-guide.md`, "Notifications".
-1. **Marketing version.** The ASC version is `1.0`; `project.yml` has `MARKETING_VERSION: "0.1.0"`, and
-   App Store Connect attaches only a build whose version string equals the version's. Set
-   `MARKETING_VERSION: "1.0"` before the release build (recommended), or rename the ASC version to
-   match the build. Builds uploaded so far are all `0.1.0`.
-   A build is already attached to version 1.0: `2611261539` (0.1.0, 2026-11-26), attached before
-   this work. Replace it with the shippable build at submission (step 3 below).
+0. **The notification filtering entitlement: not a blocker any more, first update.** It was the
+   owner's own gate for 1.0 until 2026-12-09 (owner: "I think we can release now and quickly
+   release hotfixes after as we keep working on it; mainly I want to make it easy for people to
+   install this app"). 1.0 goes to App Review without
+   `com.apple.developer.usernotifications.filtering` (request **N86APMPNY9**, still pending; the
+   owner watches his email and the developer portal). What ships: a notification already on
+   screen stays there when its message is unsent or edited, and the review notes say so
+   (NOTIFICATIONS, below). When Apple grants it, apply it with the checklist in
+   `docs/research/messages-notifications.md` §13 and ship it as the first update. What App Review
+   sees with and without it: `docs/app-review-guide.md`, "Notifications".
+1. **Marketing version: done (2026-12-09).** `project.yml` has `MARKETING_VERSION: "1.0"`, the
+   ASC version's string; the app and its three extensions read it. Every build before this is
+   `0.1.0`: none of them is the 1.0 build. The build on version 1.0 today is `2612070846`
+   (0.1.0, attached through the API, which did not check the version); "The 1.0 build", below,
+   replaces it with one whose version matches.
 2. **App name.** "Plain" and "Plain Browser" are taken by other accounts (App Store Connect answers
    `DUPLICATE.DIFFERENT_ACCOUNT`). The name is now **Plain: Web Browser** (was "Plain Browser App").
    Also free on 2026-12-07: "Plain Web Browser", "Plain – Web Browser". The Home Screen name stays
@@ -64,6 +68,21 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
      Location, Sensitive Info, Browsing History, Search History, Purchases, Audio Data, Gameplay,
      Customer Support, Advertising Data, Other Usage Data, Crash Data, Performance Data, Other Data.
    - Press **Publish**. The table matches `Plain/PrivacyInfo.xcprivacy` and `docs/app-store-readiness.md`.
+   - **Reporting a summary (found 2026-12-09; the owner decides before Submit).** The Report row
+     on a summary (on `dev` since 2026-12-08) sends Plain's server the summary's text, a reason
+     and the page's address, or for Browse for Me the search and the addresses it was written
+     from: no account, no device id, kept 90 days (`docs/privacy.md`, "Reporting a summary").
+     The published label has neither Browsing History nor Search History. Two honest choices:
+     - **(a) Add them (recommended, 2 minutes):** tick **Browsing History** and **Search
+       History**, each App Functionality, **not linked** to the user, no tracking, and Publish.
+       The product page then shows both under "Data Not Linked to You". The manifest already
+       says so.
+     - **(b) Leave the label:** Apple's "optional disclosure" rule covers feedback that is
+       infrequent, optional and sent by the person's own choice each time. Its wording also asks
+       that the form show the person's name or account; this report has none, on purpose. Many
+       apps rely on the rule for feedback forms; it is a judgment, not a certainty.
+     App Review does not compare the label with a server, so neither choice risks this
+     submission; (a) is the one nobody can call wrong later.
 4. **EU Digital Services Act trader status** (web UI only, Account Holder or Admin). Business >
    Compliance, then per app. Price alone doesn't decide it: a trader is anyone acting for purposes
    of their trade, business, craft or profession (Apple's DSA guidance). A trader must publish an
@@ -78,9 +97,23 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    and the code (below).
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
-8. **Moderation gates (Guideline 1.2, block submission):** the production server runs the seeded
-   word filter (readiness B5; verify a blocked word is refused on production), and someone reads
-   reports within 24 hours during review and after, as the review notes promise.
+8. **Moderation gates (Guideline 1.2, block submission):**
+   - **Word filter: on production.** Production runs `server-prod` 4984374b (deployed
+     2026-12-09), whose binary embeds the 249-word list (`go:embed`, `comments/service.go`);
+     comments mode is `on`. Read-only proof only: a live refusal needs a post. The lead's check,
+     in the app as `@plain.review` on plainbrowser.com's comments: post a word from
+     `server/internal/comments/blocked-words.txt`; the composer must refuse it (`blocked_text`)
+     and nothing must appear.
+   - **Reports reach nobody yet: blocker.** A report queues a push to every device of an
+     account in `moderators`; production has **no moderator** (read 2026-12-09: 0 rows, so 0
+     devices). The lead adds the owner's production account, with the owner signed in to Plain
+     (App Store or TestFlight build) on his phone with notifications allowed:
+     `railway ssh -- ./plain-server moderators add @<owner's handle>` (linked to
+     `plainbrowser-prod`, service `plain-server`). Then one test report from another account
+     must push "New report" to the owner's phone. The hourly `report_reminder` job (running)
+     sends "Report waiting" for a report still open after 20 hours.
+   - Someone reads reports within 24 hours during review and after, as the review notes
+     promise: `railway ssh -- ./plain-server reports list`.
 9. **Earlier owner items still open** (`docs/app-store-readiness.md`, "Owner to-dos"): the Sign in
    with Apple server notification URL on the production App ID; data processing agreements with
    Railway, Cloudflare and Resend; the lawyer's read (terms, GPL, Texas); the production word
@@ -138,7 +171,7 @@ purchases and needs no account to browse; whether it must adopt those APIs is th
 | Release | **Manually release this version** (was "automatically after approval"): approval never publishes by itself |
 | Description | Below |
 
-Description (1981 of 4,000):
+Description (2,043 of 4,000):
 
 ```
 Plain is a web browser that stays out of the way. It opens fast, scrolls smoothly and keeps its controls small and quiet, so the page gets the screen.
@@ -159,13 +192,13 @@ MESSAGES
 Chat with friends and groups right in Plain, and send them the page you are on. What you send is end-to-end encrypted: only the devices in the conversation can read it, and Plain's server can't, unless you report a message. Add friends by username, by scanning their code, or with People Nearby. Messages is optional and needs a free account. Browsing never does.
 
 SITE COMMENTS
-One public comment thread for each site, when you want to talk about it. Plain's server learns a site's name only when you open its comments, never the pages you visit.
+One public comment thread for each site, when you want to talk about it. Opening a site's comments tells Plain's server the site's name, never the page you are on.
 
 MADE FOR IPHONE DUO AND IPAD
 Unfold for two pages side by side, your tabs in a sidebar, and Reader beside the page.
 
 AND THE REST
-Page Appearance shows any site dark or light. Find on Page, Translate, Zoom, Favorites, Reading List, History and Profiles. Summarize Page and Browse for Me, written on your phone by Apple Intelligence where your phone supports it. iCloud syncs your tabs, favorites, reading list and recent history, encrypted on your device first. Widgets, and keyboard shortcuts when a keyboard is attached.
+Page Appearance shows any site dark or light. Listen to Page reads an article aloud, with the screen locked too. Find on Page, Translate, Zoom, Favorites, Reading List, History and Profiles. Summarize Page and Browse for Me, written on your phone by Apple Intelligence where your phone supports it. iCloud syncs your tabs, favorites, reading list and recent history, encrypted on your device first. Widgets, and keyboard shortcuts when a keyboard is attached.
 
 PRIVACY
 No analytics, no ads, no tracking. Browsing needs no account and doesn't use a server of Plain's.
@@ -176,8 +209,12 @@ Settings); Reader (decisions, "Reader"); tabs, archive after a week (decisions, 
 week by default"); private tabs and the lock (`docs/state-rules.md`, "Private lock"; privacy policy);
 Messages' encryption scope, People Nearby, the code scanner, Site Comments never learning pages
 (`docs/privacy.md`); Duo and iPad (decisions, "M3 Duo layouts", "iPad: the Duo's inner screen",
-the side pane); the rest (README, privacy policy: sync is the last month of history). "End-to-end
-encrypted" covers what is sent in Messages (text, cards, reactions, edits, receipts), not Site
+the side pane); the rest (README, privacy policy: sync is the last month of history); Listen to Page
+(decisions, "Listen to Page"); the comments line says "never the page you are on" because a
+summary report, which the person sends by choice, is the one thing that carries a page's
+address to Plain's server (privacy policy, "Reporting a summary"). "End-to-end
+encrypted" covers what is sent in Messages (text, cards, photos, reactions, edits, receipts, the
+profile, a group's name and photo), not Site
 Comments, which are public; the server still sees handles, membership and timing, which the
 listing doesn't deny, and a report shares the reported messages with Plain, which it says.
 Blocking says "known" (lists, not a promise); private tabs say their site data clears with the
@@ -197,29 +234,29 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (about 3,000 bytes of 4,000, with the code pasted) |
+| Notes | Below (3864 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
 
 SIGN IN (no email is sent)
-1. Tap Messages (two speech bubbles) in the address bar. It is there on every screen.
-2. Tap Continue with Email, enter the User Name above, tap Continue.
-3. On the code screen, enter the Password above. It is this address's fixed sign-in code and does not expire. No email arrives.
+1. Tap Messages (two speech bubbles) beside the address field. It is on every screen.
+2. Tap Continue with Email, type the User Name above, then tap the arrow beside it (or Return).
+3. Type the Password above as the 6-digit code. It is this address's fixed code and never expires. No email arrives, whatever the screen says.
 Sign-in code: <paste at submission>
-The account is @plain.review. Notifications are optional. If Plain says your Messages key hasn't arrived, tap Set Up on This iPhone.
+The account is @plain.review. Notifications are optional. If Messages says "Your messages haven't come from your other device", tap that line, then Set Up on This iPhone, and confirm.
 
 MESSAGES
-About 15 seconds after you sign in, Plain Team (@plain.team), a test account that answers automatically, opens a chat and says hello. Reply, send a photo or a link, or touch and hold a message to react or reply. Only the devices in the chat can decrypt it, not our server; a report shares the reported messages with us.
-Add Friends (person+ button in Messages): by username, or Show My Code and Scan Code. People Nearby needs two phones, each signed in to a different account, on the same Wi-Fi: on both, open Add Friends, tap Turn On under Nearby and allow Local Network.
+About 15 seconds after you sign in, Plain Team (@plain.team), an automatic test account, opens a chat and says hello. Reply, send a photo or a link, or touch and hold a message to react, reply or hide it. Only the devices in the chat can decrypt it, not our server; a report shares the reported messages with us.
+Add Friends (person+ button in Messages): by username, or Show My Code and Scan Code. Nearby needs two phones, each signed in to a different account, on the same Wi-Fi: on both, open Add Friends, tap Turn On under Nearby and allow Local Network.
 
 SITE COMMENTS
-Open plainbrowser.com in a regular tab, tap More (•••), then Site Comments. Plain Team's comments are there.
+Open plainbrowser.com in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. Plain Team's comments are there.
 
 REPORT AND BLOCK (Guideline 1.2)
 - Message: touch and hold, Report…
-- Chat: tap its name at the top, or touch and hold it in the list: Report… or Block.
-- Friend request: its •••, Report… or Block.
+- Chat: tap its name at the top, or touch and hold it in the list: Report… or Block @username. A group has Report… and Leave Group.
+- Friend request: its •••, Report… or Block @username.
 - Comment: touch and hold, Report or Block @username (their comments leave at once).
 The Terms (plainbrowser.com/terms), agreed at sign-in, do not tolerate objectionable content or abusive users. We act on every report within 24 hours: we remove what breaks the rules and end the author's account. Comments pass a word and link filter. Messages can't be scanned (end-to-end encrypted), so a stranger's request carries one message until accepted, and sending is rate-limited.
 
@@ -227,20 +264,30 @@ DELETE ACCOUNT
 Messages, your picture (top right), Delete Account (last row). It may ask for the same code again. It deletes the account and its data, comments included. If you delete the demo account early, write to us and we will restore it within hours.
 
 DEFAULT BROWSER
-Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to the page.
+Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain.
 
-BACKGROUND AUDIO
-A page's sound and video, and Listen to Page (More, then Listen to Page on an article), keep playing with the screen locked.
+BACKGROUND AUDIO (UIBackgroundModes: audio)
+Two things play in the background, both started by the user and audible:
+1. A page's sound or video, as in Safari, with lock screen controls, picture in picture and AirPlay.
+2. Listen to Page: open an article, tap More (•••), then Listen to Page. The system voice reads it and keeps reading with the screen locked, with lock screen controls. To stop: the headphones in the address field, then Stop Listening.
+
+NOTIFICATIONS
+Optional. Known limit in 1.0: a notification already delivered stays on screen when its message is later unsent or edited, until Plain is opened; the chat always shows the current state. An update will fix it (it needs the notification filtering entitlement, which we have requested).
 
 PERMISSIONS
-Asked only when needed: camera, microphone or location when a website asks; the camera to scan a friend's code or take a photo in a chat; Local Network for People Nearby.
+Asked only when needed: camera, microphone or location when a website asks; the camera to scan a friend's code or a card, or take a photo in a chat; the microphone and on-device speech recognition to dictate a search; Face ID for private tabs, hidden messages and saved cards; Local Network for Nearby.
 
 ENCRYPTION
-Only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
+Only what is built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
 ```
 
-Every path above was checked against the code on 2026-12-07:
-- the Messages button in the bar (`bar.messages`), on every layout, page and start screen alike; the start screen has no Messages shortcut any more (owner, 2026-12-07);
+Every path above was checked against the code on 2026-12-07 and again on 2026-12-09 (`dev` ec890a58):
+- the Messages button in the bar (`bar.messages`), on every layout, page and start screen alike, in private tabs and signed out too; the start screen also has a Messages shortcut beside Private Tab (owner, 2026-12-07);
+- sign-in: Apple's button and "Continue with Email"; the address is sent with the arrow beside the field (VoiceOver "Send Code") or Return, and the code field sends itself at the sixth digit (`PassportSignInForm`);
+- the missing-key line reads "Your messages haven't come from your other device"; tapping it opens the Passport, whose "Set Up on This iPhone" asks once more (`MessagesWording`, `PassportView`);
+- Site Comments: the comment bubble in the address field on a page that has comments, and the "Comments" chip in the page sheet (More), in regular tabs only (`ControlRules+SiteComments`); on a wide screen with the tab sidebar, More is at the sidebar's foot;
+- Listen to Page: a row of the page sheet on a page Reader can read; headphones in the field while it is on, with Stop Listening (`ControlRules+Listen`, `BrowserViewController+Listen`);
+- a group's info has Report… and Leave Group, no Block (`MessagesService+UI`);
 - the Passport is the user's picture in the Messages header;
 - Delete Account is the Passport's last row;
 - the chat's title opens its info, with Report and Block (`ConversationViewController`, `ChatInfoView`);
@@ -399,22 +446,43 @@ one Codex design round:
 | Demo account | none | Owner decision (above). |
 | App Privacy, DSA trader status | web UI only | Owner items 3 and 4. |
 
-## When a shippable build exists: swap in the build
+## The 1.0 build
 
-1. Make sure `project.yml` `MARKETING_VERSION` equals the ASC version (`1.0`; owner item 1).
-2. Upload: `scripts/testflight.sh <notes-file>` archives and uploads to App Store Connect and waits
-   for `VALID` (TestFlight groups as usual). Every upload is available to the App Store version too.
-3. App Store Connect > Plain > iOS App 1.0 > Build: remove the old `2611261539`, **Add Build**, pick the new one. (API:
-   `PATCH /v1/appStoreVersions/dc6318ed-770b-4641-bcb3-184740e18af7/relationships/build` with the
-   build id.)
-4. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does
+1. **Build and attach.** On the owner's Mac, in a clean checkout of `dev` at the pushed head
+   (after `check.sh --merge` is green for it):
+
+   ```
+   scripts/testflight.sh <notes-file> --app-store --dry-run
+   scripts/testflight.sh <notes-file> --app-store
+   ```
+
+   The dry run names the version, the build it has now and the group, with read-only calls. The
+   real run archives Release, uploads, waits for `VALID`, checks the build's version is the ASC
+   version's (`1.0`, from `project.yml`), puts the build on the App Store version in place of the
+   old one (`PATCH /v1/appStoreVersions/<id>/relationships/build`), reads it back, and only then
+   goes on with TestFlight (notes, Beta App Review, the group). It refuses when the version is
+   not open for edits. It never submits and never releases.
+   - **Build number:** the default `yyMMddHHmm`, as always; nothing to pass. It only has to be
+     new for version 1.0.
+   - **TestFlight and 1.0.** 1.0 is a new TestFlight version, so its first build waits for a
+     full Beta App Review before the Public Beta group gets it (builds of a known version pass at
+     once). The script waits 2 hours, then stops with "rerun with `--skip-upload --build N`";
+     the App Store version already has the build by then, so nothing is lost. Later builds of
+     1.0 pass at once.
+   - **If it stops after the upload:** `scripts/testflight.sh <notes-file> --app-store
+     --skip-upload --build N` attaches build N again (harmless when it is already there).
+   - **After 1.0 is approved,** App Store Connect takes no more builds of 1.0 or lower: set
+     `MARKETING_VERSION` to the next version (`1.0.1` for a hotfix, `1.1`) before the next
+     TestFlight build (`docs/development.md`, TestFlight).
+2. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does
    appear: "Uses encryption: Yes, only encryption within Apple's operating system; exempt", no documents.
-5. Check the owner items above are done: the filtering entitlement applied (item 0), App Privacy
-   published, DSA answered, agreements clear. Run the review-account steps
-   (`docs/app-review-guide.md`), with a `reset` and `review setup` last, so the reviewer starts
-   with no keys.
-6. **Add for Review**, then **Submit to App Review**. Release is manual: after approval, press
-   **Release This Version**.
+3. **App Review Information** (lead, by API or in the web UI): the notes below with the code
+   pasted, the Password, and the demo video as the attachment (`docs/app-review-guide.md`,
+   "Steps for the lead", step 6). Then the review accounts: `scripts/review-account.sh reset`
+   and `plain-server review setup`, last, so the reviewer starts with no keys.
+4. **Owner:** App Store Connect > Plain > iOS App 1.0. Check the build is the new one, then
+   **Add for Review** and **Submit to App Review**. Release is manual: after approval, press
+   **Release This Version**. Nobody but the owner presses these.
 
 ## Read back on 2026-12-07
 

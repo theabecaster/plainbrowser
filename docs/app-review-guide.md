@@ -12,10 +12,11 @@ Lead or Gap. They fall into four groups:
 
 1. **Apple's rules.** Met, with one judgment call: Messages are end-to-end encrypted, so the
    server can't filter them (1.2, Watch).
-2. **Operations, not yet done.** Production runs this branch with the review variables, and
-   reports get an answer within 24 hours, during review and after.
-3. **Owner gates.** The notification filtering entitlement is the owner's own condition for the
-   1.0 release, not an Apple rule. The rest are web-UI items.
+2. **Operations.** Production runs the server with the review variables (read 2026-12-09). Not
+   done: no moderator is set on production, so a report pushes nobody; and reports need an
+   answer within 24 hours, during review and after.
+3. **Owner items.** Web-UI items only. The notification filtering entitlement no longer gates
+   1.0 (owner, 2026-12-09): 1.0 ships without it and the first update after the grant adds it.
 4. **Review aids.** A sign-in video helps a reviewer who misreads the fixed code (risk 1).
 
 ## Top risks, in order
@@ -41,8 +42,9 @@ Lead or Gap. They fall into four groups:
    Production needs this branch deployed, sign-ups open and under `max_accounts`, the away switch
    off, and the review variables set.
 4. **Notifications look stale.** The notification filtering entitlement (N86APMPNY9) is not
-   granted yet, so an unsent or edited message stays in Notification Center. The owner made this a
-   blocker for the 1.0 release ("Notifications", below).
+   granted yet, so an unsent or edited message's notification stays in Notification Center. 1.0
+   ships this way (owner, 2026-12-09), and the review notes say so ("Notifications", below). No
+   guideline asks for more; a reviewer sees it only with two devices.
 5. **The privacy label doesn't match the app** (5.1.1, 5.1.2). The table in the submission doc
    matches the code and `PrivacyInfo.xcprivacy`. It is published by hand in the web UI, and a
    missed tick shows up as a mismatch.
@@ -64,7 +66,7 @@ Status words:
 | A working demo account that "must not expire", in Review Information. Details of extra accounts go in the notes | `@plain.review`: the address in User Name, the fixed code in Password. The code never expires; only a rotation changes it. Plain Team is the second account and is named in the notes | Lead |
 | No email or SMS step the reviewer can't complete | The review address gets no email; its code is fixed (`auth/review.go`) | Done |
 | The backend is live during review | Deploy this branch to production. Sign-ups open, under `max_accounts`, away switch off (readiness B6) | Lead |
-| Every feature reachable, nothing hidden (2.5.19) | The notes give the path to each feature. People Nearby needs two phones on one Wi-Fi network; the notes say so and name the other two ways to add someone | Done |
+| Every feature reachable, nothing hidden (2.5.19) | The notes give the path to each feature (checked against the code again on 2026-12-09, after the page sheet was simplified: Site Comments is the comment bubble in the address field or More, then Comments). People Nearby needs two phones on one Wi-Fi network; the notes say so and name the other two ways to add someone | Done |
 | Specific notes for new features (2.3.1(a): "generic descriptions will be rejected") | Notes in `docs/app-store-submission.md`, one block per feature | Done |
 | A demo video for setups that are hard to reproduce | `build/review-video/plain-review-demo-v3.mp4` (103 s, 2026-12-08): sign-in, Plain Team, Post View and a link card, Site Comments, AutoFill. Not yet attached (Gap 3) | Lead |
 
@@ -110,9 +112,9 @@ one line on it, so the reviewer knows what to expect.
 
 | They look for | How Plain meets it | Status |
 |---|---|---|
-| The App Privacy label matches what the app does | The table in `docs/app-store-submission.md`, owner item 3 | **Owner** (web UI only) |
+| The App Privacy label matches what the app does | The table in `docs/app-store-submission.md`, owner item 3. Published 2026-12-08; one open point since: a summary report carries a page address or a search, with no account (item 3, "Reporting a summary") | **Owner** (web UI only) |
 | Privacy manifests for the app and each extension | All four targets, with required reasons | Done |
-| Purpose strings that name the feature (5.1.1(ii)) | Camera, mic, speech, location (sites only), local network (pages and People Nearby, `_plain-nearby._tcp` in `NSBonjourServices`), Face ID, Photo Library Add | Done |
+| Purpose strings that name the feature (5.1.1(ii)) | Camera (sites, Messages photos and videos, profile and group photos, the code scanner, AutoFill's card scan), mic, speech, location (sites only), local network (pages and People Nearby, `_plain-nearby._tcp` in `NSBonjourServices`), Face ID (private tabs, hidden messages, saved cards), Photo Library Add. No calendar or contacts string: those files open the system's sheets, which need no access | Done |
 | Privacy policy URL that works, and reachable in the app | `https://plainbrowser.com/privacy` answers 200; Settings > About > Privacy Policy; the sign-in form links it | Done |
 | Denying a permission leaves the app usable | Every permission is asked only when needed (a site, the code scanner, dictation, People Nearby). Denied, that one action is unavailable and the rest works | Done |
 
@@ -123,7 +125,7 @@ one line on it, so the reviewer knows what to expect.
 | Export compliance | `ITSAppUsesNonExemptEncryption = NO`: CryptoKit, Security and URLSession only, standard algorithms, no crypto library of Plain's own. The Messages protocol is Plain's design over those primitives, not a proprietary algorithm | Done; **Watch** (Gap 6) |
 | Age rating, including the new questions (due 2027-01-12) | Answered: 16+ for Unrestricted Web Access. Shared Location: No (People Nearby shares a sealed card on the local network, never a location) | Done |
 | 4.5.4 push: never required, never marketing | Asked after sign-up. Pushes carry only ciphertext | Done |
-| 2.3 accurate metadata | Screenshots from the real app. No other platforms named (2.3.10) | Done |
+| 2.3 accurate metadata | Screenshots from the real app. No other platforms named (2.3.10). The app itself never sends an App Store install to TestFlight ("Update Plain", fixed 2026-12-09) | Done |
 | 3.1 payments | None | Done |
 | 2.5.4 background modes used only for their purpose | `audio`: a page's sound and video (picture in picture, AirPlay, the lock screen) and Listen to Page (the system's voice reading an article, with Now Playing), both started by the user and audible. `remote-notification` and `fetch`: iCloud sync and Messages' prekeys. No silent audio keeps the app alive | Done |
 | 2.5.5 works on an IPv6-only network (App Review's NAT64) | The app reaches its server and sites by host name through URLSession and WebKit. No IP address literals in the app's code | Done |
@@ -131,7 +133,8 @@ one line on it, so the reviewer knows what to expect.
 
 ## Notifications: what App Review sees
 
-**Today, without the filtering entitlement:**
+**What 1.0 ships, without the filtering entitlement** (owner, 2026-12-09; the review notes'
+NOTIFICATIONS block says the same):
 - A message from Plain Team arrives as a normal notification. The extension decrypts it on the
   phone and shows the sender and text.
 - Without the entitlement, the extension must show every push it gets.
@@ -147,8 +150,9 @@ one line on it, so the reviewer knows what to expect.
   none.
 - A blocked sender's or a muted chat's pushes are dropped.
 - Reading on one device clears the notifications on the others.
-- The owner made the grant a blocker for the 1.0 release. Apply it with
-  the checklist in `docs/research/messages-notifications.md` §13 before the 1.0 build.
+- Not in 1.0. It was the owner's blocker for 1.0 until 2026-12-09; now it goes into the first
+  update after Apple grants it, with the checklist in `docs/research/messages-notifications.md`
+  §13.
 
 ## The review accounts
 
@@ -175,7 +179,19 @@ How it works:
    the same code. Run both before every submission, so a new reviewer never meets an old
    reviewer's key.
 
-### Steps for the lead (in order; none of them were run)
+### Steps for the lead (in order)
+
+**State on 2026-12-09, read without changing anything:** steps 1 to 4 are done. Production runs
+`server-prod` 4984374b with the four `PLAIN_REVIEW_*` variables; `./plain-server review status`
+shows `@plain.review` and `@plain.team`, friends, **both with keys published**; the bot's
+LaunchAgent on test Mac 2 is running and answered the reviewer account on 2026-12-08. Sign-ups
+are open (invite gate off, 7 of 200 accounts), the away switch is off, comments are on, and
+plainbrowser.com's thread has Plain Team's comments. **Left for the lead:** the reviewer account
+already has a key from that test, so run the reset and `review setup` of step 5 last, after the
+1.0 build is attached and nobody will sign in to it again; then step 6. Also add the owner as
+a moderator (`docs/app-store-submission.md`, item 8): production has none, so no report pushes
+him today. `railway ssh` needs `./plain-server`, not `plain-server` (the binary is not on the
+container's PATH).
 
 The codes are already generated: `scripts/review-account.sh generate` stored
 `plain-review-account` and `plain-review-team` in this Mac's login Keychain on 2026-12-07.
@@ -187,8 +203,8 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    (`railway link`), run `scripts/review-account.sh railway`. It sets `PLAIN_REVIEW_EMAIL`,
    `PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_EMAIL` and `PLAIN_REVIEW_TEAM_CODE` from stdin, with
    `--skip-deploys`. Then redeploy once, so the running service reads them.
-   `railway ssh -- plain-server check-config` must pass.
-3. **Create both accounts and make them friends:** `railway ssh -- plain-server review setup`.
+   `railway ssh -- ./plain-server check-config` must pass.
+3. **Create both accounts and make them friends:** `railway ssh -- ./plain-server review setup`.
    It prints `@plain.team … created`, `@plain.review … created`, `friends yes`.
 4. **Start Plain Team on test Mac 2** (`<mac2>` below is its ssh host name: `mac2` in
    `PLAIN_BUILD_HOSTS`, in the gitignored `scripts/local.env`):
@@ -204,7 +220,7 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    - Sign in to the reviewer account with the code.
    - The hello must arrive and a reply must come.
    - plainbrowser.com's Site Comments must show Plain Team's comments.
-   - Then run `scripts/review-account.sh reset` and `railway ssh -- plain-server review setup`,
+   - Then run `scripts/review-account.sh reset` and `railway ssh -- ./plain-server review setup`,
      so the reviewer starts with no keys.
 6. **App Store Connect > App Review Information:**
    - Sign-in required: Yes.
@@ -218,7 +234,7 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    - A lockout ("review sign-in locked for the day") means someone guessed codes. Run
      `scripts/review-account.sh rotate` (new codes, same addresses), then step 2,
      `bot-keychain mac2`, `launchagent.sh --review install` again (it restarts), and
-     `railway ssh -- plain-server review unlock`. Update the Password and the notes' code in
+     `railway ssh -- ./plain-server review unlock`. Update the Password and the notes' code in
      App Store Connect.
 8. **After approval:** leave everything in place for the next version's review. To turn the
    review sign-in off, delete the four variables and stop the bot
@@ -257,11 +273,13 @@ The codes are already generated: `scripts/review-account.sh generate` stored
 
 ## Gaps (still missing for approval)
 
-1. **The notification filtering entitlement** (N86APMPNY9). The owner made it a blocker for the
-   1.0 release. Recommendation: apply it the day it's granted (`docs/research/messages-notifications.md` §13).
-   Submit only after a build with it passes the device check.
-2. **Production isn't running this branch.** The review sign-in, the word filter and `/terms`
-   need it. Recommendation: the lead's steps 1 to 5, the day before submitting.
+1. **The notification filtering entitlement** (N86APMPNY9): not a gap for 1.0 any more (owner,
+   2026-12-09). 1.0 ships without it; the notes describe what a reviewer sees. Recommendation:
+   apply it the day it's granted (`docs/research/messages-notifications.md` §13) and ship it as
+   the first update.
+2. **Production runs the server (closed 2026-12-09)**: the review sign-in, the word filter and
+   `/terms` are live. What is left of the lead's steps: the reset and `review setup` (step 5)
+   right before submitting, and step 6.
 3. **The sign-in video: recorded, not attached.** One 2026 report shows a fixed code can still be
    misread as "can't receive the code". The demo is
    `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac (gitignored, so
@@ -276,7 +294,9 @@ The codes are already generated: `scripts/review-account.sh generate` stored
    beside it, in `driver/`, for a re-recording. Recommendation: the lead attaches it in App Review
    Information (App Store Connect, or the API's `appStoreReviewAttachments`).
 4. **Someone must answer reports within 24 hours, during review and after.** Report pushes
-   reach the owner. Recommendation: the owner checks `plain-server reports list` every day.
+   reach the accounts in `moderators`, and production has none (read 2026-12-09): add the
+   owner's account first (`./plain-server moderators add @<handle>`). Recommendation: the owner
+   also checks `./plain-server reports list` every day.
    Each report gets a real decision from its content, including the reviewer's test reports.
 5. **Owner web-UI items** from the submission doc: the App Privacy label, the DSA trader status,
    agreements, and the Sign in with Apple notification URL. Recommendation: do them in one

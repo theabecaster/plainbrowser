@@ -17,8 +17,9 @@ then. Read this before every Messages release; remove an entry only when its fix
   the filtering entitlement arrives (N86APMPNY9): checklist": what to switch on (the prod
   extension's entitlements file, `filtering: true` at registration), which paths change (clears,
   unsend, the generic row, reaction removals and reactions to others' messages, the reaction
-  quote's fallback), what to test, and the docs to update. It gates the 1.0.0 build. Delete this
-  entry once it lands.
+  quote's fallback), what to test, and the docs to update. It does not gate 1.0 (owner,
+  2026-12-09): the App Store 1.0 ships with the caveat above, and the entitlement goes into the
+  first update after the grant. Delete this entry once it lands.
 
 ## 2. Smaller known limits
 

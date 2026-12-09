@@ -5,7 +5,11 @@ import Storage
 
 /// Puts the Share extension's saves (`ShareSaveInbox`) in the real stores: Read Later in the
 /// reading list, Add to Favorites in the favorites. Each record is deleted only once the database
-/// has it, so a crash between the two imports it again, which changes nothing
+/// has it on disk for good (`AppDatabase.makeDurable`, after the pass stores it: the database's
+/// `synchronous=NORMAL` commits can be lost to a power cut). Until then the file stays, and this
+/// process's later passes only retry that step: they never store it again, so a page removed
+/// meanwhile does not come back. A crash or power cut before the delete imports it again at the
+/// next launch, which changes nothing
 /// (`AppDatabase.keepShared`: a reading list item added at or after the save's time is left as
 /// it is, read or not; an older one is saved again and moves to the top as unread, as Read Later
 /// does in the app); a favorite that exists stays as it is. The writes are ordinary ones, so iCloud sync sends
@@ -20,13 +24,21 @@ public actor ShareSaveImport {
     public let inbox: ShareSaveInbox
     private var running = false
     private var again = false
+    /// Stored by this process, not yet known to be on disk for good: kept until `durable` says so.
+    private var waiting: [URL: ShareSaveInbox.Pending] = [:]
+    /// The barrier before a delete; true once every commit so far is on disk for good.
+    private let durable: @Sendable (AppDatabase) async -> Bool
 
-    public init(inbox: ShareSaveInbox) {
+    public init(
+        inbox: ShareSaveInbox,
+        durable: @escaping @Sendable (AppDatabase) async -> Bool = { (try? await $0.makeDurable()) != nil }
+    ) {
         self.inbox = inbox
+        self.durable = durable
     }
 
     /// The App Group's inbox, or nil in a process without it.
-    public static var live: ShareSaveImport? { ShareSaveInbox.shared.map(ShareSaveImport.init(inbox:)) }
+    public static var live: ShareSaveImport? { ShareSaveInbox.shared.map { ShareSaveImport(inbox: $0) } }
 
     /// Imports every save waiting into `database`. Returns how many it stored (0 when another
     /// import was already under way: that one looks again before it ends).
@@ -41,9 +53,17 @@ public actor ShareSaveImport {
         var stored = 0
         repeat {
             again = false
-            for batch in Self.batches(inbox.pending(now: now())) where await store(batch, in: database) {
-                batch.forEach(inbox.remove)
-                stored += batch.count
+            for batch in Self.batches(inbox.pending(now: now())) {
+                // Stored by an earlier pass: only its delete is left.
+                if batch.allSatisfy({ waiting[$0.file] != nil }) { continue }
+                guard await store(batch, in: database) else { continue }
+                for pending in batch where waiting.updateValue(pending, forKey: pending.file) == nil {
+                    stored += 1
+                }
+            }
+            if !waiting.isEmpty, await durable(database) {
+                waiting.values.forEach(inbox.remove)
+                waiting.removeAll()
             }
         } while again
         return stored

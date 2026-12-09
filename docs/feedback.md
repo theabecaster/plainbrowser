@@ -11,6 +11,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   puts them in the reading list and favorites the next time it runs (at once when it is running),
   and iCloud syncs them. Save for Later records from earlier builds land in the reading list.
   docs/decisions.md, "Share sheet: Read Later and Add to Favorites".
+- **Share saves, open items on old Save for Later notes (2026-12-09, lead's Codex review of
+  `share-saves`):** each concerns only the notes earlier builds kept with Save for Later, which
+  become a reading list item's excerpt; left for their own change.
+  - An in-app Read Later of the same page whose article extraction finishes after the note was
+    imported replaces the note with the article's excerpt (`saveForLater` sets `excerpt`). Fix:
+    keep share notes apart from the extracted excerpt, or merge in `saveForLater` too.
+  - A note (or merged notes) longer than 1,000 characters is cut by iCloud sync, which exports
+    the excerpt's first 1,000; a newer record from another device then brings the cut text back
+    over the whole one (`Sync.swift`). Fix: sync notes in full, or never let a synced excerpt
+    replace a longer local one that starts with it.
+  - Note order across partial imports: a note that becomes readable only after a newer one was
+    imported goes before all of the item's text, not between (no per-note dates are kept).
+    Nothing is lost.
 - **Hidden messages, open items from the last review (2026-12-08, branch `hidden-media`):**
   - The Share sheet says signed out while the trust snapshot is gone (Plain removes it when it
     cannot write a new one, so notifications fail closed), and an open sheet does not load again

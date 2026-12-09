@@ -183,6 +183,59 @@ import Testing
         #expect(try await kept.readingListItem(for: blog)?.excerpt == "The page's own words.\n\n" + b)
     }
 
+    /// A record goes only once the database has it on disk for good: the first pass stores it
+    /// and keeps the file while that cannot be confirmed; later passes only retry the delete, so
+    /// a page removed meanwhile never comes back; a relaunch replays it without a duplicate.
+    @Test func aRecordStaysUntilTheSaveIsOnDiskForGood() async throws {
+        defer { clean() }
+        let database = try AppDatabase.inMemory()
+        final class Barrier: @unchecked Sendable {
+            private let lock = NSLock()
+            private var holds = false
+            private(set) var asked = 0
+            var passes: Bool {
+                get { lock.withLock { holds } }
+                set { lock.withLock { holds = newValue } }
+            }
+            func ask() -> Bool { lock.withLock { asked += 1; return holds } }
+        }
+        let barrier = Barrier()
+        let importer = ShareSaveImport(inbox: inbox, durable: { _ in barrier.ask() })
+        let saved = Date()
+        try inbox.write(ShareSave(place: .readingList, url: Self.a, title: "A", savedAt: saved))
+        try inbox.write(ShareSave(place: .favorites, url: Self.b, title: "B", savedAt: saved.addingTimeInterval(1)))
+
+        // Stored, but not known to be on disk for good: both files stay.
+        #expect(await importer.run(into: database) == 2)
+        #expect(try await database.readingListItem(for: Self.a) != nil)
+        #expect(inbox.count == 2 && barrier.asked == 1)
+
+        // Removed in the app meanwhile; the next pass stores nothing again, it only retries.
+        try await database.removeFromReadingList(url: Self.a)
+        #expect(await importer.run(into: database) == 0)
+        #expect(try await database.readingListItem(for: Self.a) == nil, "a removed page never comes back")
+        #expect(inbox.count == 2 && barrier.asked == 2)
+
+        // Confirmed: the files go, and nothing changes in the stores.
+        barrier.passes = true
+        #expect(await importer.run(into: database) == 0)
+        #expect(inbox.count == 0)
+        #expect(try await database.readingListItem(for: Self.a) == nil)
+        #expect(try await database.favorites().map(\.url) == [Self.b])
+        // Nothing waiting: no barrier to pay.
+        #expect(await importer.run(into: database) == 0)
+        #expect(barrier.asked == 3)
+
+        // A power cut before the delete: the next launch replays the file, without a duplicate.
+        try inbox.write(ShareSave(place: .readingList, url: Self.b, title: "B", savedAt: saved))
+        let first = ShareSaveImport(inbox: inbox, durable: { _ in false })
+        #expect(await first.run(into: database) == 1)
+        let relaunch = ShareSaveImport(inbox: inbox)
+        #expect(await relaunch.run(into: database) == 1)
+        #expect(inbox.count == 0)
+        #expect(try await database.readingList().filter { $0.url == Self.b }.count == 1)
+    }
+
     /// The writes are ordinary ones: with iCloud sync on, each goes to the outbox to be sent.
     @Test func importedSavesSyncAsAnyOtherChange() async throws {
         defer { clean() }

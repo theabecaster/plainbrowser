@@ -23,14 +23,8 @@ struct NewDeviceJoinTests {
     }
 
     func shownCode(_ device: TestDevice) async throws -> String {
-        var text = ""
-        try await eventually("a code") {
-            if case .code(let t, _, _) = await device.probe.joinCode {
-                text = t
-                return true
-            }
-            return false
-        }
+        try await eventually("a code") { if case .code = await device.probe.joinCode { true } else { false } }
+        guard case .code(let text, _, _) = await device.probe.joinCode else { throw TimedOut(what: "a code") }
         return text
     }
 

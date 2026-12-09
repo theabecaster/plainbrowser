@@ -1108,8 +1108,8 @@ Accepted limits:
   plan: after sign-in the composer offers it once, and sending it is an ordinary new send with a
   new client id. **Not built yet (known gap, 2026-12-09):** the app never reads these records
   (`HandoffStore.saved(nowMs:)` has no caller), so a saved share waits unseen until it expires;
-  see `docs/research/feature-gap-audit.md`, section 2. It is deleted when used, discarded, or 7
-  days old (UX plan §4). `.tmp-*` directories older than
+  see `docs/research/feature-gap-audit.md`, section 2. It is deleted when used or discarded, or,
+  once 7 days old, at the next import (`importAll`, which runs only while signed in; UX plan §4). `.tmp-*` directories older than
   1 hour are deleted (an extension killed mid-write).
 
 ### Drafts

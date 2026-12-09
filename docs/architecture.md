@@ -12,8 +12,8 @@ Plain (app target: main.swift, AppDelegate, SceneDelegate, Intents/, AppMessages
        │              │        │             │
   WebEngine  ContentBlocking  Reader  SystemSync  BrowserImport  CloudSync   engine layer
        └── Intelligence (Reader + WebEngine: on-device summaries)
-  Messages (engine, Site Comments, share and notification code) ── MessagesCore (protocol)
-       └── Nearby (People Nearby over Messages' session)
+  Nearby (People Nearby) ──> Messages (engine, Site Comments, share and notification code)
+                               └── MessagesCore (protocol)
        │              │        │             │
        └──────────── Storage ────────────────┘            persistence, nonisolated
                          │
@@ -29,12 +29,13 @@ PlainWidgets (widget extension: the bundle and the controls)
 PlainNotifications (Notification Service Extension: opens a message push for display)
   └─ Messages
 PlainShare (Share extension: "Plain" in every app's share sheet; sends a link or text to chats)
-  └─ Messages, DesignSystem
+  └─ Messages, DesignSystem, PerfSignposts
 ```
 
 The widget extension never links Storage, PlainSQLite or WebEngine: it reads the favorites file the app
-writes to the App Group (`SharedFavoritesFile`). The two Messages extensions link only Messages
-(and its MessagesCore, PlainSQLite and BrowserCore); they read the App Group's trust snapshot and
+writes to the App Group (`SharedFavoritesFile`). The two Messages extensions link Messages
+(and its MessagesCore, PlainSQLite, BrowserCore and PerfSignposts; the Share extension also
+DesignSystem and PerfSignposts directly); they read the App Group's trust snapshot and
 session file and the shared Keychain group, never the app's browsing data.
 
 | Target | Isolation | Imports | Holds |

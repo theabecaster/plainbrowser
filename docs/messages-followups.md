@@ -37,8 +37,9 @@ then. Read this before every Messages release; remove an entry only when its fix
 
 - **Hardware keyboard Return** in the Site Comments composer (Return posts, Shift-Return makes a
   new line) is unverified: the simulator never delivers a hardware key to a text view. Check it on
-  an iPad or the Duo with a keyboard in the device pass. The chat composer's Return is covered by
-  `FeatureUITests/ComposerReturnKeyTests` (40ef1a3f).
+  an iPad or the Duo with a keyboard in the device pass. The chat composer's key commands have unit
+  coverage (`FeatureUITests/ComposerReturnKeyTests`, 40ef1a3f, which calls the `UIKeyCommand`
+  handlers directly); a real hardware key in the chat composer is still for the device pass too.
 - **Report note on iPhone mini:** the fix is unconfirmed there; the test's search keyboard stayed up
   over the report.
 - **Not Now on small phones, AX3 and landscape code steps** is one scroll away, sometimes peeking

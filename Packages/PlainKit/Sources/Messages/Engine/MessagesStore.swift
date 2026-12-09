@@ -390,6 +390,8 @@ struct OutboxContent: Codable, Sendable, Equatable {
         case members
         /// One account's devices (a receipt to a message's sender), plus nothing else.
         case account
+        /// The other members' devices, not the own and not a blocked account's (a group's `read` with its position).
+        case others
         /// The own devices only (`sync`).
         case own
     }
@@ -399,6 +401,9 @@ struct OutboxContent: Codable, Sendable, Equatable {
     var audience: Audience
     /// For `.account`.
     var toAccount: String?
+    /// For `.others`: the other members when it was queued. Someone added after never gets it
+    /// (a group's `read` says nothing about before they came).
+    var toAccounts: [String]?
     var replyClientID: String?
     var replyAuthor: String?
     /// A reaction's target author gets `quiet`; everyone else `none`.

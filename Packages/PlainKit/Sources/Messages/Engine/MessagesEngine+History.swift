@@ -775,20 +775,20 @@ extension MessagesEngine {
         guard let store else { return false }
         let now = nowMs
         let keys = accountDataKeys()
-        let outcome = try await store.write("messages.historyUnsent") { db -> (changed: Bool, forget: [ForgetTarget]) in
+        let outcome = try await store.write("messages.historyUnsent") { db -> (changed: Bool, forget: [ForgetTarget], parked: [ParkedEffect]) in
             try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
             guard let conversation = try Row.fetchOne(db, sql: "SELECT id, cleared_seq FROM conversation WHERE server_id = ?", arguments: [u.conversation.uuidString]),
                   u.seq > UInt64(conversation["cleared_seq"] as Int64)
-            else { return (false, []) }
+            else { return (false, [], []) }
             let conversationID: Int64 = conversation["id"]
             // Deleted for me: not even its place comes back (MS-212).
-            if try Self.isDeletedForMe(u.conversation, u.author, u.client, in: db) { return (false, []) }
+            if try Self.isDeletedForMe(u.conversation, u.author, u.client, in: db) { return (false, [], []) }
             let author = try db.contactID(u.author, nowMs: now)
             if let message = try Row.fetchOne(
                 db, sql: "SELECT id, state, seq, author_device FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
                 arguments: [conversationID, author, u.client.bytes]
             ) {
-                guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return (false, []) }
+                guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return (false, [], []) }
                 let target = ForgetTarget(
                     conversation: u.conversation, seq: (message["seq"] as Int64?).map { UInt64($0) }, author: u.author,
                     device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: u.client
@@ -796,7 +796,7 @@ extension MessagesEngine {
                 try Self.eraseMessage(message["id"], in: db)
                 try Self.recountUnread(conversationID, in: db)
                 try Self.noteForget([target], keys: keys, in: db)
-                return (true, [target])
+                return (true, [target], [])
             }
             try db.execute(
                 sql: """
@@ -809,14 +809,16 @@ extension MessagesEngine {
                 ]
             )
             try Self.bumpConversation(conversationID, seq: u.seq, at: u.at, unread: false, in: db)
-            // What waited for the message (its edits, reactions, the unsend itself) has no words to
-            // change now.
-            try db.execute(
-                sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ?",
+            // What waited for the message runs now: its edits, reactions and unsend find it unsent
+            // and change nothing; a receipt from a build before group positions still moves its
+            // reader to this place (group-seen, review round 2).
+            let parked = try Row.fetchAll(
+                db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
                 arguments: [conversationID, author, u.client.bytes]
-            )
-            return (true, [])
+            ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
+            return (true, [], parked)
         }
+        if !outcome.parked.isEmpty { await applyParked(outcome.parked, conversation: u.conversation) }
         if !outcome.forget.isEmpty { Task { await self.flushHistory() } }
         return outcome.changed
     }
@@ -987,6 +989,7 @@ extension MessagesEngine {
             )
             let messageID = db.lastInsertedRowID
             _ = try Self.mergeReactions(value.reactions, into: messageID, nowMs: now, in: db)
+            if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: s.seq, in: db) }
             try Self.bumpConversation(conversationID, seq: s.seq, at: s.at, unread: false, in: db)
             try db.execute(
                 sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",

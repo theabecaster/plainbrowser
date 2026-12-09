@@ -707,6 +707,15 @@ Rules: docs/decisions.md, "Messages: typing indicators". Code: `ChatTypingView`,
 | Typing bubble (three dots, under the last message, the other side's edge) | Someone in the conversation is writing now: from their first keystroke until they stop, send, or 10 s pass with no new signal. A group shows the faces of who, up to three | In a request (either direction), from a blocked person, from someone whose key change waits for Accept, in a conversation this account left, with Read Receipts off, without a connection. No names, no sound, no haptic, no notification, no unread count |
 | "Typing…" / "Ana is typing…" (a list row's line; a pinned person's name line) | The same, in place of the last message, a draft or a send state, while it lasts | The same |
 
+### Messages: who has read a group message (2026-12-09, group-seen)
+
+Rules: docs/decisions.md, "Messages: who has read a group message". Code: `ChatSeenFacesView`, `ConversationViewController+Seen`, `MessagesEngine+Read` (`placeFaces`).
+
+| Control | Shows when | Never |
+|---|---|---|
+| Seen faces (small faces under a message, trailing edge; up to four, then "+N") | A group, Read Receipts on: each other member's face under the last message they read. It glides down when they read on | In a DM (it keeps "Read"), under the message its own person wrote, your own face, a member who left, a blocked person, with Read Receipts off. A group shows no "Read" word under your last message |
+| "Seen by" menu (a tap on the faces) | The faces show: each name with its handle, in name order | Times, actions, a menu on a single face |
+
 ### Messages: hidden messages (2026-12-08, hidden-media lane)
 
 Rules: docs/decisions.md, "Hidden messages". Code: `HiddenMessages` (the cover rule and the

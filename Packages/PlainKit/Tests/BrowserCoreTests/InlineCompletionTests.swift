@@ -162,6 +162,19 @@ import Testing
             .suffix == "bout")
     }
 
+    @Test func aTemplateInAnotherScriptIsReadAsItsPagesAre() throws {
+        let custom = try SearchEngine.custom(name: "Find", template: "https://find.example/検索/%s")
+        let results = try #require(custom.resultsURL(for: "secret"))
+        #expect(InlineCompletion.make(typed: "find.example/", pages: [results], engines: []) != nil)
+        #expect(InlineCompletion.make(typed: "find.example/", pages: [results], engines: [custom]) == nil)
+    }
+
+    @Test func neverOpensAFragmentTheFieldDoesNotShow() {
+        let completion = InlineCompletion.make(typed: "site.example/gu", pages: [URL(string: "https://site.example/guide#install")!])
+        #expect(completion?.suffix == "ide")
+        #expect(completion?.url.absoluteString == "https://site.example/guide")
+    }
+
     @Test func onlyWebPages() {
         #expect(InlineCompletion.make(typed: "fil", pages: [URL(string: "file:///Users/me/file.html")!]) == nil)
         #expect(InlineCompletion.make(typed: "abo", pages: [URL(string: "about:blank")!]) == nil)

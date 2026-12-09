@@ -2239,7 +2239,7 @@ private final class AddressField: UITextField, InlineCompletionField {
         let start = super.caretRect(for: beginningOfDocument)
         let end = super.caretRect(for: endOfDocument)
         // From the leading edge, unscrolled, left to right, with at least a letter's room after it.
-        return abs(start.minX - area.minX) <= Self.edgeSlack && end.minX > start.minX
+        return abs(start.minX - area.minX) <= FixedChoices.inlineCompletionEdgeSlack && end.minX > start.minX
             && end.minX + font.pointSize <= area.maxX
     }
 
@@ -2268,9 +2268,6 @@ private final class AddressField: UITextField, InlineCompletionField {
         if hidden, tintColor != .clear { tintColor = .clear }
         if !hidden, tintColor == .clear { tintColor = nil }
     }
-
-    /// How far the text's start may sit from the editing area's edge and still be at the edge.
-    private static let edgeSlack: CGFloat = 4
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -2302,11 +2299,8 @@ private final class AddressField: UITextField, InlineCompletionField {
         // The system's selection: the tint the field would have, lightly (its own is cleared
         // while the caret hides).
         let tint = superview?.tintColor ?? Palette.accent
-        completionLabel.backgroundColor = tint.withAlphaComponent(Self.selectionAlpha)
+        completionLabel.backgroundColor = tint.withAlphaComponent(FixedChoices.inlineCompletionHighlightAlpha)
     }
-
-    /// The selection highlight's strength over the field's tint, as UIKit draws a text selection.
-    private static let selectionAlpha: CGFloat = 0.25
 }
 
 /// The resting pill's "Address" button for VoiceOver while the Dark Pages indicator is an element

@@ -83,7 +83,10 @@ public struct InlineCompletion: Hashable, Sendable {
         let suffix = String(key.dropFirst(prefix.count))
         guard !suffix.contains("?"), !prefix.contains("?") else { return nil }
         guard !engines.contains(where: { isResultsPage(url, of: $0) }) else { return nil }
-        return InlineCompletion(typed: typed, suffix: suffix, url: url)
+        // The page itself, not a place on it: the field shows no fragment, so Return opens none.
+        var page = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        page?.fragment = nil
+        return InlineCompletion(typed: typed, suffix: suffix, url: page?.url ?? url)
     }
 
     /// Typed text with the scheme and `www.` set aside, as typed (case kept).
@@ -114,9 +117,14 @@ public struct InlineCompletion: Hashable, Sendable {
     /// `url` starts like `engine`'s results page up to where the query goes, whether the query is
     /// a parameter ("google.com/search?q=") or part of the path ("search.example/find/").
     static func isResultsPage(_ url: URL, of engine: SearchEngine) -> Bool {
-        guard let head = engine.template.components(separatedBy: SearchEngine.queryPlaceholder).first,
-              !head.isEmpty
+        // The template as a URL encodes it (a path in Japanese, an international host), so its
+        // part before the query is read the way a visited page's address reads.
+        let marker = "plainqueryplaceholder"
+        let marked = engine.template.replacingOccurrences(of: SearchEngine.queryPlaceholder, with: marker)
+        guard let template = URL(string: marked),
+              let range = template.absoluteString.range(of: marker)
         else { return false }
+        let head = String(template.absoluteString[..<range.lowerBound])
         let stem = bareAddress(head)
         let page = bareAddress(url.absoluteString)
         // Something must follow where the query goes: a template's bare host is not a search.

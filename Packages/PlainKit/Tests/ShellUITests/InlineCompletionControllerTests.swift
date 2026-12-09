@@ -259,6 +259,20 @@ private final class FakeField: InlineCompletionField {
         #expect(field.drawn == nil)
     }
 
+    @Test func returnAfterAcceptingOpensTheSamePage() {
+        // The text "example.com" alone would open https://example.com; the page is http://www.
+        let page = URL(string: "http://www.example.com/")!
+        type("exa", pages: [page])
+        #expect(controller.returnTarget?.url == page)
+        #expect(controller.handle(.accept))
+        controller.textDidChange()
+        rows(for: "example.com", pages: [page])
+        #expect(controller.returnTarget?.url == page)
+        // Changed after that: the text is the user's again.
+        type("/")
+        #expect(controller.returnTarget == nil)
+    }
+
     @Test func dismissingLeavesTheTypedTextAndCaret() {
         type("git")
         #expect(controller.handle(.dismiss))

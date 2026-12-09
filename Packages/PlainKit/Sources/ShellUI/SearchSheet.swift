@@ -41,9 +41,12 @@ enum SheetItem: Hashable {
     }
 
     /// The address key of the page a page or tab row opens (`AddressBarSuggestions.addressKey`).
-    var pageKey: String? {
+    var pageKey: String? { pageURL.map(AddressBarSuggestions.addressKey) }
+
+    /// The page a page or tab row opens.
+    var pageURL: URL? {
         switch self {
-        case .suggestion(.page(let url, _, _, _)), .openTab(_, let url, _, _): AddressBarSuggestions.addressKey(url)
+        case .suggestion(.page(let url, _, _, _)), .openTab(_, let url, _, _): url
         default: nil
         }
     }

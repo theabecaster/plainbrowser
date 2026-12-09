@@ -992,7 +992,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return false
         }
         // An inline completion goes where the field and the row nearest it say.
-        if let completion = focusUI.completion?.current {
+        if let completion = focusUI.completion?.returnTarget {
             signposter.endInterval(Signposts.addressSubmit, state, "completed")
             signposter.emitEvent(Signposts.inlineCompletion, "return")
             openCompletion(completion)
@@ -1113,12 +1113,24 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 // The completion comes from these rows, and its row goes nearest the field, so
                 // the two always agree and Return opens what both show.
                 var leading: InlineCompletion?
+                var items = Self.rows(tabs: tabs, suggestions: suggestions)
                 if completes {
                     let pages = suggestions.compactMap { if case .page(let url, _, _, _) = $0 { url } else { nil } }
-                    let candidate = InlineCompletion.make(typed: query, pages: pages, tabs: tabPages, engines: engines)
+                    var candidate = InlineCompletion.make(typed: query, pages: pages, tabs: tabPages, engines: engines)
+                    if let found = candidate {
+                        let led = Self.rows(tabs: tabs, suggestions: suggestions, leading: found.key)
+                        // The row nearest the field must open the very page Return opens: a tab
+                        // kept in its place (another scheme, `www.`) is not that page.
+                        if led.first?.pageURL.map(Self.withoutFragment) == Self.withoutFragment(found.url) {
+                            items = led
+                        } else {
+                            candidate = nil
+                        }
+                    }
                     leading = completion?.offer(candidate, for: query)
                 }
-                self.sheet.show(items: Self.rows(tabs: tabs, suggestions: suggestions, leading: leading?.key))
+                if leading == nil, completes { items = Self.rows(tabs: tabs, suggestions: suggestions) }
+                self.sheet.show(items: items)
                 if !shown {
                     shown = true
                     signposter.endInterval(Signposts.suggestionsShown, interval)
@@ -1161,6 +1173,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if key == .accept { self?.queryChanged() }
             return true
         }
+    }
+
+    /// `url` as the field shows a page: no fragment.
+    static func withoutFragment(_ url: URL) -> URL {
+        var page = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        page?.fragment = nil
+        return page?.url ?? url
     }
 
     /// Return on an inline completion: the page its row names, in this tab, learned for the text

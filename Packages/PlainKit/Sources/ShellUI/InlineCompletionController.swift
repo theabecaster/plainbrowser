@@ -64,6 +64,9 @@ final class InlineCompletionController {
     private var changeIsTyping = false
     /// The address last announced, so narrowing and repeated rows say nothing new.
     private var announcedKey: String?
+    /// The completion Right Arrow, End or Tab made text, while the field still reads it: Return
+    /// then opens that page, not what the text would parse to (http, `www.`).
+    private var accepted: InlineCompletion?
 
     init(field: InlineCompletionField, announce: @escaping (String) -> Void) {
         self.field = field
@@ -88,6 +91,7 @@ final class InlineCompletionController {
         changeIsTyping = false
         guard let field else { return nil }
         let text = field.text ?? ""
+        if let accepted, accepted.text != text || field.hasMarkedText { self.accepted = nil }
         guard typing || text == typedText, !field.hasMarkedText else {
             typedText = nil
             hide()
@@ -139,6 +143,7 @@ final class InlineCompletionController {
             hide()
             field.text = completion.text
             field.moveCaretToEnd()
+            accepted = completion
         case .dismiss:
             typedText = nil
             hide()
@@ -153,6 +158,14 @@ final class InlineCompletionController {
               field.canDrawCompletion
         else { return nil }
         return shown
+    }
+
+    /// Where Return goes instead of the typed text: the completion drawn, or the one just made
+    /// text while the field still reads exactly it.
+    var returnTarget: InlineCompletion? {
+        if let current { return current }
+        guard let accepted, let field, field.text ?? "" == accepted.text, !field.hasMarkedText else { return nil }
+        return accepted
     }
 
     /// The field can no longer draw it (narrowed, scrolled): it goes, as if dismissed.
@@ -175,6 +188,7 @@ final class InlineCompletionController {
     func reset() {
         changeIsTyping = false
         typedText = nil
+        accepted = nil
         hide()
     }
 

@@ -99,7 +99,7 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
      2026-12-09), whose binary embeds the 249-word list (`go:embed`, `comments/service.go`);
      comments mode is `on`. Read-only proof only: a live refusal needs a post. The lead's check,
      in the app as `@plain.review` on plainbrowser.com's comments: post a word from
-     `server/internal/comments/blocked-words.txt`; the composer must refuse it (`blocked_text`)
+     `server/internal/wordlist/blocked-words.txt`; the composer must refuse it (`blocked_text`)
      and nothing must appear.
    - **Reports reach nobody yet: blocker.** A report queues a push to every device of an
      account in `moderators`; production has **no moderator** (read 2026-12-09: 0 rows, so 0
@@ -538,7 +538,7 @@ None of these can be done from the repo. Each is read-only unless it says otherw
    - Last, after the build is attached: `scripts/review-account.sh reset`, then
      `railway ssh -- ./plain-server review setup` (writes; the reviewer then starts with no key).
    - The word filter: as `@plain.review` before that reset, post a word from
-     `server/internal/comments/blocked-words.txt` on plainbrowser.com's comments: refused.
+     `server/internal/wordlist/blocked-words.txt` on plainbrowser.com's comments: refused.
 3. **A fresh install of the 1.0 Release build**, on an iPhone and an iPad simulator (through the
    job queue) or the test iPhone, each from a deleted app:
    - Airplane mode: launch, the intro, Skip, type an address (the error page, no crash); turn the

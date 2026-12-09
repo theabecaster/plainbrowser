@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/testpg"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 // N1: a key that does not parse stops the start before the database is
@@ -23,7 +27,7 @@ func TestBadKeyStopsBeforeMigrating(t *testing.T) {
 		// What production logged on 12-06: "apple: key is not PEM".
 		"PLAIN_APPLE_PRIVATE_KEY": "-----BEGIN PRIVATE KEY----- MIGHAgEAMBMGByqGSM49 -----END PRIVATE KEY-----",
 		"PLAIN_APNS_KEY_ID":       "", "PLAIN_APNS_PRIVATE_KEY": "", "PLAIN_BUCKET_ENDPOINT": "", "PLAIN_DEV_AUTH_SECRET": "",
-		"PLAIN_MAIL": "", "PLAIN_RESEND_API_KEY": "",
+		"PLAIN_MAIL": "", "PLAIN_RESEND_API_KEY": "", "PLAIN_BLOCKED_WORDS": "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -55,6 +59,7 @@ func TestCheckConfig(t *testing.T) {
 		"PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key, "PLAIN_APPLE_TEAM_ID": "", "PLAIN_APPLE_KEY_ID": "",
 		"PLAIN_APPLE_PRIVATE_KEY": "", "PLAIN_APNS_KEY_ID": "", "PLAIN_APNS_PRIVATE_KEY": "", "PLAIN_BUCKET_ENDPOINT": "",
 		"PLAIN_DEV_AUTH_SECRET": "", "PLAIN_MAIL": "", "PLAIN_RESEND_API_KEY": "", "PLAIN_LOG_LEVEL": "",
+		"PLAIN_BLOCKED_WORDS": "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -66,5 +71,69 @@ func TestCheckConfig(t *testing.T) {
 	t.Setenv("PLAIN_APNS_PRIVATE_KEY", "not a key")
 	if code := run([]string{"check-config"}); code != 2 {
 		t.Fatalf("bad key: exit %d", code)
+	}
+}
+
+// words encode: a list in, the value out on stdout, the count and hash on
+// stderr; it reads no environment (PLAIN_ENV unset, nothing else set) and
+// opens no database. A refused list exits 1 naming a line, never a word; a
+// usage error exits 2. The value round-trips through config.Load, and
+// check-config prints the same hash line.
+func TestWordsEncode(t *testing.T) {
+	t.Setenv("PLAIN_ENV", "")
+	t.Setenv("DATABASE_URL", "")
+	list := "# made up\nzqxv token\nfrobnitz\n"
+	var out, errOut bytes.Buffer
+	if code := words([]string{"encode"}, strings.NewReader(list), &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	value := strings.TrimSpace(out.String())
+	want := wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"zqxv token", "frobnitz"}}
+	if got := errOut.String(); got != "words: entries=2 sha256="+want.Hash()+"\n" {
+		t.Fatalf("stderr %q", got)
+	}
+	if strings.Contains(errOut.String(), "frobnitz") {
+		t.Fatal("stderr names an entry")
+	}
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	vars := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://nobody@127.0.0.1:1/none",
+		"PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key, "PLAIN_BLOCKED_WORDS": value}
+	get := func(k string) string { return vars[k] }
+	cfg, err := config.Load(get)
+	if err != nil || cfg.BlockedWords.Hash() != want.Hash() || cfg.BlockedWords.Source != "env" {
+		t.Fatalf("round trip: %v", err)
+	}
+	var cc, ccErr bytes.Buffer
+	if code := checkConfig(get, &cc, &ccErr); code != 0 || cc.String() != "config ok\n"+want.Summary()+"\n" {
+		t.Fatalf("check-config: %d %q %q", code, cc.String(), ccErr.String())
+	}
+	vars["PLAIN_BLOCKED_WORDS"] = value[:len(value)-6]
+	cc.Reset()
+	ccErr.Reset()
+	if code := checkConfig(get, &cc, &ccErr); code != 2 || !strings.Contains(ccErr.String(), "PLAIN_BLOCKED_WORDS") || cc.Len() != 0 {
+		t.Fatalf("check-config, cut value: %d %q", code, ccErr.String())
+	}
+	for name, tc := range map[string]struct {
+		args []string
+		in   string
+		code int
+		want string
+	}{
+		"usage":     {nil, list, 2, "usage"},
+		"other":     {[]string{"decode"}, list, 2, "usage"},
+		"duplicate": {[]string{"encode"}, "frobnitz\nFROBNITZ\n", 1, "lines 1 and 2"},
+		"innocent":  {[]string{"encode"}, "frobnitz\nscunthorpe\n", 1, "innocent sentence 1"},
+		"empty":     {[]string{"encode"}, "", 1, "no entry"},
+		"too big":   {[]string{"encode"}, strings.Repeat("#", wordlist.MaxDecoded+1), 1, "over 256 KiB"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		code := words(tc.args, strings.NewReader(tc.in), &out, &errOut)
+		if code != tc.code || out.Len() != 0 || !strings.Contains(errOut.String(), tc.want) {
+			t.Errorf("%s: exit %d, stdout %d bytes, stderr %q", name, code, out.Len(), errOut.String())
+		}
+		if strings.Contains(errOut.String(), "frobnitz") || strings.Contains(errOut.String(), "scunthorpe") {
+			t.Errorf("%s: stderr names an entry", name)
+		}
 	}
 }

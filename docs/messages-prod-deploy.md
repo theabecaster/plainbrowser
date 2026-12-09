@@ -52,6 +52,7 @@ breaks. `plain-server check-config` runs that check alone (section 9).
 | `PLAIN_RESEND_API_KEY` | New Resend key (section 6) (required) |
 | `PLAIN_SUPPORT_EMAIL` | The published support address, as on dev (required) |
 | `PLAIN_DB_VOLUME_BYTES` | The Postgres volume size in bytes (required; the `disk` check) |
+| `PLAIN_BLOCKED_WORDS` | The Site Comments word list, private: base64 of the gzip of the list (required; rollout: docs/research/private-tuning-design.md §3). `builtin` runs the public built-in list. Malformed or unset: the deploy stops before migrating |
 | `GET_PLAIN_URL` | The public TestFlight link (later the App Store link). Unset: `/get` says Plain isn't available yet |
 | `RAILWAY_HEALTHCHECK_TIMEOUT_SEC` | Unset (300) |
 

@@ -23,6 +23,7 @@ import (
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/testpg"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 var (
@@ -64,12 +65,19 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, wordlist.Default())
+}
+
+// newEnvWith is newEnv with the word list a config.Load chose.
+func newEnvWith(t *testing.T, words wordlist.List) *env {
+	t.Helper()
 	e := &env{t: t, clock: clock.NewFake(t0), logs: &syncBuffer{}}
 	e.bucket = bucket.NewMemory(e.clock.Now)
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 32,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
 		TrustProxyHeader: true, LogLevel: "info", ShutdownGrace: 5 * time.Second,
-		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com"}
+		WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com",
+		BlockedWords: words}
 	a, err := app.Start(context.Background(), cfg, app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)),
 		Clock: e.clock, Bucket: e.bucket, ManualJobs: true})
 	if err != nil {

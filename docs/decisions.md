@@ -14530,3 +14530,37 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
   against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
   stream.
+
+## The word list is private configuration; refusals are limited (2026-12-09, private-tuning)
+
+The server code stays public, so anyone can check the end-to-end encryption claim; the abuse
+tuning moves private (owner, 2026-12-09). Design and reviews: `docs/research/private-tuning-design.md`.
+
+- **One variable, `PLAIN_BLOCKED_WORDS`.** The base64 of the gzip of a word list, one entry a
+  line, read by `config.Load` before the database is opened. It **replaces** the built-in list
+  (`server/internal/wordlist/blocked-words.txt`), never merges. `builtin` runs the built-in
+  list as a stated choice (a self-hoster). Unset: the built-in list in dev; **prod refuses to
+  start**, so a missing setting never starts a service that looks healthy with a weaker
+  filter. A malformed value (not base64 or gzip, a cut or damaged gzip, over 64 KiB encoded or
+  256 KiB decoded, over 10,000 entries or 100 bytes an entry, not UTF-8, no entry, an entry
+  that folds to nothing) is refused in every environment and never falls back.
+- **Never a word in the output.** The start log and `plain-server check-config` print the
+  list's source, count and the first 12 hex digits of the SHA-256 of its entries; errors name
+  a line number. `plain-server words encode < list.txt` makes the value (stdout) and prints the
+  count and hash (stderr); it refuses a list with two entries equal once folded, an entry not
+  refused in its three test forms, or one of the 13 innocent sentences refused. It reads no
+  configuration and opens no database.
+- **`internal/wordlist`**, a leaf package (no database, no HTTP): the built-in file, the
+  folding and the filter (moved from `comments`), the parser, the checks and the hash, so
+  `config.Load` validates with the matcher's own folding.
+- **The probing limit.** Each `blocked_text` refusal counts (`comment_blocked` in
+  `rate_limits`, per account), committed after the post's transaction rolled back. Past 10 in a
+  UTC day, every post of the account answers `429 rate_limited` until the next day; the check
+  runs before the word filter. Without it, anyone could read a private list out with a
+  dictionary in minutes. A retry of a stored comment still answers it; a refusal whose count
+  cannot be saved answers 500, never `blocked_text`. The app already shows this 429 as "You
+  can post again in …" (`CommentsWire.error`, `rate_limited`), on the shipped build too; no app
+  change. The number stays public: a 429 shows it.
+- **No threshold moves**: no automatic hold, reporter weight or eligibility exists; every
+  other limit is stated in the server's own answers. A new automatic action is added as a
+  private variable with a public default.

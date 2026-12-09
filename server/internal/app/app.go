@@ -113,6 +113,9 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if cfg.Env == "prod" && deps.Bucket == nil {
 		return nil, errors.New("app: prod needs a bucket")
 	}
+	if len(cfg.BlockedWords.Entries) == 0 {
+		return nil, errors.New("app: no word list; build the config with config.Load (or set BlockedWords)")
+	}
 	a := &App{cfg: cfg, deps: deps, Health: health.New(), Stats: &httpx.Stats{}}
 	a.streamCtx, a.streamCancel = context.WithCancel(context.Background())
 
@@ -483,7 +486,7 @@ func (a *App) buildAuth() error {
 	}, deps.Log)
 	// Site Comments: the same binary and database (site-comments §11).
 	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
-	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey)
+	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey, cfg.BlockedWords)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.

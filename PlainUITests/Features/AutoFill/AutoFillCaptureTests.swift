@@ -164,6 +164,54 @@ final class AutoFillCaptureTests: XCTestCase {
         attachEveryScreen("autofill-address-editor")
     }
 
+    /// Settings > AutoFill in each of its states (owner, 2026-12-09: "too wordy"): nothing saved,
+    /// a new card, a saved address opened, and a device with no passcode.
+    func testCaptureSettingsStates() throws {
+        var app = launchToSettings(seed: "")
+        XCTAssertTrue(app.buttons["autoFill.addCard"].waitFor(timeout: 3))
+        pause(0.6)
+        attachEveryScreen("autofill-settings-empty")
+        app.buttons["autoFill.addCard"].tap()
+        XCTAssertTrue(app.textFields["autoFill.field.number"].waitFor(timeout: 3))
+        pause(0.8)
+        attachEveryScreen("autofill-card-new")
+        app.terminate()
+
+        app = launchToSettings(seed: "address,cards")
+        let address = app.buttons["autoFill.address.Ada Lovelace"]
+        XCTAssertTrue(address.waitFor(timeout: 3))
+        address.tap()
+        XCTAssertTrue(app.textFields["autoFill.field.givenName"].waitFor(timeout: 3))
+        pause(0.8)
+        attachEveryScreen("autofill-address-edit")
+        app.terminate()
+
+        app = launchToSettings(seed: "address", extra: ["-PlainAutoFillAuth", "none"])
+        XCTAssertTrue(app.buttons["autoFill.addCard"].waitFor(timeout: 3))
+        pause(0.6)
+        attachEveryScreen("autofill-settings-no-passcode")
+    }
+
+    /// Plain with `seed` saved, on Settings > AutoFill, from the start screen.
+    private func launchToSettings(seed: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainAutoFillSeed", seed] + extra
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        if app.textFields["searchField"].hasKeyboardFocus { app.closeSearchSheet() }
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        app.buttons["menu.settings"].tap()
+        let row = app.buttons["settings.autoFill"]
+        for _ in 0..<5 where !(row.exists && row.isHittable) {
+            app.otherElements["settingsSheet"].swipeUp()
+        }
+        XCTAssertTrue(row.waitFor(timeout: 2))
+        row.tap()
+        return app
+    }
+
     func testCapturePrivate() throws {
         let app = try launch()
         open("/checkout", in: app)

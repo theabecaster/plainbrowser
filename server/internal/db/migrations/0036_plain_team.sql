@@ -4,12 +4,14 @@
 -- One welcome per account, ever. Made pending in the transaction of the account's first identity
 -- publish (or by `plain-server team backfill`), with a team_greet row queued to Plain Team's
 -- devices. Done once the server stores a message bundle from Plain Team in their DM; cancelled
--- by a ban, a block either way or Delete Account, each in its own transaction. A row of any
--- state means "never again": no second greeting after Start Fresh, a new device or a backfill.
+-- by a ban, a block either way or Delete Account, each in its own transaction, which also voids
+-- its queued team_greet rows; a block before any greeting leaves a cancelled row (source
+-- 'block'). A row of any state means "never again": no second greeting after Start Fresh, a new
+-- device, an unblock or a backfill.
 CREATE TABLE team_greetings (
     account_id   uuid PRIMARY KEY,
     state        text NOT NULL CHECK (state IN ('pending', 'done', 'cancelled')),
-    source       text NOT NULL CHECK (source IN ('identity', 'backfill')),
+    source       text NOT NULL CHECK (source IN ('identity', 'backfill', 'block')),
     tries        integer NOT NULL DEFAULT 0,  -- re-enqueues after the first row: at most 3
     created_at   timestamptz NOT NULL,
     enqueued_at  timestamptz NOT NULL,        -- the last team_greet row queued

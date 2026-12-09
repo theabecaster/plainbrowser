@@ -15011,6 +15011,11 @@ itself, its re-authentication and the trust policy are unchanged.
 - **`team_ai_provider`:** stored with the kill switch (`team assist on --provider`), sent only while
   `team_assist` is `on`, so the consent card can name the provider (added at the lead lane's
   request, 2026-12-09).
+- **Review round 1 (Codex):** a cancel now voids the queued `team_greet` rows and a block leaves a
+  cancelled row even before any greeting; Plain Team cannot open a DM toward a cancelled account;
+  the first identity takes the ban's account-level locks; the backfill's day cap is counted
+  under one advisory lock in each greeting's transaction; report alerts reserve their budget place
+  before sending, as the watchdog does; watchdog mails carry an idempotency key.
 - **Not done here:** `GET /v1/conversations` has no pagination; at 10,000 DMs it answers one list
   (measured in `TestTeamAtManyDMs`). The bot reads it rarely; paging is a later change if it grows.
 

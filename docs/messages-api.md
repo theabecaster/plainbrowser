@@ -138,12 +138,15 @@ The rules around it, all server-side:
   queues one `team_greet` row (§6) to Plain Team's devices only, in the same transaction. Start
   Fresh (identity replace), a new device and `plain-server team backfill` never make a second
   one. A ban, a block either way or Delete Account cancels a pending greeting in its own
-  transaction. The greeting is done when the server stores a message bundle from Plain Team in
+  transaction and turns its queued `team_greet` rows `void`; a block before any greeting leaves a
+  cancelled one, so an unblock or a backfill never greets. The first identity takes the account
+  row and its guard first, the order a ban takes them, so the two never cross. The greeting is done when the server stores a message bundle from Plain Team in
   that DM; one still pending an hour after its row gets another row, at most 3 times.
 - **No push for the welcome:** Plain Team's first message bundle in a DM makes no push job (it
   still counts as unread). Later ones push as any message.
 - **Refusals:** a group create or add naming Plain Team, and Plain Team's DM create toward a
-  banned account, answer 403 `not_allowed` ("Couldn't add").
+  banned account or one whose greeting was cancelled, answer 403 `not_allowed` ("Couldn't add").
+  The person may still open the chat themselves.
 
 ## 4. Accounts, devices and prekeys
 

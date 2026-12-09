@@ -193,6 +193,18 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKin
 				return nil, httpx.ErrSessionInvalid
 			}
 		}
+		// A first identity may make Plain Team's greeting (team.go): the
+		// account row FOR SHARE and its guard (lock 1) first, the order a ban
+		// takes them in, so a ban either commits before (no greeting) or
+		// waits and then cancels the greeting this makes.
+		if kind == publishIdentity && s.team() != ids.Nil {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, sess.Account); err != nil {
+				return nil, err
+			}
+			if err := guard(ctx, tx, sess.Account); err != nil {
+				return nil, err
+			}
+		}
 		// Lock 2: the account's conversations, sorted; read again after
 		// lock 3, and start over if the set changed (wire §4).
 		before, err := lockConversationsOf(ctx, tx, sess.Account)

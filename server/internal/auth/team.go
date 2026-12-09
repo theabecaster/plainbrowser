@@ -60,10 +60,21 @@ func (s *Service) befriendTeam(ctx context.Context, tx pgx.Tx, account ids.ID, n
 
 // CancelTeamGreeting cancels the account's pending Plain Team greeting, in
 // the caller's transaction: a ban, a block either way, Delete Account. A
-// greeting already done stays done.
-func CancelTeamGreeting(ctx context.Context, q db.Querier, account ids.ID, now time.Time) error {
-	_, err := q.Exec(ctx, `UPDATE team_greetings SET state = 'cancelled', cancelled_at = $2 WHERE account_id = $1 AND state = 'pending'`,
-		account, now)
+// greeting already done stays done. Every team_greet row naming the account
+// that still waits in Plain Team's queues becomes void in place (as a
+// withdrawn envelope does, operations 5.1), so a bot that reads it later,
+// after an unblock, finds nothing to send.
+func CancelTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID, now time.Time) error {
+	if _, err := q.Exec(ctx, `UPDATE team_greetings SET state = 'cancelled', cancelled_at = $2 WHERE account_id = $1 AND state = 'pending'`,
+		account, now); err != nil {
+		return err
+	}
+	if team == ids.Nil {
+		return nil
+	}
+	_, err := q.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb
+		WHERE device_id IN (SELECT device_id FROM device_queues WHERE account_id = $1)
+		AND kind = 'team_greet' AND body->>'account_id' = $2`, team, account.String())
 	return err
 }
 

@@ -104,7 +104,7 @@ final class CountdownTests: XCTestCase {
         nudge.tap()
         let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitFor(timeout: 5))
-        XCTAssertEqual(field.value as? String, "@mia @sam ", "the mentions are in the field, nothing sent")
+        XCTAssertEqual(field.value as? String, "@leo @mia @sam ", "Late and no answer: the mentions are in the field, nothing sent")
         shot("countdown-nudge")
     }
 

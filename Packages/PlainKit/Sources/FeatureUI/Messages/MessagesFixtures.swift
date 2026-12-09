@@ -399,7 +399,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let nowEnd = real.addingTimeInterval(-60)
         let atNow = ChatCountdown(
             key: "now", phase: .ended, start: nowEnd.addingTimeInterval(-600), end: nowEnd,
-            answers: [.init(person: ana, answer: .going), .init(person: sam, answer: .late)], isMine: true, nudgeHandles: ["mia", "sam"]
+            answers: [.init(person: ana, answer: .going), .init(person: sam, answer: .late)], isMine: true, nudgeHandles: ["leo", "mia", "sam"]
         )
         // Running, the user's own: faces, a late one, a can't.
         let mineStart = real.addingTimeInterval(-300)

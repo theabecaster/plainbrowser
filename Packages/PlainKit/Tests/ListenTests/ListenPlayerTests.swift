@@ -24,8 +24,17 @@ import Testing
         var calls: [String] = []
         var allows = true
         func setEventHandler(_ handler: @escaping @MainActor @Sendable (ListenAudioEvent) -> Void) { self.handler = handler }
-        func activate() async -> Bool { calls.append("activate"); return allows }
-        func deactivate() async { calls.append("deactivate") }
+        var claim = 0
+        func ticket() -> Int { claim }
+        func revoke() { claim += 1 }
+        func activate(_ ticket: Int) async -> Bool {
+            guard ticket == claim else { calls.append("activate revoked"); return false }
+            calls.append("activate"); return allows
+        }
+        func deactivate(_ ticket: Int) async {
+            guard ticket == claim else { calls.append("deactivate revoked"); return }
+            calls.append("deactivate")
+        }
     }
 
     final class FakeNowPlaying: ListenNowPlaying {
@@ -227,7 +236,7 @@ import Testing
         #expect(nowPlaying.released == 1)
         player.stop()
         await settle(player)
-        #expect(session.calls == ["activate"], "never deactivated under the page's sound")
+        #expect(!session.calls.contains("deactivate"), "never deactivated under the page's sound")
     }
 
     @Test func aStopQueuedBeforeAPagesSoundNeverReachesIt() async {
@@ -238,7 +247,7 @@ import Testing
         // The page starts playing before the queued deactivation runs.
         NotificationCenter.default.post(name: PageAudio.began, object: nil)
         await settle(player)
-        #expect(session.calls == ["activate"])
+        #expect(session.calls == ["activate", "deactivate revoked"], "the queued call holds a revoked claim")
     }
 
     @Test func forwardPastTheEndStartsOverNextTime() async {
@@ -251,6 +260,24 @@ import Testing
         player.start(page, pageLanguage: nil) { Self.article }
         await settle(player)
         #expect(speech.calls.last == "speak 0")
+        player.stop()
+    }
+
+    @Test func aPrivateReadingNeverTouchesARegularPlace() async {
+        let player = player()
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        speech.onEvent?(.began(2))
+        player.stop()
+        var secret = page
+        secret.tabID = UUID()
+        secret.isPrivate = true
+        player.start(secret, pageLanguage: nil) { Self.article }
+        await settle(player)
+        speech.onEvent?(.reachedEnd)
+        player.start(page, pageLanguage: nil) { Self.article }
+        await settle(player)
+        #expect(speech.calls.last == "speak 2")
         player.stop()
     }
 

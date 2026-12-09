@@ -56,9 +56,18 @@ final class SystemListenSession: ListenAudioSession, @unchecked Sendable {
         }
     }
 
-    func activate() async -> Bool {
+    /// Bumped by `revoke`; read on the session's queue right before each change, so a revoke that
+    /// lands while a call waits there wins.
+    private let claim = OSAllocatedUnfairLock(initialState: 0)
+
+    func ticket() -> Int { claim.withLock { $0 } }
+
+    func revoke() { claim.withLock { $0 += 1 } }
+
+    func activate(_ ticket: Int) async -> Bool {
         await withCheckedContinuation { continuation in
-            queue.async {
+            queue.async { [claim] in
+                guard claim.withLock({ $0 }) == ticket else { return continuation.resume(returning: false) }
                 #if os(iOS)
                 let session = AVAudioSession.sharedInstance()
                 do {
@@ -78,9 +87,10 @@ final class SystemListenSession: ListenAudioSession, @unchecked Sendable {
         }
     }
 
-    func deactivate() async {
+    func deactivate(_ ticket: Int) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            queue.async {
+            queue.async { [claim] in
+                guard claim.withLock({ $0 }) == ticket else { return continuation.resume() }
                 #if os(iOS)
                 // The user's music may play again.
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

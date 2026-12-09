@@ -37,8 +37,14 @@ public enum ListenAudioEvent: Sendable, Equatable {
 public protocol ListenAudioSession: AnyObject, Sendable {
     /// Called on the main thread.
     func setEventHandler(_ handler: @escaping @MainActor @Sendable (ListenAudioEvent) -> Void)
-    func activate() async -> Bool
-    func deactivate() async
+    /// The session's current claim, taken (on the main thread) when a call is queued.
+    func ticket() -> Int
+    /// A page's sound took the session: every call holding an older ticket does nothing, even one
+    /// already on its way to the session's queue.
+    func revoke()
+    /// Activates unless `ticket` was revoked; false when it was, or when the session refused.
+    func activate(_ ticket: Int) async -> Bool
+    func deactivate(_ ticket: Int) async
 }
 
 /// What the lock screen, Control Center and AirPods show and send.

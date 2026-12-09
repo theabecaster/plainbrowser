@@ -87,9 +87,6 @@ import PerfSignposts
     /// Bumped by every speak and silence: a speak waiting for the session is dropped when a
     /// newer one (or a silence) came meanwhile.
     private var speakGeneration = 0
-    /// Bumped when a page's sound takes the audio session: a session call queued before it is
-    /// dropped, so Listen never activates or deactivates the page's session after the hand-over.
-    private var ownership = 0
     private var observers: [any NSObjectProtocol] = []
     /// Where each page was left, newest last (regular pages only, this launch only).
     private var places: [(url: URL, index: Int, text: String)] = []
@@ -219,11 +216,11 @@ import PerfSignposts
     private func control(_ event: ListenRules.Event, _ name: String, _ source: String) {
         Signposts.signposter.emitEvent(Signposts.listenControl, "\(name, privacy: .public) \(source, privacy: .public)")
         let wasActive = rules.isActive
-        let url = page?.url
+        let ended = page
         apply(rules.handle(event))
         // Forward past the last paragraph ends it: next time from the top.
         if wasActive, !rules.isActive {
-            if let url { places.removeAll { $0.url == url } }
+            forgetPlace(of: ended)
             finished("finished")
         }
     }
@@ -242,7 +239,7 @@ import PerfSignposts
             guard note.object == nil else { return }
             MainActor.assumeIsolated {
                 // Even after Listen ended: a deactivation still queued must not reach the page's sound.
-                self?.ownership += 1
+                self?.parts?.session.revoke()
                 self?.audioEvent(nil)
             }
         })
@@ -260,22 +257,21 @@ import PerfSignposts
             case .activateSession:
                 let previous = sessionChain
                 let session = parts.session
-                let owner = ownership
-                sessionChain = Task { [weak self] in
+                // The claim is taken now: a page's sound that comes before the call runs voids it.
+                let ticket = session.ticket()
+                sessionChain = Task {
                     _ = await previous?.value
-                    guard self?.ownership == owner else { return false }
-                    return await session.activate()
+                    return await session.activate(ticket)
                 }
                 // A soundtrack running (Passport's sign-up) hands the session over.
                 NotificationCenter.default.post(name: PageAudio.began, object: self)
             case .deactivateSession:
                 let previous = sessionChain
                 let session = parts.session
-                let owner = ownership
-                sessionChain = Task { [weak self] in
+                let ticket = session.ticket()
+                sessionChain = Task {
                     _ = await previous?.value
-                    guard self?.ownership == owner else { return false }
-                    await session.deactivate()
+                    await session.deactivate(ticket)
                     return false
                 }
             case let .speak(from, speed):
@@ -300,7 +296,7 @@ import PerfSignposts
             case .clearNowPlaying:
                 parts.nowPlaying.clear()
             case .releaseSession:
-                ownership += 1
+                parts.session.revoke()
                 parts.nowPlaying.release()
             }
         }
@@ -317,7 +313,7 @@ import PerfSignposts
             apply(rules.handle(.began(index)))
         case .reachedEnd:
             guard rules.phase == .playing else { return }
-            if let url = page?.url { places.removeAll { $0.url == url } }
+            forgetPlace(of: page)
             finished("finished")
             apply(rules.handle(.reachedEnd))
         case .failed:
@@ -391,6 +387,13 @@ import PerfSignposts
             ))
         }
         NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
+    /// A page read to its end starts from the top next time. A private page never had a place,
+    /// and must not take a regular one at the same address with it.
+    private func forgetPlace(of page: Page?) {
+        guard let page, !page.isPrivate, let url = page.url else { return }
+        places.removeAll { $0.url == url }
     }
 
     /// Keeps where `page` is (regular pages, the newest `FixedChoices.listenRememberedPages`).

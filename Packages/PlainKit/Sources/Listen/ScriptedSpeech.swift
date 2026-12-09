@@ -35,8 +35,10 @@ import Foundation
 
 final class SilentListenSession: ListenAudioSession {
     func setEventHandler(_ handler: @escaping @MainActor @Sendable (ListenAudioEvent) -> Void) {}
-    func activate() async -> Bool { true }
-    func deactivate() async {}
+    func ticket() -> Int { 0 }
+    func revoke() {}
+    func activate(_ ticket: Int) async -> Bool { true }
+    func deactivate(_ ticket: Int) async {}
 }
 
 @MainActor final class SilentNowPlaying: ListenNowPlaying {

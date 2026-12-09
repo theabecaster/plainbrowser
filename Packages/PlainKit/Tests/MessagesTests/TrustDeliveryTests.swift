@@ -308,7 +308,7 @@ import Testing
         let before = Bytes32(Data(repeating: 1, count: 32))!, after = Bytes32(Data(repeating: 2, count: 32))!
         let content = OutboxContent(body: BodyEncoder.groupMeta(commit: before, name: "Trip"), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
         let sealed = MessagesEngine.sealedContent(content, kind: .control, at: after)
-        guard case .groupMeta(let commit, .name(let name)) = try Body.parse(sealed.body) else { Issue.record("not a name"); return }
+        guard case .groupMeta(let commit, .name(let name, of: _)) = try Body.parse(sealed.body) else { Issue.record("not a name"); return }
         #expect(commit == after)
         #expect(name == "Trip")
         // A photo too, with its ref and hash as they were queued.

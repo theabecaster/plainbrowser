@@ -576,12 +576,14 @@ END;
   `conversation.avatar_attachment_id` is the group's photo as shown (an attachment row of kind 3,
   as a friend's photo; the file is `avatar-<SHA-256 hex>.jpg`), `photo_pending_id` the one on its
   way, `photo_seq` the order of the newest word about the photo (a change's `seq`, a repeat's
-  `min(of, seq)`; a word at or below it changes nothing; 0: no word, and after the chat was
-  deleted), `photo_provisional` 1 while that word came from a repeat (the change itself takes
-  its place at the same order), `photo_asked` the times this device asked the group for a
-  photo it has no word about, `photo_hash` the picture that word named (NULL: none), `photo_by` the contact who
-  first named it, and `photo_repeat` 1 while this device owes the group the photo again and could
-  not send it. The shown row keeps the ref this device fetched or uploaded itself (id, key, hash, size,
+  `min(of, seq)`; a word below it changes nothing, and one at it only brings a ref; 0: no word,
+  and after the chat was deleted), `photo_asked` the times this device asked the group for a
+  photo it misses (0 again when a picture lands), `photo_fresh_until` until when the server
+  holds a copy as far as this device heard, `photo_hash` the picture that word named (NULL:
+  none), `photo_by` the contact who changed it (NULL when only a repeat said so), and
+  `photo_repeat` 1 while this device owes the group the photo again and could not send it. A
+  photo line's and a name line's row names the device that sent it (`author_device`), so the
+  history log's record of it is forgotten with the chat. The shown row keeps the ref this device fetched or uploaded itself (id, key, hash, size,
   expiry), for sending the photo again. A `system` message row for a photo holds `{"photo": "<hash hex>"}`
   (empty: removed) in `card_data`, with `"repeated": true` when it is the photo of the photo line
   before it.

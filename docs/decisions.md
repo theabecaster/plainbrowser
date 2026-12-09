@@ -13456,40 +13456,43 @@ it, along with the name."
   and a member's name fails their admin check: both become a failure record with no row and no
   bubble, and those phones keep what they had. The server sees a sealed attachment of the group
   and a `control` envelope, as for a friend's photo; it learns neither the picture nor the name.
-- **Convergence: the newest word wins by `seq`, the name and the photo each on its own.** `seq`
-  is the server's order of the conversation, the same for every member, so two photos set at the
-  same moment leave every phone on the later one, and a name and a photo changed together both
-  stand (one body never carries both, so neither can carry a stale copy of the other). The photo
-  shown stays until the new one is fetched, opened and found to hash to `photo_hash`; a ref that
-  delivers another picture is dropped.
-- **A repeat is a claim, taken only where it can do no harm.** A photo sent again (below)
-  carries `of`, the `seq` of the change it repeats, and is ordered at `min(of, seq)`. Nobody can
-  check `of`, so a phone takes a repeat in three cases only: it holds no word about the photo
-  (added later, new, or it missed the change); the sender is an admin and the repeat is newer
-  than the word held (an admin can remove everyone anyway); or it names the very word held, and
-  then only brings a ref for a picture the phone lacks (the picture is checked against the hash
-  held). A change at the same order takes the place of a word a repeat brought. So a repeat held
-  back in an outbox never brings a removed photo back (Codex round 1), and a member who is no
-  admin can never replace a change a phone saw (Codex round 2: an `of` above the truth did).
-  Whoever adds a member to a group whose newest word is "no photo" says that again too. A repeat
-  never makes a line. Limit: a phone with no word takes the first repeat any member sends, so
-  a member with a changed app can show a just-added person a picture the others do not have,
-  until the next change; an admin's repeat with a higher `of` also wins there.
-- **It outlives the server's 30 days: members keep it, senders re-upload.** A member keeps the
-  photo it fetched (`conversation.avatar_attachment_id`, an attachment row of kind 3, with the
-  ref it fetched or uploaded itself: the only one it knows opens to that picture). It is sent
-  again, under that ref while it has 7 days left
-  (`messagesProfilePhotoMargin`) and as a fresh upload of the sender's own copy otherwise: by
-  whoever adds someone; by whoever set it, when someone else adds someone; by its **keepers**
-  (the admins, and whoever set it) when a member's device list grows, this account's own
-  included, and at the connect check when the ref is inside the margin. Keepers, not everyone: a
-  group always has an admin, and 32 members would otherwise upload the same picture 32 times.
-  Only the photo the newest word named is ever sent again.
-- **A new phone, a reinstall, a second phone.** The `group_meta` is in the account's history
-  log, so a new phone shows the photo from it while the server keeps the file; when the file is
-  gone, a keeper's repeat brings it (the account's own older phone counts). A group whose only
-  keeper is the phone being restored, after the file's 30 days, loses the photo
-  (`docs/messages-followups.md`).
+- **Convergence: one order for every word, the name and the photo each on its own.** A change
+  is ordered at its envelope's `seq`. A word said again (a repeat: to someone added, to a phone
+  that asked, when a fresh copy goes up) names the change it repeats in `of` and is ordered at
+  `min(of, seq)`. A phone takes a word above the order it holds and drops one below; at the same
+  order only a fresh ref for the same picture is news. So any two phones that get the same words
+  end the same, whatever order the queue and the history log bring them, and a name or a photo
+  changed at the same moment by two members both stand. This replaced, after the lead's final
+  review (Codex 4 blocking, Neon 9, five rounds that did not converge), a design with special
+  cases: a word "only a repeat brought", admins believed where members were not, repeats
+  "never passed on". Each case closed one hole and opened another (new members split by the
+  order two repeats came in; a photo nobody was allowed to pass on once those who saw the
+  change had left). One rule has no cases to get wrong.
+- **Known limit: `of` is a claim nobody can check.** A member running changed software can send
+  a repeat whose `of` is its own `seq`: every phone takes it as the newest word, and it makes no
+  line. That is changing the photo (or the name), which any member may do anyway, minus the
+  line that says who. Accepted (lead, 2026-12-09). What a false `of` cannot do is split the
+  group: at the same order with another picture the greater hash stands on every phone.
+- **It outlives the server's 30 days: everyone who holds it keeps it alive.** A member keeps the
+  picture it fetched (the server's 30 days never take it from a phone). Anyone who holds it may
+  say it again, with the order they hold: the phone that added someone and whoever changed the
+  photo last, when the add comes back in their queue (not when it was made: every change before
+  the add is applied by then, so a photo replaced just before is never sent to the people
+  added; if the picture is still coming, the send is owed and goes when it lands); a few
+  members, to a phone that asks; the account's other phones, to its new one. Under the ref
+  the phone holds while the server keeps it 7 more days (`messagesProfilePhotoMargin`), else a
+  fresh upload of its own copy.
+- **A fresh copy before the server's goes: one phone, not thirty.** Each phone has a day of its
+  own for each picture, between the 16th and the 23rd after the last upload it heard of
+  (`messagesGroupPhotoRefreshDays`, from a hash of the device and the picture). The first to
+  reach its day uploads and tells the group; the others note that the server has a copy again
+  (`photo_fresh_until`) and wait for the next round. They keep the ref they checked themselves:
+  the note only spares them an upload, so a false one can at worst delay a refresh, and anyone
+  who sends the photo later still checks its own ref's time and uploads if it must.
+- **A new phone, a reinstall, a second phone.** The account's history log holds the changes
+  (not repeats or asks: they change nothing, and a spammer could have filled the log with
+  them). A new phone replays them and fetches the photo while the server has the copy; else it
+  asks (below). The account's other phones also send it to the new one.
 - **One quiet line.** "Ana changed the group photo." / "Ana removed the group photo." (and
   "You …"), a `system` row at the change's `seq`, never unread and never the list's preview, by
   the rename line's rule: the same photo again (a repeat) is no line. Several changes in a row
@@ -13500,70 +13503,61 @@ it, along with the name."
   snapshot's `conversations[].avatar` (there since the notifications lane, always nil until
   now): the Share sheet's picker and a group notification's picture. A group with no photo keeps
   today's look (the group glyph on its wash; two faces in the share grids).
-- **A request shows no group photo.** A group this account has not accepted shows the glyph, in
-  the request card and the list, until Accept: a stranger's request never shows an unsolicited
-  picture (the profile photo's rule). The server already refuses uploads from a member who has
-  not accepted. The photo is fetched meanwhile, as a request's link card is, so Accept shows it
-  at once.
+- **A request shows no group photo, and fetches none.** A group this account has not accepted
+  shows the glyph, in the request card and the list, until Accept. The phone keeps the word
+  (which photo) and fetches the picture at Accept: nothing a stranger sent is downloaded or
+  decoded before (final review, Neon minor 2; the first build fetched it and hid it).
 - **Blocked people, Hide Media, reports.** A blocked person who shares a group can still change
   its name or photo, as their messages still arrive there: the block is between two people, and
   leaving is the way out of a group. A group photo is not message media: Hide Media does not
   cover it. Reports carry message envelopes, not profile or group photos, so a group's photo
   can't be reported as a picture; reporting the chat reports the group (noted for App Review).
-- **A change shows once the group has it.** Nothing changes on the phone that makes the change
-  until the change comes back from the server at its `seq`, as on every other phone: the photo
-  goes up, its `group_meta` is posted, and Info shows the picked photo dimmed with a spinner
-  meanwhile. Three ends, each said once under the picture: it landed (nothing is said); no
-  connection at the start, nothing was sent ("You're offline. The photo didn't change."); the
-  server refused it ("Couldn't change the photo."); or it is still on its way after 20 s
-  (`messagesGroupPhotoWait`): it stays in the outbox, and Info says "The photo changes once it's
-  sent." Codex round 1: the first build set it here at once, so a phone could show a photo
-  nobody else got. Round 2: the second build took a slow change out of the outbox and said it
-  had failed, which was a guess (the server may have had it). Remove Photo works the same way.
-  One change at a time: the menu waits. A rename still queues, as before.
-- **A phone that missed it asks.** A phone that ran a build from before group photos refused
-  the changes that came then, and nothing would send them again for weeks. After the update it
-  asks each of its groups with no word about a photo (`group_meta` with `want_photo`, which
-  older builds refuse like the photo itself), at a connect check, at most 3 times for a group
-  (`messagesGroupPhotoAsks`: a group that never had a photo has nothing to answer with); a
-  keeper answers with a repeat, at most once a minute for a group
-  (`messagesGroupPhotoAnswerEvery`), and an ask inside that minute is answered when it ends.
-- **Deleting the chat drops its photo.** The picture's row, with the key of the server's copy,
-  goes with the messages, and a deleted chat takes no photo. When a message brings the group
-  back, it asks for the photo as above. The same on the account's other phones, which hear of
-  the deletion through `sync` or the settings record (second review, Neon: they kept it). A
-  group that comes back another way (history, an accept) asks at the next connect check.
+- **A change shows once the group has it, the name too.** Nothing changes on the phone that
+  makes the change until it comes back from the server at its `seq`, as on every other phone.
+  For the photo, Info shows the picked photo dimmed with a spinner meanwhile, and says once
+  under the picture how it ended: nothing (it landed); "You're offline. The photo didn't
+  change." (no connection at the start, nothing sent); "Couldn't change the photo." (the
+  server refused it); "The photo changes once it's sent." (still on its way after 20 s,
+  `messagesGroupPhotoWait`: it stays in the outbox). That line is kept per group, so Info closed
+  and opened again still says it. One change at a time: the menu waits. A rename works the same
+  way since the final review (Neon 5): before, the new name showed at once and stayed on a
+  phone whose rename the server refused. Nothing of a change that did not go stays on the
+  phone: the picture's file is written only once the change is queued, and removed if the
+  server refuses it.
+- **A phone that misses it asks, and a few answer, to it alone.** A phone that has no word about
+  a group's photo (it ran a build from before group photos), or holds a word whose picture it
+  could not get, sends `want_photo`: after a history read, at a connect check, at Accept, when
+  a deleted group comes back; at most 3 times until a picture lands (`messagesGroupPhotoAsks`).
+  Three of the other members answer (`messagesGroupPhotoAnswerers`), chosen by a hash of the
+  ask's `seq` and each account, so every phone picks the same three without a word. Each
+  answers the asker's phones only, at most once an hour for that asker
+  (`messagesGroupPhotoAnswerEvery`); an ask inside the hour is dropped. Before, every admin
+  answered to the whole group: one ask in a group of 32 admins was about a thousand envelopes
+  (final review, Codex 4, Neon 7).
+- **A ref can't wedge a phone.** No ref is believed past 31 days (`messagesGroupPhotoRefLife`).
+  A ref the server refuses (403, 404, gone) is marked failed. Any later ref for the same
+  picture takes the place of one that failed or is still on its way (final review, Neon 3).
+- **Deleting, leaving, declining drop the photo.** The picture's row, with the key of the
+  server's copy, goes with the messages; its file and the App Group copy go at once (a sweep
+  runs with each of them); a deleted chat takes no photo; the same on the account's other
+  phones. The photo changes' records in the history log are forgotten with the chat's
+  messages: their lines now name the device that sent them, which forgetting goes by (final
+  review, Neon 9). A group that comes back asks for its photo.
 - **Only its own upload is taken from its own file.** The phone that set a photo keeps the
-  picture under its name and does not download its own upload when the change comes back. Any
-  other ref is downloaded and opened, even when a file of that name is here already: a member
-  could name a picture this phone holds beside a ref that holds nothing, and this phone, as a
-  keeper, would have sent that ref on to everyone added later (second review, Neon).
-- **Third review (Codex round 3, the last).** Three fixes. (1) A phone that holds a word but
-  not its picture (the change came with a ref already gone, and the repeat with another came
-  first and was not taken) asks for it like a phone with no word, up to 3 times for each new
-  word; the keeper's repeat of that very word is the repair. (2) A word that only a repeat
-  brought (`photo_provisional`) is never passed on: an admin's repeat is believed by phones
-  that saw the changes, so an admin who came back from a deleted chat could have passed a
-  member's made-up word to everyone. Cost: a group where nobody who saw the change is left
-  shows a new member no photo until the next change. (3) This phone's own file is taken only
-  for the upload it was made as, by upload id and picture hash together. Not done, minor: a
-  change still on its way after 20 s frees the menu, and its "once it's sent" line is lost when
-  Info closes (`messages-followups.md`).
-- **A refused change says so at once.** The outbox drops a refused control; it now also tells
-  the waiting change, so Info says "Couldn't change the photo." without the 20 s wait. The
-  wait only reads the store, and ends when the account signs out. `want_photo` is not kept in
-  the history log (it changes nothing). The change's state in Info is kept per group, not in
-  the view: Info closed and opened again still waits for the one change.
+  picture under its name and does not download its own upload when the change comes back: only
+  for that upload id and that picture together. Any other ref is downloaded and opened.
+- **A refused change says so at once.** The outbox drops a refused control and tells the change
+  that waits, which is registered before its row can go out, so Info says "Couldn't change the
+  photo." and never "still on its way" (final review, Neon 8).
 - **Mixed builds on one account.** An old phone refuses a member's rename from its queue, but
   takes it from the account's history log when a newer phone of the same account recorded it
   (the log's reader does not ask for an admin). So "older builds keep the old name" holds for
   an account whose phones are all old; the photo is refused on both paths (`name` is required).
-- **Only the newest list is published.** `publishAll` suspends between its read and sending its
-  lists, so two that overlapped could send the older read last: a photo fetched and stored stayed
-  unseen until the next change. Each call now takes a number, and lists never go out after a
-  newer call's did (a newer call that could not read sends nothing and holds nothing back). This was
-  the cause of the profile photo tests' timeouts under load (2 of 4 runs of the photo suites
-  failed before, 0 of 6 after).
+- **`publishAll` runs one round at a time.** It suspends between its read and sending its lists,
+  so two that ran side by side could send the older read last: a photo fetched and stored
+  stayed unseen until the next change (the cause of the profile photo tests' timeouts under
+  load). A call made while a round runs asks for another round and waits for it, so a read
+  always starts after the last call. Landed on its own branch, `publish-order`.
 - **Left out:** a photo at New Group (set it in Info); an update intro (owner: none); showing who
   set the current photo; a larger view of the photo on tap (the tap is the menu, for members).
 

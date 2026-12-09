@@ -128,7 +128,7 @@ import Testing
             let rows: [String] = (try? await store?.read { db -> [String] in
                 var lines: [String] = []
                 for sql in [
-                    "SELECT server_id, kind, state, avatar_attachment_id, photo_pending_id, photo_seq, photo_hash IS NOT NULL AS h, photo_by, photo_repeat FROM conversation",
+                    "SELECT server_id, kind, state, avatar_attachment_id, photo_pending_id, photo_seq, photo_hash IS NOT NULL AS h, photo_by, photo_repeat, photo_asked, photo_fresh_until FROM conversation",
                     "SELECT id, kind, state, server_id, file_name, expires_at FROM attachment", "SELECT kind, state, last_error FROM outbox",
                     "SELECT result, hex(client_id) FROM receive_failure",
                     "SELECT seq, kind, state, author_id, CAST(card_data AS TEXT) AS d FROM message ORDER BY seq",
@@ -247,7 +247,7 @@ import Testing
         #expect(await lines(cy, group).last == (winner == red ? "ana changed" : "ben changed"))
 
         // A name and a photo changed at the same moment both stand.
-        async let n: Void = ana.engine.renameGroup(conversationID: group, name: "Both")
+        async let n: Bool = ana.engine.renameGroup(conversationID: group, name: "Both")
         async let p: Bool = ben.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.5, green: 0.9))
         _ = try await (n, p)
         try await eventually("both stand", seconds: 30) {
@@ -326,11 +326,15 @@ import Testing
         try await eventually("ben has the photo", seconds: 30) { await photo(ben, of: group) == jpeg }
         try await ana.engine.changeGroup(conversationID: group, change: .add([await cy.accountID]))
         try await eventually("cy's request", seconds: 30) { await cy.probe.requests.contains { $0.id == group } }
-        // The photo reached her phone and is not shown.
+        // Her phone knows which photo the group has, and has fetched nothing of it: no
+        // download, no file, nothing shown (final review, Neon minor 2).
         let store = try #require(await cy.engine.store)
-        try await eventually("the photo is on cy's phone", seconds: 30) {
-            (try? await store.read { db in try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND avatar_attachment_id IS NOT NULL", [group]) }) ?? nil != nil
+        try await eventually("the word is on cy's phone", seconds: 30) {
+            (try? await store.read { db in try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND photo_hash IS NOT NULL", [group]) }) ?? nil != nil
         }
+        await cy.engine.checkGroupPhotos()
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3 AND state = 2 AND id IN (SELECT avatar_attachment_id FROM conversation WHERE kind = 1)") } == 0)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND avatar_attachment_id IS NOT NULL", [group]) } == 0)
         await cy.engine.publishAll()
         #expect(await photo(cy, of: group) == nil)
         try await cy.engine.accept(requestID: group)
@@ -551,45 +555,43 @@ import Testing
         await stop(ana, ben, cy)
     }
 
-    /// A repeat is a claim nobody can check: from a member who is no admin it never replaces a
-    /// word a phone holds. Ben says "again" a photo nobody set, as newer than the removal: the
-    /// phones that saw the removal keep no photo. Cy, who has no word at all, is told the
-    /// newest word by the admin who added her, and Ben's claim does not replace that either.
-    @Test func aMembersRepeatNeverReplacesAChange() async throws {
+    /// Final review, Neon 2. A repeat's `of` is a claim nobody can check. Ben's phone, made to
+    /// lie, says "again" a photo nobody set, as newer than everything. The rule is one order
+    /// for every phone, so the lie can't split the group: the phones that saw the real changes
+    /// and Cy, who came later, all end on the same word. (That a member can change the photo
+    /// this way without a line is the known limit: he may change it anyway.)
+    @Test func neon2_aMadeUpRepeatLeavesEveryoneOnOnePhoto() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana"), ben = try await signUp("ben"), cy = try await signUp("cy")
         let group = try await group(ana, ben)
         let jpeg = ProfilePhotoTests.photo(red: 0.5, green: 0.2), planted = ProfilePhotoTests.photo(red: 0.1, blue: 0.9)
         try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
         try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
-        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: nil)
-        try await eventually("removed for ben", seconds: 30) { await photo(ben, of: group) == nil }
         try await ana.engine.changeGroup(conversationID: group, change: .add([await cy.accountID]))
         try await join(cy, group)
-        var stores: [MessagesStore] = []
-        for d in [ana, ben, cy] { stores.append(try #require(await d.engine.store)) }
-        let all = stores
-        try await eventually("cy was told there is none", seconds: 30) {
-            ((try? await all[2].read { db in try db.int("SELECT photo_seq FROM conversation WHERE server_id = ?", [group]) }) ?? 0) ?? 0 > 0
-        }
-        // Ben's phone, made to lie: a real upload, said to repeat a change that never was.
+        try await eventually("cy has it", seconds: 30) { await photo(cy, of: group) == jpeg }
         let conversation = try #require(ID16(uuidString: group))
         let uploaded = try await ben.engine.uploadSealed(planted, conversation: conversation, kind: .image)
         try await post(ben, group, ref: uploaded.ref(w: 320, h: 320), hash: Crypto.sha256(planted), of: 1_000_000)
-        try await ben.engine.renameGroup(conversationID: group, name: "After")
-        try await eventually("the name after the claim", seconds: 30) {
-            let a = await title(ana, group), c = await title(cy, group)
-            return a == "After" && c == "After"
+        try await eventually("everyone ends on the same photo", seconds: 30) {
+            let a = await photo(ana, of: group), b = await photo(ben, of: group), c = await photo(cy, of: group)
+            return a == planted && b == planted && c == planted
         }
-        for store in all {
-            #expect(try await store.read { db in
-                try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND (photo_pending_id IS NOT NULL OR photo_hash IS NOT NULL OR avatar_attachment_id IS NOT NULL)", [group])
-            } == 0)
+        let a = try await photoSeq(ana, group), b = try await photoSeq(ben, group), c = try await photoSeq(cy, group)
+        #expect(a == b && b == c)
+        // An honest repeat of the photo before it, sent late, undoes nothing anywhere.
+        let old = try await ana.engine.uploadSealed(jpeg, conversation: conversation, kind: .image)
+        try await post(ana, group, ref: old.ref(w: 320, h: 320), hash: Crypto.sha256(jpeg), of: 1)
+        try await ana.engine.renameGroup(conversationID: group, name: "After")
+        try await eventually("the name after it", seconds: 30) {
+            let b = await title(ben, group), c = await title(cy, group)
+            return b == "After" && c == "After"
         }
-        #expect(await photo(ana, of: group) == nil)
-        #expect(await photo(cy, of: group) == nil)
-        // Ana's two changes in a row are one line, the last; Ben's claim made none.
-        #expect(await lines(ana, group) == ["ana removed"])
+        #expect(await photo(ana, of: group) == planted)
+        #expect(await photo(ben, of: group) == planted)
+        #expect(await photo(cy, of: group) == planted)
+        // The made-up repeat made no line.
+        #expect(await lines(ana, group) == ["ana changed"])
         await stop(ana, ben, cy)
     }
 
@@ -637,16 +639,19 @@ import Testing
             try db.execute(sql: "DELETE FROM attachment WHERE kind = 3")
             try db.execute(sql: "DELETE FROM message WHERE kind = 3 AND instr(CAST(card_data AS TEXT), '\"photo\":') > 0")
         }
+        // Past the hour in which a member answers one asker once (an ask from the group's first moments may have been answered).
+        clock.advance(2 * 3_600)
         await ben.engine.checkGroupPhotos()
         try await eventually("ben has it again", seconds: 30) {
             let held = (try? await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE avatar_attachment_id IS NOT NULL AND photo_seq > 0") ?? 0 }) ?? 0
             let shown = await photo(ben, of: group)
             return held == 1 && shown == jpeg
         }
-        // It asked once, and has its answer: the next check asks nobody.
-        #expect(try await store.read { db in try db.int("SELECT photo_asked FROM conversation WHERE server_id = ?", [group]) } == 1)
+        // It has its answer: the count of asks starts again (Codex final, minor 1), and the
+        // next check asks nobody.
+        #expect(try await store.read { db in try db.int("SELECT photo_asked FROM conversation WHERE server_id = ?", [group]) } == 0)
         await ben.engine.checkGroupPhotos()
-        #expect(try await store.read { db in try db.int("SELECT photo_asked FROM conversation WHERE server_id = ?", [group]) } == 1)
+        #expect(try await store.read { db in try db.int("SELECT photo_asked FROM conversation WHERE server_id = ?", [group]) } == 0)
         // Sending it again is not changing it.
         #expect(await lines(ana, group) == ["ana changed"])
         #expect(await lines(ben, group) == [])
@@ -656,7 +661,6 @@ import Testing
     /// Ben's phone holds the word (which photo, set where) but not the picture: the ref the
     /// change came with was gone, and the repeat that had another came before the change and
     /// was not taken. It asks, and a keeper's repeat of that very word brings the picture.
-    /// A member who holds the word only from a repeat passes nothing on.
     @Test func aWordWithNoPictureIsAskedFor() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana"), ben = try await signUp("ben")
@@ -670,6 +674,8 @@ import Testing
             try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL")
             try db.execute(sql: "DELETE FROM attachment WHERE kind = 3")
         }
+        // Past the hour in which a member answers one asker once (an ask from the group's first moments may have been answered).
+        clock.advance(2 * 3_600)
         await ben.engine.checkGroupPhotos()
         try await eventually("ben has the picture again", seconds: 30) {
             let held = (try? await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE avatar_attachment_id IS NOT NULL") ?? 0 }) ?? 0
@@ -679,12 +685,6 @@ import Testing
         #expect(try await photoSeq(ben, group) == seq)
         #expect(await lines(ben, group) == ["ana changed"])
 
-        // Ana's phone, as if it had the word from a repeat only: asked, it sends nothing on.
-        let hers = try #require(await ana.engine.store)
-        try await hers.write { db in try db.execute(sql: "UPDATE conversation SET photo_provisional = 1") }
-        let before = try await hers.read { db in try db.int("SELECT count(*) FROM outbox") ?? 0 }
-        await ana.engine.repeatGroupPhoto(try #require(ID16(uuidString: group)))
-        #expect(try await hers.read { db in try db.int("SELECT count(*) FROM outbox") ?? 0 } == before)
         await stop(ana, ben)
     }
 
@@ -703,6 +703,8 @@ import Testing
         await ben.engine.publishAll()
         #expect(await photo(ben, of: group) == nil)
 
+        // Past the hour in which a member answers one asker once (an ask from the group's first moments may have been answered).
+        clock.advance(2 * 3_600)
         _ = await ana.send("still here?", in: group)
         try await eventually("the group is back, with its photo", seconds: 30) {
             let listed = await ben.probe.conversations.contains { $0.id == group }
@@ -731,6 +733,432 @@ import Testing
             return rows == 0 && word == 0
         }
         await stop(ana, ben, ben2)
+    }
+
+    // MARK: The final review's cases (2026-12-09), one test for each numbered finding
+
+    /// A ref no server holds, for a picture `seed` names.
+    private func made(_ seed: UInt8, expires: UInt64? = nil) throws -> (ref: AttachmentRef, hash: Bytes32) {
+        let hash = Crypto.sha256(Data([seed]))
+        let up = MessagesEngine.Uploaded(id: .random(), key: Crypto.random32(), sha256: Crypto.sha256(Data([seed, seed])), sealedSize: 4_000, expiresAt: expires ?? clock.now + 10 * 86_400_000)
+        let body = BodyEncoder.groupPhoto(commit: hash, ref: up.ref(w: 320, h: 320), hash: hash)
+        guard case .groupMeta(_, .photo(let ref, _, _)) = try Body.parse(body) else { throw MessagesError.notAllowed }
+        return (ref, hash)
+    }
+
+    /// Applies a word about the photo on `d`, as if it had come at `seq`.
+    private func say(_ d: TestDevice, _ group: String, _ photo: (ref: AttachmentRef, hash: Bytes32)?, seq: UInt64, of: UInt64?) async throws {
+        let store = try #require(await d.engine.store)
+        let now = clock.now
+        try await store.write { db in
+            let row = try #require(try db.int("SELECT id FROM conversation WHERE server_id = ?", [group]))
+            let author = try #require(try db.int("SELECT id FROM contact LIMIT 1"))
+            _ = try MessagesEngine.applyGroupPhoto(photo, conversation: row, by: author, seq: seq, of: of, now: now, in: db)
+        }
+    }
+
+    /// The word `d` holds: its order and the picture it names.
+    private func word(_ d: TestDevice, _ group: String) async throws -> String {
+        let store = try #require(await d.engine.store)
+        return try await store.read { db in
+            let r = try #require(try Row.fetchOne(db, sql: "SELECT photo_seq, photo_hash FROM conversation WHERE server_id = ?", arguments: [group]))
+            return "\(r["photo_seq"] as Int64):\((r["photo_hash"] as Data?)?.prefix(4).map { String($0) }.joined(separator: ".") ?? "none")"
+        }
+    }
+
+    /// Codex final 1. Two phones with no word get the repeats of X (set at 100) and Y (set at
+    /// 200) from two ordinary members, in opposite orders: both end on Y. No change itself
+    /// reaches them.
+    @Test func codex1_repeatsInOppositeOrdersEndOnTheSamePhoto() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let x = try made(1), y = try made(2)
+        try await say(ana, group, x, seq: 301, of: 100)
+        try await say(ana, group, y, seq: 302, of: 200)
+        try await say(ben, group, y, seq: 302, of: 200)
+        try await say(ben, group, x, seq: 301, of: 100)
+        #expect(try await word(ana, group) == word(ben, group))
+        #expect(try await photoSeq(ana, group) == 200)
+        // And a removal said again, against a photo said again.
+        try await say(ana, group, nil, seq: 401, of: 250)
+        try await say(ana, group, y, seq: 402, of: 200)
+        try await say(ben, group, y, seq: 402, of: 200)
+        try await say(ben, group, nil, seq: 401, of: 250)
+        #expect(try await word(ana, group) == word(ben, group))
+        #expect(try await photoSeq(ben, group) == 250)
+        await stop(ana, ben)
+    }
+
+    /// Neon final 1. P1 was set at 10 and P2 at 20. An admin who had not yet got P2 adds Dan
+    /// and repeats P1 (`of` 10, at 22); who set P2 repeats it (`of` 20, at 23). Dan ends on P2,
+    /// in either order, and so does a phone that saw both changes.
+    @Test func neon1_aRepeatFromALaggingAdderGivesWayToTheNewerPhoto() async throws {
+        await server.useClock(clock)
+        let dan = try await signUp("dan"), eve = try await signUp("eve")
+        let group = try await group(dan, eve)
+        let p1 = try made(1), p2 = try made(2)
+        try await say(dan, group, p1, seq: 1_022, of: 1_010)
+        try await say(dan, group, p2, seq: 1_023, of: 1_020)
+        #expect(try await photoSeq(dan, group) == 1_020)
+        // A phone that saw the changes themselves, and then the stale repeat.
+        try await say(eve, group, p1, seq: 1_010, of: nil)
+        try await say(eve, group, p2, seq: 1_020, of: nil)
+        try await say(eve, group, p1, seq: 1_022, of: 1_010)
+        try await say(eve, group, p2, seq: 1_023, of: 1_020)
+        #expect(try await word(dan, group) == word(eve, group))
+        await stop(dan, eve)
+    }
+
+    /// A repeat is never ordered above its own envelope, and at the same order two different
+    /// pictures (only a lie about `of` makes that) still end the same on every phone.
+    @Test func aLieAboutTheOrderStillConverges() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let x = try made(1), y = try made(2)
+        try await say(ana, group, x, seq: 2_000, of: nil)
+        try await say(ana, group, y, seq: 2_005, of: 2_000)
+        try await say(ben, group, y, seq: 2_005, of: 2_000)
+        try await say(ben, group, x, seq: 2_000, of: nil)
+        #expect(try await word(ana, group) == word(ben, group))
+        // `of` above the envelope's own `seq` counts as that `seq`.
+        try await say(ana, group, x, seq: 2_010, of: 9_999_999)
+        #expect(try await photoSeq(ana, group) == 2_010)
+        await stop(ana, ben)
+    }
+
+    /// Neon final 3. Ben's phone misses the picture. A member answers with a ref the server
+    /// will not serve, said to last for ever: it is not believed past 31 days, the refusal
+    /// marks it failed, and the honest ref that comes next takes its place.
+    @Test func neon3_aRefTheServerRefusesDoesNotWedgeThePhone() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.55, green: 0.35)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        let store = try #require(await ben.engine.store)
+        let seq = try await photoSeq(ben, group)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_asked = 3")
+            try db.execute(sql: "DELETE FROM attachment WHERE kind = 3")
+        }
+        // The bad ref: no such attachment, "never" expires.
+        let bad = MessagesEngine.Uploaded(id: .random(), key: Crypto.random32(), sha256: Crypto.sha256(Data([9])), sealedSize: 4_000, expiresAt: clock.now + 3_650 * 86_400_000)
+        try await post(ana, group, ref: bad.ref(w: 320, h: 320), hash: Crypto.sha256(jpeg), of: seq)
+        try await eventually("the bad ref was tried and failed", seconds: 30) {
+            ((try? await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3 AND state != 0") }) ?? 0) ?? 0 >= 1
+        }
+        let limit = Int64(clock.now) + 32 * 86_400_000
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3 AND expires_at > ?", [limit]) } == 0)
+        // The honest one, at the same order.
+        let conversation = try #require(ID16(uuidString: group))
+        let good = try await ana.engine.uploadSealed(jpeg, conversation: conversation, kind: .image)
+        try await post(ana, group, ref: good.ref(w: 320, h: 320), hash: Crypto.sha256(jpeg), of: seq)
+        try await eventually("ben has the picture again", seconds: 30) { await photo(ben, of: group) == jpeg }
+        #expect(try await photoSeq(ben, group) == seq)
+        await stop(ana, ben)
+    }
+
+    /// Codex final 2, Neon final 4. Cy and Dan were added after the photo was set: all they hold
+    /// came from a repeat. Who saw the change is gone and the server's copy expired. Dan's
+    /// phone, which lost the picture, asks, and Cy's copy answers: the photo lives on.
+    @Test func codex2_neon4_aCopyGotFromARepeatKeepsThePhotoAlive() async throws {
+        await server.useClock(clock)
+        await server.setAttachmentLife(3_600)
+        let ana = try await signUp("ana"), cy = try await signUp("cy"), dan = try await signUp("dan")
+        let group = try await group(ana)
+        let jpeg = ProfilePhotoTests.photo(red: 0.65, blue: 0.4)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ana has it", seconds: 30) { await photo(ana, of: group) == jpeg }
+        try await ana.engine.changeGroup(conversationID: group, change: .add([await cy.accountID, await dan.accountID]))
+        try await join(cy, group)
+        try await join(dan, group)
+        try await eventually("both have it", seconds: 30) {
+            let c = await photo(cy, of: group), d = await photo(dan, of: group)
+            return c == jpeg && d == jpeg
+        }
+        // Ana is gone; the server's copy too; and Dan's phone has lost the picture.
+        await ana.engine.setActive(false)
+        clock.advance(2 * 3_600)
+        #expect(await server.attachments.values.allSatisfy { ($0.expiresAt ?? .max) < clock.now })
+        let store = try #require(await dan.engine.store)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_asked = 0")
+            try db.execute(sql: "DELETE FROM attachment WHERE kind = 3")
+        }
+        await dan.engine.publishAll()
+        try await eventually("dan shows none", seconds: 30) { await photo(dan, of: group) == nil }
+        let uploads = await server.attachments.count
+        await dan.engine.checkGroupPhotos()
+        try await eventually("dan shows it again, from cy's copy", seconds: 30) { await photo(dan, of: group) == jpeg }
+        // Cy sent a new copy up: the one she had fetched was gone from the server.
+        #expect(await server.attachments.count > uploads)
+        await stop(ana, cy, dan)
+    }
+
+    /// Codex final 3, Neon final 8B. A change that could not be queued (the chat went while the
+    /// photo was going up) leaves nothing behind: no file of the picture, no note of the upload.
+    @Test func codex3_neon8_aChangeThatCouldNotBeQueuedLeavesNothing() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let store = try #require(await ben.engine.store)
+        // Gone in the store, while the phone still holds the group's members in memory.
+        try await store.write { db in try db.execute(sql: "UPDATE conversation SET state = 3 WHERE server_id = ?", arguments: [group]) }
+        await #expect(throws: MessagesError.self) { try await ben.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.9, green: 0.9)) }
+        let folder = try #require(await ben.engine.attachmentsDirectory())
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("avatar-") }
+        #expect(files.isEmpty)
+        #expect(await ben.engine.groupPhotoUploads.isEmpty)
+        #expect(await ben.engine.groupChangesWaiting.isEmpty)
+        await stop(ana, ben)
+    }
+
+    /// Neon final 8A. The server refuses the change: Info hears "not allowed" at once (never
+    /// "still on its way"), and the picture's file is gone from the phone.
+    @Test func neon8_aRefusedChangeSaysSoAndLeavesNoFile() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        await server.refuse("/v1/bundles", times: 100, status: 403, code: "not_member")
+        let started = ContinuousClock().now
+        await #expect(throws: MessagesError.notAllowed) { try await ben.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.8, blue: 0.8)) }
+        #expect(ContinuousClock().now - started < .seconds(10))
+        let folder = try #require(await ben.engine.attachmentsDirectory())
+        try await eventually("the picture's file is gone", seconds: 30) {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("avatar-") }.isEmpty
+        }
+        #expect(await ben.engine.groupPhotoUploads.isEmpty)
+        #expect(await photo(ben, of: group) == nil)
+        // A refused name never shows either (Neon final 5A).
+        await #expect(throws: MessagesError.notAllowed) { try await ben.engine.renameGroup(conversationID: group, name: "Mine") }
+        await server.refuse("/v1/bundles", times: 0, status: 403, code: "not_member")
+        await ben.engine.publishAll()
+        #expect(await title(ben, group) == "Trip")
+        await stop(ana, ben)
+    }
+
+    /// Codex final 4, Neon final 7A. An ask is answered by a few members, chosen the same way
+    /// on every phone, to the asker's phones alone; and a second ask within the hour gets no
+    /// second answer from the same phone.
+    @Test func codex4_neon7_anAskIsAnsweredByAFewToTheAskerAlone() async throws {
+        var members: [ID16] = []
+        for _ in 0..<32 { members.append(.random()) }
+        let asker = members[5]
+        let chosen = MessagesEngine.groupPhotoAnswerers(members, asker: asker, seq: 77)
+        #expect(chosen.count == 3)
+        #expect(!chosen.contains(asker))
+        #expect(MessagesEngine.groupPhotoAnswerers(members.reversed(), asker: asker, seq: 77) == chosen)
+        #expect(MessagesEngine.groupPhotoAnswerers(members, asker: asker, seq: 78) != chosen || members.count <= 4)
+
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben"), cy = try await signUp("cy")
+        let group = try await group(ana, ben, cy)
+        let jpeg = ProfilePhotoTests.photo(red: 0.25, green: 0.45)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("all have it", seconds: 30) {
+            let b = await photo(ben, of: group), c = await photo(cy, of: group)
+            return b == jpeg && c == jpeg
+        }
+        // Past the hour in which a member answers one asker once (an ask from the group's first moments may have been answered).
+        clock.advance(2 * 3_600)
+        // Ana's answers are held at the server's door, so they can be read in her outbox.
+        await server.holdBundles(of: "ana", true)
+        let store = try #require(await ben.engine.store)
+        @Sendable func forget() async throws {
+            try await store.write { db in
+                try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_asked = 0")
+                try db.execute(sql: "DELETE FROM attachment WHERE kind = 3")
+            }
+        }
+        try await forget()
+        await ben.engine.checkGroupPhotos()
+        let hers = try #require(await ana.engine.store)
+        let benID = await ben.accountID
+        @Sendable func answers() async -> [OutboxContent] {
+            ((try? await hers.read { db in try Data.fetchAll(db, sql: "SELECT content FROM outbox") }) ?? [])
+                .compactMap { try? JSONDecoder().decode(OutboxContent.self, from: $0) }
+                .filter { if case .groupMeta(_, .photo)? = try? Body.parse($0.body) { true } else { false } }
+        }
+        try await eventually("ana answers", seconds: 30) { await answers().count == 1 }
+        let first = await answers()
+        #expect(first.allSatisfy { $0.audience == .account && $0.toAccount?.lowercased() == benID.lowercased() })
+        // Asked again at once: no second answer from Ana.
+        try await forget()
+        await ben.engine.checkGroupPhotos()
+        try await eventually("ben has it again, from cy", seconds: 30) { await photo(ben, of: group) == jpeg }
+        #expect(await answers().count == 1)
+        await server.holdBundles(of: "ana", false)
+        await stop(ana, ben, cy)
+    }
+
+    /// Neon final 7B. Near the end of the server's 30 days one phone uploads a new copy and
+    /// tells the group; the others hear and upload nothing.
+    @Test func neon7_oneFreshCopyQuietsTheOtherPhones() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.3, blue: 0.3)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        // Nothing is due while the copy is young.
+        let young = await server.attachments.count
+        await ana.engine.checkGroupPhotos()
+        await ben.engine.checkGroupPhotos()
+        #expect(await server.attachments.count == young)
+        // As on day 25, past every phone's day: five days are left of the copy both know of.
+        let left = Int64(clock.now) + 5 * 86_400_000
+        for d in [ana, ben] {
+            let store = try #require(await d.engine.store)
+            try await store.write { db in
+                try db.execute(sql: "UPDATE attachment SET expires_at = ? WHERE kind = 3", arguments: [left])
+                try db.execute(sql: "UPDATE conversation SET photo_fresh_until = ?", arguments: [left])
+            }
+        }
+        await ana.engine.checkGroupPhotos()
+        try await eventually("ana uploaded a new copy", seconds: 30) { await server.attachments.count == young + 1 }
+        let store = try #require(await ben.engine.store)
+        let soon = Int64(clock.now) + 20 * 86_400_000
+        try await eventually("ben heard of it", seconds: 30) {
+            ((try? await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE server_id = ? AND photo_fresh_until > ?", [group, soon]) }) ?? 0) == 1
+        }
+        await ben.engine.checkGroupPhotos()
+        #expect(await server.attachments.count == young + 1)
+        #expect(await photo(ben, of: group) == jpeg)
+        #expect(await lines(ben, group) == ["ana changed"])
+        // Each phone has a day of its own for a picture, the same every time, in 16...23.
+        let hash = Crypto.sha256(jpeg)
+        var leads = Set<UInt64>()
+        for _ in 0..<64 {
+            let device = ID16.random()
+            let lead = MessagesEngine.groupPhotoRefreshLead(device: device, photo: hash)
+            #expect(lead == MessagesEngine.groupPhotoRefreshLead(device: device, photo: hash))
+            #expect(lead >= 7 * 86_400_000 && lead <= 14 * 86_400_000)
+            leads.insert(lead)
+        }
+        #expect(leads.count > 1)
+        await stop(ana, ben)
+    }
+
+    /// Neon final 5. A rename shows on the phone that made it once the group has it, and a name
+    /// said again late (by a phone that had not got the newer name) never undoes the newer one.
+    @Test func neon5_aNameSaidAgainNeverUndoesANewerName() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben"), cy = try await signUp("cy")
+        let group = try await group(ana, ben)
+        let store = try #require(await ana.engine.store)
+        try await eventually("the first name has its order", seconds: 30) {
+            ((try? await store.read { db in try db.int("SELECT title_seq FROM conversation WHERE server_id = ?", [group]) }) ?? 0) ?? 0 > 0
+        }
+        let old = UInt64(try await store.read { db in try db.int("SELECT title_seq FROM conversation WHERE server_id = ?", [group]) } ?? 0)
+        #expect(try await ben.engine.renameGroup(conversationID: group, name: "New"))
+        // On Ben's phone when the call returns: it came back from the server.
+        #expect(await title(ben, group) == "New")
+        try await eventually("ana has the new name", seconds: 30) { await title(ana, group) == "New" }
+        // Ana's phone, as one that had not got it: it says the old name again, as old.
+        let conversation = try #require(ID16(uuidString: group))
+        let chain = try #require(await ana.engine.chain(of: conversation))
+        let now = clock.now
+        try await store.write { db in
+            let row = try #require(try db.conversationRowID(conversation))
+            let content = OutboxContent(
+                body: BodyEncoder.groupMeta(commit: chain.sendState.hash, name: "Trip", of: old), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+            )
+            try MessagesEngine.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+        }
+        await ana.engine.wakeOutbox()
+        // Cy is added after: the add says the name again with its order, and she gets the newest.
+        try await ana.engine.changeGroup(conversationID: group, change: .add([await cy.accountID]))
+        try await join(cy, group)
+        try await eventually("cy has the new name", seconds: 30) { await title(cy, group) == "New" }
+        #expect(await title(ana, group) == "New")
+        #expect(await title(ben, group) == "New")
+        // Saying a name again is no line.
+        let named = await ben.engine.messages(conversationID: group, limit: 500).items.filter { if case .notice(.renamed) = $0.content { true } else { false } }
+        #expect(named.count <= 2)
+        await stop(ana, ben, cy)
+    }
+
+    /// Neon final 6. The group is owed the photo while its picture is still coming to this
+    /// phone: the debt is kept, and paid when the picture lands.
+    @Test func neon6_whatIsOwedWhileThePictureComesGoesWhenItLands() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.7, green: 0.7)
+        try await ben.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ana has it", seconds: 30) { await photo(ana, of: group) == jpeg }
+        // Ana's phone, as while the picture was still coming.
+        let store = try #require(await ana.engine.store)
+        let pending = try await store.write { db -> Int64 in
+            let id = try #require(try db.int("SELECT avatar_attachment_id FROM conversation WHERE server_id = ?", [group]))
+            try db.execute(sql: "UPDATE attachment SET state = 0, file_name = NULL WHERE id = ?", arguments: [id])
+            try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = ? WHERE server_id = ?", arguments: [id, group])
+            return id
+        }
+        let conversation = try #require(ID16(uuidString: group))
+        await ana.engine.repeatGroupPhoto(conversation)
+        #expect(try await store.read { db in try db.int("SELECT photo_repeat FROM conversation WHERE server_id = ?", [group]) } == 1)
+        await ana.engine.fetchProfilePhoto(pending)
+        try await eventually("paid once it landed", seconds: 30) {
+            ((try? await store.read { db in try db.int("SELECT photo_repeat FROM conversation WHERE server_id = ? AND avatar_attachment_id IS NOT NULL", [group]) }) ?? 1) == 0
+        }
+        await stop(ana, ben)
+    }
+
+    /// Neon final 9A. Leaving a group takes its photo's file off the phone at once.
+    @Test func neon9_leavingAGroupRemovesItsPhotoFileAtOnce() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.15, blue: 0.75))
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) != nil }
+        let folder = try #require(await ben.engine.attachmentsDirectory())
+        try await ben.engine.changeGroup(conversationID: group, change: .leave)
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("avatar-") }
+        #expect(files.isEmpty)
+        let store = try #require(await ben.engine.store)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 3") } == 0)
+        await stop(ana, ben)
+    }
+
+    /// Neon final 9C. A change to the photo carries the key of the server's copy, and it is in
+    /// the account's history log. Deleting the chat forgets it there like any message; and a
+    /// repeat or an ask never went into the log at all.
+    @Test func neon9_deletingAGroupForgetsItsPhotoChangesInTheHistoryLog() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben"), cy = try await signUp("cy")
+        let group = try await group(ana, ben)
+        try await eventually("the log is quiet", seconds: 30) { await ben.engine.flushHistory(); return true }
+        let before = await server.historyCount("ben")
+        let jpeg = ProfilePhotoTests.photo(red: 0.5, blue: 0.5)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        try await eventually("the change is in ben's log", seconds: 30) {
+            await ben.engine.flushHistory()
+            return await server.historyCount("ben") > before
+        }
+        // A repeat (Cy is added) and an ask add nothing to it.
+        try await ana.engine.changeGroup(conversationID: group, change: .add([await cy.accountID]))
+        try await join(cy, group)
+        try await eventually("cy has it", seconds: 30) { await photo(cy, of: group) == jpeg }
+        #expect(MessagesEngine.isRecorded(try Body.parse(BodyEncoder.groupPhoto(commit: Crypto.sha256(jpeg), ref: nil, hash: nil, of: 4)), met: false) == false)
+        #expect(MessagesEngine.isRecorded(try Body.parse(BodyEncoder.groupPhotoWanted(commit: Crypto.sha256(jpeg))), met: false) == false)
+        #expect(MessagesEngine.isRecorded(try Body.parse(BodyEncoder.groupMeta(commit: Crypto.sha256(jpeg), name: "x", of: 4)), met: false) == false)
+        #expect(MessagesEngine.isRecorded(try Body.parse(BodyEncoder.groupPhoto(commit: Crypto.sha256(jpeg), ref: nil, hash: nil)), met: false))
+        // The photo's line names the device that said it: what forgetting goes by.
+        let store = try #require(await ben.engine.store)
+        #expect(try await store.read { db in
+            try db.int("SELECT count(*) FROM message WHERE kind = 3 AND author_device IS NULL AND instr(CAST(card_data AS TEXT), '\"photo\":') > 0")
+        } == 0)
+        try await ben.engine.deleteConversation(conversationID: group)
+        try await eventually("the change left ben's log", seconds: 30) {
+            await ben.engine.flushHistory()
+            return await server.historyCount("ben") <= before
+        }
+        await stop(ana, ben, cy)
     }
 
     /// The notification's and the share sheet's picture of the group: its photo is in the App

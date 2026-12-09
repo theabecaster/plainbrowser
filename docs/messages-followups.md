@@ -29,27 +29,28 @@ then. Read this before every Messages release; remove an entry only when its fix
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.
 - **Group photos and older builds:** a phone on a build before group photos (2026-12-09) shows no
-  group photo, and keeps the name it had when a member who is no admin renames the group. It also
-  does not send the photo to people it adds: they get it from whoever set it, or from an admin on
-  a current build at their next connect check.
+  group photo, and keeps the name it had when a member who is no admin renames the group. It
+  does not send the photo to people it adds: they get it from whoever changed it last, or by
+  asking. When it says the group's name again it sends no `of`, so it can put back a name a
+  member had just changed (its own name stands as the newest on every phone).
 - **Group photo still on its way:** after 20 s Info says "The photo changes once it's sent." and
-  frees the menu, so a second change can be queued behind the first; the line is lost when Info
-  closes (Codex round 3, minor). Closing it means keeping the change's state per group until
-  the outbox settles it.
-- **Group photo from a word only a repeat brought:** such a phone never passes the photo on, so
-  a group where nobody who saw the change is left shows a new member none until the next change.
-- **Group photos past 30 days with nobody around:** a phone restored after the server deleted the
-  photo's last copy shows it once an admin or whoever set it comes online (they send it again). A
-  group whose only keeper is that restored phone loses the photo. Closing it means keeping group
-  photos in the account's own sealed data.
+  frees the menu, so a second change can be queued behind the first.
+- **Group photos past 30 days with nobody around:** a phone that misses the picture after the
+  server deleted its last copy shows it once any member who holds it is online (it asks, they
+  send it again). A group whose only other member is that phone loses the photo. Closing it
+  means keeping group photos in the account's own sealed data.
+- **A group with no photo is asked about 3 times by each phone:** a phone can't tell "no photo
+  yet" from "I missed it", so each phone asks such a group up to 3 times, ever (after a history
+  read or a connect check), and nobody answers. Small, once.
 - **A removed member's change is refused by the membership check, tested at the core only:** the
   engine harness's server refuses a removed member's post before any member sees it, so no
   engine test injects a signed photo or name from a removed member at a later `seq`
   (`SealOpenTests.groupMetaNamesItsOwnCommitAndNeedsAMember` covers the verdict).
-- **A member with a changed app can show a just-added person a wrong group photo:** a phone
-  with no word about the photo takes the first repeat any member sends (it cannot check which
-  change a repeat repeats). The others are not affected, and the next change ends it. Closing
-  it needs the change itself to travel, signed, to people added later.
+- **A member with a changed app can change a group's photo or name without a line:** a repeat's
+  `of` can't be checked, so one sent with `of` at its own `seq` is the newest word on every
+  phone, with no line saying who (protocol §9, "Known limit"). Any member may change them
+  anyway; the line is what is missing. Closing it needs the change itself to travel, signed,
+  with every repeat.
 - **No photo at group creation:** New Group asks for people and a name; the photo is set in Info.
 - **A group photo can't be reported as a picture:** Report on the chat reports the group and the
   messages chosen; reports carry no profile or group photos (they carry message envelopes).

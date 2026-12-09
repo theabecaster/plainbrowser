@@ -23,7 +23,7 @@ import Testing
 
     /// The `group_meta` fixtures: a name, a photo (no `name`) and a removal (protocol §9).
     @Test func groupNameAndPhotoBodies() throws {
-        guard case .groupMeta(let commit, .name("Climbing Saturdays")) = try Body.parse(try Fixtures.data("body-group-name.json")) else {
+        guard case .groupMeta(let commit, .name("Climbing Saturdays", of: nil)) = try Body.parse(try Fixtures.data("body-group-name.json")) else {
             Issue.record("not a name")
             return
         }
@@ -38,6 +38,10 @@ import Testing
         }
         guard case .groupMeta(commit, .photo(_, hash, of: 41)) = try Body.parse(try Fixtures.data("body-group-photo-again.json")) else {
             Issue.record("not a repeat")
+            return
+        }
+        guard case .groupMeta(commit, .name("Climbing Saturdays", of: 17)) = try Body.parse(try Fixtures.data("body-group-name-again.json")) else {
+            Issue.record("not a name said again")
             return
         }
         guard case .groupMeta(commit, .wantPhoto) = try Body.parse(try Fixtures.data("body-group-photo-wanted.json")) else {

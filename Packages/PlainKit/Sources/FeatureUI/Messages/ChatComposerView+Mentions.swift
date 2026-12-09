@@ -177,7 +177,7 @@ extension ChatComposerView {
             UIAccessibility.post(notification: .announcement, argument: MessagesWording.mentionPeople(found.count))
         } else {
             // Fewer or more people: the card's height follows on the same spring.
-            Motion.animate(Motion.content, crossfading: self) { self.superview?.layoutIfNeeded() }
+            animateMentionList { self.superview?.layoutIfNeeded() }
         }
     }
 
@@ -193,7 +193,7 @@ extension ChatComposerView {
             mentionList.isHidden = false
             mentionList.alpha = 0
         }
-        Motion.animate(Motion.content, crossfading: self, changes: {
+        animateMentionList(changes: {
             self.mentionList.alpha = shown ? 1 : 0
             if !shown { self.mentionList.isHidden = true }
             self.superview?.layoutIfNeeded()
@@ -208,6 +208,20 @@ extension ChatComposerView {
             Signposts.signposter.endInterval(Signposts.messagesMentionSuggest, interval, "closed")
             suggestInterval = nil
         }
+    }
+
+    /// `Motion.content`'s spring, taking touches while it runs (a quick tap on a row that is still
+    /// arriving picks it: nothing waits for motion), from what is drawn; a crossfade under Reduce
+    /// Motion.
+    private func animateMentionList(changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
+        if Motion.prefersCrossfade {
+            return Motion.crossfade(self, changes: changes, completion: completion)
+        }
+        let spring = Motion.contentSpring
+        UIView.animate(
+            springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState, .allowUserInteraction],
+            animations: changes, completion: { _ in completion?() }
+        )
     }
 
     /// The `@query` becomes the person's name and a space, one Undo step; the caret after it.

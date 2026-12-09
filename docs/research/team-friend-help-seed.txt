@@ -1,0 +1,128 @@
+=== import | Import from another browser | import, safari, chrome, firefox, bookmarks, moved, switch browser, importar, marcadores, favoritos de safari | settings.import
+Settings › Import from Another Browser brings in your bookmarks, history and reading list from Safari, Chrome, Firefox, Edge, Arc and others. Pick the file the other browser exported, or choose Plain in Safari's own export. Bookmarks become Favorites. Plain has no bookmark folders, so they arrive as one list. Passwords and payment cards are never imported.
+
+=== favorites | Favorites | favorites, bookmarks, bookmark, save site, star, saved sites, folders, favoritos, guardar sitio | favorites
+Favorites are Plain's bookmarks. To add one, open the page, tap More (the page menu), then Favorite. To see them, open More, then Favorites at the bottom. To rename or reorder, touch and hold a favorite, then Edit Favorites. Favorites have no folders. Imported bookmarks are here too.
+
+=== page-appearance | Dark or light websites (Page Appearance) | dark mode, dark website, light website, page dark, night mode, site too dark, stop dark, page appearance, modo oscuro, página oscura | menu.page.siteSettings
+Page Appearance changes how websites look: Dark shows every site dark, Light shows every site light, Off shows each site as it was made. For one site, tap the moon or sun at the start of the address bar and pick Off, Dark or Light; the same choice is in More › Site Settings › Appearance. For every site, Settings › Page Appearance. Photos and videos are never inverted.
+
+=== appearance | Plain's own colors (Appearance) | appearance, dark mode app, app dark, light mode, theme, colors, apariencia, tema oscuro de la app | settings.appearance
+Settings › Appearance sets Plain's own colors: System (follows your iPhone), Light or Dark. It changes Plain, not websites. Websites follow Page Appearance.
+
+=== search-engine | Search engine | search engine, google, duckduckgo, bing, kagi, brave, startpage, ecosia, default search, buscador, motor de búsqueda | settings.searchEngine
+Settings › Search Engine picks where your searches go: Google, DuckDuckGo, Bing, Brave Search, Kagi, Startpage and others, or one you add.
+
+=== autofill | AutoFill: addresses and cards | autofill, address, credit card, card, payment, fill forms, scan card, tarjeta, dirección, autocompletar | settings.autofill
+Settings › AutoFill keeps addresses and payment cards for filling forms. A card stays on this iPhone only and needs Face ID, Touch ID or your passcode each time; the security code is never saved. Addresses sync through your iCloud Keychain. Add a card with Scan Card or by typing it. Plain offers to save what you typed into a form after you send it.
+
+=== private | Private tabs | private, incognito, private browsing, private tab, hide history, lock, face id private, privado, incógnito | tabs.private
+Touch and hold the tabs button, then New Private Tab, or open the tab switcher and go to its Private side. Private tabs keep no history and no site data. When you leave Plain they lock: Face ID, Touch ID or your passcode opens them again. There is no setting for the lock. Leave Private returns to your regular tabs.
+
+=== reopen | Reopen a closed tab | reopen, closed tab, undo close, closed by mistake, recover tab, reabrir pestaña | tabs.menu
+Right after you close a tab, the toast offers Reopen. Later, touch and hold the tabs button, then Reopen Closed Tab.
+
+=== archive | Archived tabs | archive, archived, tabs disappeared, old tabs, tabs gone, lost tabs, archivar, pestañas desaparecieron | settings.archiveTabs
+Tabs you have not opened for a while move to the archive so the switcher stays tidy. Settings › Archive Tabs sets when: After 1 Day, After 1 Week (the default), After 1 Month, or Never. Open the switcher, then More › Archived Tabs to find one. Archived tabs leave after 30 days.
+
+=== reader | Reader | reader, reading mode, clean page, no ads, article view, lector, modo lectura | menu.page.reader
+On an article, open More and tap Reader. It shows the text without clutter. Tap Reader again to go back.
+
+=== translate | Translate a page | translate, translation, language, foreign, traducir, traducción | menu.page.translate
+On a page in another language, open More and tap Translate. Translation runs on your iPhone. Tap Translated to see the original again.
+
+=== summarize | Summarize a page | summarize, summary, tldr, short version, apple intelligence, resumir, resumen | menu.page.summarize
+On an article, open More and tap Summarize, or pinch in on the page when it is at its smallest zoom. Apple Intelligence writes the summary on your iPhone. It needs an iPhone with Apple Intelligence turned on.
+
+=== listen | Listen to a page | listen, read aloud, speak, audio, text to speech, escuchar, leer en voz alta | menu.page.listen
+On an article, open More and tap Listen to Page. The same row then shows Playing or Paused, with Pause, Speed, Previous and Next Paragraph and Stop Listening.
+
+=== find | Find on page | find, search in page, find text, ctrl f, buscar en la página | menu.page.find
+Open More and tap Find to search the words on the page.
+
+=== site-settings | Site Settings | site settings, zoom, text size, desktop site, permissions, camera, microphone, location, hide items, ajustes del sitio, tamaño de texto | menu.page.siteSettings
+Open More, then Site Settings, for everything Plain remembers for that site: Zoom, Hide Distracting Items, Desktop Site, Content Blocking, Cookie Banner Blocking, Appearance, Pop-ups, and the permissions the site asked for, like camera or location.
+
+=== blocking | Ad and tracker blocking | ads, adblock, ad blocker, trackers, blocking, site broken, page not working, disable blocking, bloqueo de anuncios, rastreadores | menu.page.siteSettings
+Plain blocks ads and known trackers on every site, always. If a site does not work, open More › Site Settings and turn off Content Blocking for that site only.
+
+=== cookies | Cookie banners | cookie, cookies, cookie banner, consent popup, gdpr popup, banner de cookies | menu.page.siteSettings
+Plain answers cookie banners for you, and rejects them where the banner allows. To see a site's banner, turn off Cookie Banner Blocking in More › Site Settings.
+
+=== popups | Pop-ups | popup, pop-up, new window, blocked window, ventana emergente | menu.page.siteSettings
+A page opens a new window only when you tap. When Plain stops one, a toast says Pop-up blocked with Open. Touch and hold Open to allow pop-ups for that site, or use More › Site Settings › Pop-ups.
+
+=== privacy-report | Privacy Report | privacy report, trackers blocked, how many trackers, informe de privacidad | settings.privacyReport
+Settings › Privacy Report shows which known trackers Plain blocked, on which sites, over the last 30 days. It stays on your iPhone and never covers private tabs.
+
+=== clear-history | Clear History and Data | clear history, delete history, clear cache, cookies, website data, erase, forget, borrar historial, borrar datos | settings.clearHistory
+Settings › Clear History and Data deletes your history, the Privacy Report, the Downloads list, site icons, site settings and website data, which signs you out of websites. Your favorites, open tabs, reading list and downloaded files stay. To delete one page from history, swipe its row in History.
+
+=== history | History | history, visited, past pages, previous sites, historial | history
+Open More, then History at the bottom. Swipe a row to delete it.
+
+=== reading-list | Reading List | read later, reading list, save for later, offline, lista de lectura, leer después | readingList
+On a page, open More and tap Read Later. Open More, then Reading List, to find it. Plain keeps a copy so you can read it offline.
+
+=== downloads | Downloads | download, downloads, files, downloaded file, pdf, where is my file, descargas, archivo descargado | downloads
+Downloaded files go to Plain's Downloads folder in the Files app. While a download is listed, More shows Downloads. Clear List empties the list and keeps the files.
+
+=== default-browser | Make Plain your default browser | default browser, open links in plain, set default, navegador predeterminado | none
+In your iPhone's Settings app, go to Apps › Default Apps › Browser App and pick Plain. Links from other apps then open in Plain.
+
+=== profiles | Profiles | profile, profiles, work, personal, separate, perfiles | tabs.switcher
+Profiles keep tabs, history and website logins apart, like Work and Personal. Open the tab switcher, then More › New Profile. With two profiles, the name above the cards switches between them.
+
+=== tab-layout | Tab Layout | tab layout, sidebar, tabs on the side, tab list, ipad tabs, disposición de pestañas | settings.tabLayout
+On wide screens, Settings › Tab Layout can show your tabs in a list at the side. On a narrow screen, swipe up from the address bar to see your tabs.
+
+=== app-icon | App icon | app icon, change icon, icon, ícono | settings.appIcon
+Settings › App Icon changes Plain's icon on your Home Screen.
+
+=== icloud | iCloud sync | sync, icloud, other devices, ipad, sync tabs, sincronizar | none
+With iCloud on for Plain, your favorites, reading list, profiles, the last month of history and your open tabs sync between your devices through your iCloud account, encrypted on your device. Private tabs never sync. To stop it, turn off iCloud for Plain in your iPhone's Settings app.
+
+=== messages-start | Start using Messages | messages, sign up, account, create account, passport, username, mensajes, crear cuenta | messages
+Tap the Messages button in the bar. Continue with Apple or with your email, then pick a name and a username. That is your Passport. Messages are end-to-end encrypted: only the phones in the conversation can read them.
+
+=== add-friends | Add friends | add friend, find friends, username, qr code, scan code, nearby, invite, agregar amigos, añadir amigo | messages.addFriends
+In Messages, tap the person with a plus at the top. Type their username, use People Nearby on the same Wi-Fi, show your code or scan theirs, or share your link.
+
+=== new-phone | Messages on a new iPhone | new phone, new iphone, setting up, messages missing, key, keys, sign in again, still setting up, teléfono nuevo, iphone nuevo | passport
+On a new iPhone with the same Apple Account and iCloud Keychain on, your Messages key arrives by itself. If Messages still says it is setting up, open your Passport: Check Again, or Set Up on This iPhone. Setting up on this iPhone makes a new key: earlier messages are not on it, and your friends see that your key changed.
+
+=== key-changed | A friend's key changed | key changed, not delivered, new key, accept key, friend new phone, verify, friend can't see my messages, la clave cambió | none
+When someone sets up Messages on a new iPhone, their key changes. If you had verified them, messages wait until you tap Accept on the key change in your chat with them. If your friend does not get your messages after you got a new phone, ask them to open your chat and tap Accept.
+
+=== block-report | Block or report someone | block, report, harassment, spam, abuse, unwanted, bloquear, denunciar, reportar | none
+In a chat, open the chat's menu and choose Block: they can no longer message you, and they are not told. To report, touch and hold a message and choose Report. Plain reads every report and acts within 24 hours.
+
+=== delete-account | Delete your account | delete account, close account, remove account, borrar cuenta, eliminar cuenta | passport.deleteAccount
+Open Messages, tap your picture at the top to open your Passport, then Delete Account at the bottom. It removes your account and what Plain's server holds for it. It cannot be undone.
+
+=== read-receipts | Read receipts | read receipts, seen, read, visto, confirmación de lectura | passport
+Read Receipts is in your Passport. With it off, you send none and see none.
+
+=== edit-unsend | Edit or unsend a message | edit message, unsend, delete sent message, typo, editar mensaje, deshacer envío | none
+Touch and hold your message. Edit works for 15 minutes after you send it. Undo Send works for 2 minutes and removes it on the other phones that receive the unsend.
+
+=== mute-pin | Mute or pin a chat | mute, pin, silence, notifications chat, silenciar, fijar | messages
+Swipe a chat in the list, or touch and hold it, for Pin, Mute, Mark Unread and Delete. Mute asks for how long.
+
+=== notifications | Message notifications | notifications, no notifications, push, alerts, notificaciones | passport
+If Plain's notifications are off, your Passport shows a Notifications row that opens Plain's notification settings.
+
+=== groups | Group chats | group, group chat, new group, add people, grupo | messages.new
+In Messages, tap New Message, then New Group. Pick two or more people and give the group a name if you like. In the group's info, its admin can add or remove people.
+
+=== site-comments | Site Comments | comments, site comments, discuss, talk about site, comentarios | siteComments.current
+Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or open More, then Comments. Comments are public with your username. Touch and hold a comment to like it, reply, report it or block its author.
+
+=== appeal | If your account or comment was removed | banned, ban, appeal, account closed, comment removed, suspended, apelar, cuenta cerrada | none
+If Plain closed your account or removed a comment, the notice in the app says which rule. To appeal, write to the address on plainbrowser.com/support. A person reads every appeal.
+
+=== plain-team | About this chat | who are you, are you a bot, are you human, real person, abraham, plain team, quién eres | none
+This chat is Plain's assistant. It answers from Plain's help on your iPhone and can open the place in the app for you. When it can't help, it offers to send your question to Abraham, who made Plain, and his own replies show his name.
+
+=== report-problem | Report a problem | bug, crash, broken, not working, problem, report bug, error, falla, error, no funciona | none
+Tell this chat what happened. It asks at most two short questions, then offers Send to Abraham. Only what you see in the confirmation is sent.

@@ -466,7 +466,8 @@
       "classes": [
         "PageFeatureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
-        "SummaryTests/testForeignArticleOffersTranslateNotSummarize"
+        "SummaryTests/testForeignArticleOffersTranslateNotSummarize",
+        "HomeScreenTests"
       ]
     },
     "hide-items": {

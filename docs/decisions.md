@@ -13560,3 +13560,32 @@ Plain runs) and `ShareSheetTests`.
   is the page sheet's), the gallery's profile button (its name is text that grows with the
   gallery bar, and a tap opens its menu of profiles).
 - **Not checked:** the Duo's system vertical bar (no Duo while this landed).
+
+## Add to Home Screen: the system's action in the share sheet (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit, row 3: Safari, Chrome, Edge, Firefox and DuckDuckGo offer Add
+  to Home Screen in a page's share sheet; Plain's sheet had only the address.
+- **Chosen: `SFAddToHomeScreenActivityItem` beside the page's item** (SafariServices, iOS 17.4;
+  checked in the iOS 27.2 SDK header). `HomeScreenItem` gives the address, the name (the page's
+  title, else its site without "www.") and the site's icon from Plain's own store (its
+  apple-touch-icon where it has one, at the largest size Plain keeps,
+  `FixedChoices.faviconStoredPixelSize`), read only when the sheet asks for it. Without an icon
+  iOS draws a letter.
+- **Why not the tab's `WKWebView` in the sheet's items** (Apple's other way, which lets WebKit
+  read the page's manifest): it hands a pool-owned web view to a system sheet that keeps it for as
+  long as it likes, and the pool owns every web view (AGENTS.md). The manifest route
+  (`SFAddToHomeScreenInfo`) needs BrowserEngineKit.
+- **What iOS 27 does with it:** the confirmation shows the name, the address and "Open as Web
+  App", on by default. On, the icon opens the page as a web app of its own, outside Plain and
+  Safari, with its own data (seen on the iPhone 17 simulator). Off, iOS says the icon opens "from
+  your default browser": Plain where Plain is the default browser, which the TestFlight build can
+  be (it has the web-browser entitlement). Plain adds no choice of its own over the system's.
+- **Not verified:** whether a device build without that entitlement (Plain Dev) is offered the
+  action. Apple documents the item for web browsers; the simulator, which does not check
+  entitlements, offered it.
+- **Never in a private tab:** an icon on the Home Screen is a lasting trace of the private page,
+  and its tap opens the page outside the private tab. Also not offered before the first tab
+  exists, or for an address that is not http or https.
+- **Not changed:** the share sheet from a post (Post View) keeps the post's own items.
+- Proof: `build/shell-fixes-proof/home-screen/`. Tests: `HomeScreenItemTests` (unit), and
+  `HomeScreenTests` (UI, simulator only, as it changes the Home Screen).

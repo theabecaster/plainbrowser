@@ -498,6 +498,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Tabs, New Tab and Reload still open their menus if the hold goes on. A card's close button
   keeps opening the card's menu, which names Close Tab large. docs/decisions.md, "Large Content
   Viewer".
+- **Add to Home Screen (feature-gap audit row 3, 2026-12-09, shell-fixes):** the share sheet of a
+  page offers it, as in Safari and Chrome, with the page's title and the site's icon. iOS opens
+  the icon as a web app of its own (its default) or in the default browser. Not in private tabs.
+  docs/decisions.md, "Add to Home Screen".
 - **Default page zoom for all sites (feature-gap audit row 7, 2026-12-09, shell-fixes):** left
   as it is. A site starts at 100% and keeps the zoom you set for it. Following the phone's text
   size would zoom the whole layout, so pages at the accessibility sizes would run off the side,

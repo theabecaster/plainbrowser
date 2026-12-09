@@ -13171,8 +13171,8 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: doc
   will unlock every locked item in the thread until we leave"). Show All, in a cover's menu,
   shows every hidden message the chat holds now. What arrives later comes covered, a tap away:
   showing what nobody has seen yet, while someone may be watching, was never asked for (Codex
-  design round 0). While the visit may show without asking, the header's `eye.slash` (Hide Again)
-  says so; a tap covers everything and ends it. A chat left with no hidden message ends it too,
+  design round 0). While the visit may show without asking, the header's Hide Again button
+  says so (words since design review 1: the cover's glyph there read as a state); a tap covers everything and ends it. A chat left with no hidden message ends it too,
   so the permission never outlives its control. Each chat screen holds its own visit; an answer
   that comes after its visit ended is dropped. The first tap shows only what was tapped: that is
   what the person asked to see, and Show All is a menu item away.

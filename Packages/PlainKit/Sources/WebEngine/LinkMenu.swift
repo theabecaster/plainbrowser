@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
+import OSLog
 import Photos
 import PerfSignposts
 import UIKit
@@ -16,9 +17,11 @@ struct LinkMenu {
     var items: [LinkMenuItem] { sections.flatMap(\.self) }
     var hasPreview: Bool { LinkMenuRules.hasPreview(element) }
 
-    /// The menu, one inline group per section. `perform` runs the chosen item.
-    func menu(perform: @escaping (LinkMenuItem) -> Void) -> UIMenu {
-        UIMenu(children: sections.map { section in
+    /// The menu, one inline group per section. `perform` runs the chosen item. `suggested` is the
+    /// menu WebKit would show: on a picture, its Copy Subject and Look Up join as the last section
+    /// (`imageIntelligence`).
+    func menu(suggested: [UIMenuElement] = [], perform: @escaping (LinkMenuItem) -> Void) -> UIMenu {
+        var children: [UIMenuElement] = sections.map { section in
             UIMenu(options: .displayInline, children: section.map { item in
                 let action = UIAction(title: item.title, image: UIImage(systemName: item.symbolName)) { _ in
                     perform(item)
@@ -26,7 +29,40 @@ struct LinkMenu {
                 action.accessibilityIdentifier = "linkMenu.\(item.rawValue)"
                 return action
             })
-        })
+        }
+        if element.imageURL != nil {
+            let extras = Self.imageIntelligence(in: suggested)
+            if !extras.isEmpty { children.append(UIMenu(options: .displayInline, children: extras)) }
+        }
+        return UIMenu(children: children)
+    }
+
+    /// WebKit's Copy Subject (lift the subject off the picture) and Look Up (Visual Look Up: the
+    /// plant, the landmark, the painting), in that order, from the menu WebKit would show. WebKit
+    /// offers them only where the device runs the image analysis and found a subject or something
+    /// to look up, so Plain shows them exactly then, with Apple's own titles, and runs them through
+    /// WebKit: Plain does no analysis of its own (docs/decisions.md, "The image menu").
+    static func imageIntelligence(in suggested: [UIMenuElement]) -> [UIMenuElement] {
+        let actions = flatten(suggested)
+        return imageIntelligenceIdentifiers.compactMap { names in
+            actions.first { action in
+                // Only one WebKit titled and shows: with nothing found, Look Up comes untitled.
+                !action.title.isEmpty && !action.attributes.contains(.hidden)
+                    && names.contains { action.identifier.rawValue.hasSuffix($0) }
+            }
+        }
+    }
+
+    /// WebKit's identifiers for its Copy Subject and Look Up actions (`_WKElementAction`'s
+    /// `WKElementActionTypeCopyCroppedImage` and `WKElementActionTypeRevealImage`).
+    static let imageIntelligenceIdentifiers: [[String]] = [["CopyCroppedImage", "CopySubject"], ["RevealImage", "LookUp"]]
+
+    private static func flatten(_ elements: [UIMenuElement]) -> [UIAction] {
+        elements.flatMap { element -> [UIAction] in
+            if let action = element as? UIAction { return [action] }
+            if let menu = element as? UIMenu { return flatten(menu.children) }
+            return []
+        }
     }
 }
 
@@ -111,13 +147,31 @@ extension WebViewPool {
         } else {
             preview = nil
         }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: preview) { [weak self, weak tab] _ in
-            menu.menu { item in
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: preview) { [weak self, weak tab] suggested in
+            #if DEBUG
+            Self.logSuggested(suggested)
+            #endif
+            return menu.menu(suggested: suggested) { item in
                 guard let self, let tab else { return }
                 self.perform(item, on: menu.element, in: tab)
             }
         }
     }
+
+    #if DEBUG
+    /// The identifiers of WebKit's own menu, for checking `LinkMenu.imageIntelligenceIdentifiers`
+    /// against a WebKit release (`log stream --predicate 'category == "linkMenu"'`).
+    static func logSuggested(_ suggested: [UIMenuElement]) {
+        func ids(_ elements: [UIMenuElement]) -> [String] {
+            elements.flatMap { element -> [String] in
+                if let action = element as? UIAction { return ["\(action.identifier.rawValue)=\(action.title)"] }
+                if let menu = element as? UIMenu { return ids(menu.children) }
+                return []
+            }
+        }
+        Logger(subsystem: Signposts.subsystem, category: "linkMenu").debug("suggested: \(ids(suggested).joined(separator: ", "), privacy: .public)")
+    }
+    #endif
 
     /// An iframe's press from the last two seconds, as the main document's query counts its own
     /// (`UserScripts.pressedImageQuery`): an older one is not this menu's.
@@ -207,12 +261,13 @@ extension WebViewPool {
             host?.tab(tab, open: link, placement: placement)
         case .copyLink:
             guard let link else { return }
-            pasteboard.url = link
+            // Without its tracking parameters (`LinkTracking`): the copy goes to other people.
+            pasteboard.url = LinkTracking.cleanedNoting(link, for: .sharing, at: "copy")
             host?.tab(tab, didComplete: .copyLink, succeeded: true)
         case .share:
             guard let link, let webView = existingWebView(for: tab) else { return }
             let center = CGRect(x: webView.bounds.midX, y: webView.bounds.midY, width: 1, height: 1)
-            host?.tab(tab, share: link, from: webView, sourceRect: center)
+            host?.tab(tab, share: LinkTracking.cleanedNoting(link, for: .sharing, at: "share"), from: webView, sourceRect: center)
         case .downloadLinkedFile:
             guard let link else { return }
             startDownload(link, from: tab)

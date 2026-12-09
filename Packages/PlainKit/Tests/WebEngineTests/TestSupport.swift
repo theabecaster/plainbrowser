@@ -209,6 +209,26 @@ final class FakeHost: EngineHost {
         return true
     }
 
+    /// Calendar files, cards and models shown in their system sheet, and whether that sheet shows
+    /// (false: as if the window were going). The sheet closes at once unless `holdsSystemSheets`;
+    /// then `closeSystemSheet()` closes it.
+    var systemSheets: [(download: Download, content: SystemFileContent)] = []
+    var systemSheetShows = true
+    var holdsSystemSheets = false
+    private var heldSystemSheet: (() -> Void)?
+
+    func download(_ download: Download, show content: SystemFileContent, done: @escaping () -> Void) -> Bool {
+        guard systemSheetShows else { return false }
+        systemSheets.append((download, content))
+        if holdsSystemSheets { heldSystemSheet = done } else { Task { @MainActor in done() } }
+        return true
+    }
+
+    func closeSystemSheet() {
+        heldSystemSheet?()
+        heldSystemSheet = nil
+    }
+
     var hasOtherPane = false
     var openedLinks: [(url: URL, placement: LinkOpenPlacement)] = []
     var sharedLinks: [URL] = []

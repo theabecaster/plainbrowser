@@ -13668,3 +13668,140 @@ Plain runs) and `ShareSheetTests`.
 - **Not changed:** the share sheet from a post (Post View) keeps the post's own items.
 - Proof: `build/shell-fixes-proof/home-screen/`. Tests: `HomeScreenItemTests` (unit), and
   `HomeScreenTests` (UI, simulator only, as it changes the Home Screen).
+
+## Phone numbers and addresses in pages (2026-12-09, web-content-fixes)
+
+Owner: make phone numbers and addresses tappable, as Safari does, without turning plain numbers
+into links (feature-gap audit, section 3, row 9).
+
+- **What becomes tappable:** phone numbers, addresses, dates and times, and flight numbers
+  (`EngineChoices.dataDetectorTypes`). A tap or a long press shows the system's own menu (Call,
+  Message, Add to Contacts; Maps; Create Event; the flight's status). Plain's link menu is
+  untouched: WebKit gives a detected item its own menu, and real links still get Plain's (checked
+  in `WebContentTests`).
+- **Left out:** shipment tracking numbers. Their all-digit forms (FedEx's 12 and 15 digits,
+  USPS's 20 to 22) are what order, invoice and account numbers look like, so those would turn into
+  links. Also left out: bare web addresses in text (a site links its own, and a detected one can
+  split a page's own link) and Look Up suggestions (they underline ordinary words).
+- **A page decides for itself:** `<meta name="format-detection" content="telephone=no">` turns it
+  off there, as in Safari.
+- **Cost:** WebKit runs detection in the web content process after the page loads, off Plain's
+  main thread; the setting adds no work to Plain's own code. The lead's simulator A/B measures
+  page loads. The link preview's web view sets no detectors (nothing in a preview is tapped).
+
+## The image menu (2026-12-09, web-content-fixes)
+
+Owner: add Share, Open Image in New Tab, and Copy Subject / Look Up where a public API allows them,
+under docs/ui-reference.md's menu rules (feature-gap audit, section 3, row 10).
+
+- **A picture that is no link gets WebKit's own picture menu**: Share, Save to Photos, Copy, Copy
+  Subject and Look Up. That is the menu Safari shows. Plain can't change it: WebKit asks the app's
+  `WKUIDelegate` for a menu only for links (`WKContextMenuElementInfo` carries a link address and
+  nothing else); a lone picture never reaches Plain (checked in the iOS 27.2 simulator: the
+  delegate is not called). Changing that menu needs WebKit's private delegate, which Plain does
+  not use. So **Open Image in New Tab is not offered**: no public API reaches that menu.
+- **A linked picture keeps Plain's menu**: the link's items first (Open, Copy Link, Share,
+  Download File), then Save Image and Copy Image. Where the device found something in the picture,
+  WebKit's own Copy Subject and Look Up join as the last section, taken from the menu WebKit
+  would have shown (`LinkMenu.imageIntelligence`), with Apple's titles and run by WebKit: Plain
+  runs no analysis. WebKit leaves Look Up untitled when it found nothing (the simulator does), so
+  only titled, visible ones count. No second Share (the link's Share is the one people expect),
+  and no Open Image in New Tab: the linked picture's menu already has eight items.
+
+## Calendar, contact and AR files (2026-12-09, web-content-fixes)
+
+Owner: `.ics` opens Add to Calendar, `.vcf` the new-contact sheet, `.usdz` AR Quick Look, the way
+Wallet passes go to Wallet; the person confirms in the system sheet; no permission prompt beyond
+what the sheet needs (feature-gap audit, section 3, row 8).
+
+- **The same path as Wallet passes:** a main-frame response that is one of these files downloads
+  (`NavigationRules.responseDecision`, `SystemFileRules`), detected by its type or, under a generic
+  type (`application/octet-stream`, `text/plain`), by its file name. Its Downloads row is dropped
+  while it is read; the file is read off the main thread (`SystemFileReader`, signpost
+  `systemFile.read`), and only the sheet runs on the main thread. A tab opened only for the file
+  closes after the sheet, as for a pass.
+- **Calendar:** one event per file (`CalendarFile`, BrowserCore): title, start and end, all-day,
+  time zone (IANA, Windows and Outlook names), place, notes, link, alarms and a simple repeat
+  rule. The sheet is EventKitUI's `EKEventEditViewController`, which since iOS 17 runs out of
+  process and needs no calendar access, so there is no prompt; the event is added only when the
+  person taps Add. A file Plain can't show faithfully (two or more events, a cancellation,
+  exceptions or extra dates, an unknown time zone, a repeat rule the sheet can't hold, such as
+  every second week on days other than the start's, whose dates depend on the week's first day)
+  is saved as a normal download: never an event that is wrong. So is a file that is broken or
+  unclear: a date that doesn't exist (February 30, 25 o'clock, a time daylight saving skips), an
+  end before the start, an end and a length both, an all-day length with hours, a start, end or
+  repeat rule given twice, a line that can't be read (a parameter given twice among them), a
+  component closed out of order, a file cut short, a duration outside RFC 5545's grammar or past
+  100 years, an empty day list, a repeat
+  whose UNTIL is a date on a timed event (or the reverse), an alert whose trigger can't be read, a
+  reply or counter-proposal (METHOD other than PUBLISH or REQUEST), more than
+  `calendarAlarmsMax` (20) alerts in all, and a zone the file defines itself (VTIMEZONE) in a way
+  that disagrees with the system's zone of that name: the system's winter and summer offsets must
+  be among the file's, and both must have daylight saving or neither (only a daylight part that
+  repeats counts: Brazil's ended in 2019). Plain doesn't run the file's own transition dates
+  (docs/feedback.md, Open). A time in UTC shows in the device's zone; a repeating
+  one keeps UTC, so each repeat is the moment the file means. Days and weeks in a duration are
+  calendar days in the event's zone, so a one-day event stays one day across daylight saving.
+  Alerts: "1 day before" a single event is the same clock time the day before; on a repeating
+  event it is 24 hours before each repeat, as Calendar's own alerts are. An alert at a set moment
+  stays one alert at that moment, even on a repeating event. An alert that repeats ("again 5
+  minutes later, twice") is added as each of its alerts, at most `calendarAlarmRepeatsMax` (10).
+  An all-day event's "before the end" counts from the end of its last day. An email or program
+  alert can't be a Calendar alert: that alert is left out, and the event is the same.
+- **Contact:** one card per file, read by `CNContactVCardSerialization`; the sheet is
+  `CNContactViewController(forNewContact:)`, which adds nothing until Done. Two or more cards are
+  saved as a download.
+- **3D model:** `.usdz` and `.reality` (a zip whose first entry is a USD file) open in Quick Look,
+  which shows the model and, on a device with AR, the AR view. The file stays until the sheet
+  closes, then is deleted.
+- **Not linked at launch:** EventKit, EventKitUI, Contacts and ContactsUI are opened only when a
+  file arrives (`CalendarKit`, `ContactsKit`, `dlopen` and the Objective-C runtime, as PassKit is),
+  so launch pays nothing; `scripts/check.sh` blocks importing them. Quick Look is already linked.
+- **Limits:** `FixedChoices.calendarFileMaxBytes` (1 MB), `contactFileMaxBytes` (5 MB),
+  `arModelMaxBytes` (200 MB). Past a limit, or when the sheet can't show, the file is saved as a
+  normal download. A file is read at most one byte past its limit, whatever its size says.
+- **File names:** the name a server sends is made one safe name (no `/`, no control characters,
+  no leading dots, at most 200 bytes) before it is joined to a fresh folder of the download's own;
+  `../../x.ics` is
+  saved as `_.._x.ics` inside it. A file a sheet was showing is deleted when the sheet closes; one
+  left by a scene that went away is removed with the rest of the staging folder at the next launch
+  (`DownloadCoordinator.load`).
+- **Testing:** detection, the reader, the calendar parser and every fallback are unit-tested; the
+  UI tests open the real Add to Calendar sheet, the real new-contact sheet and Quick Look with a
+  real model in the simulator (`WebContentTests`). The simulator's Quick Look shows the model's
+  file card, not the 3D view; the 3D and AR views are checked on a device.
+- **Signposts:** `systemFile.load` (the frameworks), `systemFile.read`, `systemFile.show`.
+
+## Link tracking parameters (2026-12-09, web-content-fixes)
+
+Owner: strip known tracking parameters from links the person copies or shares; strip them from
+navigations only where it is safe; one list with its source; no setting (feature-gap audit,
+section 3, row 5).
+
+- **One list:** `FixedChoices+LinkTracking.swift`, from Brave's query filter (which Firefox's and
+  DuckDuckGo's lists match closely) and Firefox's Copy Clean Link list. Ad click identifiers
+  (`gclid`, `fbclid`, `msclkid` and 10 more) are tied to the person who clicked an ad. Email and
+  affiliate identifiers (`mc_eid`, `_hsenc`, `_branch_match_id` and 17 more) name the reader.
+  Campaign tags (Google Analytics' twelve `utm_` names, listed one by one, plus Matomo's, Piwik's,
+  Adobe's, Mailchimp's campaign and `_gl`) say where a link came from. Share ids (`si` on YouTube
+  and Spotify, `igsh` on Instagram) name who pressed Share and go only on those sites. `mkt_tok`
+  stays: Marketo's unsubscribe pages need it.
+- **Exactly the listed names** (after decoding `%5F` and the like): a site's own `GCLID`, or a
+  map's `utm_zone` (a Universal Transverse Mercator zone), stays.
+- **Never changed:** a signed address (`signature`, `sig`, `X-Amz-Signature`, `X-Goog-Signature`,
+  `oauth_signature`, `hmac`, `token`, `Key-Pair-Id`, in any case: `linkSignatureParameters`),
+  since its signature covers the query as written; a relative address; anything not http or https.
+- **Clean copy and share:** every Copy Link and Share Plain offers (the link menu, the page sheet's
+  Copy Link and Share, the address field's Copy, the tab gallery, Post View, a message card's Copy
+  Link) removes all four kinds. Only those names go: every other parameter keeps its value, order
+  and encoding; an address with nothing to remove is unchanged.
+- **Navigations: ad click identifiers only, and only loads Plain starts itself:** a link another
+  app opens in Plain (as Safari does for links from Mail and Messages), and an address pasted or
+  typed into the field (a search is never changed). Email and affiliate identifiers stay: an
+  unsubscribe or preference page (HubSpot, Mailchimp, MailerLite) and a Branch deep link need
+  them. Campaign tags stay: sites read them for their own counts, and they don't identify anyone.
+- **Not stripped from a page's own links or redirects.** Rewriting a tap inside a page would change
+  the request the site made: a universal link's handoff, a redirect that checks its own address,
+  a sign-in flow's state. So taps, redirects and the search engine's own result links load as the
+  page wrote them. A link the person then copies or shares is still clean.
+- **Signpost:** `linkTracking.removed` (where: copy, share, open), only when something was removed.

@@ -1,0 +1,137 @@
+#if DEBUG
+import XCTest
+
+/// Captures of hidden messages (hidden-media lane, 2026-12-08) on the made-up data
+/// (`-PlainMessagesDesign hidden`), and frame strips of their motions (`-PlainHiddenWalk` with
+/// `-PlainAnimationSpeed`). It skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it
+/// through `scripts/matrix.sh --rows 17,17-dark,se,duo-outer,17-ax3,17-motion
+/// -only-testing:PlainUITests/HiddenMessagesCaptureTests`.
+@MainActor
+final class HiddenMessagesCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+        executionTimeAllowance = 900
+    }
+
+    /// The covered conversation, a cover's menu, Show All, Hide Again, Info's Hide Media, the list.
+    func testCapture1Stills() throws {
+        let app = launch()
+        let history = app.descendants(matching: .any)["chat.messages"].firstMatch
+        XCTAssertTrue(history.waitFor(timeout: 30), "the conversation opens")
+        pause(3)
+        shot("hidden-conversation")
+
+        let cover = covers(app).first
+        if let cover {
+            cover.press(forDuration: 0.8)
+            pause(1.2)
+            shot("hidden-cover-menu")
+            let showAll = app.buttons["chat.menu.showAll"].firstMatch
+            if showAll.waitFor(timeout: 3) { showAll.tap() }
+            pause(2)
+            shot("hidden-shown")
+            let again = app.buttons["chat.hideAgain"].firstMatch
+            if again.waitFor(timeout: 3) { again.tap() }
+            pause(2)
+            shot("hidden-again")
+        }
+
+        // A shown message's menu: Hide.
+        let edited = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ AND (identifier == 'chat.bubble.own' OR identifier == 'chat.bubble.theirs')", "See you at 9"
+        )).firstMatch
+        if edited.waitFor(timeout: 3) {
+            edited.press(forDuration: 0.8)
+            pause(1.2)
+            shot("hidden-message-menu")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            pause(1)
+        }
+
+        // Info: Hide Media under Mute.
+        let title = app.descendants(matching: .any)["chat.title"].firstMatch
+        if title.waitFor(timeout: 3) {
+            title.tap()
+            pause(1.5)
+            shot("hidden-info")
+            app.swipeDown(velocity: .fast)
+            pause(1)
+        }
+
+        // The list: the kind only.
+        let back = app.buttons["chat.back"].firstMatch
+        if back.waitFor(timeout: 3) { back.tap() }
+        pause(1.5)
+        shot("hidden-list")
+        app.terminate()
+    }
+
+    /// Frame strips at 12% speed: Hide closing over a message, a cover opening off one, and Hide
+    /// Again covering every shown one.
+    func testCapture2MotionStrips() throws {
+        let app = launch(extra: ["-PlainHiddenWalk", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30))
+        let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        let start = began ?? Date().addingTimeInterval(30)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the walk's strips start after the runner is ready")
+        func strip(_ name: String, from: Double, to: Double) {
+            while Date().timeIntervalSince(start) < from { pause(0.03) }
+            var frame = 0
+            while Date().timeIntervalSince(start) < to {
+                if XCUIScreen.screens.count > 1 {
+                    let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                    attachment.name = String(format: "strip-\(name)-%02d", frame)
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                } else {
+                    shot(String(format: "strip-\(name)-%02d", frame), screens: 1)
+                }
+                frame += 1
+            }
+        }
+        strip("hide", from: 1.9, to: 6.5)
+        strip("show", from: 7.9, to: 14)
+        strip("again", from: 14.9, to: 20)
+        app.terminate()
+    }
+
+    // MARK: Pieces
+
+    private func launch(extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainMessagesDesign", "hidden", "-PlainMessagesOpen", "conversation:0",
+            "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "unlock",
+        ] + extra
+        app.launch()
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
+        return app
+    }
+
+    private func covers(_ app: XCUIApplication) -> [XCUIElement] {
+        _ = app.descendants(matching: .any)["chat.cover"].firstMatch.waitFor(timeout: 5)
+        let area = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
+        return app.descendants(matching: .any).matching(identifier: "chat.cover").allElementsBoundByIndex
+            .filter { $0.exists && !$0.frame.isEmpty && area.intersects($0.frame) }
+    }
+
+    private func shot(_ name: String, screens: Int = .max) {
+        for screen in XCUIScreen.screens.prefix(screens) {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 && screens > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
+#endif

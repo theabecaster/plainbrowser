@@ -140,7 +140,8 @@ extension MessagesEngine: HandoffOutbox {
             var handle = ""
             var contacts: [(account: String, handle: String, name: String, photo: String?)] = []
             var blocked: Set<String> = []
-            var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?)] = []
+            var conversations: [(id: String, kind: Int64, state: Int64, title: String?, muted: Int64?, hides: Bool)] = []
+            var marked: [String: Set<String>] = [:]
         }
         guard let read = try? await store.read({ db -> Read in
             var out = Read()
@@ -156,11 +157,17 @@ extension MessagesEngine: HandoffOutbox {
                     """
             ).map { ($0["account_id"], $0["handle"] ?? "", $0["display_name"] ?? "", $0["file_name"]) }
             out.conversations = try Row.fetchAll(
-                db, sql: "SELECT server_id, kind, state, title, muted_until FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
-            ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"]) }
+                db, sql: "SELECT server_id, kind, state, title, muted_until, hides_media FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
+            ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"], ($0["hides_media"] as Int64) == 1) }
+            for row in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark") {
+                out.marked[row["conversation"], default: []].insert(row["message"])
+            }
             return out
         }) else { return }
-        let inputs = SnapshotInputs(generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked)
+        let inputs = SnapshotInputs(
+            generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked,
+            hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked
+        )
         guard inputs != snapshotInputs else { return }
 
         var contacts = [TrustSnapshot.Contact]()
@@ -184,7 +191,9 @@ extension MessagesEngine: HandoffOutbox {
             conversations.append(TrustSnapshot.Conversation(
                 id: id, kind: chain.kind, name: c.title, avatar: nil, membershipVersion: state.version, membershipHash: state.hash,
                 members: state.members, state: c.state == StoredConversationState.request.rawValue ? .request : .accepted,
-                mutedUntil: c.muted.map { $0 == Int64.max ? UInt64(Int64.max) : UInt64(max(0, $0)) }
+                mutedUntil: c.muted.map { $0 == Int64.max ? UInt64(Int64.max) : UInt64(max(0, $0)) },
+                hidesMedia: c.hides, hasHidden: read.marked[c.id] != nil,
+                hiddenMessages: Set((read.marked[c.id] ?? []).compactMap(ID16.init(uuidString:)))
             ))
         }
         guard let selfList = await pin(of: own.account)?.head else { return }
@@ -295,4 +304,8 @@ struct SnapshotInputs: Equatable, Sendable {
     /// The conversations' ids, most recently active first.
     var order: [String]
     var blocked: Set<String>
+    /// Chats with Hide Media, and each chat's hidden messages: the extension's notifications
+    /// read them, so a change writes the snapshot again.
+    var hidden: Set<String> = []
+    var marked: [String: Set<String>] = [:]
 }

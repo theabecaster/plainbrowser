@@ -316,11 +316,62 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var time: String?
     /// A key change row's parts (`ChatKeyChangeCell`).
     var keyChange: ChatKeyChangeLayout?
+    /// A covered message's cover: one size for every covered message (`HiddenMessages`).
+    var cover: CGRect?
 
     var id: ChatTimeline.RowID { row.id }
 
     /// The part a tap, a menu or the zoom is about: the card or the photos when there are, else the bubble.
-    var focus: CGRect? { card ?? media ?? bubble }
+    var focus: CGRect? { card ?? media ?? bubble ?? cover }
+
+    /// Everything the message itself draws (earlier versions, photos, card, bubble), as measured:
+    /// what a cover closes over and opens from.
+    var contentFrame: CGRect? {
+        let parts = [media, card, bubble, cover].compactMap { $0 } + edits.map(\.bubble)
+        guard let first = parts.first else { return nil }
+        return parts.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    /// Covered before its covered layout is measured (a long chat measures off the main thread):
+    /// the same place and size, the cover over all of it, nothing of the message left to draw,
+    /// decode, speak or act on. The measured covered layout then closes it to its own size.
+    func coveredInPlace() -> ChatRowLayout {
+        guard case .bubble(let id, var bubble) = row, cover == nil, let content = contentFrame else { return self }
+        var covered = self
+        bubble.message = HiddenMessages.covered(bubble.message)
+        covered.row = .bubble(id, bubble)
+        covered.card = nil
+        covered.cardLayout = nil
+        covered.media = nil
+        covered.mediaLayout = nil
+        covered.edits = []
+        covered.bubble = nil
+        covered.quote = nil
+        covered.text = nil
+        covered.attributedText = nil
+        covered.links = []
+        covered.isEmojiOnly = false
+        covered.reactions = nil
+        covered.reactionText = nil
+        covered.cover = content
+        return covered
+    }
+
+    /// A reply whose quoted message was just covered: the quote reads "Hidden message" at once.
+    func quoteCoveredInPlace() -> ChatRowLayout {
+        guard case .bubble(let id, var bubble) = row, let quote = bubble.message.quote, !quote.isHidden else { return self }
+        var covered = self
+        bubble.message.quote = HiddenMessages.coveredQuote(quote)
+        covered.row = .bubble(id, bubble)
+        return covered
+    }
+
+    /// The cover's size: a one-line bubble's height at the text size in use, a fixed multiple wide.
+    static func coverSize(_ fonts: ChatFonts) -> CGSize {
+        let insets = ChatMetrics.bubbleInsets
+        let height = ceil(fonts.body.lineHeight) + insets.top + insets.bottom
+        return CGSize(width: ceil(height * CGFloat(FixedChoices.messagesHiddenCoverAspect)), height: height)
+    }
 }
 
 /// Measures rows off the main thread (`messages.md` §8). TextKit's string measuring is safe on
@@ -416,8 +467,15 @@ nonisolated enum ChatMeasurer {
             layout.name = CGRect(x: leading + insets.left, y: y, width: maxBubble - insets.left, height: height)
             y += height + 2
         }
+        // A covered message: its cover alone, the same size whatever it holds (its copy holds
+        // nothing: `HiddenMessages.covered`).
+        if message.isCovered {
+            let size = ChatRowLayout.coverSize(fonts)
+            layout.cover = place(CGSize(width: min(size.width, maxBubble), height: size.height), at: y)
+            y += size.height
+        }
         // Earlier versions above the message, oldest first, quieter (as Messages shows them).
-        if editsShown, message.isEdited, !message.editHistory.isEmpty {
+        if editsShown, !message.isCovered, message.isEdited, !message.editHistory.isEmpty {
             let maxText = maxBubble - insets.left - insets.right
             for version in message.editHistory {
                 let string = NSAttributedString(string: version, attributes: [
@@ -572,7 +630,7 @@ nonisolated enum ChatMeasurer {
             y = frame.maxY
         }
         if bubble.showsAvatar, let focus = layout.focus ?? layout.text {
-            let bottom = (layout.bubble ?? layout.text ?? layout.media ?? focus).maxY
+            let bottom = (layout.bubble ?? layout.text ?? layout.media ?? layout.cover ?? focus).maxY
             layout.avatar = CGRect(
                 x: margin, y: bottom - ChatMetrics.smallAvatar, width: ChatMetrics.smallAvatar, height: ChatMetrics.smallAvatar
             )

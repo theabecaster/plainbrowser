@@ -202,6 +202,20 @@ final class ChatHeaderView: UIView {
         Pointer.highlight(button, .rounded(Radius.large))
     }
 
+    /// The trailing control (a conversation's Hide Again) comes and goes in a quick fade, out of
+    /// VoiceOver's and the finger's way while gone. Configure it first (`setTrailing`).
+    func setTrailingShown(_ shown: Bool, animated: Bool) {
+        guard trailing.isUserInteractionEnabled != shown || (shown ? trailing.alpha < 1 : trailing.alpha > 0) else { return }
+        trailing.isUserInteractionEnabled = shown
+        trailing.accessibilityElementsHidden = !shown
+        trailing.isAccessibilityElement = shown
+        if animated {
+            Motion.animate(Motion.quick) { self.trailing.alpha = shown ? 1 : 0 }
+        } else {
+            trailing.alpha = shown ? 1 : 0
+        }
+    }
+
     func setSeparated(_ separated: Bool) {
         guard (hairline.alpha > 0.5) != separated else { return }
         hairline.alpha = separated ? 1 : 0

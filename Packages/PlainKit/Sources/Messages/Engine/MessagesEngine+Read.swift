@@ -8,6 +8,26 @@ import PlainSQLite
 extension MessagesEngine {
     private static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
 
+    /// What the list's line (and a quote) says for a hidden message: never its words, its
+    /// caption, a file's name or a card's title (docs/decisions.md, "Hidden messages").
+    nonisolated static func hiddenText(kind: Int64, marked: Bool, attachments: [Int64] = []) -> String {
+        if marked { return HiddenLines.message }
+        switch StoredMessageKind(rawValue: kind) {
+        case .card: return HiddenLines.link
+        case .file: return HiddenLines.file
+        case .media: return attachments.allSatisfy { $0 == 1 } && !attachments.isEmpty ? HiddenLines.video : HiddenLines.photo
+        default: return HiddenLines.message
+        }
+    }
+
+    /// Whether a message of this kind is hidden by its chat's Hide Media.
+    nonisolated static func mediaKind(_ kind: Int64) -> Bool {
+        switch StoredMessageKind(rawValue: kind) {
+        case .card, .media, .file: true
+        default: false
+        }
+    }
+
     private nonisolated static func previewText(kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?) -> String {
         if state == StoredMessageState.unsent.rawValue { return "Message unsent" }
         switch StoredMessageKind(rawValue: kind) {
@@ -66,7 +86,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, \(waits) AS outgoing_request,
-                      c.pin_order, c.marked_unread,
+                      c.pin_order, c.marked_unread, c.hides_media,
                       p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
                       b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
                       (SELECT m.role FROM member m JOIN contact s ON s.id = m.contact_id
@@ -81,7 +101,7 @@ extension MessagesEngine {
                       CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.id AS m_id, m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.card_author,
-                      m.card_data, m.delivered, m.read,
+                      m.card_data, m.delivered, m.read, m.client_id AS m_client,
                       a.account_id AS m_author
                     FROM conversation c
                     LEFT JOIN contact p ON p.id = c.peer_contact_id
@@ -126,6 +146,11 @@ extension MessagesEngine {
                     arguments: [me]
                 )
             }
+            // Hidden marks, by chat (few: what the person hid by hand).
+            var hiddenMarks = [String: Set<String>]()
+            for r in try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark") {
+                hiddenMarks[r["conversation"], default: []].insert(r["message"])
+            }
             var seenFriends = Set<String>()
             for r in rows {
                 let id: String = r["server_id"]
@@ -139,9 +164,17 @@ extension MessagesEngine {
                     )
                 }
                 let hasMessage = (r["m_kind"] as Int64?) != nil
-                let preview = hasMessage
-                    ? Self.previewText(kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
-                    : nil
+                let hidesMedia = (r["hides_media"] as Int64) == 1
+                let lastClient = ID16(blob: r["m_client"] as Data?)?.uuidString
+                let lastMarked = lastClient.map { hiddenMarks[id]?.contains($0) ?? false } ?? false
+                let lastUnsent = (r["m_state"] as Int64?) == StoredMessageState.unsent.rawValue
+                var preview: String?
+                if hasMessage, !lastUnsent, lastMarked || (hidesMedia && Self.mediaKind(r["m_kind"])) {
+                    let kinds = try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [r["m_id"] as Int64])
+                    preview = Self.hiddenText(kind: r["m_kind"], marked: lastMarked, attachments: kinds)
+                } else if hasMessage {
+                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                }
                 let own = (r["m_author"] as String?) == me
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
                 let isGroup = (r["kind"] as Int64) == 1
@@ -196,6 +229,7 @@ extension MessagesEngine {
                     draft: (r["draft"] as String?).flatMap { $0.isEmpty ? nil : $0 },
                     mutedUntil: muted.map { $0 == Int64.max ? Date.distantFuture : Self.date($0) }, isWaitingForAccept: waiting
                 )
+                summary.hidesMedia = hidesMedia
                 summary.isReadOnly = state == .left || state == .unverifiable
                 if state == .unverifiable {
                     summary.readOnlyReason = .unverifiable
@@ -245,9 +279,11 @@ extension MessagesEngine {
         let waits = waitsSQL()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
             guard let conversation = try Row.fetchOne(
-                db, sql: "SELECT c.id, c.kind, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq FROM conversation c WHERE c.server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT c.id, c.kind, \(waits) AS outgoing_request, max(c.ingest_seq, c.last_seq) AS ingest_seq, c.cleared_seq, c.hides_media FROM conversation c WHERE c.server_id = ?", arguments: [conversationID]
             ) else { return ([], false, 0) }
             let latest: Int64 = conversation["ingest_seq"]
+            let hidesMedia = (conversation["hides_media"] as Int64) == 1
+            let hiddenMarks = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversationID])
             let receiptsOn = try Self.readReceiptsOn(db)
             let conversationRow: Int64 = conversation["id"]
             let rows = try Row.fetchAll(
@@ -334,13 +370,15 @@ extension MessagesEngine {
                     guard let client = ID16(blob: r["client_id"] as Data) else { continue }
                     let account: String = r["account_id"]
                     let unsent = (r["state"] as Int64) == StoredMessageState.unsent.rawValue
+                    let hidden = !unsent && (hiddenMarks.contains(client.uuidString) || (hidesMedia && Self.mediaKind(r["kind"])))
                     quotes[r["id"]] = MessageItem.ReplyQuote(
                         messageID: client.uuidString,
                         sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me),
                         text: unsent ? nil : Self.previewText(
                             kind: r["kind"], state: r["state"], body: r["body"], cardTitle: r["card_title"], cardCaption: r["card_caption"],
                             cardURL: r["card_url"]
-                        )
+                        ),
+                        isHidden: hidden
                     )
                 }
             }
@@ -443,6 +481,7 @@ extension MessagesEngine {
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,
                     canUnsend: isMe && state != .unsent && Self.canUnsend(age: now - min(now, sentAt), confirmed: (r["seq"] as Int64?) != nil)
                 ))
+                items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
                 sortKeys.append(r["sort_key"])
             }
             // The notices take their place among the messages by `seq`.

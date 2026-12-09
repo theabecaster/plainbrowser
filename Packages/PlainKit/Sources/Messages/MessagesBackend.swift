@@ -174,4 +174,7 @@ protocol MessagesBackend: Sendable {
     /// Pins and "marked unread" belong to the account (its settings record): every device follows.
     func setPinned(_ pinned: Bool, conversationID: String) async
     func setMarkedUnread(_ unread: Bool, conversationID: String) async
+    /// Hide Media for a chat, and a message's hidden mark (docs/decisions.md, "Hidden messages").
+    func setHidesMedia(_ on: Bool, conversationID: String) async
+    func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async
 }

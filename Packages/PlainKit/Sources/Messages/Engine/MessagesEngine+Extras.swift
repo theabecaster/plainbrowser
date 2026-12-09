@@ -336,8 +336,14 @@ extension MessagesEngine {
         // to it up to the snapshot, in `seq` order.
         let limit = seenThroughSeq ?? Int64.max
         let gathered = try await store.read { db -> (chosen: [(position: Int64, items: [Evidence])], context: [(position: Int64, items: [Evidence])])? in
+            // A hidden message is never sent, chosen or nearby (docs/state-rules.md, "Messages:
+            // hidden messages"), judged here against the store, whatever the sheet showed.
+            let hidesMedia = (try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [conversation.uuidString]) ?? 0) == 1
+            let marked = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversation.uuidString])
             func evidence(_ id: String) throws -> (Int64, [Evidence])? {
                 guard let ref = try Self.messageRefForReport(id, conversation: conversation, in: db) else { return nil }
+                if let client = ID16(uuidString: id), marked.contains(client.uuidString) { return nil }
+                if hidesMedia, let kind = try db.int("SELECT kind FROM message WHERE id = ?", [ref.rowID]), Self.mediaKind(kind) { return nil }
                 let rows = try Data.fetchAll(
                     db, sql: "SELECT evidence FROM message_evidence WHERE message_id = ? AND seq <= ? ORDER BY seq", arguments: [ref.rowID, limit]
                 )

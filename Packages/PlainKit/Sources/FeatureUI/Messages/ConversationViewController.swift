@@ -24,6 +24,13 @@ protocol ConversationHost: AnyObject {
     /// A key change row's Check Code can open the Passport's scanner.
     var conversationCanCheckCode: Bool { get }
     func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson)
+    /// The visit's hidden messages covered again (Hide Again, leaving, the background): a post
+    /// opened from one of them closes (docs/state-rules.md, "Messages: hidden messages").
+    func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>)
+}
+
+extension ConversationHost {
+    func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>) {}
 }
 
 /// One conversation: the history as bubbles and cards, the composer riding the keyboard, and the
@@ -33,11 +40,11 @@ protocol ConversationHost: AnyObject {
 final class ConversationViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate,
     UIGestureRecognizerDelegate, SwipeBackContent {
     let conversationID: UUID
-    private let model: any MessagesUIModel
-    private weak var host: (any ConversationHost)?
+    let model: any MessagesUIModel
+    weak var host: (any ConversationHost)?
     private let showsBack: Bool
 
-    private let header = ChatHeaderView()
+    let header = ChatHeaderView()
     private let titleButton = ConversationTitleButton()
     private let layout = ChatCollectionLayout()
     private(set) lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
@@ -51,16 +58,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var expandedStacks: Set<UUID> = []
     private var editsShown: Set<UUID> = []
     /// The next measure's change in place glides (a stack opening, edits showing) rather than jumps.
-    private var animateNextLayout = false
+    var animateNextLayout = false
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?
-    private var quickLookFile: URL?
+    var quickLookFile: URL?
     /// A scroll by the finger, from the drag to rest (`messages.mediaScroll`; the scroll test reads it).
     private var scrollInterval: OSSignpostIntervalState?
 
-    private var rows: [ChatRowLayout] = []
-    private var indexByMessage: [UUID: Int] = [:]
+    var rows: [ChatRowLayout] = []
+    var indexByMessage: [UUID: Int] = [:]
     private var fonts = ChatFonts(category: .large)
     private var measuredWidth: CGFloat = 0
     private var measuredMessages: [ChatMessage] = []
@@ -71,8 +78,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Messages that arrived while the newest was out of view.
     private var newBelow = 0
     private var lastBoundsHeight: CGFloat = 0
-    private var replyingTo: ChatMessage?
-    private var editingMessage: ChatMessage?
+    var replyingTo: ChatMessage?
+    var editingMessage: ChatMessage?
     /// The keyboard was up when a message's menu opened: it went down for the menu, as in
     /// Messages, and comes back when the menu closes, unless its action left the conversation.
     private var keyboardBeforeMenu = false
@@ -91,7 +98,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The card picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
     /// Messages sent from this screen that have not left yet.
-    private var sendsInFlight: Set<UUID> = []
+    var sendsInFlight: Set<UUID> = []
     /// Retry, answered at once (owner 2026-12-07: "the ui for retry needs to feel more
     /// responsive"): messages whose Retry was tapped show "Sending…" until the send settles
     /// (`sawSending`: the engine took it up), and those that failed again say so.
@@ -133,7 +140,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private var summary: ChatSummary? { model.summary(conversationID) }
+    /// This screen's visit to the chat's hidden messages (`HiddenVisit`).
+    var hiddenVisit = HiddenVisit()
+    /// The device's owner is being asked: a second tap waits for that answer.
+    var hiddenAsking = false
+    /// Over the window while the app is not active and the visit may show (the app switcher).
+    var switcherCover: UIView?
+    /// Messages whose content is open over the conversation (the viewer's items, Quick Look, a
+    /// post): it closes when one of them covers.
+    var openedHidden: Set<UUID> = []
+    /// The messages covered at the last look: one covered since is revoked (`revoke`).
+    var lastCovered: Set<UUID> = []
+    /// The message whose menu is open: it closes if the message covers.
+    var menuMessage: UUID?
+    /// Rows whose cover moves with the next layout: closing over the message (true), or opening
+    /// off it (false).
+    var coverMoves: [UUID: Bool] = [:]
+    var sceneObservers: [any NSObjectProtocol] = []
+
+    var summary: ChatSummary? { model.summary(conversationID) }
     private var isGroup: Bool { summary?.isGroup ?? false }
 
     // MARK: View
@@ -170,6 +195,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.host?.conversationShowInfo(self)
         }, for: .touchUpInside)
         header.setTitleView(titleButton)
+        // Hide Again: there while this visit shows hidden messages (`updateHideAgain`).
+        // Words, not the cover's glyph: the glyph would read as a state (design review 1).
+        header.setTrailing(title: MessagesWording.hideAgain, identifier: "chat.hideAgain") { [weak self] in
+            self?.endHiddenVisit("hideAgain")
+        }
+        header.setTrailingShown(false, animated: false)
+        startHiddenObservers()
 
         composer.onSend = { [weak self] text, card in self?.send(text, card: card) }
         composer.onSendAttachments = { [weak self] text, attachments in self?.send(text, attachments: attachments) }
@@ -270,6 +302,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         super.viewDidAppear(animated)
         #if DEBUG
         startMediaWalkIfAsked()
+        startHiddenWalkIfAsked()
         #endif
     }
 
@@ -313,13 +346,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard visible != isVisible else { return }
         isVisible = visible
         model.setVisible(visible, conversation: conversationID)
+        // Leaving the screen ends the visit to its hidden messages.
+        if !visible { endHiddenVisit("leave") }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let width = columnWidth
         if width > 0, width != measuredWidth {
-            measure(model.messages(in: conversationID), width: width)
+            measure(shownMessages(), width: width)
         }
         // The keyboard (or the composer growing) took room: what was at the bottom stays there.
         let height = collectionView.bounds.height
@@ -353,7 +388,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         typingChanged(summary.isReadOnly ? [] : summary.typing)
-        let messages = model.messages(in: conversationID)
+        let messages = hiddenModelChanged()
         let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
@@ -420,9 +455,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// now so the conversation opens on its bubbles; everything else is measured off the main
     /// thread and swapped in when ready.
     /// The messages' column: the view's width, capped on a wide screen.
-    private var columnWidth: CGFloat { min(collectionView.bounds.width, CGFloat(FixedChoices.messagesColumnMaxWidth)) }
+    var columnWidth: CGFloat { min(collectionView.bounds.width, CGFloat(FixedChoices.messagesColumnMaxWidth)) }
 
-    private func measure(_ messages: [ChatMessage], width: CGFloat) {
+    func measure(_ messages: [ChatMessage], width: CGFloat) {
         measuredWidth = width
         measuredMessages = messages
         measureGeneration += 1
@@ -459,6 +494,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// leave the view on the same message, and a change in place only updates the rows on screen.
     private func apply(_ new: [ChatRowLayout]) {
         let old = rows
+        // Covers that move with this layout (Hide, Show): only a change in place animates them.
+        let moves = coverMoves
+        coverMoves = [:]
         let oldIDs = old.map(\.id)
         let newIDs = new.map(\.id)
         let wasAtEnd = isNearEnd
@@ -506,6 +544,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         } else if newIDs == oldIDs {
             layout.setHeights(heights, width: width)
+            // Rows that changed shape (a cover closing or opening) in cells UIKit keeps off
+            // screen take the new one before a scroll brings them back (`reconfigureKept`).
+            reconfigureKept(new.indices.lazy.filter { old[$0].height != new[$0].height || old[$0].cover != new[$0].cover })
             // A key change accepted: its card folds into one line and what is below follows it.
             // The same for an accepted request: what waited goes, its clocks leave and the rows
             // close up.
@@ -513,7 +554,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 ($0.keyChange?.isPending == true && $1.keyChange?.isPending == false) || ($0.footerWaits && !$1.footerWaits)
             } || animateNextLayout
             animateNextLayout = false
-            if settles, Motion.prefersCrossfade {
+            if settles, Motion.prefersCrossfade, !moves.isEmpty, moves.values.allSatisfy({ $0 }) {
+                // Reduce Motion: Hide covers in one frame, nothing fades.
+                collectionView.layoutIfNeeded()
+                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                reconfigureVisible()
+            } else if settles, Motion.prefersCrossfade {
                 // Reduce Motion: the new shape in a crossfade of the history, nothing moves.
                 Motion.crossfade(collectionView) {
                     self.reconfigureVisible()
@@ -521,10 +567,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
                 }
             } else if settles {
-                reconfigureVisible()
+                // A cover closing over its message, or opening off it (docs/ui-reference.md,
+                // "Hidden messages"), from the row's shape before this layout.
+                let moving = coverCells(moves)
+                for (cell, covering) in moving {
+                    if covering { cell.beginCover() } else { cell.beginReveal() }
+                }
+                reconfigureVisible(settlingCovers: false)
                 Motion.animate(Motion.content, crossfading: collectionView) {
                     self.collectionView.layoutIfNeeded()
                     if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                    for (cell, _) in moving { cell.settleCover() }
+                } completion: {
+                    let moved = Set(moving.map { ObjectIdentifier($0.0) })
+                    for case let cell as ChatMessageCell in self.collectionView.visibleCells {
+                        if moved.contains(ObjectIdentifier(cell)) { cell.endCoverTransition() } else { cell.endCoverNow() }
+                    }
                 }
             } else {
                 collectionView.layoutIfNeeded()
@@ -756,7 +814,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private func reconfigureVisible() {
+    /// The visible cells whose cover moves, and which way.
+    private func coverCells(_ moves: [UUID: Bool]) -> [(ChatMessageCell, Bool)] {
+        guard !moves.isEmpty else { return [] }
+        return collectionView.visibleCells.compactMap { cell in
+            guard let cell = cell as? ChatMessageCell, let id = cell.message?.id, let covering = moves[id] else { return nil }
+            return (cell, covering)
+        }
+    }
+
+    /// - Parameter settlingCovers: a cover held by Hide or Show takes its place at once (false:
+    ///   the caller animates it).
+    func reconfigureVisible(settlingCovers: Bool = true) {
         for cell in collectionView.visibleCells {
             guard let indexPath = collectionView.indexPath(for: cell), rows.indices.contains(indexPath.item) else { continue }
             if let cell = cell as? ChatKeyChangeCell {
@@ -765,7 +834,22 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             guard let cell = cell as? ChatMessageCell else { continue }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
+            if settlingCovers { cell.endCoverNow() }
         }
+    }
+
+    /// Rows changed in place that are not on screen. UIKit may still hold a cell for one (a
+    /// prefetched cell, or one that just left the screen) and bring it back as it was, without
+    /// asking for it again: after Hide Again, a shown message, or a cover the size of one. The
+    /// visible cells are the caller's.
+    func reconfigureKept(_ indices: some Sequence<Int>) {
+        let visible = Set(collectionView.indexPathsForVisibleItems)
+        let kept = indices.compactMap { index -> IndexPath? in
+            let path = IndexPath(item: index, section: 0)
+            return rows.indices.contains(index) && !visible.contains(path) ? path : nil
+        }
+        guard !kept.isEmpty else { return }
+        UIView.performWithoutAnimation { collectionView.reconfigureItems(at: kept) }
     }
 
     private var mediaContext: ChatMediaContext {
@@ -779,7 +863,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// message (so a change to any of them runs this again), and touches only visible cells.
     private func updateTransfers() {
         var fractions: [UUID: Double?] = [:]
-        for message in model.messages(in: conversationID) where Self.moves(message) {
+        for message in shownMessages() where Self.moves(message) {
             fractions[message.id] = model.transfer(of: message.id)
         }
         guard isViewLoaded, !fractions.isEmpty else { return }
@@ -831,6 +915,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The frame comes from the layout before the row is filled in.
             if let frame = layout.frame(at: indexPath.item) { cell.bounds.size = frame.size }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
+            cell.onActivateCover = { [weak self, weak cell] in
+                guard let self, let message = cell?.message, message.isCovered else { return false }
+                self.showHidden(message.id)
+                return true
+            }
             cell.accessibilityActionsProvider = { [weak self, weak cell] in
                 guard let self, let cell, let message = cell.message else { return [] }
                 return self.accessibilityActions(for: message, links: cell.links)
@@ -949,7 +1038,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             for _ in 0..<pages {
                 guard self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)
-                found = self.model.messages(in: self.conversationID).last(where: matches)?.id
+                found = self.shownMessages().last(where: matches)?.id
                 if found != nil { break }
             }
             self.loadingEarlier = false
@@ -967,14 +1056,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Signposts.signposter.emitEvent(Signposts.messagesJumpToKeyChange)
         let isPending: (ChatMessage) -> Bool = { $0.kind == .keyChange && $0.keyChange?.isPending == true }
         let isTheirs: (ChatMessage) -> Bool = { isPending($0) && names.contains($0.sender.name) }
-        let loaded = model.messages(in: conversationID)
+        let loaded = shownMessages()
         if let id = loaded.last(where: isTheirs)?.id, indexByMessage[id] != nil {
             return scroll(to: id, flash: false)
         }
         findEarlier(pages: FixedChoices.messagesKeyChangeSearchPages, flash: false, where: isTheirs) { [weak self] in
             guard let self else { return }
             // A waiting row under another name (a name changed meanwhile): that one has Accept.
-            if let id = self.model.messages(in: self.conversationID).last(where: isPending)?.id, self.indexByMessage[id] != nil {
+            if let id = self.shownMessages().last(where: isPending)?.id, self.indexByMessage[id] != nil {
                 return self.scroll(to: id, flash: false)
             }
             // Still more history: the row is further back. None: it was accepted meanwhile (on
@@ -1007,11 +1096,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             cancelContext()
             guard text != editingMessage.text else { return }
             let draft = composer.text
+            let visit = hiddenVisit.generation
             Task { [weak self] in
                 guard let self, await !self.model.edit(editingMessage.id, text: text, in: self.conversationID) else { return }
                 // Refused (too late, too long): the new text is not lost. The edit comes back
                 // with it, unless the field has moved on meanwhile; the failure line says why.
                 guard self.editingMessage == nil, self.replyingTo == nil, self.composer.text == draft else { return }
+                // Not if the message covered meanwhile (Hide Again, the background, a Hide):
+                // neither its words nor the edit's come back.
+                guard visit == self.hiddenVisit.generation,
+                      self.shownMessages().first(where: { $0.id == editingMessage.id }).map({ !$0.isCovered }) ?? false else { return }
                 self.editingMessage = editingMessage
                 self.composer.showEditing(editingMessage.text)
                 self.composer.text = text
@@ -1027,7 +1121,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if card != nil, let link = ChatMeasurer.links(in: text).first, link.range.length == (text as NSString).length {
             body = ""
         }
-        sendsInFlight.insert(model.send(text: body, card: card, replyingTo: replyingTo?.id, in: conversationID))
+        let sent = model.send(text: body, card: card, replyingTo: replyingTo?.id, in: conversationID)
+        sendsInFlight.insert(sent)
+        hiddenVisit.sent([sent])
         replyingTo = nil
         composer.clearContext()
         composer.reset()
@@ -1043,6 +1139,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
         let ids = model.send(text: text, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
+        hiddenVisit.sent(ids)
         replyingTo = nil
         composer.clearContext()
         composer.reset()
@@ -1095,7 +1192,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.textView.becomeFirstResponder()
     }
 
-    private func cancelContext() {
+    func cancelContext() {
         let wasEditing = editingMessage != nil
         replyingTo = nil
         editingMessage = nil
@@ -1118,7 +1215,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Haptic.success.play(in: view)
     }
 
-    private func retry(_ message: ChatMessage) {
+    func retry(_ message: ChatMessage) {
         let id = message.id
         // A second tap while it goes again does nothing more.
         guard retrying[id] == nil else { return }
@@ -1127,14 +1224,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Haptic.tap.play(in: view)
         retrying[id] = Date()
         failedAgain.remove(id)
-        measure(model.messages(in: conversationID), width: columnWidth)
+        measure(shownMessages(), width: columnWidth)
         model.retry(id, in: conversationID)
         // "Sending…" shows at least this long; a message still "Not sent" then failed again and
         // says so (a send refused on the phone itself may never publish "Sending" at all).
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.messagesRetrySettle))
             guard let self, self.retrying[id] != nil else { return }
-            let messages = self.model.messages(in: self.conversationID)
+            let messages = self.shownMessages()
             guard messages.first(where: { $0.id == id })?.delivery == .failed else { return }
             self.endRetry(id, failed: true)
             self.measure(messages, width: self.columnWidth)
@@ -1207,7 +1304,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// What the footer of a failed message calls its action: Retry, and Try Again after a Retry
     /// that failed too. A menu says the same word.
-    private func retryTitle(for message: ChatMessage) -> String {
+    func retryTitle(for message: ChatMessage) -> String {
         failedAgain.contains(message.id) ? MessagesWording.tryAgain : MessagesWording.retry
     }
 
@@ -1219,6 +1316,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func menu(for message: ChatMessage) -> UIMenu {
+        if message.isCovered { return coverMenu(for: message) }
         var sections: [UIMenuElement] = []
         let failed = message.delivery == .failed
         if message.kind == .message, !failed {
@@ -1243,6 +1341,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             actions.append(UIAction(title: MessagesWording.open, image: UIImage(glyph: .open)) { [weak self] _ in
                 guard let self else { return }
                 self.menuLeftConversation = true
+                self.noteOpened(message)
                 self.host?.conversation(self, openPost: message)
             })
             if let platform = card.platform {
@@ -1278,18 +1377,29 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             edit.accessibilityIdentifier = "chat.menu.edit"
             actions.append(edit)
         }
+        if let hide = hideAction(for: message) { actions.append(hide) }
         sections.append(UIMenu(options: .displayInline, children: actions))
+        if let send = sendActions(for: message) { sections.append(send) }
+        if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
+            sections.append(UIMenu(options: .displayInline, children: more))
+        }
+        return UIMenu(children: sections)
+    }
+
+    /// Retry's Delete, a held message's Delete, or Undo Send, as the message's send allows.
+    func sendActions(for message: ChatMessage) -> UIMenu? {
+        let failed = message.delivery == .failed
         // Held until the other person accepts the request: it has not left, so it can be taken
         // back for as long as it waits (Undo Send's two minutes are for a message that went).
         let held = message.isOwn && message.delivery == .waitingForAccept && message.notDeliveredTo.isEmpty
         if failed || held {
-            sections.append(UIMenu(options: .displayInline, children: [
+            return UIMenu(options: .displayInline, children: [
                 UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
                     Signposts.signposter.emitEvent(Signposts.messagesDiscard)
                     self.model.discard(message.id, in: self.conversationID)
                 },
-            ]))
+            ])
         } else if message.canUnsend, message.isOwn, Date().timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
             let unsend = UIAction(
                 title: MessagesWording.unsend, subtitle: nil, image: UIImage(glyph: .unsend), attributes: .destructive
@@ -1299,12 +1409,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 self.model.unsend(message.id, in: self.conversationID)
             }
             unsend.accessibilityIdentifier = "chat.menu.unsend"
-            sections.append(UIMenu(options: .displayInline, children: [unsend]))
+            return UIMenu(options: .displayInline, children: [unsend])
         }
-        if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
-            sections.append(UIMenu(options: .displayInline, children: more))
-        }
-        return UIMenu(children: sections)
+        return nil
     }
 
     /// Save on one photo or video that is here (a stack saves from the viewer, one at a time).
@@ -1312,8 +1419,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard message.media.count == 1, let item = message.media.first, item.state == .ready, let file = item.file else { return nil }
         let action = UIAction(title: MessagesWording.save, image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
+            let id = message.id
             Task { [weak self] in
-                let saved = await MediaSaving.save(file, video: item.kind == .video)
+                // Covered meanwhile (Hide, the visit's end): nothing is saved.
+                let saved = await MediaSaving.save(file, video: item.kind == .video) { [weak self] in
+                    self?.shownMessages().first { $0.id == id }.map { !$0.isCovered } ?? false
+                }
                 guard let self else { return }
                 (saved ? Haptic.success : Haptic.failed).play(in: self.view)
                 self.host?.conversation(self, say: saved ? MessagesWording.saved : MessagesWording.couldNotSave)
@@ -1334,6 +1445,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         default: break
         }
         focusedAtPress = composer.textView.isFirstResponder
+        menuMessage = message.id
         return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
@@ -1361,6 +1473,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         hideMenuBackdrop(animator)
+        menuMessage = nil
         guard keyboardBeforeMenu else { return }
         keyboardBeforeMenu = false
         let restore = { [weak self] in
@@ -1455,6 +1568,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message else { return }
         let part = cell.part(at: collectionView.convert(point, to: cell))
+        // A cover: a tap shows its message, whatever its send's state.
+        if case .cover = part { return showHidden(message.id) }
         // A message that did not go: a tap anywhere on it offers Retry and Delete, whatever it
         // holds (a card, a photo, a link). Its footer's Retry stays one tap.
         if message.isOwn, message.delivery == .failed {
@@ -1465,6 +1580,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         switch part {
         case .card:
+            noteOpened(message)
             host?.conversation(self, openPost: message)
         case .quote:
             guard let quote = message.quote else { return }
@@ -1488,7 +1604,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             tappedMedia(part, of: message, cell: cell)
         case .link(let url):
             host?.conversation(self, openLink: url)
-        case .bubble, .none:
+        case .bubble, .cover, .none:
             break
         }
     }
@@ -1498,7 +1614,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Signposts.signposter.emitEvent(Signposts.messagesEditHistory)
         if editsShown.contains(message.id) { editsShown.remove(message.id) } else { editsShown.insert(message.id) }
         animateNextLayout = true
-        measure(model.messages(in: conversationID), width: columnWidth)
+        measure(shownMessages(), width: columnWidth)
     }
 
     private func tappedMedia(_ part: ChatMediaView.Part, of message: ChatMessage, cell: ChatMessageCell) {
@@ -1511,13 +1627,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Signposts.signposter.emitEvent(Signposts.messagesStack, "collapse")
             expandedStacks.remove(message.id)
             animateNextLayout = true
-            measure(model.messages(in: conversationID), width: columnWidth)
+            measure(shownMessages(), width: columnWidth)
         case .file:
             guard let file = message.file else { return }
             switch file.state {
             case .ready:
                 guard let url = file.file else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "quicklook")
+                noteOpened(message)
                 quickLookFile = url
                 let preview = QLPreviewController()
                 preview.dataSource = self
@@ -1536,7 +1653,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 Signposts.signposter.emitEvent(Signposts.messagesStack, "expand")
                 expandedStacks.insert(message.id)
                 animateNextLayout = true
-                measure(model.messages(in: conversationID), width: columnWidth)
+                measure(shownMessages(), width: columnWidth)
                 reveal(message.id)
                 return
             }
@@ -1572,9 +1689,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Every photo and video of the conversation loaded here, oldest first.
     private func viewerItems() -> [MediaViewerItem] {
         // Only what is here: an item still on the server loads from its bubble (a tap) first.
-        model.messages(in: conversationID).flatMap { message in
+        shownMessages().flatMap { message in
             message.media.filter { $0.state == .ready && $0.file != nil }.map {
-                MediaViewerItem(media: $0, message: message.id, sender: message.isOwn ? MessagesWording.youName : message.sender.name, date: message.date)
+                MediaViewerItem(
+                    media: $0, message: message.id, sender: message.isOwn ? MessagesWording.youName : message.sender.name, date: message.date,
+                    isHidden: message.isHidden || HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia)
+                )
             }
         }
     }
@@ -1583,6 +1703,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let items = viewerItems()
         guard let start = items.firstIndex(where: { $0.message == message.id && $0.media.index == index }) else { return }
         view.endEditing(true)
+        // The viewer closes when any message it can page to covers.
+        openedHidden.formUnion(items.map(\.message))
         let viewer = MediaViewerController(items: items, index: start, source: self, pictures: mediaPictures)
         present(viewer, animated: false)
     }
@@ -1656,7 +1778,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let inCell = collectionView.convert(point, to: cell)
         var onPile = false
         if message.media.count > 1, !expandedStacks.contains(message.id), case .media(.item) = cell.part(at: inCell) { onPile = true }
-        let onMessage = message.kind == .message && message.delivery != .failed && cell.isOnMessage(at: inCell)
+        let onMessage = message.kind == .message && message.delivery != .failed && !message.isCovered && cell.isOnMessage(at: inCell)
         return .init(onMessage: onMessage, onPile: onPile, at: indexPath)
     }
 
@@ -1774,7 +1896,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func message(_ id: UUID) -> ChatMessage? {
         indexByMessage[id].flatMap { index in
             if case .bubble(_, let bubble) = rows[index].row { bubble.message } else { nil }
-        } ?? model.messages(in: conversationID).first { $0.id == id }
+        } ?? shownMessages().first { $0.id == id }
     }
 
     private func cardView(for id: UUID) -> MessageCardView? {
@@ -1896,7 +2018,7 @@ extension ConversationViewController {
         func at(_ seconds: Double, _ step: @escaping () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + lead + seconds, execute: step)
         }
-        let messages = { [weak self] in self.map { $0.model.messages(in: $0.conversationID) } ?? [] }
+        let messages = { [weak self] in self.map { $0.shownMessages() } ?? [] }
         // Slowed only from the walk's start: before it, the runner's queries wait for the app's
         // animations to finish, which at a tenth of their speed takes minutes.
         at(0) { [weak self] in
@@ -1908,7 +2030,7 @@ extension ConversationViewController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 self.expandedStacks.insert(stack.id)
                 self.animateNextLayout = true
-                self.measure(self.model.messages(in: self.conversationID), width: self.columnWidth)
+                self.measure(self.shownMessages(), width: self.columnWidth)
             }
         }
         at(8) { [weak self] in
@@ -1922,7 +2044,7 @@ extension ConversationViewController {
             guard let self, let stack = messages().first(where: { $0.media.count > 1 }) else { return }
             self.expandedStacks.remove(stack.id)
             self.animateNextLayout = true
-            self.measure(self.model.messages(in: self.conversationID), width: self.columnWidth)
+            self.measure(self.shownMessages(), width: self.columnWidth)
         }
     }
 }
@@ -1999,7 +2121,7 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
         _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
-              let message = model.messages(in: conversationID).first(where: { $0.id == id }), message.delivery == .failed
+              let message = shownMessages().first(where: { $0.id == id }), message.delivery == .failed
         else { return nil }
         let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }
         retry.accessibilityIdentifier = "chat.failed.retry"

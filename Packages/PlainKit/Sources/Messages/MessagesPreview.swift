@@ -209,7 +209,19 @@ actor PreviewBackend: MessagesBackend {
     private func touch(_ id: String) {
         guard var c = byID[id] else { return }
         let last = c.messages.last
-        c.summary.preview = last.map(Self.preview)
+        // Hidden messages: the line names only what it is, as the engine's does.
+        c.summary.preview = last.map { item in
+            if item.isHidden { return HiddenLines.message }
+            if c.summary.hidesMedia {
+                switch item.content {
+                case .card: return HiddenLines.link
+                case .file: return HiddenLines.file
+                case .media(let items, _): return items.allSatisfy { $0.kind == .video } && !items.isEmpty ? HiddenLines.video : HiddenLines.photo
+                default: break
+                }
+            }
+            return Self.preview(item)
+        }
         c.summary.previewIsOwn = last?.sender.isMe ?? false
         c.summary.previewDelivery = last?.delivery
         if let last { c.summary.lastActivity = last.sentAt }
@@ -533,7 +545,18 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
-        let all = byID[conversationID]?.messages ?? []
+        var all = byID[conversationID]?.messages ?? []
+        // A quote of a hidden message says so, as the engine's do.
+        let hidesMedia = byID[conversationID]?.summary.hidesMedia ?? false
+        let hidden = Set(all.filter { item in
+            if item.isHidden { return true }
+            guard hidesMedia else { return false }
+            switch item.content {
+            case .card, .media, .file: return true
+            default: return false
+            }
+        }.map(\.id))
+        for index in all.indices where all[index].reply.map({ hidden.contains($0.messageID) }) == true { all[index].reply?.isHidden = true }
         return (Array(all.suffix(limit)), all.count > limit, Int64(all.count))
     }
 
@@ -654,6 +677,17 @@ actor PreviewBackend: MessagesBackend {
     func setMarkedUnread(_ unread: Bool, conversationID: String) {
         byID[conversationID]?.summary.isMarkedUnread = unread
         publishLists()
+    }
+
+    func setHidesMedia(_ on: Bool, conversationID: String) {
+        byID[conversationID]?.summary.hidesMedia = on
+        touch(conversationID)
+    }
+
+    func setHidden(_ hidden: Bool, messageID: String, conversationID: String) {
+        guard let index = byID[conversationID]?.messages.firstIndex(where: { $0.id == messageID }) else { return }
+        byID[conversationID]?.messages[index].isHidden = hidden
+        touch(conversationID)
     }
 
     func deleteConversation(conversationID: String) throws {

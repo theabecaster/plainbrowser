@@ -41,6 +41,8 @@ public final class ReportModel {
     public private(set) var blockFailed = false
 
     @ObservationIgnored private let engine: any MessagesSafetyEngine
+    /// The conversation's loaded window, read again for what is hidden (`hiddenNow`).
+    @ObservationIgnored private var thread: MessagesThread?
     @ObservationIgnored private let now: () -> Date
     /// The account was banned: the caller shows the notice (moderation §7.4).
     @ObservationIgnored var onBanned: (Int?) -> Void = { _ in }
@@ -77,6 +79,7 @@ public final class ReportModel {
         }
         phase = .loading
         let thread = engine.thread(for: conversationID)
+        self.thread = thread
         // The thread reads its first window at once; a report opened from a profile may come
         // before it. The wait ends with the sheet (the task is cancelled) or after 15 s.
         for _ in 0..<300 where !thread.isLoaded {
@@ -89,7 +92,11 @@ public final class ReportModel {
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.
         seenThroughSeq = thread.latestSeq
-        candidates = thread.messages.filter { $0.isReportable(now: date) }
+        // A hidden message never shows here, nor around a chosen one: the report's sheet and its
+        // nearby messages would show what its cover hides (docs/state-rules.md, "Messages: hidden
+        // messages"). Unhide it first to report it.
+        let hidden = hiddenNow
+        candidates = thread.messages.filter { $0.isReportable(now: date) && !hidden.contains($0.id.lowercased()) }
         let first: String? = switch target {
         case .message(let m): candidates.contains { $0.id == m.id } ? m.id : nil
         case .conversation: candidates.last?.id
@@ -102,6 +109,31 @@ public final class ReportModel {
             chosen: first.map { [$0] } ?? []
         )
         phase = selection.chosen.isEmpty ? .empty : .ready
+    }
+
+    /// The loaded window's messages that are hidden now, read live: one hidden while the sheet is
+    /// open (another window, another device) leaves it (`dropHidden`).
+    /// Ids lowercased; a Hide set on this device that is not published yet counts.
+    public var hiddenNow: Set<String> {
+        guard let thread, let conversationID = target.conversationID else { return [] }
+        let hidesMedia = engine.mediaHiddenAhead(in: conversationID)
+            ?? engine.conversations.first { $0.id == conversationID }?.hidesMedia ?? false
+        return Set(thread.messages.lazy.filter { $0.isHiddenHere(hidesMedia: hidesMedia) }.map { $0.id.lowercased() })
+            .union(engine.hiddenAheadIDs(in: conversationID))
+    }
+
+    /// Takes messages hidden since the sheet loaded out of the choices and the nearby messages.
+    public func dropHidden() {
+        let hidden = hiddenNow
+        guard candidates.contains(where: { hidden.contains($0.id.lowercased()) }) else { return }
+        candidates.removeAll { hidden.contains($0.id.lowercased()) }
+        selection = ReportSelection(
+            candidates: candidates.map {
+                ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt, items: 1 + $0.editCount)
+            },
+            chosen: selection.chosen.filter { !hidden.contains($0.lowercased()) }
+        )
+        if selection.chosen.isEmpty, phase == .ready || phase == .failed { phase = .empty }
     }
 
     /// Chooses or unchooses a message; a refusal answers with a bump.
@@ -117,6 +149,8 @@ public final class ReportModel {
 
     /// Sends the report, then blocks if asked.
     public func send() async {
+        // Judged again at the tap: nothing hidden since goes.
+        dropHidden()
         guard canSend, let category else { return }
         phase = .sending
         let state = Signposts.signposter.beginInterval(Signposts.messagesReportSend)

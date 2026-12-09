@@ -39,27 +39,34 @@ type Env struct {
 	// Ready returns /readyz's codes of the running service, or an error
 	// when it cannot be asked.
 	Ready func(ctx context.Context) ([]string, error)
+	// JSON is --json: the read commands print the shapes of
+	// docs/moderation-cli.md instead of their human output.
+	JSON bool
+	// AlertEmailSet: PLAIN_REPORT_ALERT_EMAIL is set where the command
+	// runs (reports summary).
+	AlertEmailSet bool
 }
 
 // Usage is the command list.
 const Usage = `plain-server [serve]
 plain-server check-config
 plain-server status [--database <url>]
-plain-server reports list|show <id> [--database <url>]   (Messages, comment and AI summary reports)
+plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports)
 plain-server reports close <id> --outcome no_action|banned [--note <text>]
 plain-server reports hold <id> on|off --reason <text>
-plain-server ban <account_id|@handle> --rule <1-9> (--report <id> | --comment-report <id> | --reason <text>)
+plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>)   (--report: rules 1-9)
 plain-server unban <account_id>
 plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
 plain-server away <RFC 3339 time>|off
 plain-server gate off
 plain-server accounts cap [<n>]   (no number: show max_accounts and the active accounts; n is 1 to 1,000,000 and not below the active count)
 plain-server moderators add|remove <@handle>
-plain-server comments show <id> [--database <url>]
-plain-server comments hold <id> | comments remove <id> --rule <1-10> | comments restore <id>
+plain-server comments show <id> | comments held [--json] [--database <url>]
+plain-server comments hold <id> | comments remove <id> --rule <1-11> | comments restore <id>
 plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
+plain-server log [--limit n] [--before <id>] [--json] [--database <url>]   (the moderation log, newest first)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
 `
@@ -69,8 +76,9 @@ func ReadOnlyCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	return args[0] == "status" || (args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show")) ||
-		(args[0] == "comments" && len(args) > 1 && args[1] == "show")
+	return args[0] == "status" || args[0] == "log" ||
+		(args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show" || args[1] == "summary")) ||
+		(args[0] == "comments" && len(args) > 1 && (args[1] == "show" || args[1] == "held"))
 }
 
 // parse splits args into positionals and --flag value pairs.
@@ -78,6 +86,11 @@ func parse(args []string) (pos []string, flags map[string]string, err error) {
 	flags = map[string]string{}
 	for i := 0; i < len(args); i++ {
 		if name, ok := strings.CutPrefix(args[i], "--"); ok {
+			if name == "json" {
+				// The one flag without a value.
+				flags[name] = "1"
+				continue
+			}
 			if i+1 >= len(args) {
 				return nil, nil, fmt.Errorf("--%s needs a value", name)
 			}
@@ -100,7 +113,11 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("no command")
 	}
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
-		return errors.New("--database is for status, reports list, reports show and comments show only")
+		return errors.New("--database is for status, reports list|show|summary, comments show|held and log only")
+	}
+	e.JSON = flags["json"] == "1"
+	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
+		return errors.New("--json is for reports list|show|summary, comments show|held and log only")
 	}
 	arg := func(i int) string {
 		if i < len(pos) {
@@ -114,9 +131,17 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	case "reports":
 		switch arg(1) {
 		case "list":
+			if e.JSON {
+				return e.reportsListJSON(ctx)
+			}
 			return e.reportsList(ctx)
 		case "show":
+			if e.JSON {
+				return e.reportsShowJSON(ctx, arg(2))
+			}
 			return e.reportsShow(ctx, arg(2))
+		case "summary":
+			return e.reportsSummary(ctx)
 		case "close":
 			return e.reportsClose(ctx, arg(2), flags["outcome"], flags["note"])
 		case "hold":
@@ -124,6 +149,8 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		}
 	case "comments":
 		return e.commentsRun(ctx, pos, flags)
+	case "log":
+		return e.modLog(ctx, flags)
 	case "ban":
 		return e.ban(ctx, arg(1), flags)
 	case "unban":
@@ -445,11 +472,18 @@ func (e *Env) reportsHold(ctx context.Context, id, onOff, reason string) error {
 	return e.logRow(ctx, "reports hold "+onOff, nil, &r.ID, nil, reason)
 }
 
+// The rules of docs/terms.md: 1 to 9 everywhere, 10 and 11 in Site
+// Comments only. A ban's and a removal's rule is one of them.
+const (
+	maxMessagesRule = 9
+	maxRule         = 11
+)
+
 // ban is moderation 7.1.
 func (e *Env) ban(ctx context.Context, who string, flags map[string]string) error {
 	rule, err := strconv.Atoi(flags["rule"])
-	if err != nil || rule < 1 || rule > 9 {
-		return errors.New("--rule <1-9> is needed")
+	if err != nil || rule < 1 || rule > maxRule {
+		return errors.New("--rule <1-11> is needed")
 	}
 	report, commentReport, reason := flags["report"], flags["comment-report"], flags["reason"]
 	given := 0
@@ -467,6 +501,9 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	}
 	var reportID *ids.ID
 	if report != "" {
+		if rule > maxMessagesRule {
+			return errors.New("refused: rules 10 and 11 are Site Comments rules; a Messages report bans under rules 1 to 9. Nothing changed")
+		}
 		r, err := e.report(ctx, report)
 		if err != nil {
 			return err

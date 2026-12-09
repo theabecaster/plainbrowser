@@ -85,8 +85,9 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 // idempotent: the object is the decision, and a rerun after a lost result
 // answers "already banned". report is the report the ban rests on, or nil.
 func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) (string, error) {
-	if rule < 1 || rule > 9 {
-		return "", errors.New("the rule is 1 to 9")
+	// docs/terms.md's rules: 1 to 9 everywhere, 10 and 11 in Site Comments.
+	if rule < 1 || rule > 11 {
+		return "", errors.New("the rule is 1 to 11")
 	}
 	result := "banned"
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {

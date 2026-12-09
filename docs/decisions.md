@@ -14651,3 +14651,30 @@ Owner decision, 2026-12-09. Two numbers rise for launch.
   (`PLAIN_DB_VOLUME_BYTES`, `disk` at 85 %); report storage worst case 10 x 2 MiB x 5,000 = 100 GiB
   a day (was 4 GiB), which the `disk` check and bans cover. The 50 GiB attachment budget is about
   10 MiB an account and holds.
+
+## Reports: email alerts, a daily digest, an automatic hold, rule 11 (2026-12-09, report-alerts)
+
+The owner asked what really happens to a reported comment. Before: a report was stored, a push
+went to the owner's phone (at most one per 10 minutes), and nothing else acted. Now
+(`docs/messages-moderation.md` §5.5, §6.1a; `docs/moderation-cli.md`):
+
+- **Email is optional** (owner, 2026-12-09): the moderation terminal app (lane `mod-tui`) over
+  `railway ssh` is the main way to see reports; email is second. `PLAIN_REPORT_ALERT_EMAIL`
+  unset means no mail and one start log line. Alerts coalesce (15 minutes) and cap at 8 a day,
+  so with the sign-in budget of 90 the service stays under Resend's free 100 a day. Sends run in
+  a job, never in a report request; a failed send marks nothing and retries with a growing wait,
+  and the failing job turns `/readyz` red. Reports carry `alerted_at` (migration 0030, additive).
+- **What an email may hold:** ids, kinds, categories, ages, reported handles, and a comment's
+  public text and host. Never a message, a reporter, a note, or an AI summary's text, page or
+  search. The privacy policy's processor line now says Resend carries these alerts.
+- **Automatic hold, Site Comments only:** 3 reporters whose accounts are active, unbanned, 7+
+  days old and not blocked by the author hold the comment until a person restores or removes it;
+  20 a day at most; logged in `ops_log` as `comments auto-hold`. Why not automatic removal or
+  bans: a brigade of old accounts could then silence someone for good; a hold is reversible and
+  bounded by the 24-hour review. Why not Messages: messages are private and encrypted.
+- **Rule 11:** the terms list 11 rules; `comments remove` and `ban` took 1 to 10 and 1 to 9.
+  Both take 1 to 11 now; a ban resting on a Messages report keeps 1 to 9 (10 and 11 are Site
+  Comments rules). No column has a range constraint, so no migration. The app's ban notice
+  names rules 1 to 9 and falls back to "Plain's rules" for 10 and 11 (app unchanged).
+- **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
+  the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.

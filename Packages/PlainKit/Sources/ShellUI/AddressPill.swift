@@ -2277,10 +2277,7 @@ private final class AddressField: UITextField, InlineCompletionField {
     /// reads as selected, as a completion does in Safari.
     private func applyCaret() {
         let hidden = holdsCaret || completion != nil
-        if hidden, tintColor != .clear {
-            selectionTint = tintColor
-            tintColor = .clear
-        }
+        if hidden, tintColor != .clear { tintColor = .clear }
         if !hidden, tintColor == .clear { tintColor = nil }
     }
 
@@ -2292,13 +2289,8 @@ private final class AddressField: UITextField, InlineCompletionField {
 
     override func tintColorDidChange() {
         super.tintColorDidChange()
-        if tintColor != .clear { selectionTint = tintColor }
         if completion != nil { styleCompletion() }
     }
-
-    /// The tint the field draws its caret and selection in, kept while the caret hides (its own
-    /// tint is then clear).
-    private var selectionTint: UIColor?
 
     /// Right after the text, in the field's font and ink on the selection's tint, cut at the field's
     /// end (never past it, never over the clear button).
@@ -2316,9 +2308,9 @@ private final class AddressField: UITextField, InlineCompletionField {
     private func styleCompletion() {
         completionLabel.font = font
         completionLabel.textColor = textColor
-        // The system's selection: the tint the field would have, lightly (its own is cleared
-        // while the caret hides).
-        let tint = selectionTint ?? Palette.accent
+        // The system's selection: Plain's accent (the shell's tint), lightly. Not the inherited
+        // tint: with the sheet up UIKit dims it to gray, and the completion read as inactive.
+        let tint = Palette.accent
         completionLabel.backgroundColor = tint.withAlphaComponent(FixedChoices.inlineCompletionHighlightAlpha)
     }
 }

@@ -32,11 +32,9 @@ New items go under "Open" or "New".
 - Device pass: the Paste button enabled (a link copied in another app), solid Lagoon with white
   text, on the Duo's outer screen; the simulator captures show it dimmed (inert fixture).
 
-- **Settings and AutoFill (2026-12-09, autofill-quiet design round 2, minor, pre-existing):** each
-  Settings row is its own card with a section gap after it, so related rows read apart and the SE
-  shows fewer of them; group them (Search Engine, Tab Layout, Archive Tabs; Appearance, Page
-  Appearance, App Icon). Page Appearance's "Off" doesn't say what is off; a clearer value name
-  ("As Made"?) is the fix, not a footer. At the SE's accessibility sizes the AutoFill rows' and
+- **Settings and AutoFill (2026-12-09, autofill-quiet design round 2, minor, pre-existing):** the
+  one-row cards and Page Appearance's "Off" are fixed on branch `settings-clean` (grouped cards;
+  "Original"). Left: at the SE's accessibility sizes the AutoFill rows' and
   Import summary's glyphs nearly touch their text. A saved card's chevron is darker than the
   other rows' (it is a drawn glyph in a Button, the others are NavigationLink's).
 ### iCloud sync (2026-12-03, sync lane reviews)

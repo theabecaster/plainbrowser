@@ -373,17 +373,41 @@ struct SheetSearchRow: View {
 struct ValueLabel: View {
     let title: String
     let value: String
+    /// The row's leading symbol (an SF Symbol name), or none.
+    let glyph: String?
 
-    init(_ title: String, value: String) {
+    init(_ title: String, value: String, glyph: String? = nil) {
         self.title = title
         self.value = value
+        self.glyph = glyph
     }
 
     var body: some View {
         LabeledContent {
             Text(value).foregroundStyle(.secondary)
         } label: {
-            Text(title)
+            if let glyph { SettingsLabel(title, glyph: glyph) } else { Text(title) }
+        }
+    }
+}
+
+/// A Settings row's name with its leading symbol: the row glyph of docs/ui-motion.md §2.2 (body
+/// size, regular, in the accent), as the Passport's rows draw theirs. The symbol only marks the
+/// row; VoiceOver reads the name.
+struct SettingsLabel: View {
+    let title: String
+    let glyph: String
+
+    init(_ title: String, glyph: String) {
+        self.title = title
+        self.glyph = glyph
+    }
+
+    var body: some View {
+        Label {
+            Text(title).foregroundStyle(Style.ink)
+        } icon: {
+            Image(systemName: glyph).foregroundStyle(Style.accent).accessibilityHidden(true)
         }
     }
 }

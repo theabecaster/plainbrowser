@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A way to view the Passport in Settings; Settings simpler (owner, 2026-12-09):** "I think
+  there should be a way in Settings to view Passport, it only makes sense. Simplify Settings,
+  don't remove features, just think about it and clean it up; seems a bit complex right now."
+  Built on branch `settings-clean`, for the next TestFlight once merged: the person leads
+  Settings (their picture, name and @username; signed out, "Messages" and the sign-in page's
+  line), and a tap opens the same Passport Messages opens. The eleven one-row cards are six
+  grouped cards (how you browse, how it looks, what Plain keeps, About, then Clear History and
+  Data alone at the end), each row with its glyph; Page Appearance's "Off" reads "Original".
+  Nothing was removed and nothing takes a tap more. docs/ui-reference.md, "Settings"; decision:
+  "Settings, simplified: the person first, rows in cards".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot

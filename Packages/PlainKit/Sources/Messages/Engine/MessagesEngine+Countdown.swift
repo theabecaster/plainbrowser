@@ -426,6 +426,7 @@ extension MessagesEngine {
                         arguments: [messageID]
                     ) else { continue }
                     let local = try Row.fetchOne(db, sql: "SELECT scheduled_for, fired, dismissed, suppressed FROM countdown_local WHERE key = ?", arguments: [read.key])
+                    let suppressedHere = try db.int("SELECT 1 FROM countdown_suppressed WHERE message_id = ?", [messageID]) != nil
                     let senderName = ShownName.of(name: m["display_name"], handle: (m["handle"] as String?) ?? "")
                     let isGroup = (c["kind"] as Int64) == 1
                     let hidden = marks.contains("\(c["server_id"] as String)/\(read.client.uuidString)")
@@ -450,8 +451,7 @@ extension MessagesEngine {
                         senderBlocked: (m["contact_state"] as Int64) == 2,
                         armed: (local?["scheduled_for"] as Int64?) != nil,
                         consumed: (local?["fired"] as Int64?) == 1 || tombstones.consumed.contains(read.key),
-                        suppressed: (local?["suppressed"] as Int64?) == 1
-                            || (try db.int("SELECT 1 FROM countdown_suppressed WHERE message_id = ?", [messageID])) != nil,
+                        suppressed: (local?["suppressed"] as Int64?) == 1 || suppressedHere,
                         dismissed: (local?["dismissed"] as Int64?) == 1 || tombstones.dismissed.contains(read.key)
                     )
                     input.messageID = read.client.uuidString

@@ -46,6 +46,8 @@ final class AddressFocusState {
     /// The open tabs the rows showed for the typed text (nil before typing): a fold that lands
     /// with other matches puts the rows right.
     var shownTabMatches: [OpenTabSearch.Candidate]?
+    /// The field's inline completion, made once the pill is wired (`installInlineCompletion`).
+    var completion: InlineCompletionController?
 }
 
 // MARK: - The focused field's content

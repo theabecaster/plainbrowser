@@ -25,20 +25,44 @@ final class SuggestionTests: XCTestCase {
 
         app.buttons["addressPill"].tap()
         XCTAssertTrue(field.waitFor(timeout: 2))
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'suggestion.'"))
         for letter in "Plain Test" {
             field.typeText(String(letter))
-            for index in 0..<rows.count {
-                let row = rows.element(boundBy: index)
-                guard row.exists, !row.frame.isEmpty else { continue }
-                XCTAssertTrue(row.isHittable, "row \(row.identifier) is not hittable after typing \"\(letter)\"")
-            }
+            // One snapshot per keystroke: the live engine's rows arrive from the network whenever
+            // it answers and change the count, so walking rows one query at a time failed on a row
+            // that left between two queries, not on a row that was in the way.
+            try assertRowsHittable(in: app, after: letter)
         }
         let row = app.buttons["Plain Test A"]
         XCTAssertTrue(row.waitFor(timeout: 5), "history suggestion for page A did not show")
         XCTAssertTrue(row.isHittable)
         row.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
+    }
+
+    /// Every suggestion row on screen in one snapshot is where a tap reaches it: on the window,
+    /// above the keyboard, and the topmost thing at its center (no other row over it).
+    private func assertRowsHittable(in app: XCUIApplication, after letter: Character) throws {
+        let root = try app.snapshot()
+        var rows: [XCUIElementSnapshot] = []
+        var keyboard: CGRect?
+        var stack = [root]
+        while let node = stack.popLast() {
+            if node.elementType == .keyboard { keyboard = node.frame }
+            if node.elementType == .button, node.identifier.hasPrefix("suggestion."), !node.frame.isEmpty {
+                rows.append(node)
+            }
+            stack.append(contentsOf: node.children)
+        }
+        let window = root.frame
+        for row in rows {
+            let center = CGPoint(x: row.frame.midX, y: row.frame.midY)
+            XCTAssertTrue(window.contains(center), "row \(row.identifier) is off screen after typing \"\(letter)\"")
+            if let keyboard {
+                XCTAssertFalse(keyboard.contains(center), "row \(row.identifier) is under the keyboard after typing \"\(letter)\"")
+            }
+            let covering = rows.filter { $0.identifier != row.identifier && $0.frame.contains(center) }
+            XCTAssertTrue(covering.isEmpty, "row \(row.identifier) overlaps \(covering.map(\.identifier)) after typing \"\(letter)\"")
+        }
     }
 
     /// After typing and clearing the field, the favorites are back under the (now empty) rows and

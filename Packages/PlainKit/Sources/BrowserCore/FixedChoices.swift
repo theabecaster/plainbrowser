@@ -727,6 +727,16 @@ public enum FixedChoices {
     /// One typed character means a site ("g" for github.com), not a word in a page title, so
     /// shorter input matches only addresses that start with it.
     public static let minTitleSearchLength = 2
+    /// The address field completes a site from the first typed character ("g" + "ithub.com"), as
+    /// Safari, Chrome and Firefox do: one letter already picks the top row, and the field and that
+    /// row name the same page (`InlineCompletion`). Backspace takes a completion away.
+    public static let inlineCompletionMinLength = 1
+    /// The drawn completion's highlight: the field's tint at this strength, as UIKit draws a text
+    /// selection, so it reads as selected text that the next key replaces.
+    public static let inlineCompletionHighlightAlpha = 0.25
+    /// How far (pt) the text's start may sit from the field's edge and still count as unscrolled
+    /// and laid out from the leading edge: the caret's own width and rounding, never a scroll.
+    public static let inlineCompletionEdgeSlack = 4.0
     /// Total rows in the suggestion list; fits above the keyboard on the Duo's outer screen.
     public static let maxAddressBarSuggestions = 8
     /// Open tabs the address bar offers as "Switch to Tab" rows while typing, nearest the field.

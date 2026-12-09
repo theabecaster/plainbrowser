@@ -453,6 +453,8 @@ extension BrowserViewController {
     /// searching; a second tap takes it back.
     func toggleBrowseArmed() {
         focusUI.browseArmed.toggle()
+        // Armed, Return browses: no completion may say otherwise.
+        if focusUI.browseArmed { focusUI.completion?.reset() }
         let option = focusUI.browseArmed ? "browseArm" : "browseDisarm"
         Signposts.signposter.emitEvent(Signposts.fieldOption, "\(option, privacy: .public)")
         Haptic.selection.play()

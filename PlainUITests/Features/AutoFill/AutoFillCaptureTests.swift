@@ -168,7 +168,7 @@ final class AutoFillCaptureTests: XCTestCase {
     /// a new card, a saved address opened, and a device with no passcode.
     func testCaptureSettingsStates() throws {
         var app = launchToSettings(seed: "")
-        XCTAssertTrue(app.buttons["autoFill.addCard"].waitFor(timeout: 3))
+        XCTAssertTrue(reveal(app.buttons["autoFill.addCard"], in: app))
         pause(0.6)
         attachEveryScreen("autofill-settings-empty")
         app.buttons["autoFill.addCard"].tap()
@@ -179,7 +179,7 @@ final class AutoFillCaptureTests: XCTestCase {
 
         app = launchToSettings(seed: "address,cards")
         let address = app.buttons["autoFill.address.Ada Lovelace"]
-        XCTAssertTrue(address.waitFor(timeout: 3))
+        XCTAssertTrue(reveal(address, in: app))
         address.tap()
         XCTAssertTrue(app.textFields["autoFill.field.givenName"].waitFor(timeout: 3))
         pause(0.8)
@@ -187,9 +187,18 @@ final class AutoFillCaptureTests: XCTestCase {
         app.terminate()
 
         app = launchToSettings(seed: "address", extra: ["-PlainAutoFillAuth", "none"])
-        XCTAssertTrue(app.buttons["autoFill.addCard"].waitFor(timeout: 3))
+        XCTAssertTrue(reveal(app.buttons["autoFill.addCard"], in: app))
         pause(0.6)
         attachEveryScreen("autofill-settings-no-passcode")
+    }
+
+    /// Scrolls Settings until `element` is on screen (the accessibility text sizes push rows down).
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        _ = element.waitFor(timeout: 3)
+        for _ in 0..<5 where !(element.exists && element.isHittable) {
+            app.otherElements["settingsSheet"].swipeUp()
+        }
+        return element.waitFor(timeout: 2) && element.isHittable
     }
 
     /// Plain with `seed` saved, on Settings > AutoFill, from the start screen.

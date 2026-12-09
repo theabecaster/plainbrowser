@@ -1,3 +1,7 @@
 /* A message push before the Notification Service Extension opens it, and whenever it cannot
    (docs/messages-api.md §13: alert.loc-key). It says nothing about the message. */
 "NEW_MESSAGE" = "New message";
+
+/* A countdown's Live Activity started by the server (tier B, docs/research/chat-timer-plan.md
+   §5.3: alert.loc-key). It names nothing: the card's words come from the phone. */
+"COUNTDOWN" = "Countdown";

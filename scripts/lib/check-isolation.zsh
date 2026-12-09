@@ -114,7 +114,9 @@ typeset -A allowed=(
   # AutoFill's store: `KeychainAutoFillStore.make` hands an isolated run the in-memory store. The
   # one launch that reaches the Keychain on purpose is the hardware probe (`AutoFillDeviceTests`,
   # test data only, removed afterwards).
-  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift|Storage/AutoFillStore.swift'
+  # The password store: `SystemPasswordKeychain` is internal to Storage and made only by
+  # `PasswordStore.make`, which hands an isolated run the in-memory Keychain.
+  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift|Storage/AutoFillStore.swift|Storage/Passwords/PasswordKeychain.swift'
   # The system hooks (docs/development.md, "Test isolation"): an isolated run keeps its own App
   # Group folder and never indexes Spotlight, reloads widgets, offers Handoff or updates Shortcuts.
   'CSSearchableIndex|deleteAllSavedUserActivities' 'SystemSync/SpotlightIndex.swift'

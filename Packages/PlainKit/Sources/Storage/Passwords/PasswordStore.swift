@@ -26,12 +26,16 @@ public struct ReplacedPassword: Sendable {
 /// - **A password leaves only for an unlock.** `password(for:using:)` and everything that lists,
 ///   changes or deletes take a `PasswordUnlock`, which only `unlock(_:reason:)` makes, after the
 ///   system said yes. The store keeps its own record of every unlock it made and checks against
-///   that: a fill's or a change's is for one login and is used up by its one call; the Passwords
-///   screen's lasts while it is used and dies with `lock()`.
+///   that: a fill's or a change's is for one login and is used up by its first use, right or
+///   wrong; the Passwords screen's lasts while it is used, up to a ceiling, and dies with `lock()`.
 /// - **Adding needs none, replacing does.** A new login tells nothing and destroys nothing. A
 ///   replaced password is kept one step back.
-/// - **No passcode, nothing.** Nothing is listed, read or written.
-/// - **Lists never read a password.** They ask the Keychain for accounts and dates only.
+/// - **No passcode, nothing.** Nothing is listed, read or written, and every unlock ends.
+/// - **Lists never read a password.** They ask the Keychain for accounts, dates and the format
+///   mark only.
+/// - **A login in a format this build can't read** is listed and can be deleted. It is never
+///   asked for, read, renamed or written over, and the Keychain call that changes an item is
+///   itself conditional on the format, so sync can't slip one in between a check and a write.
 ///
 /// Every call runs to its end on the store's own queue, one at a time, so a limit check and its
 /// write, or an unlock's check and its use, can't be split by another call. Nothing here touches
@@ -54,8 +58,18 @@ public final class PasswordStore: Sendable {
         }
 
         var grants: [UUID: Grant] = [:]
-        /// Goes up with every `lock()`: an ask that began before a lock ends in nothing.
+        /// Every ask from the moment it is made until its answer is in.
+        var asks: [UUID: any PasswordAsk] = [:]
+        /// Goes up with every lock: an ask that began before one ends in nothing.
         var generation = 0
+    }
+
+    /// What a call needs an unlock for.
+    private enum Need {
+        case read(LoginID)
+        case change(LoginID)
+        /// Only the Passwords screen's unlock will do.
+        case manage
     }
 
     init(
@@ -72,16 +86,21 @@ public final class PasswordStore: Sendable {
 
     #if canImport(Security) && canImport(LocalAuthentication)
     /// The store the app will use: the Keychain and the system's ask, except in an isolated test
-    /// run, which gets one in memory and never calls `SecItem*` or shows a system sheet.
-    /// `accessGroup` is the app's own Keychain group, never the one shared with the extensions.
-    public static func make(accessGroup: String, isolated: Bool = TestIsolation.isActive) -> PasswordStore {
-        if isolated { return inMemory() }
-        return PasswordStore(
-            keychain: SystemPasswordKeychain(attributes: PasswordKeychainAttributes(accessGroup: accessGroup)),
-            authenticator: DeviceOwnerAuthenticator()
-        )
+    /// run, which gets one in memory and never calls `SecItem*` or shows a system sheet,
+    /// whatever `isolated` says. `accessGroup` is the app's own Keychain group, never the one
+    /// shared with the extensions.
+    public static func make(accessGroup: String, isolated: Bool = false) -> PasswordStore {
+        let attributes = PasswordKeychainAttributes(accessGroup: accessGroup)
+        guard usesTheKeychain(isolated: isolated, isolationActive: TestIsolation.isActive) else { return inMemory() }
+        return PasswordStore(keychain: SystemPasswordKeychain(attributes: attributes), authenticator: DeviceOwnerAuthenticator())
     }
     #endif
+
+    /// Only when nobody asked for isolation and the launch is not an isolated one: a caller
+    /// can ask for more isolation, never for less.
+    static func usesTheKeychain(isolated: Bool, isolationActive: Bool) -> Bool {
+        !isolated && !isolationActive
+    }
 
     /// A store in memory: tests, previews and isolated runs.
     public static func inMemory(authenticator: any PasswordAuthenticating = ScriptedPasswordAuthenticator()) -> PasswordStore {
@@ -107,8 +126,21 @@ public final class PasswordStore: Sendable {
 
     // MARK: Keychain, on the queue
 
+    /// Ends every unlock and every ask. On the queue.
+    private func endEverything() {
+        for ask in state.asks.values { ask.cancel() }
+        state.asks.removeAll()
+        state.grants.removeAll()
+        state.generation += 1
+    }
+
+    /// First in every call that reads, writes or lists. A device whose passcode is gone keeps
+    /// no unlock from when it had one.
     private func requirePasscode() throws(PasswordStoreError) {
-        guard authenticator.canAuthenticate() else { throw .noPasscode }
+        guard authenticator.canAuthenticate() else {
+            endEverything()
+            throw .noPasscode
+        }
     }
 
     private func keychainCall<T>(_ call: () throws(PasswordKeychainError) -> T) throws(PasswordStoreError) -> T {
@@ -118,33 +150,47 @@ public final class PasswordStore: Sendable {
             switch error {
             case .duplicate: throw .exists
             case .notFound: throw .notFound
+            case .otherFormat: throw .newerFormat
             case .status(let status): throw .keychain(status)
             }
         }
     }
 
-    /// Every saved login the Keychain lists. An account this build did not write is left alone
+    /// Every saved login the Keychain lists, by the bytes of its account, so the order never
+    /// depends on how Swift compares strings. An account this build did not write is left alone
     /// and not shown.
     private func summaries() throws(PasswordStoreError) -> [SavedLoginSummary] {
         try keychainCall { () throws(PasswordKeychainError) in try keychain.rows() }.compactMap { row in
-            LoginID(account: row.account).map { SavedLoginSummary(id: $0, createdAt: row.createdAt, modifiedAt: row.modifiedAt) }
+            LoginID(account: row.account).map {
+                SavedLoginSummary(id: $0, createdAt: row.createdAt, modifiedAt: row.modifiedAt, isReadable: row.format == Int(PasswordValue.format))
+            }
         }
-        .sorted { ($0.site.key, $0.username) < ($1.site.key, $1.username) }
+        .sorted { $0.id.account.utf8.lexicographicallyPrecedes($1.id.account.utf8) }
     }
 
+    /// The listed login, which must be one this build can read: `.notFound`, `.newerFormat`.
+    /// Reads no value.
+    @discardableResult
+    private func readable(_ id: LoginID) throws(PasswordStoreError) -> SavedLoginSummary {
+        guard let found = try summaries().first(where: { $0.id == id }) else { throw .notFound }
+        guard found.isReadable else { throw .newerFormat }
+        return found
+    }
+
+    /// A login's value, read and checked. The data the Keychain hands back is the system's
+    /// buffer: it is dropped as soon as it is read, not wiped (a write would only wipe a copy).
     private func value(of id: LoginID) throws(PasswordStoreError) -> PasswordValue? {
-        guard var data = try keychainCall({ () throws(PasswordKeychainError) in try keychain.value(account: id.account) }) else {
+        guard let data = try keychainCall({ () throws(PasswordKeychainError) in try keychain.value(account: id.account) }) else {
             return nil
         }
-        defer { data.resetBytes(in: 0..<data.count) }
         return try PasswordValue(decoding: data)
     }
 
     // MARK: Unlocks, on the queue
 
-    /// Checks an unlock against the store's own record and uses it for `id` (nil: a call only
-    /// the Passwords screen makes). A one-time unlock is gone after this, whatever comes next.
-    private func use(_ unlock: PasswordUnlock, toRead id: LoginID? = nil, toChange changed: LoginID? = nil) throws(PasswordStoreError) {
+    /// Checks an unlock against the store's own record and uses it. A one-time unlock is gone
+    /// after this whatever it was shown for: a wrong use spends it too.
+    private func use(_ unlock: PasswordUnlock, for need: Need) throws(PasswordStoreError) {
         let now = uptime()
         state.grants = state.grants.filter { $0.value.expires > now }
         guard let grant = state.grants[unlock.token], grant.purpose == unlock.purpose else { throw .locked }
@@ -153,10 +199,10 @@ public final class PasswordStore: Sendable {
             state.grants[unlock.token]?.expires = min(now + .seconds(FixedChoices.passwordsManageUnlockLifetime), grant.ceiling)
         case .fill(let login):
             state.grants[unlock.token] = nil
-            guard let id, login == id, changed == nil else { throw .locked }
+            guard case .read(let id) = need, id == login else { throw .locked }
         case .change(let login):
             state.grants[unlock.token] = nil
-            guard let changed, login == changed, id == nil else { throw .locked }
+            guard case .change(let id) = need, id == login else { throw .locked }
         }
     }
 
@@ -168,19 +214,27 @@ public final class PasswordStore: Sendable {
     }
 
     /// The logins saved for exactly this site, by username: what the suggestion shows before
-    /// anyone is asked. Never a password.
+    /// anyone is asked. Never a password. Empty on a device with no passcode.
     public func logins(for site: PasswordSite) async throws(PasswordStoreError) -> [SavedLoginSummary] {
         try await run("site") { [self] () throws(PasswordStoreError) in
-            guard authenticator.canAuthenticate() else { return [] }
+            do throws(PasswordStoreError) {
+                try requirePasscode()
+            } catch {
+                return []
+            }
             return try summaries().filter { $0.site == site }
         }
     }
 
     /// Whether a typed password is new, saved already, or differs from the saved one. The saved
-    /// password is compared inside the store and never comes out.
+    /// password is compared inside the store and never comes out. `.invalid` for a password
+    /// Plain would not keep (so no offer is made that a Save would then refuse).
     public func saveState(of id: LoginID, password: SecretText) async throws(PasswordStoreError) -> LoginSaveState {
         try await run("state") { [self] () throws(PasswordStoreError) in
             try requirePasscode()
+            guard PasswordRules.canKeep(password) else { throw .invalid }
+            guard let listed = try summaries().first(where: { $0.id == id }) else { return .new }
+            guard listed.isReadable else { throw .newerFormat }
             guard let saved = try value(of: id) else { return .new }
             return saved.password == password ? .same : .differs
         }
@@ -192,37 +246,44 @@ public final class PasswordStore: Sendable {
         try await run("add") { [self] () throws(PasswordStoreError) in
             try requirePasscode()
             guard PasswordRules.canKeep(password) else { throw .invalid }
+            let saved = try summaries()
+            guard !saved.contains(where: { $0.id == id }) else { throw .exists }
             // The limit is on adding here. What another device added is never hidden or dropped.
-            guard try summaries().count < FixedChoices.passwordsLimit else { throw .full }
+            guard saved.count < FixedChoices.passwordsLimit else { throw .full }
             var data = PasswordValue(password: password).encoded()
-            defer { data.resetBytes(in: 0..<data.count) }
+            defer { PasswordValue.wipe(&data) }
             try keychainCall { () throws(PasswordKeychainError) in try keychain.add(account: id.account, value: data) }
         }
     }
 
     // MARK: The lock
 
-    /// Asks who is holding the phone and, on a yes, makes the unlock for `purpose`. A fill or a
-    /// change of a login that is not saved asks nobody. If the store locks while the system is
-    /// asking, the answer is thrown away.
+    /// Asks who is holding the phone and, on a yes, makes the unlock for `purpose`. Nobody is
+    /// asked for a login that is not saved or that this build can't read. If the store locks
+    /// at any point from here on, the ask is taken down (or never shows) and its answer is
+    /// thrown away.
     public func unlock(_ purpose: PasswordUnlock.Purpose, reason: String) async throws(PasswordStoreError) -> PasswordUnlock {
-        let generation = try await run("unlockCheck") { [self] () throws(PasswordStoreError) -> Int in
+        let askID = UUID()
+        let (generation, ask) = try await run("unlockCheck") { [self] () throws(PasswordStoreError) -> (Int, any PasswordAsk) in
             try requirePasscode()
             switch purpose {
             case .manage: break
-            case .fill(let id), .change(let id):
-                // Nobody is asked for a login that is gone, or one this build can't read
-                // (`.newerFormat`, `.damaged`): the ask would end in nothing.
-                guard try value(of: id) != nil else { throw .notFound }
+            case .fill(let id), .change(let id): try readable(id)
             }
-            return state.generation
+            // Held from before it starts: a lock that comes first stops it from ever showing.
+            let ask = authenticator.makeAsk()
+            state.asks[askID] = ask
+            return (state.generation, ask)
         }
-        try await authenticator.authenticate(reason: reason).get()
+        let answer = await ask.run(reason: reason)
         return try await run("unlock") { [self] () throws(PasswordStoreError) in
+            state.asks[askID] = nil
             guard state.generation == generation else { throw .cancelled }
+            try answer.get()
             try requirePasscode()
-            let unlock = PasswordUnlock.mint(purpose)
             let now = uptime()
+            state.grants = state.grants.filter { $0.value.expires > now }
+            let unlock = PasswordUnlock(purpose: purpose)
             let isManage = purpose == .manage
             let lifetime = isManage ? FixedChoices.passwordsManageUnlockLifetime : FixedChoices.passwordsFillUnlockLifetime
             let ceiling = isManage ? FixedChoices.passwordsManageUnlockCeiling : lifetime
@@ -231,13 +292,11 @@ public final class PasswordStore: Sendable {
         }
     }
 
-    /// Ends every unlock, used or not, and any ask still on screen: the Passwords screen closed,
-    /// or Plain left the foreground.
-    public func lock() async {
-        _ = try? await run("lock") { [state] in
-            state.grants.removeAll()
-            state.generation += 1
-        }
+    /// Ends every unlock, used or not, and takes down any ask: the Passwords screen closed, or
+    /// Plain left the foreground. Not `async`, so the scene's own callbacks can call it as they
+    /// are: it is in the store's queue when this returns, ahead of every call made after it.
+    public func lock() {
+        queue.async { [self] in endEverything() }
     }
 
     // MARK: With an unlock
@@ -245,8 +304,9 @@ public final class PasswordStore: Sendable {
     /// One login's password: for a fill's unlock of that login (once), or the Passwords screen's.
     public func password(for id: LoginID, using unlock: PasswordUnlock) async throws(PasswordStoreError) -> SecretText {
         try await run("read") { [self] () throws(PasswordStoreError) in
-            try use(unlock, toRead: id)
             try requirePasscode()
+            try use(unlock, for: .read(id))
+            try readable(id)
             guard let saved = try value(of: id) else { throw .notFound }
             return saved.password
         }
@@ -255,9 +315,9 @@ public final class PasswordStore: Sendable {
     /// The password a login had before its last change, if it had one.
     public func replacedPassword(for id: LoginID, using unlock: PasswordUnlock) async throws(PasswordStoreError) -> ReplacedPassword? {
         try await run("readPrevious") { [self] () throws(PasswordStoreError) in
-            guard unlock.purpose == .manage else { throw .locked }
-            try use(unlock)
             try requirePasscode()
+            try use(unlock, for: .manage)
+            try readable(id)
             guard let saved = try value(of: id) else { throw .notFound }
             return saved.previous.map { ReplacedPassword(password: $0.password, replacedAt: $0.replacedAt) }
         }
@@ -268,15 +328,16 @@ public final class PasswordStore: Sendable {
     /// writes nothing.
     public func replacePassword(of id: LoginID, with password: SecretText, using unlock: PasswordUnlock) async throws(PasswordStoreError) {
         try await run("replace") { [self] () throws(PasswordStoreError) in
-            if unlock.purpose == .manage { try use(unlock) } else { try use(unlock, toChange: id) }
             try requirePasscode()
+            try use(unlock, for: .change(id))
             guard PasswordRules.canKeep(password) else { throw .invalid }
             // A form this build can't read (`.newerFormat`, `.damaged`) is thrown here, before
-            // any write: never written over blind.
+            // any write, and the write itself matches only an item still in this format.
+            try readable(id)
             guard let saved = try value(of: id) else { throw .notFound }
             guard saved.password != password else { return }
             var data = PasswordValue(password: password, previous: (saved.password, today())).encoded()
-            defer { data.resetBytes(in: 0..<data.count) }
+            defer { PasswordValue.wipe(&data) }
             try keychainCall { () throws(PasswordKeychainError) in try keychain.replace(account: id.account, value: data) }
         }
     }
@@ -284,38 +345,35 @@ public final class PasswordStore: Sendable {
     /// Every saved login, by site then username: the Passwords screen's list. Never a password.
     public func allLogins(using unlock: PasswordUnlock) async throws(PasswordStoreError) -> [SavedLoginSummary] {
         try await run("list") { [self] () throws(PasswordStoreError) in
-            guard unlock.purpose == .manage else { throw .locked }
-            try use(unlock)
             try requirePasscode()
+            try use(unlock, for: .manage)
             return try summaries()
         }
     }
 
     /// Gives a login another username, in one Keychain write: the item changes its name in
     /// place, or nothing changes. `.exists` when another login already has that name on the
-    /// site; `.invalid` for a name Plain can't keep.
+    /// site; `.invalid` for a name Plain can't keep; `.notFound`, `.newerFormat` for a login
+    /// that is gone or that this build can't read, even when the name would not change.
     @discardableResult
     public func rename(_ id: LoginID, to username: String, using unlock: PasswordUnlock) async throws(PasswordStoreError) -> LoginID {
         try await run("rename") { [self] () throws(PasswordStoreError) in
-            guard unlock.purpose == .manage else { throw .locked }
-            try use(unlock)
             try requirePasscode()
+            try use(unlock, for: .manage)
+            try readable(id)
             guard let renamed = LoginID(site: id.site, username: username) else { throw .invalid }
             guard renamed != id else { return id }
-            // Only a login this build can read is renamed (`.newerFormat`, `.damaged` otherwise):
-            // a newer Plain may keep more in the item than this build knows to carry along.
-            guard try value(of: id) != nil else { throw .notFound }
             try keychainCall { () throws(PasswordKeychainError) in try keychain.rename(account: id.account, to: renamed.account) }
             return renamed
         }
     }
 
-    /// Deletes a login, here and (through iCloud Keychain) on the user's other devices.
+    /// Deletes a login, whatever its format, here and (through iCloud Keychain) on the user's
+    /// other devices.
     public func delete(_ id: LoginID, using unlock: PasswordUnlock) async throws(PasswordStoreError) {
         try await run("delete") { [self] () throws(PasswordStoreError) in
-            guard unlock.purpose == .manage else { throw .locked }
-            try use(unlock)
             try requirePasscode()
+            try use(unlock, for: .manage)
             guard try keychainCall({ () throws(PasswordKeychainError) in try keychain.delete(account: id.account) }) else {
                 throw .notFound
             }

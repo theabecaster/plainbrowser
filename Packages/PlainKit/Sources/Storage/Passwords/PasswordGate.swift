@@ -23,7 +23,7 @@ public enum PasswordStoreError: Error, Equatable, Sendable {
     /// As many as Plain keeps (`FixedChoices.passwordsLimit`). Saved logins are never dropped to
     /// make room, and one that arrived from another device past the limit stays.
     case full
-    /// An empty password, or a username or password longer than Plain keeps.
+    /// A password that is empty or not text, or a username or password longer than Plain keeps.
     case invalid
     /// A newer Plain wrote this login in a form this build can't read: it is listed, never
     /// filled, never written over.
@@ -38,8 +38,18 @@ public enum PasswordStoreError: Error, Equatable, Sendable {
 public protocol PasswordAuthenticating: Sendable {
     /// Whether iOS can ask at all: the device has a passcode.
     func canAuthenticate() -> Bool
-    /// Asks, showing `reason`. Blocks nothing: the answer comes when the person gave it.
-    func authenticate(reason: String) async -> Result<Void, PasswordStoreError>
+    /// One ask, not yet on screen. The store holds it from before it starts until its answer
+    /// is in, so a lock can take it down at any point in between.
+    func makeAsk() -> any PasswordAsk
+}
+
+/// One ask of who is holding the phone.
+public protocol PasswordAsk: Sendable {
+    /// Asks, showing `reason`. An ask that was cancelled, before or while it shows, answers
+    /// `.cancelled` and never anything better.
+    func run(reason: String) async -> Result<Void, PasswordStoreError>
+    /// Takes the ask down, or stops it from ever showing. From any thread.
+    func cancel()
 }
 
 /// What a password leaves the store for. Only the store makes one, only after the system said
@@ -58,75 +68,116 @@ public struct PasswordUnlock: Sendable, Hashable {
     public let purpose: Purpose
     let token: UUID
 
-    fileprivate init(purpose: Purpose) {
+    /// Internal: a value made outside the store names no grant and opens nothing.
+    init(purpose: Purpose) {
         self.purpose = purpose
         token = UUID()
-    }
-
-    /// The only place an unlock is made.
-    static func mint(_ purpose: Purpose) -> PasswordUnlock {
-        PasswordUnlock(purpose: purpose)
     }
 }
 
 /// The scripted stand-in for Face ID, for tests and isolated runs.
 public final class ScriptedPasswordAuthenticator: PasswordAuthenticating, @unchecked Sendable {
+    public typealias Hook = @Sendable () async -> Void
+
     private let lock = NSLock()
     private var hasPasscode: Bool
     private var answer: Result<Void, PasswordStoreError>
     private var asked: [String] = []
-    private var beforeAnswer: (@Sendable () async -> Void)?
+    private var cancels = 0
+    private var beforeAsk: Hook?
+    private var beforeAnswer: Hook?
 
     public init(hasPasscode: Bool = true, answer: Result<Void, PasswordStoreError> = .success(())) {
         self.hasPasscode = hasPasscode
         self.answer = answer
     }
 
-    /// Every reason asked with, in order.
+    /// Every reason an ask came on screen with, in order.
     public var asks: [String] { lock.withLock { asked } }
+    /// How many asks were cancelled, shown or not.
+    public var cancelledAsks: Int { lock.withLock { cancels } }
 
     public func set(hasPasscode: Bool) { lock.withLock { self.hasPasscode = hasPasscode } }
     public func set(answer: Result<Void, PasswordStoreError>) { lock.withLock { self.answer = answer } }
-    /// Runs while the ask is up, before the answer: what happens while Face ID is on screen.
-    public func set(beforeAnswer: (@Sendable () async -> Void)?) { lock.withLock { self.beforeAnswer = beforeAnswer } }
+    /// Runs after the store made the ask and before it comes on screen.
+    public func set(beforeAsk: Hook?) { lock.withLock { self.beforeAsk = beforeAsk } }
+    /// Runs while the ask is on screen, before its answer.
+    public func set(beforeAnswer: Hook?) { lock.withLock { self.beforeAnswer = beforeAnswer } }
 
     public func canAuthenticate() -> Bool { lock.withLock { hasPasscode } }
 
-    public func authenticate(reason: String) async -> Result<Void, PasswordStoreError> {
-        let (work, result): ((@Sendable () async -> Void)?, Result<Void, PasswordStoreError>) = lock.withLock {
-            asked.append(reason)
-            return (beforeAnswer, hasPasscode ? answer : .failure(.noPasscode))
+    public func makeAsk() -> any PasswordAsk { Ask(owner: self) }
+
+    private final class Ask: PasswordAsk, @unchecked Sendable {
+        private let owner: ScriptedPasswordAuthenticator
+        private let lock = NSLock()
+        private var cancelled = false
+
+        init(owner: ScriptedPasswordAuthenticator) {
+            self.owner = owner
         }
-        await work?()
-        return result
+
+        private var isCancelled: Bool { lock.withLock { cancelled } }
+
+        func cancel() {
+            let first = lock.withLock { () -> Bool in
+                defer { cancelled = true }
+                return !cancelled
+            }
+            if first { owner.lock.withLock { owner.cancels += 1 } }
+        }
+
+        func run(reason: String) async -> Result<Void, PasswordStoreError> {
+            await owner.lock.withLock { owner.beforeAsk }?()
+            if isCancelled { return .failure(.cancelled) }
+            let (hook, result): (Hook?, Result<Void, PasswordStoreError>) = owner.lock.withLock {
+                owner.asked.append(reason)
+                return (owner.beforeAnswer, owner.hasPasscode ? owner.answer : .failure(.noPasscode))
+            }
+            await hook?()
+            return isCancelled ? .failure(.cancelled) : result
+        }
     }
 }
 
 #if canImport(LocalAuthentication)
 /// The real ask: Face ID, Touch ID or Optic ID, else the passcode
-/// (`.deviceOwnerAuthentication`). A fresh context each time, so one yes is never used twice.
-public struct DeviceOwnerAuthenticator: PasswordAuthenticating {
-    public init() {}
-
-    public func canAuthenticate() -> Bool {
+/// (`.deviceOwnerAuthentication`). A fresh context for every ask, so one yes is never used twice.
+/// Internal: only `PasswordStore.make` hands it out, and never to an isolated test run.
+struct DeviceOwnerAuthenticator: PasswordAuthenticating {
+    func canAuthenticate() -> Bool {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
     }
 
-    public func authenticate(reason: String) async -> Result<Void, PasswordStoreError> {
-        let context = LAContext()
-        // No grace period: a Face ID from a moment ago (the unlock, another fill) does not count.
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        do {
-            let passed = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-            return passed ? .success(()) : .failure(.notAuthenticated)
-        } catch let error as LAError {
-            switch error.code {
-            case .userCancel, .systemCancel, .appCancel: return .failure(.cancelled)
-            case .passcodeNotSet: return .failure(.noPasscode)
-            default: return .failure(.notAuthenticated)
+    func makeAsk() -> any PasswordAsk { Ask() }
+
+    /// `LAContext` may be used and invalidated from any thread (Apple, LocalAuthentication).
+    private final class Ask: PasswordAsk, @unchecked Sendable {
+        private let context = LAContext()
+
+        init() {
+            // No grace period: a Face ID from a moment ago (the unlock, another fill) does not count.
+            context.touchIDAuthenticationAllowableReuseDuration = 0
+        }
+
+        /// The system's sheet comes down; a context invalidated before it showed never shows.
+        func cancel() {
+            context.invalidate()
+        }
+
+        func run(reason: String) async -> Result<Void, PasswordStoreError> {
+            do {
+                let passed = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+                return passed ? .success(()) : .failure(.notAuthenticated)
+            } catch let error as LAError {
+                switch error.code {
+                case .userCancel, .systemCancel, .appCancel, .invalidContext: return .failure(.cancelled)
+                case .passcodeNotSet: return .failure(.noPasscode)
+                default: return .failure(.notAuthenticated)
+                }
+            } catch {
+                return .failure(.notAuthenticated)
             }
-        } catch {
-            return .failure(.notAuthenticated)
         }
     }
 }

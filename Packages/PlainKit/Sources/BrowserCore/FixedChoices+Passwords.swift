@@ -35,8 +35,11 @@ extension FixedChoices {
     /// list locks by itself.
     public static let passwordsManageUnlockLifetime: TimeInterval = 300
     /// However often it is used, the Passwords screen's unlock never outlives this: the screen
-    /// asks again.
+    /// asks again. Fifteen minutes is longer than looking up or tidying a few logins takes, and
+    /// short enough that code calling the store in a loop can't hold one unlock open for good.
     public static let passwordsManageUnlockCeiling: TimeInterval = 900
     /// A copied password leaves the clipboard after this long, and never goes to other devices.
+    /// A minute is enough to switch to the app that needs it and paste; iOS's own Passwords
+    /// app and the common managers clear theirs within a minute or two.
     public static let passwordsClipboardLifetime: TimeInterval = 60
 }

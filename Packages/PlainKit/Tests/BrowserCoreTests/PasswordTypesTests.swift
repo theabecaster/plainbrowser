@@ -62,6 +62,29 @@ struct PasswordSiteTests {
         #expect(key("https://[fe80::1%25en0]/") == nil)
     }
 
+    @Test func oneIPv6AddressIsOneSiteHoweverItIsWritten() {
+        let spellings = ["https://[2001:db8::1]/", "https://[2001:0db8::1]/", "https://[2001:db8:0:0:0:0:0:1]/", "https://[2001:DB8::1]/"]
+        #expect(Set(spellings.map(key)) == ["https://[2001:db8::1]"])
+    }
+
+    @Test func colonsAndHexAreNotAnAddress() {
+        for address in ["https://[:::]/", "https://[dead:beef]/", "https://[1.2.3.4:5]/", "https://[::1/", "https://[]/"] {
+            #expect(key(address) == nil, "\(address)")
+        }
+    }
+
+    @Test func aPortThatIsNotAPortIsNoSite() {
+        for address in ["https://example.com:0/", "https://example.com:65536/", "https://example.com:99999999999999999999/", "https://example.com:-1/", "https://example.com:8x/"] {
+            #expect(key(address) == nil, "\(address)")
+        }
+        #expect(key("https://example.com:65535/") == "https://example.com:65535")
+    }
+
+    @Test func anEmptyUserNameInTheAddressIsStillAUserName() {
+        #expect(key("https://@example.com/") == nil)
+        #expect(key("https://:@example.com/") == nil)
+    }
+
     @Test func aKeyComesBackAsTheSameSite() throws {
         for address in ["https://example.com", "https://example.com:8443", "https://xn--bcher-kva.example"] {
             let site = try #require(URL(string: address).flatMap(PasswordSite.init(url:)))
@@ -92,7 +115,8 @@ struct LoginIDTests {
     }
 
     @Test func spacesAroundAUsernameAreNotPartOfIt() throws {
-        #expect(LoginID(site: site, username: "  ada \n") == LoginID(site: site, username: "ada"))
+        #expect(LoginID(site: site, username: "  ada \u{A0}") == LoginID(site: site, username: "ada"))
+        #expect(LoginID(site: site, username: "  ada ") != nil)
         // Inside, they are.
         #expect(LoginID(site: site, username: "ada lovelace")?.username == "ada lovelace")
     }
@@ -116,6 +140,25 @@ struct LoginIDTests {
         for name in ["ada\u{1F}x", "ada\nx", "ada\tx", "ada\u{0}x", "ada\u{7F}", "ada\u{85}x", "ada\u{2028}x"] {
             #expect(LoginID(site: site, username: name) == nil)
         }
+        // At the edges too: a tab or a line break is not a space to trim away.
+        for name in ["\tada", "ada\n", "\u{2028}ada", "ada\r\n"] {
+            #expect(LoginID(site: site, username: name) == nil)
+        }
+    }
+
+    @Test func aDirectionOverrideIsNoUsername() {
+        // "ada" then a right-to-left override: the offer would show the rest backwards.
+        for name in ["ada\u{202E}moc.elpmaxe@", "\u{2066}ada", "ada\u{200F}", "ada\u{61C}x"] {
+            #expect(LoginID(site: site, username: name) == nil)
+        }
+    }
+
+    @Test func aUsernameThatStartsWithACombiningMarkStillSplits() throws {
+        // Swift would join the mark to the separator and see no separator at all.
+        let id = try #require(LoginID(site: site, username: "\u{301}x"))
+        let back = try #require(LoginID(account: id.account))
+        #expect(back == id)
+        #expect(Array(back.username.unicodeScalars) == Array("\u{301}x".unicodeScalars))
     }
 
     @Test func aUsernamePastTheLimitIsRefusedNotCut() {
@@ -171,6 +214,23 @@ struct SecretTextTests {
         #expect(SecretText(utf8: [0xFF, 0xFE, 0x41]).reveal() == nil)
     }
 
+    @Test func aReadKeepsTheSecretAliveUntilItIsDone() {
+        // The only reference is the temporary: the buffer must not be wiped under the read.
+        for _ in 0..<200 {
+            #expect(SecretText("correct horse battery staple").reveal() == "correct horse battery staple")
+            #expect(SecretText("correct horse") == SecretText("correct horse"))
+            #expect(SecretText("abc").withBytes { Array($0) } == [0x61, 0x62, 0x63])
+        }
+    }
+
+    @Test func textIsToldFromBytesWithoutMakingAString() {
+        #expect(SecretText("pässwörd ✓ 🔑").isValidUTF8)
+        #expect(SecretText("").isValidUTF8)
+        for bytes: [UInt8] in [[0xFF], [0xC3], [0xE2, 0x82], [0xC0, 0x80], [0xED, 0xA0, 0x80], [0x61, 0x80]] {
+            #expect(!SecretText(utf8: bytes).isValidUTF8)
+        }
+    }
+
     @Test func equalityIsByBytes() {
         #expect(SecretText("abc") == SecretText("abc"))
         #expect(SecretText("abc") != SecretText("abd"))
@@ -185,5 +245,7 @@ struct SecretTextTests {
         #expect(PasswordRules.canKeep(SecretText("x")))
         #expect(PasswordRules.canKeep(SecretText(String(repeating: "x", count: limit))))
         #expect(!PasswordRules.canKeep(SecretText(String(repeating: "x", count: limit + 1))))
+        // Bytes that are not text are no password.
+        #expect(!PasswordRules.canKeep(SecretText(utf8: [0x61, 0xFF])))
     }
 }

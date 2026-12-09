@@ -5,17 +5,19 @@ import Foundation
 public struct LoginID: Hashable, Sendable {
     public let site: PasswordSite
     /// As typed, without the spaces around it (a keyboard adds one after an address, and no
-    /// site means it), and otherwise scalar for scalar: no case folding and no Unicode
+    /// site means it; a tab or a line break is not a space and is refused like any control
+    /// character), and otherwise scalar for scalar: no case folding and no Unicode
     /// normalization, because what is filled must be what the site was given when the login
     /// was made. Empty for a site that asks for a password alone.
     public let username: String
 
     /// Nil when the username can't be kept: longer than `FixedChoices.passwordsUsernameMaxBytes`,
-    /// or with a control character in it (a line break, a tab, the separator the store uses).
+    /// with a control character in it (a line break, a tab, the separator the store uses), or
+    /// with a direction override, which would let one name read as another where it is shown.
     public init?(site: PasswordSite, username: String) {
-        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = username.trimmingCharacters(in: Self.spaces)
         guard trimmed.utf8.count <= FixedChoices.passwordsUsernameMaxBytes else { return nil }
-        guard !trimmed.unicodeScalars.contains(where: Self.isControl) else { return nil }
+        guard !trimmed.unicodeScalars.contains(where: { Self.isControl($0) || Self.isDirectionOverride($0) }) else { return nil }
         self.site = site
         self.username = trimmed
     }
@@ -38,15 +40,32 @@ public struct LoginID: Hashable, Sendable {
 
     /// The login an account names, or nil for anything this type did not write.
     public init?(account: String) {
-        guard let cut = account.range(of: Self.separator) else { return nil }
-        guard let site = PasswordSite(key: String(account[..<cut.lowerBound])) else { return nil }
-        guard let id = LoginID(site: site, username: String(account[cut.upperBound...])),
-              id.account.unicodeScalars.elementsEqual(account.unicodeScalars)
+        // Cut at the scalar, not the character: a username may start with a combining mark,
+        // which Swift would join to the separator and then find no separator at all.
+        let scalars = account.unicodeScalars
+        guard let cut = scalars.firstIndex(of: Self.separatorScalar) else { return nil }
+        guard let site = PasswordSite(key: String(scalars[..<cut])) else { return nil }
+        guard let id = LoginID(site: site, username: String(scalars[scalars.index(after: cut)...])),
+              id.account.unicodeScalars.elementsEqual(scalars)
         else { return nil }
         self = id
     }
 
-    static let separator = "\u{1F}"
+    static let separatorScalar: Unicode.Scalar = "\u{1F}"
+    static let separator = String(separatorScalar)
+
+    /// Spaces only (Unicode's space separators): a tab is a control character.
+    private static let spaces: CharacterSet = {
+        var set = CharacterSet.whitespaces
+        set.remove(charactersIn: "\t")
+        return set
+    }()
+
+    private static func isDirectionOverride(_ scalar: Unicode.Scalar) -> Bool {
+        // The embeddings, overrides and isolates, the two marks, and the Arabic letter mark.
+        (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value)
+            || scalar.value == 0x200E || scalar.value == 0x200F || scalar.value == 0x061C
+    }
 
     private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
         // C0, DEL, C1, and the line and paragraph separators.
@@ -59,21 +78,25 @@ public struct SavedLoginSummary: Hashable, Sendable, Identifiable {
     public let id: LoginID
     public let createdAt: Date
     public let modifiedAt: Date
+    /// False for a login a newer Plain wrote in a form this build can't read: it is listed, and
+    /// can be deleted, and nothing else.
+    public let isReadable: Bool
 
-    public init(id: LoginID, createdAt: Date, modifiedAt: Date) {
+    public init(id: LoginID, createdAt: Date, modifiedAt: Date, isReadable: Bool = true) {
         self.id = id
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
+        self.isReadable = isReadable
     }
 
     public var site: PasswordSite { id.site }
     public var username: String { id.username }
 }
 
-/// Whether a password may be kept at all: not empty, and no longer than
+/// Whether a password may be kept at all: text (UTF-8), not empty, and no longer than
 /// `FixedChoices.passwordsPasswordMaxBytes`. Nothing is ever cut to fit.
 public enum PasswordRules {
     public static func canKeep(_ password: SecretText) -> Bool {
-        !password.isEmpty && password.byteCount <= FixedChoices.passwordsPasswordMaxBytes
+        !password.isEmpty && password.byteCount <= FixedChoices.passwordsPasswordMaxBytes && password.isValidUTF8
     }
 }

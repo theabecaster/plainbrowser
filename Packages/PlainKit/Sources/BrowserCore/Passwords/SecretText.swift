@@ -9,7 +9,9 @@ import Foundation
 /// What this can't do: a `String` made from it (by `reveal()`, or the one it was made from) is
 /// Swift's to free, and is not zeroed.
 public final class SecretText: @unchecked Sendable {
-    // Written once in init, zeroed in deinit, read-only in between: safe to share.
+    // Written once in init, zeroed in deinit, read-only in between: safe to share. Every read
+    // holds `self` until it is done (`withExtendedLifetime`): the buffer is a plain pointer, and
+    // without that the last reference could be let go, and the bytes wiped, mid-read.
     private let storage: UnsafeMutableRawBufferPointer
 
     public init(utf8 bytes: some Collection<UInt8>) {
@@ -18,12 +20,13 @@ public final class SecretText: @unchecked Sendable {
     }
 
     public convenience init(_ text: String) {
-        self.init(utf8: Array(text.utf8))
+        // Straight from the string's own bytes: no array of them in between to free unwiped.
+        self.init(utf8: text.utf8)
     }
 
     deinit {
-        // Volatile writes: the optimizer may not drop them as dead stores before the free.
-        if let base = storage.baseAddress {
+        // `memset_s` is never dropped as a dead store before the free.
+        if let base = storage.baseAddress, storage.count > 0 {
             memset_s(base, storage.count, 0, storage.count)
         }
         storage.deallocate()
@@ -34,25 +37,42 @@ public final class SecretText: @unchecked Sendable {
 
     /// The bytes, for as long as `body` runs. Don't let them out.
     public func withBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
-        try body(UnsafeRawBufferPointer(storage))
+        try withExtendedLifetime(self) { try body(UnsafeRawBufferPointer(storage)) }
+    }
+
+    /// Whether the bytes are text at all. Checked in place: no `String` is made to find out.
+    public var isValidUTF8: Bool {
+        withBytes { bytes in
+            var iterator = bytes.makeIterator()
+            var decoder = UTF8()
+            while true {
+                switch decoder.decode(&iterator) {
+                case .scalarValue: continue
+                case .emptyInput: return true
+                case .error: return false
+                }
+            }
+        }
     }
 
     /// The text itself: for the one fill call and the shown field, nowhere else. Nil when the
     /// bytes are not UTF-8 (a damaged item): never a best guess.
     public func reveal() -> String? {
-        String(bytes: UnsafeRawBufferPointer(storage), encoding: .utf8)
+        withBytes { String(bytes: $0, encoding: .utf8) }
     }
 }
 
 extension SecretText: Equatable {
-    /// Constant time for equal lengths, so a comparison never tells how many bytes matched.
+    /// Constant time for equal lengths (`timingsafe_bcmp`), so a comparison never tells how
+    /// many bytes matched.
     public static func == (left: SecretText, right: SecretText) -> Bool {
-        guard left.storage.count == right.storage.count else { return false }
-        var difference: UInt8 = 0
-        for index in 0..<left.storage.count {
-            difference |= left.storage[index] ^ right.storage[index]
+        left.withBytes { one in
+            right.withBytes { other in
+                guard one.count == other.count else { return false }
+                guard let first = one.baseAddress, let second = other.baseAddress, one.count > 0 else { return true }
+                return timingsafe_bcmp(first, second, one.count) == 0
+            }
         }
-        return difference == 0
     }
 }
 

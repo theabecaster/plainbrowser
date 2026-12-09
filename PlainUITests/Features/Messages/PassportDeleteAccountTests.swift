@@ -30,7 +30,12 @@ final class PassportDeleteAccountTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[Self.loss].firstMatch.waitFor(timeout: 5), "Delete Account did not ask first")
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Delete Account", "passportDelete")).firstMatch
         XCTAssertTrue(confirm.waitFor(timeout: 3), "the confirmation has no Delete Account")
-        confirm.tap()
+        // A tap while the dialog is still arriving can miss: tap until it has gone.
+        for _ in 0..<3 where app.staticTexts[Self.loss].firstMatch.exists {
+            if confirm.isHittable { confirm.tap() }
+            _ = app.staticTexts[Self.loss].firstMatch.waitForNonExistence(timeout: 2)
+        }
+        XCTAssertFalse(app.staticTexts[Self.loss].firstMatch.exists, "the confirmation's Delete Account did not answer")
     }
 
     private func codeAlert(_ app: XCUIApplication, timeout: TimeInterval = 8) -> XCUIElement {
@@ -145,7 +150,7 @@ final class PassportDeleteAccountTests: XCTestCase {
     func testOfflineSaysSoAndStaysUsable() {
         let app = launch("delete-offline")
         confirmDelete(app)
-        let line = app.staticTexts["passportLeaveLine"]
+        let line = app.descendants(matching: .any)["passportLeaveLine"].firstMatch
         XCTAssertTrue(line.waitFor(timeout: 8), "no line after the code could not be sent")
         let delete = app.buttons["passportDelete"]
         XCTAssertTrue(delete.isEnabled, "Delete Account stayed disabled after a failure")

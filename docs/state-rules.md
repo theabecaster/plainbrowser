@@ -1205,3 +1205,20 @@ Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRul
 | Settings > AutoFill (row valued "1 address, 2 cards", empty with nothing saved) | Always | A switch |
 | Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed; with no passcode one line under it says "Set a passcode to save cards." (the section's only line) | A footer that explains (where cards live, what syncs, Face ID, the security code): Settings > AutoFill has none |
 | A card's row | Brand, last four, "Expires 03/29" or "Expired 03/24". A tap asks, then opens the card | The number in the list |
+
+## Messages: Plain Team's chat (2026-12-09, team-friend-design)
+
+Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
+
+| Control | Shows when | Notes |
+|---|---|---|
+| "Automatic answers" under the name | always in Plain Team's chat | "Answers with AI" once the person said yes and the server allows cloud answers |
+| "Automatic" / "Abe" under a run | under the last message of each run of Plain Team's automatic answers / Abe's own words | only while Plain Team's key is the shipped one; never under the person's own questions |
+| Composer | always (not read-only) | "Ask about Plain…"; no + button, no link cards, no typing signal |
+| Place card (Open ›) | an answer that names a place this build has | "Open a page first.", "Not on this page.", "Sign in to Messages first." or "Not available here." in place of Open when it can't open now; checked again at the tap |
+| Send to Abe card | a problem with no article, "tell Abe", not sure, a problem with an article (after it), the cloud's `offer: report` | Edit and Send to Abe while ready; "Sending…" until the server takes it, then "Sent" |
+| Consent card | the first question that would go to the cloud, and AI Answers turned on in Info | No Thanks and Continue until answered, then "AI Answers: On/Off" |
+| Message menu | any message in this chat | Copy only: no reply, reaction, swipe or tapback |
+| Info: AI Answers | once the person answered the consent card | Off stops sending at once; On shows the card again first |
+| Info: Hide Media | never in this chat | nothing in it to hide |
+| Send in Plain, the share sheet | never list Plain Team | |

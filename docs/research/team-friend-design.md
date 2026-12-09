@@ -1396,8 +1396,8 @@ to Plain Team's devices, no copy to the sender's other devices; strict JSON of p
 | `team_consent` | `v` 1, `provider`, `card_v` (int), `state` (`yes`, `no`, `off`), `epoch` (int) |
 
 **Messages from Plain Team** are `text` bodies with a `team` member:
-`{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;
-every member but `v`, `by` and `kind` optional. `by: owner` shows as "Abe". `offer: report` asks the
+`{"v":1,"by":"assistant"|"owner","kind":"welcome"|"answer"|"reply"|"fixed"|"notice","place":"<catalog id>","in_reply_to":"<team_q or team_report id>","fixed_in":<build>,"offer":"report"}`;
+every member but `v`, `by` and `kind` optional (`notice`: a fixed line from the bot, such as a daily limit). `by: owner` shows as "Abe". `offer: report` asks the
 app to show the Send to Abe card (built on the phone from the person's own words) under the
 answer. The text always reads right without the member (older builds ignore it).
 

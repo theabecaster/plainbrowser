@@ -13470,8 +13470,10 @@ code ever read: the share was lost after 7 days. It could not keep a page at all
 - **Old Save for Later records are picked up.** `Messages/Handoff/saved-*/record.json` from shipped
   builds become Reading List items, whatever their age (Messages' import stopped sweeping them
   after 7 days, so nothing deletes them first). A note with a link in it saves that link, with the
-  whole note as the item's excerpt. A note with no link has no place in Plain: it is left in its
-  folder, never deleted by this import (owner to decide whether it should be).
+  whole note as the item's excerpt. Several notes for one page are merged, oldest first, never
+  overwritten; a note that is already a whole paragraph of the excerpt is not added again. A note
+  with no link has no place in Plain: it is left in its folder, never deleted by this import
+  (owner, 2026-12-09).
 - **While someone is picked, a send is under way or waits for Try Again, the tiles are off:**
   keeping the page closes the sheet, which would silently drop the picks.
 - **Left out: Open in Plain.** iOS gives a share extension no way to open its own app

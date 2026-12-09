@@ -41,22 +41,46 @@ public actor ShareSaveImport {
         var stored = 0
         repeat {
             again = false
-            for pending in inbox.pending(now: now()) where await store(pending.save, in: database) {
-                inbox.remove(pending)
-                stored += 1
+            for batch in Self.batches(inbox.pending(now: now())) where await store(batch, in: database) {
+                batch.forEach(inbox.remove)
+                stored += batch.count
             }
         } while again
         return stored
     }
 
-    /// True once the database has it.
-    private func store(_ save: ShareSave, in database: AppDatabase) async -> Bool {
-        switch save.place {
+    /// The saves in the order they were made, one batch each; a page's reading list saves are one
+    /// batch, at its last, so its notes go in together and in time order (several shipped Save
+    /// for Later notes for one page).
+    static func batches(_ pending: [ShareSaveInbox.Pending]) -> [[ShareSaveInbox.Pending]] {
+        var batches: [[ShareSaveInbox.Pending]] = []
+        var page: [URL: Int] = [:]
+        for item in pending {
+            guard item.save.place == .readingList else {
+                batches.append([item])
+                continue
+            }
+            if let index = page[item.save.url] {
+                batches[index].append(item)
+            } else {
+                page[item.save.url] = batches.count
+                batches.append([item])
+            }
+        }
+        return batches
+    }
+
+    /// True once the database has the batch (oldest first, all one page's when more than one).
+    private func store(_ batch: [ShareSaveInbox.Pending], in database: AppDatabase) async -> Bool {
+        guard let last = batch.last?.save else { return true }
+        switch last.place {
         case .readingList:
             // The check and the save in one write (`keepShared`): a replay changes nothing.
-            return (try? await database.keepShared(url: save.url, title: save.title, excerpt: save.note, at: save.savedAt)) != nil
+            let title = batch.reversed().lazy.compactMap { $0.save.title?.isEmpty == false ? $0.save.title : nil }.first
+            let notes = batch.compactMap(\.save.note)
+            return (try? await database.keepShared(url: last.url, title: title, notes: notes, at: last.savedAt)) != nil
         case .favorites:
-            return (try? await database.addFavorite(url: save.url, title: save.title)) != nil
+            return (try? await database.addFavorite(url: last.url, title: last.title)) != nil
         }
     }
 }

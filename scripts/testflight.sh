@@ -63,6 +63,14 @@ NOTES=$(<$NOTES_FILE)
 "${0:A:h}/../tools/autoconsent/check.sh" || true
 # The commit being released should have a green tier-2 result (docs/testing.md). A warning only.
 "${0:A:h}/check.sh" --status HEAD || true
+# Plain Team's help ships only once the lead has read what changed in it since the last TestFlight
+# build (scripts/help-build.sh --diff, then --approve; docs/research/team-friend-design.md §5.2).
+# Xcode Cloud archives the committed bundle unstamped, so for it an article not out yet also stops.
+if (( ! SKIP_UPLOAD )); then
+  help_gate=(--gate); [[ $WHERE != local ]] && help_gate+=(--cloud)
+  "${0:A:h}/help-build.sh" $help_gate \
+    || die "the help changed and is not approved: scripts/help-build.sh --diff, then --approve"
+fi
 
 for v in ASC_KEY_ID ASC_ISS TESTFLIGHT_APP_ID TESTFLIGHT_GROUP_ID; do
   [[ -n ${(P)v:-} ]] || die "$v is not set (environment or scripts/local.env)"
@@ -233,6 +241,8 @@ if [[ $WHERE == cloud ]]; then
   [[ $BUILT == $(git rev-parse HEAD) ]] \
     || die "run $RUN built ${BUILT/unknown/an unreported commit}, not HEAD; build $BUILD went to no group"
   say "Xcode Cloud uploaded build $BUILD"
+  "${0:A:h}/help-build.sh" --bot $BUILD && say "the bot's help for build $BUILD: tools/plain-friends/help/help-$BUILD.json (commit it)" \
+    || say "note: could not write the bot's help for build $BUILD (scripts/help-build.sh --bot $BUILD)"
   git tag "tf/$BUILD" HEAD && git push -q origin "tf/$BUILD" || say "note: could not tag tf/$BUILD"
   rm -rf $OUT
 elif (( ! SKIP_UPLOAD )); then
@@ -252,12 +262,21 @@ elif (( ! SKIP_UPLOAD )); then
   <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 EOF
+  # The archive gets the help stamped with this build (articles not out yet left out), and the bot
+  # gets its copy; the committed dev bundle comes back after the archive, whatever happens.
+  HELP_JSON=Packages/PlainKit/Sources/FeatureUI/Resources/help.json
+  cp $HELP_JSON $OUT/help.json.dev
+  restore_help() { [[ -f $OUT/help.json.dev ]] && mv -f $OUT/help.json.dev $HELP_JSON; return 0; }
+  trap restore_help EXIT
+  trap 'restore_help; exit 130' INT TERM
+  "${0:A:h}/help-build.sh" --build $BUILD || die "could not stamp the help for build $BUILD"
   xcodegen generate --quiet
   say "archiving (log: $OUT/archive.log)"
   xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Release -destination 'generic/platform=iOS' \
       -archivePath $OUT/Plain.xcarchive -derivedDataPath build/device "${AUTH[@]}" \
       CURRENT_PROJECT_VERSION=$BUILD archive > $OUT/archive.log 2>&1 \
     || { grep -E 'error:' $OUT/archive.log | sort -u | head -20; die "archive failed"; }
+  restore_help; trap - EXIT INT TERM
   say "uploading (log: $OUT/upload.log)"
   xcodebuild -exportArchive -archivePath $OUT/Plain.xcarchive -exportOptionsPlist $OUT/ExportOptions.plist \
       -exportPath $OUT/export "${AUTH[@]}" > $OUT/upload.log 2>&1 \
@@ -265,6 +284,7 @@ EOF
   rm -rf $OUT/Plain.xcarchive $OUT/export
   # The tag marks what each build contains, so the next build's notes start from it.
   git tag "tf/$BUILD" HEAD && git push -q origin "tf/$BUILD" || say "note: could not tag tf/$BUILD"
+  say "the bot's help for build $BUILD: tools/plain-friends/help/help-$BUILD.json (commit it)"
 fi
 
 ID="" ST=""

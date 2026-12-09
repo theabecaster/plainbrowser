@@ -184,7 +184,9 @@ let package = Package(
             dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "MessagesCore", "Nearby"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
-            resources: [.copy("Resources/AppIcons")],
+            // help.json: Plain Team's help, compiled from docs/help by scripts/help-build.sh
+            // (docs/research/team-friend-design.md §18). Read off the main thread when the chat opens.
+            resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json")],
             swiftSettings: mainActorByDefault
         ),
 

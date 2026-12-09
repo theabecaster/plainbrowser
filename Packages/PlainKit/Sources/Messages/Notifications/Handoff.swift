@@ -497,13 +497,16 @@ public enum ShareTargets {
     /// Accepted conversations whose people this device trusts, in the snapshot's order (the app
     /// writes the most recently active first and leaves out the oldest when the file is full).
     /// Fail closed (protocol §14): a DM whose contact is missing, blocked or `changed` is left out.
-    public static func all(_ snapshot: TrustSnapshot) -> [ShareTarget] {
+    /// `plainTeam`: Plain Team's account on this server, left out: nothing reaches it by the share
+    /// sheet (docs/research/team-friend-design.md §2.1).
+    public static func all(_ snapshot: TrustSnapshot, plainTeam: String? = nil) -> [ShareTarget] {
         snapshot.conversations.compactMap { c -> ShareTarget? in
             guard c.state == .accepted else { return nil }
             let others = c.members.filter { $0.account != snapshot.accountID }.compactMap { snapshot.contact($0.account) }
             switch c.kind {
             case .dm:
                 guard let peer = others.first, others.count == 1, !peer.blocked, peer.keyState != .changed else { return nil }
+                if let plainTeam, peer.accountID.uuidString.lowercased() == plainTeam.lowercased() { return nil }
                 let name = ShownName.of(name: peer.name, handle: peer.handle)
                 return ShareTarget(
                     id: c.id, title: name, detail: "@" + peer.handle, avatar: peer.avatar ?? c.avatar, isGroup: false,
@@ -721,7 +724,9 @@ public struct ShareSession: Sendable {
         guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return .signedOut }
         if let ended = ended(session) { return .ended(ended) }
         guard let snapshot = environment.files.snapshot(secrets: secrets, session: session) else { return .signedOut }
-        return .ready(ShareTargets.all(snapshot).map { target in
+        let server = FixedChoices.MessagesServer.allCases.first { $0.apiBaseURL == environment.api }
+        let plainTeam = server.flatMap(FixedChoices.plainTeam(for:))?.accountID
+        return .ready(ShareTargets.all(snapshot, plainTeam: plainTeam).map { target in
             var target = target
             target.session = session
             return target

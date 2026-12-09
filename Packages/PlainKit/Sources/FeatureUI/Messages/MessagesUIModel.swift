@@ -76,6 +76,8 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Hide Media: every photo, video, file and link here is covered until shown
     /// (docs/state-rules.md, "Messages: hidden messages").
     public var hidesMedia = false
+    /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
+    public var isHelpChat = false
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -561,8 +563,6 @@ public protocol MessagesUIModel: AnyObject {
     /// Plain Team's help chat when `conversation` is the chat with Plain Team (design §2), else
     /// nil: then it is an ordinary conversation.
     func team(in conversation: UUID) -> TeamChat?
-    /// Where a help card opens its place, and what it shows (`HelpPlaceOpening`, the shell).
-    var helpPlaces: (any HelpPlaceOpening)? { get }
 }
 
 extension ChatQuote {
@@ -590,7 +590,6 @@ extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
     public var requested: [ChatPerson] { [] }
     public func team(in conversation: UUID) -> TeamChat? { nil }
-    public var helpPlaces: (any HelpPlaceOpening)? { nil }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }

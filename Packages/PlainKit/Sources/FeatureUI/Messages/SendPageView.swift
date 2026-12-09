@@ -21,7 +21,8 @@ nonisolated enum SendPicker {
     /// up: here the order is who the user talks to now). Not a group this account left or can't
     /// verify.
     static func order(_ conversations: [ChatSummary]) -> [ChatSummary] {
-        conversations.enumerated()
+        // Plain Team takes nothing but words typed in its chat (design §2.1).
+        conversations.filter { !$0.isHelpChat }.enumerated()
             .filter { !$0.element.isReadOnly }
             .sorted { $0.element.date != $1.element.date ? $0.element.date > $1.element.date : $0.offset < $1.offset }
             .map(\.element)

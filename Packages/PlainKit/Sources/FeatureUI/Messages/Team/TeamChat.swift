@@ -383,6 +383,8 @@ public final class TeamChat {
             ))
             await refresh()
             // The question the card held: to the cloud now (Continue), or from the phone (No Thanks).
+            // A card shown from Info holds none.
+            guard !card.question.isEmpty else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
             let decision = await decide(card.question)
             let lang = HelpText.language(of: card.question)
@@ -400,8 +402,10 @@ public final class TeamChat {
     public func setAIAnswers(_ on: Bool) {
         guard let current = consent else { return }
         if on {
-            // Asking again: the card shows at the next question.
-            consent = nil
+            // Asking again: the same card, in the chat, before anything is sent.
+            guard let provider, isTrusted else { return }
+            append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: "")))
+            return
         } else {
             let epoch = current.epoch + 1
             consent = TeamConsent(provider: current.provider, yes: false, cardVersion: current.cardVersion, epoch: epoch)

@@ -21,7 +21,7 @@ extension ConversationViewController {
 
     /// The shell's places, read when a card shows.
     var teamCardPlaces: (any TeamCardPlaces)? {
-        guard let opener = model.helpPlaces else { return nil }
+        guard let opener = helpPlaces else { return nil }
         return TeamPlacesBridge.shared(opener)
     }
 
@@ -30,7 +30,7 @@ extension ConversationViewController {
         switch action {
         case .open(let place):
             // Checked again at the tap: the page may have closed since the card showed (§6.2).
-            guard let opener = model.helpPlaces else { return }
+            guard let opener = helpPlaces else { return }
             let availability = place.availability(in: opener.helpPlaceContext())
             guard availability == .available else {
                 Haptic.nothingThere.play(in: view)

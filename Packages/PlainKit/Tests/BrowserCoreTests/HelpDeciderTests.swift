@@ -38,11 +38,11 @@ import Testing
 
     let decider = HelpDecider(Self.bundle)
 
-    @Test func foldingDropsCaseAccentsAndPunctuation() {
-        #expect(HelpText.fold("¿Cómo BORRO mi cuenta?").split(separator: " ") == ["como", "borro", "mi", "cuenta"])
-        #expect(HelpText.stem("tabs") == "tab")
-        #expect(HelpText.stem("bus") == "bus")
-        #expect(HelpText.stem("class") == "class")
+    @Test func foldingDropsCaseAccentsPunctuationAndPlurals() {
+        #expect(HelpText.words("¿Cómo BORRO mi cuenta?") == ["como", "borro", "mi", "cuenta"])
+        #expect(HelpText.words("tabs won't load") == ["tab", "wont", "load"])
+        #expect(HelpText.words("bus") == ["bus"])
+        #expect(HelpText.terms("How do I open this?") == ["open"])
     }
 
     @Test func languageIsSpanishOnMarksOrTwoWords() {
@@ -89,10 +89,11 @@ import Testing
         #expect(decider.decide("") == .offTopic)
     }
 
-    @Test func evalKindsUseTheEvalsWords() {
-        #expect(HelpDecision.passOn.evalKind == "report")
-        #expect(HelpDecision.smalltalk(.who).evalKind == "identity")
-        #expect(HelpDecision.offTopic.evalKind == "offTopic")
+    @Test func referenceNamesMatchTheScript() {
+        #expect(HelpDecision.passOn.reference.kind == "passOn")
+        #expect(HelpDecision.smalltalk(.who).reference == ("smalltalk", "who"))
+        #expect(HelpDecision.problemArticle(article: 1).reference == ("answer", "stillWrong"))
+        #expect(HelpDecision.clarify(first: 1, second: 2).articles == [1, 2])
     }
 
     @Test func articlesAboveTheBuildNeverAnswer() {

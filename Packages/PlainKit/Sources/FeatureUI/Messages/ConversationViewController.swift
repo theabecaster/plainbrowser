@@ -174,6 +174,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
+    /// Where a help card opens its place, and what it shows: the window's shell, handed down by
+    /// `MessagesViewController` (design §6).
+    weak var helpPlaces: (any HelpPlaceOpening)?
     /// Plain Team's help chat, when this is the chat with Plain Team (design §2).
     private(set) lazy var team: TeamChat? = model.team(in: conversationID)
 
@@ -337,6 +340,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         isInNavigation = true
         updateVisibility()
         reloadDraft()
+        // Plain Team: its key and the kill switch are read again when the chat shows (§8.6).
+        if let team { Task { await team.refresh() } }
     }
 
     override func viewDidAppear(_ animated: Bool) {

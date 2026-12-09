@@ -29,6 +29,10 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
     private(set) var failure: ChatFailure?
+    /// Plain Team's help chats by conversation (design §2), made the first time one opens.
+    @ObservationIgnored var teamChats: [UUID: TeamChat] = [:]
+    /// Plain Team's key is the shipped one: its marks show (§6.2).
+    var plainTeamTrusted = false
 
     /// Where pins lived before they belonged to the account: moved to the account once.
     private static let pinnedKey = "messages.pinned"
@@ -71,6 +75,7 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
+            row.isHelpChat = summary.kind == .dm && summary.peer.map { service.isPlainTeam($0.id) } == true
             // A Hide set here that the line may not know of yet: no line until it does, rather
             // than the words the Hide was for (its search reads the same).
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
@@ -197,7 +202,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
-        let messages = thread(conversation).messages.compactMap(Self.message)
+        var messages = thread(conversation).messages.compactMap(Self.message)
+        if team(in: conversation) != nil { messages = plainTeamMessages(messages, items: thread(conversation).messages) }
         let chat = Self.string(conversation)
         let marks = service.hiddenAhead
         // Hide Media set here, until every publication has it: a quote of a message outside the

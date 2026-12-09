@@ -65,9 +65,18 @@ extension FixedChoices {
     public static let helpKeysWeight = 3
     public static let helpBodyWeight = 1
     /// A clear match: the top article's score at least this, and ahead of the second by
-    /// `helpClearLead`. Tuned on the eval so a wrong article is stated as the answer at most 1 %.
+    /// `helpClearLead` of its own score. Tuned on the eval so a wrong article is stated as the
+    /// answer at most 1 % (0 of 147 on 2026-12-09).
     public static let helpClearScore = 6.0
     public static let helpClearLead = 0.15
     /// A likely match ("This might be it:"): at least this, but not clear.
-    public static let helpLikelyScore = 4.0
+    public static let helpLikelyScore = 3.5
+    /// Two close matches: the second at least this share of the top (and likely itself): the
+    /// chat asks which, with both cards.
+    public static let helpCloseRatio = 0.85
+    /// Small talk only when at most this many of the message's words are outside its phrases:
+    /// "thanks!" is small talk, "thanks, how do I import" a question.
+    public static let helpSmalltalkExtraWords = 3
+    /// A trailing "s" is trimmed from words this long or longer ("tabs" is "tab", "bus" stays).
+    public static let helpPluralMinLength = 4
 }

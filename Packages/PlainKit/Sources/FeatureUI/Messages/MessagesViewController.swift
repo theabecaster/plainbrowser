@@ -27,6 +27,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// Done on the list.
     public var onDone: (() -> Void)?
+    /// Where Plain Team's cards open their places: the window's shell (design §6).
+    public weak var helpPlaces: (any HelpPlaceOpening)?
     /// A card was tapped.
     public var onOpenPost: ((MessagesPost) -> Void)?
     /// A conversation's hidden messages covered again (`ConversationHost`): a post opened from
@@ -178,6 +180,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         guard model.summary(id) != nil else { return }
         if conversation?.conversationID == id { return }
         let controller = ConversationViewController(conversation: id, model: model, host: self)
+        controller.helpPlaces = helpPlaces
         controller.isSurfaceShown = isShown
         navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
     }
@@ -348,6 +351,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
         if conversation?.conversationID != id {
             let controller = ConversationViewController(conversation: id, model: model, host: self)
+            controller.helpPlaces = helpPlaces
             controller.isSurfaceShown = isShown
             navigation.setViewControllers([list, controller], animated: false)
         }

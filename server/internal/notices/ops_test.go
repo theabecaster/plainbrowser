@@ -225,3 +225,77 @@ func TestRetention(t *testing.T) {
 		t.Fatal("at a year: the unseen removal stays, or a standing one went")
 	}
 }
+
+// Repairs answer what they end: a waiting appeal of a decision a previous
+// build reversed, closed or turned into a removal; and reports are held
+// from the decision's own time, never again past 180 days.
+func TestBackfillRepairsAppeals(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cat := e.user("ana"), e.user("ben"), e.user("cat")
+	// Ana's hold, appealed; an old build removes the comment (rule 2).
+	c := e.post(ana, "held then removed")
+	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "hidden", 1, "This is fine, really."), 200, "")
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = $1`, c)
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 2, $2)`, e.clock.Now(), c.String())
+	// Ben's ban, appealed; an old build lifts it.
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "x")
+	bev := e.banEvent(ben)
+	e.seen(ben, bev.ID, 1)
+	e.want(e.appeal(ben, bev.ID, "ban", 1, "Please lift my ban now."), 200, "")
+	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, ben.id)
+	out := e.mustOps("notices", "backfill")
+	if !strings.Contains(out, "events reversed 1") || !strings.Contains(out, "holds that became removals 1") {
+		t.Fatalf("backfill: %s", out)
+	}
+	ev = e.commentEvent(c)
+	if ev.Phase != "removed" || ev.Rev != 2 || ev.ToastRev != 2 || e.str(`SELECT rule::text FROM mod_events WHERE id::text = $1`, ev.ID) != "2" ||
+		e.str(`SELECT state FROM mod_appeals WHERE event_id::text = $1`, ev.ID) != "upheld" {
+		t.Fatalf("hold to removal: %+v", ev)
+	}
+	if e.str(`SELECT state FROM mod_appeals WHERE event_id::text = $1`, bev.ID) != "reversed" || e.banEvent(ben).State != "reversed" {
+		t.Fatal("the lifted ban's appeal still waits")
+	}
+	if e.count(`SELECT count(*) FROM mod_appeals WHERE state = 'waiting'`) != 0 {
+		t.Fatal("a waiting appeal on an inactive decision")
+	}
+	// A new ban of Cat while an old build's lifted ban left her decision
+	// active: repaired, not a raw error, and the object matches the database.
+	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "x")
+	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, cat.id)
+	_ = e.bucket.Delete(t.Context(), "banned/"+cat.id.String()+".json")
+	e.mustOps("ban", "@cat", "--rule", "6", "--reason", "again")
+	if e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'active'`, cat.id) != 1 ||
+		e.count(`SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'reversed'`, cat.id) != 1 {
+		t.Fatal("the stale ban decision")
+	}
+	// Report holds of a backfilled decision count from the decision's time.
+	d := e.post(ana, "old held")
+	r := e.report(ben, d)
+	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, d)
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments hold', $2)`, e.clock.Now().Add(-200*day), d.String())
+	e.mustOps("notices", "backfill")
+	if e.count(`SELECT count(*) FROM report_holds WHERE report_id = $1`, r) != 0 {
+		t.Fatal("a 200-day-old decision held its report again")
+	}
+}
+
+// reports close: the same outcome again changes nothing and writes no
+// second log row; the reporter's entry stays at its revision.
+func TestReportCloseRepeat(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "x")
+	r := e.report(ben, c)
+	e.mustOps("reports", "close", r.String(), "--outcome", "no_action")
+	before := e.snapshot()
+	if out := e.mustOps("reports", "close", r.String(), "--outcome", "no_action"); !strings.Contains(out, "already") {
+		t.Fatalf("repeat: %s", out)
+	}
+	if e.snapshot() != before || e.count(`SELECT count(*) FROM ops_log WHERE command = 'reports close no_action'`) != 1 ||
+		e.count(`SELECT rev FROM mod_events WHERE report_id = $1`, r) != 1 {
+		t.Fatal("a repeated close changed something")
+	}
+}

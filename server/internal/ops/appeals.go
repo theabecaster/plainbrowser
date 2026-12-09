@@ -516,9 +516,17 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	line, logRule := "", rule
 	switch {
 	case verb == "uphold" && ev.Kind == modevents.KindComment:
+		hidden := ev.Phase != nil && *ev.Phase == modevents.PhaseHidden
 		res, err := comments.UpholdAppeal(ctx, e.Pool, id, t, rule, code, note)
 		if err != nil {
 			return err
+		}
+		if hidden && ev.Comment != nil {
+			// Upholding a hold's appeal is a removal: logged as one, so the
+			// repeat counts see it.
+			if err := e.logRow(ctx, "comments remove", account, nil, rule, ev.Comment.String()+": appeals uphold"); err != nil {
+				return err
+			}
 		}
 		phase := ""
 		if res.Event.Phase != nil {
@@ -554,7 +562,7 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if rule != nil || code != "" {
 			return errors.New("refused: --rule and --answer are for appeals uphold. Nothing changed")
 		}
-		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator()})
+		res, err := e.Auth.Unban(ctx, *account, auth.Unbanning{Rev: rev, Event: &id, Note: note, By: e.operator(), RequireAppeal: true})
 		if err != nil {
 			return err
 		}

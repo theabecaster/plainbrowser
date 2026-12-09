@@ -414,3 +414,33 @@ func TestDeletionRacesAppeal(t *testing.T) {
 		t.Fatal("an appeal or event outlived the account")
 	}
 }
+
+// Acknowledging the first page before reading the next (what the app
+// does) never repeats an entry on the next page.
+func TestPagesStableWhileSeen(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	for i := 0; i < 60; i++ {
+		c := e.post(ana, fmt.Sprintf("c%d", i))
+		e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	}
+	r := e.notices(ana)
+	got := map[string]bool{}
+	var seen []any
+	for _, n := range r.list("notices") {
+		got[n["id"].(string)] = true
+		seen = append(seen, map[string]any{"id": n["id"], "rev": n["rev"]})
+	}
+	e.want(e.call("POST", "/v1/account/notices/seen", ana.token, map[string]any{"seen": seen}), 200, "")
+	e.clock.Advance(time.Second)
+	r2 := e.want(e.call("GET", "/v1/account/notices?before="+r.Body["next"].(string), ana.token, nil), 200, "")
+	for _, n := range r2.list("notices") {
+		if got[n["id"].(string)] {
+			t.Fatal("an acknowledged entry came again on the next page")
+		}
+		got[n["id"].(string)] = true
+	}
+	if len(got) != 60 {
+		t.Fatalf("walked %d of 60", len(got))
+	}
+}

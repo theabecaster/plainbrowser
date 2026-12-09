@@ -505,6 +505,10 @@ func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error 
 	if err != nil {
 		return err
 	}
+	if r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome {
+		e.printf("closed: %s (already; nothing changed)\n", outcome)
+		return nil
+	}
 	if outcome == "banned" {
 		var banned int
 		if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts WHERE id = ANY($1) AND banned_at IS NOT NULL)

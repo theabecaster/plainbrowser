@@ -111,6 +111,12 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 		if ev.State == modevents.StateRetracted || ev.State == modevents.StateClosed || ev.Rev != o.rev {
 			return finish("cancelled", "moved_on")
 		}
+		// From the first try on the person may be told: --mistake no longer
+		// retracts, even after these rows are gone.
+		tried := func() error {
+			_, err := tx.Exec(ctx, `UPDATE mod_events SET told_at = coalesce(told_at, $2) WHERE id = $1`, ev.ID, now)
+			return err
+		}
 		var sendErr error
 		var outcome string
 		switch o.channel {
@@ -128,6 +134,11 @@ func (s *Service) sendOne(ctx context.Context, o outRow) error {
 			outcome, sendErr = s.email(ctx, tx, ev, now)
 		default:
 			return finish("cancelled", "unknown_channel")
+		}
+		if sendErr != nil || outcome == "sent" {
+			if err := tried(); err != nil {
+				return err
+			}
 		}
 		switch {
 		case sendErr == nil && outcome == "sent":

@@ -136,6 +136,16 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID, 
 			if tags, _, err = s.methodTags(ctx, tx, id); err != nil {
 				return err
 			}
+			// An active ban decision on an account that is not banned (a
+			// previous build lifted the ban): repaired before anything is
+			// written, so the new decision can be recorded.
+			if stale, err := modevents.ActiveBan(ctx, tx, id); err != nil {
+				return err
+			} else if stale != nil {
+				if err := modevents.RepairStaleBan(ctx, tx, stale, now); err != nil {
+					return err
+				}
+			}
 		case hasCase:
 			tags = caseTags
 			handleTag = caseHandleTag
@@ -257,6 +267,9 @@ type Unbanning struct {
 	Event *ids.ID
 	// Mistake retracts the decision when nothing told the person yet.
 	Mistake bool
+	// RequireAppeal refuses unless an appeal of the decision waits
+	// (appeals reverse answers one).
+	RequireAppeal bool
 	// Note is the operator's note with the answer of a waiting appeal.
 	Note *string
 	By   string
@@ -338,6 +351,22 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 		if err := modevents.CheckRev(ev, u.Rev); err != nil {
 			return err
 		}
+		// Everything is checked before the object goes (design §6).
+		if u.RequireAppeal {
+			ap, err := modevents.AppealOf(ctx, tx, ev.ID, modevents.PhaseBan, true)
+			if err != nil {
+				return err
+			}
+			if ap == nil || ap.State != modevents.AppealWaiting {
+				return modevents.ErrNoAppeal
+			}
+		}
+		retract := false
+		if u.Mistake && ev != nil {
+			if retract, err = modevents.Retractable(ctx, tx, ev); err != nil {
+				return err
+			}
+		}
 		if s.UnbanStep != nil && banned {
 			if err := s.UnbanStep(ctx, tx, id); err != nil {
 				return err
@@ -361,11 +390,7 @@ func (s *Service) Unban(ctx context.Context, id ids.ID, u Unbanning) (UnbanResul
 			return nil
 		}
 		if u.Mistake {
-			ok, err := modevents.Retractable(ctx, tx, ev)
-			if err != nil {
-				return err
-			}
-			if ok {
+			if retract {
 				res.Note = "retracted: the person was never told"
 				return modevents.Retract(ctx, tx, ev, now)
 			}

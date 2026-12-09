@@ -486,13 +486,18 @@ func UpholdAppeal(ctx context.Context, pool db.Beginner, eventID ids.ID, t Targe
 	return res, err
 }
 
-// ReverseDecision is E4 or E5 (and A3) from appeals reverse: the comment
-// comes back when it can; when it cannot (its thread expired, its author
-// deleted it), the decision alone is reversed and the person is told the
-// comment is not back.
+// ReverseDecision is A3 with E4 or E5, from appeals reverse: an appeal of
+// the decision must wait. The comment comes back when it can; when it
+// cannot (its thread expired), the decision alone is reversed and the
+// person is told the comment is not back.
 func ReverseDecision(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, note *string) (*Result, error) {
 	var res *Result
 	err := onEvent(ctx, pool, eventID, t, func(tx pgx.Tx, ev *modevents.Event, c, root *row) error {
+		if ap, err := modevents.AppealOf(ctx, tx, ev.ID, ev.AppealPhase(), true); err != nil {
+			return err
+		} else if ap == nil || ap.State != modevents.AppealWaiting {
+			return modevents.ErrNoAppeal
+		}
 		res = &Result{Event: ev, Note: "the decision alone: the comment cannot come back"}
 		restored := false
 		if c != nil {

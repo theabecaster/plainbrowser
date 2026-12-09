@@ -153,6 +153,9 @@ func TestE3HoldToRemoval(t *testing.T) {
 	if e.str(`SELECT state FROM mod_appeals WHERE event_id::text = $1 AND phase = 'hidden'`, ev.ID) != "upheld" || e.outbox(ev.ID) != "push2pending" {
 		t.Fatal("the hold's appeal was not answered by the removal")
 	}
+	if e.count(`SELECT count(*) FROM ops_log WHERE command = 'comments remove' AND account_id = $1 AND rule = 3`, ana.id) != 1 {
+		t.Fatal("the removal by uphold is not in the log the repeat counts read")
+	}
 	// The removal can be appealed once more, once shown.
 	n := e.seen(ana, ev.ID, 2)
 	if n["can_appeal"] != true || n["appeal"] != nil {
@@ -191,14 +194,19 @@ func TestE4RestoreHold(t *testing.T) {
 	if n := e.notices(ana).list("notices")[0]; n["state"] != "reversed" || n["restored"] != true {
 		t.Fatalf("notice: %v", n)
 	}
-	// With an appeal waiting.
+	// With an appeal waiting. A new decision on the same comment starts
+	// past the old one's revisions (3), so an old --rev never matches it.
 	e.mustOps("comments", "hold", c.String(), "--account", "@ana")
 	ev = e.commentEvent(c)
-	e.seen(ana, ev.ID, 1)
-	e.want(e.appeal(ana, ev.ID, "hidden", 1, "Please look again at this."), 200, "")
-	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	if ev.Rev != 3 {
+		t.Fatalf("second decision's rev %d", ev.Rev)
+	}
+	e.refused("revision 3, not 1", "comments", "restore", c.String(), "--account", "@ana", "--rev", "1")
+	e.seen(ana, ev.ID, 3)
+	e.want(e.appeal(ana, ev.ID, "hidden", 3, "Please look again at this."), 200, "")
+	e.mustOps("comments", "restore", c.String(), "--account", "@ana", "--rev", "3")
 	ev = e.commentEvent(c)
-	if ev.ToastRev != 2 || e.outbox(ev.ID) != "push2pending" || e.str(`SELECT state FROM mod_appeals WHERE event_id::text = $1`, ev.ID) != "reversed" {
+	if ev.ToastRev != 4 || e.outbox(ev.ID) != "push4pending" || e.str(`SELECT state FROM mod_appeals WHERE event_id::text = $1`, ev.ID) != "reversed" {
 		t.Fatalf("E4 with appeal: %+v %s", ev, e.outbox(ev.ID))
 	}
 	// Restoring a visible comment is refused: reversed goes nowhere.
@@ -350,14 +358,19 @@ func TestE8Mistake(t *testing.T) {
 	if dev = e.commentEvent(d); dev.State != "reversed" || !strings.Contains(out, "already told") {
 		t.Fatalf("told mistake: %s %+v", out, dev)
 	}
-	// Once a push left: a ban's mistake is a reversal.
+	// Once a push left: a ban's mistake is a reversal, also after the
+	// outbox rows aged out (told_at stays).
 	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "y")
 	e.clock.Advance(11 * time.Minute)
 	e.runJob("mod_notices")
-	e.mustOps("unban", "@ben", "--rev", "1", "--mistake")
+	e.exec(`DELETE FROM mod_outbox WHERE account_id = $1`, ben.id)
+	e.mustOps("unban", "@ben", "--rev", "2", "--mistake")
 	if bev = e.banEvent(ben); bev.State != "reversed" {
 		t.Fatalf("sent ban's mistake: %+v", bev)
 	}
+	// A retried unban of the first ban never lifts a newer one.
+	e.mustOps("ban", "@ben", "--rule", "6", "--reason", "z")
+	e.refused("revision 4, not 3", "unban", "@ben", "--rev", "3")
 	e.refused("--mistake is only for", "comments", "hold", d.String(), "--account", "@ana", "--mistake")
 }
 
@@ -487,9 +500,10 @@ func TestAppealAnswers(t *testing.T) {
 	}
 	// Answered: no second answer of either kind.
 	e.refused("no appeal of the current decision waits", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "2")
-	// A reversal after an upheld appeal: the entry shows the reversal, not
-	// the old answer.
-	e.mustOps("appeals", "reverse", ev.ID, "--account", "@ana", "--rev", "2")
+	e.refused("no appeal of the current decision waits", "appeals", "reverse", ev.ID, "--account", "@ana", "--rev", "2")
+	// A reversal after an upheld appeal (unban): the entry shows the
+	// reversal, not the old answer.
+	e.mustOps("unban", "@ana", "--rev", "2")
 	n = e.notices(ana).list("notices")[0]
 	if n["state"] != "reversed" || n["appeal"] != nil || e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NULL`, ana.id) != 1 {
 		t.Fatalf("after reversal: %v", n)

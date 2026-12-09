@@ -811,6 +811,13 @@ Where the build differs from the text above, and why:
   alert mail and the daily digest, by decision id, kind, age and handle.
 - A hidden decision whose comment row is gone (its thread expired) no longer counts as a
   standing restriction for retention.
+- After the first code review round: revisions never repeat on one comment or one account's
+  bans (a retried command cannot hit a newer decision); `told_at` keeps "the person may have
+  been told" after the outbox rows age out; the list's pages are judged as of the first page
+  (`seen_at`), so acknowledging never repeats an entry; repairs answer the appeals of what they
+  end and turn a hold an old build removed into a removal; report holds count from the
+  decision's own time; `appeals reverse` needs a waiting appeal and `unban` checks it before the
+  `banned/` object goes; `reports close` with the same outcome changes nothing.
 
 ## 16. Sources
 

@@ -173,19 +173,22 @@ func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, now time.T
 const listed = `account_id = $1 AND NOT silent AND state <> 'retracted'`
 
 // group orders the list (design §6): the standing ban, then entries with
-// a waiting appeal, then unseen ones, then the rest.
+// a waiting appeal, then unseen ones, then the rest. It is judged as of the
+// first page ($3): an entry acknowledged or appealed while the person
+// scrolls keeps its place, so the pages never repeat one.
 const group = `CASE WHEN kind = 'ban' AND state = 'active' THEN 0
-	WHEN EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = mod_events.id AND p.state = 'waiting') THEN 1
-	WHEN seen_rev < rev THEN 2 ELSE 3 END`
+	WHEN EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = mod_events.id AND p.state = 'waiting' AND p.at <= $3) THEN 1
+	WHEN seen_rev < rev OR seen_at >= $3 THEN 2 ELSE 3 END`
 
 type cursor struct {
-	g  int
-	at time.Time
-	id ids.ID
+	asOf time.Time // the first page's time
+	g    int
+	at   time.Time
+	id   ids.ID
 }
 
 func (c cursor) String() string {
-	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d.%d.%s", c.g, c.at.UnixMicro(), c.id)))
+	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d.%d.%d.%s", c.asOf.UnixMicro(), c.g, c.at.UnixMicro(), c.id)))
 }
 
 func parseCursor(s string) (*cursor, error) {
@@ -193,17 +196,18 @@ func parseCursor(s string) (*cursor, error) {
 	if err != nil {
 		return nil, errBadRequest
 	}
-	parts := strings.SplitN(string(raw), ".", 3)
-	if len(parts) != 3 {
+	parts := strings.SplitN(string(raw), ".", 4)
+	if len(parts) != 4 {
 		return nil, errBadRequest
 	}
-	g, err1 := strconv.Atoi(parts[0])
-	micros, err2 := strconv.ParseInt(parts[1], 10, 64)
-	id, err3 := ids.Parse(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil || g < 0 || g > 3 {
+	asOf, err0 := strconv.ParseInt(parts[0], 10, 64)
+	g, err1 := strconv.Atoi(parts[1])
+	micros, err2 := strconv.ParseInt(parts[2], 10, 64)
+	id, err3 := ids.Parse(parts[3])
+	if err0 != nil || err1 != nil || err2 != nil || err3 != nil || g < 0 || g > 3 {
 		return nil, errBadRequest
 	}
-	return &cursor{g: g, at: time.UnixMicro(micros), id: id}, nil
+	return &cursor{asOf: time.UnixMicro(asOf), g: g, at: time.UnixMicro(micros), id: id}, nil
 }
 
 func (s *Service) session(r *http.Request) (*auth.Session, error) {
@@ -231,10 +235,15 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	args := []any{sess.Account, pageSize + 1}
+	asOf := s.now()
+	args := []any{sess.Account, pageSize + 1, asOf}
 	where := ""
 	if after != nil {
-		where = ` AND (g > $3 OR (g = $3 AND (changed_at < $4 OR (changed_at = $4 AND id < $5))))`
+		// Later pages walk the list as it stood at the first: an entry that
+		// changed since waits for the next read.
+		asOf = after.asOf
+		args[2] = asOf
+		where = ` AND changed_at <= $3 AND (g > $4 OR (g = $4 AND (changed_at < $5 OR (changed_at = $5 AND id < $6))))`
 		args = append(args, after.g, after.at, after.id)
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT `+modevents.Columns+`, g FROM (SELECT *, `+group+` AS g FROM mod_events WHERE `+listed+`) x
@@ -248,11 +257,8 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (withG, error) {
 		var x withG
-		var e modevents.Event
-		err := row.Scan(&e.ID, &e.Account, &e.Kind, &e.Phase, &e.Rule, &e.Auto, &e.Basis, &e.At, &e.Silent, &e.SilentReason, &e.Source,
-			&e.Comment, &e.Host, &e.Body, &e.State, &e.Restored, &e.ReversedAt, &e.DecidedBy, &e.Rev, &e.ToastRev, &e.SeenRev,
-			&e.ShownAt, &e.AppealUntil, &e.ChangedAt, &e.Backfilled, &e.ReportID, &e.Outcome, &x.g)
-		x.ev = &e
+		ev, err := modevents.Scan(row, &x.g)
+		x.ev = ev
 		return x, err
 	})
 	if err != nil {
@@ -262,7 +268,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 	if len(list) > pageSize {
 		list = list[:pageSize]
 		last := list[pageSize-1]
-		c := cursor{g: last.g, at: last.ev.ChangedAt, id: last.ev.ID}.String()
+		c := cursor{asOf: asOf, g: last.g, at: last.ev.ChangedAt, id: last.ev.ID}.String()
 		next = &c
 	}
 	now := s.now()
@@ -414,8 +420,8 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 				until := now.Add(modevents.AppealWindow)
 				ev.ShownAt, ev.AppealUntil = &now, &until
 			}
-			if _, err := tx.Exec(ctx, `UPDATE mod_events SET seen_rev = $2, shown_at = $3, appeal_until = $4 WHERE id = $1`,
-				ev.ID, ev.SeenRev, ev.ShownAt, ev.AppealUntil); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE mod_events SET seen_rev = $2, shown_at = $3, appeal_until = $4, seen_at = $5 WHERE id = $1`,
+				ev.ID, ev.SeenRev, ev.ShownAt, ev.AppealUntil, now); err != nil {
 				return err
 			}
 		}

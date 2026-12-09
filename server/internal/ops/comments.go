@@ -404,6 +404,10 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 
 // commentReportClose is `reports close` for a comment report.
 func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome, text string) error {
+	if r.State == "closed" && r.Outcome != nil && *r.Outcome == outcome {
+		e.printf("closed: %s (already; nothing changed)\n", outcome)
+		return nil
+	}
 	if outcome == "banned" {
 		banned := 0
 		if r.Author != nil {

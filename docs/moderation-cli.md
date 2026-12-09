@@ -353,7 +353,7 @@ Nothing changed` on stderr with exit 1. Every change below:
 
 | Command | Line | A repeat |
 |---|---|---|
-| `reports close <id> --outcome no_action\|banned [--note <text>]` | `closed: <outcome>` | sets the same; the reporter's entry once |
+| `reports close <id> --outcome no_action\|banned [--note <text>]` | `closed: <outcome>` | `closed: <outcome> (already; nothing changed)` (exit 0); another outcome changes it |
 | `reports hold <id> on\|off --reason <text>` | `hold on\|off` | sets the same |
 | `comments hold <id> --account <a>` | `<id>: held …` | `<id>: already held; nothing changed` (exit 0) |
 | `comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]` | `<id>: removed (rule n) …` | refused: `the comment is already removed` (or `deleted`) |
@@ -362,7 +362,7 @@ Nothing changed` on stderr with exit 1. Every change below:
 | `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason <text>)` | `<id>: banned (rule n)  @handle  decision <id> rev 1  at <time>` | `<id>: already banned (rule n)` (exit 0; only a missing `banned/` object is written again). Another rule: refused, unban first |
 | `unban <account_id\|@handle> [--rev <n>] [--mistake]` | `<id>: unbanned  @handle  decision <id> …` | `<id>: not banned` (exit 0; a leftover `banned/` object is removed and said) |
 | `appeals uphold <event_id> --account <a> --rev <n> [--answer kept\|rule\|context] [--note <text>] [--rule <1-11>]` | `<event_id>: upheld …` | refused: `no appeal of the current decision waits` |
-| `appeals reverse <event_id> --account <a> --rev <n> [--note <text>]` | `<event_id>: reversed …` | refused: `the decision is no longer active` |
+| `appeals reverse <event_id> --account <a> --rev <n> [--note <text>]` | `<event_id>: reversed …` | refused: `no appeal of the current decision waits` |
 | `notices backfill` | the counts | adds nothing the second time |
 
 - `comments remove` takes a visible or held comment. On a held one with a decision it is the
@@ -379,7 +379,11 @@ Nothing changed` on stderr with exit 1. Every change below:
 - `appeals uphold` on a hidden comment's appeal **is the removal**: `--rule` is needed, `--answer`
   and `--note` are refused; the removal can then be appealed once more. On a removal or a ban:
   `--answer` (default `kept`) and an optional `--note`; `--rule` refused.
-- `appeals reverse` on a comment brings it back when it can; when it cannot (its thread expired,
+- Revisions never repeat on one target: a new decision on a comment (or a new ban of an
+  account) starts one past the previous decision's last revision, so a command retried with an
+  old `--rev` can never act on a newer decision.
+- `appeals reverse` answers a waiting appeal (refused without one: use `comments restore` or
+  `unban`). On a comment it brings it back when it can; when it cannot (its thread expired,
   its author deleted it), the decision alone is reversed and the line says so. On a ban it is
   `unban` (and logs both).
 - `--note`: shown to the person. The command prints "Shown to the person. Never name anyone or

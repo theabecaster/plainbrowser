@@ -93,22 +93,28 @@ type Event struct {
 	SeenRev      int
 	ShownAt      *time.Time
 	AppealUntil  *time.Time
-	ChangedAt    time.Time
-	Backfilled   bool
-	ReportID     *ids.ID
-	Outcome      *string
+	// ToldAt is when a push or an email of the decision was first tried:
+	// from then on the person may have been told, and --mistake no longer
+	// retracts. It outlives the outbox rows.
+	ToldAt     *time.Time
+	ChangedAt  time.Time
+	Backfilled bool
+	ReportID   *ids.ID
+	Outcome    *string
 }
 
 // Columns are mod_events' columns in Scan's order.
 const Columns = `id, account_id, kind, phase, rule, auto, basis, at, silent, silent_reason, source, comment_id, host, body, state,
-	restored, reversed_at, decided_by, rev, toast_rev, seen_rev, shown_at, appeal_until, changed_at, backfilled, report_id, outcome`
+	restored, reversed_at, decided_by, rev, toast_rev, seen_rev, shown_at, appeal_until, changed_at, backfilled, report_id, outcome, told_at`
 
-// Scan reads one event; nil without an error when there is no row.
-func Scan(row pgx.Row) (*Event, error) {
+// Scan reads one event; nil without an error when there is no row. extra
+// receives columns selected after Columns.
+func Scan(row pgx.Row, extra ...any) (*Event, error) {
 	var e Event
-	err := row.Scan(&e.ID, &e.Account, &e.Kind, &e.Phase, &e.Rule, &e.Auto, &e.Basis, &e.At, &e.Silent, &e.SilentReason, &e.Source,
+	dest := []any{&e.ID, &e.Account, &e.Kind, &e.Phase, &e.Rule, &e.Auto, &e.Basis, &e.At, &e.Silent, &e.SilentReason, &e.Source,
 		&e.Comment, &e.Host, &e.Body, &e.State, &e.Restored, &e.ReversedAt, &e.DecidedBy, &e.Rev, &e.ToastRev, &e.SeenRev,
-		&e.ShownAt, &e.AppealUntil, &e.ChangedAt, &e.Backfilled, &e.ReportID, &e.Outcome)
+		&e.ShownAt, &e.AppealUntil, &e.ChangedAt, &e.Backfilled, &e.ReportID, &e.Outcome, &e.ToldAt}
+	err := row.Scan(append(dest, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -274,13 +280,17 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 	if len(a.Reports) > 0 {
 		source = "report"
 	}
+	rev, err := nextRev(ctx, tx, `comment_id = $1 AND kind = 'comment'`, a.Comment)
+	if err != nil {
+		return nil, err
+	}
 	toast := 0
 	if a.Phase == PhaseRemoved && !a.Silent {
-		toast = 1
+		toast = rev
 	}
 	e := &Event{ID: ids.NewV7(a.Now), Account: a.Account, Kind: KindComment, Phase: &a.Phase, Rule: a.Rule, Auto: a.Auto,
 		At: a.Now, Silent: a.Silent, SilentReason: strp(a.SilentReason), Source: &source, Comment: &a.Comment, Host: &a.Host,
-		Body: a.Body, State: StateActive, DecidedBy: strp(a.By), Rev: 1, ToastRev: toast, ChangedAt: a.Now}
+		Body: a.Body, State: StateActive, DecidedBy: strp(a.By), Rev: rev, ToastRev: toast, ChangedAt: a.Now}
 	if err := insert(ctx, tx, e); err != nil {
 		if db.IsUnique(err, "mod_events_comment_active") {
 			return nil, errors.New("refused: the comment already has an active decision. Nothing changed")
@@ -293,6 +303,16 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 		}
 	}
 	return e, nil
+}
+
+// nextRev is the first revision of a new decision on a target: one more
+// than any earlier decision on it, so revisions never repeat on one comment
+// or one account's bans, and a command retried after a lost answer cannot
+// match a newer decision with the revision it read of an older one.
+func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error) {
+	var n int
+	err := tx.QueryRow(ctx, `SELECT coalesce(max(rev), 0) + 1 FROM mod_events WHERE `+where, arg).Scan(&n)
+	return n, err
 }
 
 func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
@@ -400,7 +420,7 @@ func Reverse(ctx context.Context, tx pgx.Tx, e *Event, r Reversal) (answered boo
 // app ever acknowledged a revision of the event, and no push or email of
 // it has left.
 func Retractable(ctx context.Context, q db.Querier, e *Event) (bool, error) {
-	if e.State != StateActive || e.SeenRev > 0 || e.ShownAt != nil || e.Silent {
+	if e.State != StateActive || e.SeenRev > 0 || e.ShownAt != nil || e.ToldAt != nil || e.Silent {
 		return false, nil
 	}
 	var sent bool
@@ -479,8 +499,12 @@ func RecordBan(ctx context.Context, tx pgx.Tx, a NewBan) (*Event, error) {
 		source = "report"
 	}
 	rule := a.Rule
+	rev, err := nextRev(ctx, tx, `account_id = $1 AND kind = 'ban'`, a.Account)
+	if err != nil {
+		return nil, err
+	}
 	e := &Event{ID: ids.NewV7(a.Now), Account: a.Account, Kind: KindBan, Rule: &rule, Basis: strp(a.Basis), At: a.Now,
-		Source: &source, State: StateActive, DecidedBy: strp(a.By), Rev: 1, ToastRev: 1, ChangedAt: a.Now}
+		Source: &source, State: StateActive, DecidedBy: strp(a.By), Rev: rev, ToastRev: rev, ChangedAt: a.Now}
 	if err := insert(ctx, tx, e); err != nil {
 		return nil, err
 	}
@@ -490,6 +514,20 @@ func RecordBan(ctx context.Context, tx pgx.Tx, a NewBan) (*Event, error) {
 		}
 	}
 	return e, queue(ctx, tx, e, true, a.Now)
+}
+
+// RepairStaleBan reverses an active ban decision of an account that is not
+// banned (a previous build lifted the ban during a deploy, or a crash), and
+// answers its waiting appeal, before a new ban is recorded.
+func RepairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'reversed', reversed_at = $2, rev = rev + 1, toast_rev = rev + 1, changed_at = $2
+		WHERE id = $1`, e.ID, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE mod_appeals SET state = 'reversed', answered_at = $2, answered_by = 'server' WHERE event_id = $1 AND state = 'waiting'`, e.ID, now); err != nil {
+		return err
+	}
+	return dropHolds(ctx, tx, e.ID)
 }
 
 // The fixed answers of design §5.
@@ -587,8 +625,12 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, reporter, report ids.ID, rece
 	if acted {
 		outcome = "acted"
 	}
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1)`, reporter).Scan(&exists); err != nil || !exists {
+	// The reporter's row, held against its Delete Account until this
+	// commits (which deletes the account's decisions after the row).
+	var one int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, reporter).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, outcome)
@@ -601,12 +643,12 @@ func ReportOutcome(ctx context.Context, tx pgx.Tx, reporter, report ids.ID, rece
 
 // Counts is what Backfill did.
 type Counts struct {
-	Bans, Hidden, Removed, Reversed, Orphans, Closed int64
+	Bans, Hidden, Removed, Reversed, Orphans, Closed, HeldToRemoved int64
 }
 
 func (c Counts) String() string {
-	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d",
-		c.Bans, c.Hidden, c.Removed, c.Reversed, c.Closed, c.Orphans)
+	return fmt.Sprintf("ban events added %d, hidden %d, removed %d; events reversed %d, closed %d; events of deleted accounts removed %d; holds that became removals %d",
+		c.Bans, c.Hidden, c.Removed, c.Reversed, c.Closed, c.Orphans, c.HeldToRemoved)
 }
 
 // Backfill gives every standing restriction its event and repairs what a
@@ -626,11 +668,26 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 		{&c.Reversed, `UPDATE mod_events e SET state = 'reversed', reversed_at = $1, rev = rev + 1, toast_rev = rev + 1, changed_at = $1
 			WHERE e.kind = 'ban' AND e.state = 'active' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id AND a.banned_at IS NOT NULL)`},
 		{&c.Reversed, `UPDATE mod_events e SET state = 'reversed', restored = true, reversed_at = $1, rev = rev + 1,
-			toast_rev = CASE WHEN e.phase = 'hidden' THEN toast_rev ELSE rev + 1 END, changed_at = $1
+			toast_rev = CASE WHEN e.phase = 'hidden' AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')
+				THEN toast_rev ELSE rev + 1 END, changed_at = $1
 			WHERE e.kind = 'comment' AND e.state = 'active' AND EXISTS (SELECT 1 FROM comments c WHERE c.id = e.comment_id AND c.state = 'visible')`},
 		{&c.Closed, `UPDATE mod_events e SET state = 'closed', rev = rev + 1, changed_at = $1
 			WHERE e.kind = 'comment' AND e.state = 'active' AND EXISTS (SELECT 1 FROM comments c WHERE c.id = e.comment_id
 				AND c.state IN ('removed', 'deleted') AND c.body IS NULL)`},
+		// A hold a previous build turned into a removal: the decision follows,
+		// with the rule of that removal's log row; the hold's waiting appeal
+		// is answered by it.
+		{&c.HeldToRemoved, `UPDATE mod_events e SET phase = 'removed', rev = rev + 1, toast_rev = rev + 1, shown_at = NULL, appeal_until = NULL,
+				changed_at = $1, rule = (SELECT x.rule FROM ops_log x WHERE x.command = 'comments remove' AND x.note = e.comment_id::text
+					ORDER BY x.at DESC, x.id DESC LIMIT 1)
+			WHERE e.kind = 'comment' AND e.state = 'active' AND e.phase = 'hidden' AND EXISTS (SELECT 1 FROM comments c
+				WHERE c.id = e.comment_id AND c.state = 'removed' AND c.body IS NOT NULL)`},
+		{nil, `UPDATE mod_appeals p SET state = 'upheld', answered_at = $1, answered_by = 'server' FROM mod_events e
+			WHERE p.event_id = e.id AND p.state = 'waiting' AND p.phase = 'hidden' AND e.phase = 'removed'`},
+		// No appeal waits on a decision that is no longer active.
+		{nil, `UPDATE mod_appeals p SET state = CASE WHEN e.state = 'reversed' THEN 'reversed' ELSE 'withdrawn' END, answered_at = $1,
+				answered_by = CASE WHEN e.state = 'reversed' THEN 'server' END
+			FROM mod_events e WHERE p.event_id = e.id AND p.state = 'waiting' AND e.state <> 'active'`},
 		{&c.Bans, `INSERT INTO mod_events (id, account_id, kind, rule, basis, at, source, state, rev, toast_rev, changed_at, backfilled)
 			SELECT gen_random_uuid(), a.id, 'ban', a.ban_rule,
 				(SELECT CASE WHEN EXISTS (SELECT 1 FROM reports r WHERE r.report_id = s.report_id) THEN 'messages'
@@ -660,9 +717,18 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 				ORDER BY x.at DESC, x.id DESC LIMIT 1) l ON true
 			WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > $1::timestamptz - interval '90 days'
 				AND NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.comment_id = c.id AND e.kind = 'comment')`},
+		// The reports backfilled decisions rest on, held from the decision's
+		// own time, so the 180 days never start again.
 		{nil, `INSERT INTO report_holds (report_id, event_id, at)
-			SELECT r.id, e.id, $1 FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
-			WHERE e.backfilled AND e.kind = 'comment' AND e.state = 'active' ON CONFLICT DO NOTHING`},
+			SELECT r.id, e.id, e.at FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
+			WHERE e.backfilled AND e.kind = 'comment' AND e.state = 'active' AND e.at > $1::timestamptz - interval '180 days'
+			ON CONFLICT DO NOTHING`},
+		{nil, `INSERT INTO report_holds (report_id, event_id, at)
+			SELECT s.report_id, e.id, e.at FROM mod_events e
+			JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id AND x.kind = 'ban'
+				ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id IS NOT NULL
+			WHERE e.backfilled AND e.kind = 'ban' AND e.state = 'active' AND e.at > $1::timestamptz - interval '180 days'
+			ON CONFLICT DO NOTHING`},
 		{nil, `DELETE FROM report_holds h USING mod_events e WHERE h.event_id = e.id AND e.state <> 'active'`},
 	}
 	for _, s := range steps {

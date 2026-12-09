@@ -1001,13 +1001,13 @@ func TestRepliesReadWithTheirRoot(t *testing.T) {
 	ana, ben := e.old("ana"), e.old("ben")
 	root := e.post(ana, host, "root")
 	rep := e.reply(ben, host, root, "reply", nil)
-	one := 1
 	hold := func(id ids.ID, by *user) error {
 		_, err := comments.Hold(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Now: e.clock.Now()})
 		return err
 	}
 	restore := func(id ids.ID, by *user) error {
-		_, err := comments.Restore(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Rev: &one, Now: e.clock.Now()}, false)
+		rev := e.count(`SELECT rev FROM mod_events WHERE comment_id = $1 AND state = 'active'`, id)
+		_, err := comments.Restore(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Rev: &rev, Now: e.clock.Now()}, false)
 		return err
 	}
 	if err := hold(rep, ben); err != nil {

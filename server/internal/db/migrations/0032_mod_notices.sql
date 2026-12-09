@@ -40,7 +40,9 @@ CREATE TABLE mod_events (
     changed_at    timestamptz NOT NULL,
     backfilled    boolean NOT NULL DEFAULT false,
     report_id     uuid,                          -- kind report: the reporter's report
-    outcome       text CHECK (outcome IN ('acted', 'no_action'))
+    outcome       text CHECK (outcome IN ('acted', 'no_action')),
+    told_at       timestamptz,                   -- a push or email of it was first tried (no --mistake after)
+    seen_at       timestamptz                    -- the last acknowledgment (keeps the list's pages stable)
 );
 CREATE UNIQUE INDEX mod_events_comment_active ON mod_events (comment_id) WHERE state = 'active' AND kind = 'comment';
 CREATE UNIQUE INDEX mod_events_ban_active ON mod_events (account_id) WHERE state = 'active' AND kind = 'ban';
@@ -142,12 +144,12 @@ WHERE c.state = 'removed' AND c.body IS NOT NULL AND l.at > now() - interval '90
 
 -- The reports the backfilled comment decisions rest on.
 INSERT INTO report_holds (report_id, event_id, at)
-SELECT r.id, e.id, now() FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
-WHERE e.backfilled AND e.kind = 'comment'
+SELECT r.id, e.id, e.at FROM mod_events e JOIN comment_reports r ON r.comment_id = e.comment_id
+WHERE e.backfilled AND e.kind = 'comment' AND e.at > now() - interval '180 days'
 ON CONFLICT DO NOTHING;
 INSERT INTO report_holds (report_id, event_id, at)
-SELECT s.report_id, e.id, now() FROM mod_events e
+SELECT s.report_id, e.id, e.at FROM mod_events e
 JOIN LATERAL (SELECT x.report_id FROM sanctions x WHERE x.account_id = e.account_id AND x.kind = 'ban'
     ORDER BY x.at DESC, x.id DESC LIMIT 1) s ON s.report_id IS NOT NULL
-WHERE e.backfilled AND e.kind = 'ban'
+WHERE e.backfilled AND e.kind = 'ban' AND e.at > now() - interval '180 days'
 ON CONFLICT DO NOTHING;

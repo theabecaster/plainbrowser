@@ -237,18 +237,19 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM rate_counters WHERE account_id = $1`, a.ID); err != nil {
 		return err
 	}
-	// Its moderation notices and appeals go (design §9): a waiting appeal
-	// ends unanswered. The ban record (tombstones, sanctions, the banned/
-	// object) stays.
-	if err := modevents.DeleteAccount(ctx, tx, a.ID); err != nil {
-		return err
-	}
 	if _, err := tx.Exec(ctx, `INSERT INTO deletion_list (account_id, deleted_at, token_hash) VALUES ($1, $2, $3)
 		ON CONFLICT (account_id) DO NOTHING`, a.ID, now, tokenHash); err != nil {
 		return err
 	}
 	// 6. The account row; the counter (already locked) drops by one.
 	if _, err := tx.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, a.ID); err != nil {
+		return err
+	}
+	// Its moderation decisions and appeals go (design §9): a waiting appeal
+	// ends unanswered. The ban record (tombstones, sanctions, the banned/
+	// object) stays. After the row: a reporter's entry being written holds
+	// the row (FOR KEY SHARE) until it commits, so this sees it.
+	if err := modevents.DeleteAccount(ctx, tx, a.ID); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE account_counter SET n = n - 1`)

@@ -181,3 +181,4 @@ before the rest of the device pass). No regression; every difference is within n
 | 2026-12-08 18:10 | c674efda | sim-ab | — | — | n/a | — | — | — | — | — | — | — | — | 53.9 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.71-6.82) |
 | 2026-12-08 23:19 | ba3dfd42 | sim-ab | 497.7 | 245.1 | n/a | 300.1 | 301.8 | 352.2 | 453.1 | 3.9 | 50 | 291.9 | 459.1 | 66.2 | n/a | iOS 27.2 (24B91016s) | A/B base for f1b709b3 (scripts/perf-ab.sh, 6 rounds on one test Mac, load 2.68-7.77) |
 | 2026-12-08 23:19 | f1b709b3 | sim-ab | 495.8 | 246.1 | n/a | 300.2 | 304.4 | 350.7 | 450.9 | 3.9 | 49 | 304.9 | 455.6 | 67.1 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 6 rounds on one test Mac, load 2.68-7.77) |
+| 2026-12-08 23:47 | 2516b000 | device | 239.8 | 202 | 0 | 323.9 | 311.3 | 241.3 | 549.8 | 3.7 | 63 | 311.5 | — | 68.1 | 0 | iOS 27.3 (24C5058a) | FAIL |

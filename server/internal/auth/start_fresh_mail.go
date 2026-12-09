@@ -15,25 +15,23 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// startFreshClaim is how long a claimed row waits before another run may
-// take it again (a run that died mid-send).
-const startFreshClaim = 10 * time.Minute
-
 // SendStartFreshMail is the start_fresh_mail job
 // (docs/research/key-recovery-design.md §0.2): one short email to the
 // account's address for each Start Fresh, written in the replacing
 // transaction. Only an account with an email address that is not a review
 // address; counted against the daily send budget (the part new addresses
-// may use, so sign-in codes keep the re-check reserve). Each row is sent at
-// most once and deleted whatever the outcome: the notice is best effort.
+// may use, so sign-in codes keep the re-check reserve). Each row is taken
+// off the queue before its send, so it is sent at most once: the notice is
+// best effort.
 func (s *Service) SendStartFreshMail(ctx context.Context) error {
 	now := s.now()
-	rows, err := s.Pool.Query(ctx, `UPDATE start_fresh_mail SET claimed_at = $1
+	// Taken off the queue before the send: a crash after a send can never
+	// send it again (best effort means at most once).
+	rows, err := s.Pool.Query(ctx, `DELETE FROM start_fresh_mail
 		WHERE (account_id, started_at) IN (
 			SELECT account_id, started_at FROM start_fresh_mail
-			WHERE claimed_at IS NULL OR claimed_at < $2
 			ORDER BY started_at LIMIT 50 FOR UPDATE SKIP LOCKED)
-		RETURNING account_id, started_at`, now, now.Add(-startFreshClaim))
+		RETURNING account_id, started_at`)
 	if err != nil {
 		return err
 	}
@@ -50,9 +48,6 @@ func (s *Service) SendStartFreshMail(ctx context.Context) error {
 	}
 	for _, d := range list {
 		s.sendStartFresh(ctx, d.account, d.at, now)
-		if _, err := s.Pool.Exec(ctx, `DELETE FROM start_fresh_mail WHERE account_id = $1 AND started_at = $2`, d.account, d.at); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -99,7 +94,9 @@ func StartFreshMessage(to, handle string, at time.Time, domain string) mail.Mess
 	when := at.UTC().Format("January 2, 2006 at 15:04 UTC")
 	first := "Messages for " + who + " started fresh on a new device on " + when + ". Your other devices were signed out of Messages."
 	second := "If this wasn't you, secure this email account first, then open Plain and sign in again."
-	text := first + "\n\n" + second + "\n\nPlain · plainbrowser.com\n"
+	// The footer names Plain without its domain: mail apps turn a bare
+	// domain into a link, and this notice carries none.
+	text := first + "\n\n" + second + "\n\nPlain\n"
 	return mail.Message{To: to, Subject: "Messages started fresh on a new device", Text: text,
 		HTML: noticeHTML("Messages started fresh on a new device", first, second, domain)}
 }
@@ -110,7 +107,7 @@ func noticeHTML(title, first, second, domain string) string {
 	mark := ""
 	if domain != "" {
 		host := trimAPI(domain)
-		mark = `<tr><td style="padding:0 0 28px 0"><img src="https://` + host + `/brand/mark@2x.png" width="44" height="44" alt="Plain" style="display:block;border:0;border-radius:10px"></td></tr>`
+		mark = `<tr><td style="padding:0 0 28px 0"><img src="https://` + htmlEscape(host) + `/brand/mark@2x.png" width="44" height="44" alt="Plain" style="display:block;border:0;border-radius:10px"></td></tr>`
 	}
 	para := func(s, pad string) string {
 		return `<tr><td class="pl-soft" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#4E5D68;padding:` + pad + `">` + htmlEscape(s) + `</td></tr>`
@@ -129,7 +126,7 @@ func noticeHTML(title, first, second, domain string) string {
 		mark +
 		`<tr><td class="pl-ink" style="font-family:ui-serif,'New York',Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:#0A2133;padding:0 0 20px 0">` + htmlEscape(title) + `</td></tr>` +
 		para(first, "0 0 12px 0") + para(second, "0 0 32px 0") +
-		`<tr><td class="pl-soft pl-rule" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#4E5D68;border-top:1px solid #E7DCCB;padding:16px 0 0 0">Plain &#183; plainbrowser.com</td></tr>` +
+		`<tr><td class="pl-soft pl-rule" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#4E5D68;border-top:1px solid #E7DCCB;padding:16px 0 0 0">Plain</td></tr>` +
 		`</table></td></tr></table></body></html>`
 }
 

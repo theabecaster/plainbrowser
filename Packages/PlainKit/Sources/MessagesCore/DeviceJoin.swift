@@ -146,7 +146,12 @@ public enum DeviceJoin {
         case open
     }
 
-    static let pskID = Data("plain.devicejoin.psk.v1".utf8)
+    /// `label("plain.devicejoin.psk.v1")`: the length byte, then the ASCII (protocol §3).
+    static let pskID: Data = {
+        var w = ByteWriter(capacity: 32)
+        w.label("plain.devicejoin.psk.v1")
+        return w.data
+    }()
 
     /// The old device's step: seal the payload to the code's recipient key, with `S` as the PSK.
     public static func seal(_ payload: Payload, to code: Code) throws(Failure) -> Sealed {

@@ -1,12 +1,14 @@
 package flowtest_test
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"testing"
 	"time"
 
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
 )
 
 // Use Another Device, the server's relay (docs/research/key-recovery-design.md
@@ -140,9 +142,9 @@ func TestJoinRefusesOtherAccountsAndBoundSessions(t *testing.T) {
 	e.want(e.joinBlob(other), 204, "")
 	e.want(e.joinBlob(tok), 200, "")
 	// Malformed ids and kinds.
-	e.want(e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(8)), "kind": 1, "commit": b64u(rnd(32))}), 400, "")
-	e.want(e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(16)), "kind": 3, "commit": b64u(rnd(32))}), 400, "")
-	e.want(e.call("PUT", "/v1/account/joins/"+b64u(j.id), d1.token, map[string]any{"enc": b64u(rnd(31)), "blob": b64u(rnd(88))}), 400, "")
+	e.want(e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(8)), "kind": 1, "commit": b64u(rnd(32))}), 400, "malformed")
+	e.want(e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(16)), "kind": 3, "commit": b64u(rnd(32))}), 400, "malformed")
+	e.want(e.call("PUT", "/v1/account/joins/"+b64u(j.id), d1.token, map[string]any{"enc": b64u(rnd(31)), "blob": b64u(rnd(88))}), 400, "malformed")
 }
 
 func TestJoinTwoScannersOnlyOneAnswers(t *testing.T) {
@@ -215,7 +217,7 @@ func TestJoinCancelEndsItAndTellsTheOthers(t *testing.T) {
 	s1.want("meta")
 	j, _ := e.startJoin(tok, 201, "")
 	s1.want("join")
-	e.want(e.call("DELETE", "/v1/account/joins/"+b64u(j.id)+"?reason=bogus", tok, nil), 400, "")
+	e.want(e.call("DELETE", "/v1/account/joins/"+b64u(j.id)+"?reason=bogus", tok, nil), 400, "malformed")
 	e.want(e.call("DELETE", "/v1/account/joins/"+b64u(j.id)+"?reason=cancelled", tok, nil), 204, "")
 	if ev := s1.want("join_ended"); ev.json(t)["reason"] != "cancelled" {
 		t.Fatalf("ended %v", ev.json(t))
@@ -294,4 +296,72 @@ func TestJoinRateLimits(t *testing.T) {
 	e.want(e.joinBlob(tok), 429, "rate_limited")
 	e.clock.Advance(time.Minute)
 	e.want(e.joinBlob(tok), 204, "")
+}
+
+func TestJoinNeedsALiveSignInAndADeviceInTheList(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, d1 := e.emailPerson("ana@example.com", "ana")
+	d2, r := ana.enrollWith(e.freshSignIn("ana@example.com"), true)
+	e.want(r, 200, "")
+	// A device that enrolled with "joins" makes the account ready.
+	tok := e.freshSignIn("ana@example.com")
+	if got := e.canJoin(tok); got != "ready" {
+		t.Fatalf("can_join %q after an enrollment with joins", got)
+	}
+	// A bound session neither reads a blob nor cancels.
+	e.want(e.joinBlob(d1.token), 403, "forbidden")
+	j, _ := e.startJoin(tok, 201, "")
+	e.want(e.call("DELETE", "/v1/account/joins/"+b64u(j.id)+"?reason=cancelled", d1.token, nil), 403, "forbidden")
+
+	// A device the list removed answers nothing.
+	l := ana.next(nil, d2.id)
+	e.want(e.call("PUT", "/v1/account/devices", d1.token, map[string]any{"list": ana.sign(l)}), 200, "")
+	ana.accept(l)
+	e.want(e.call("PUT", "/v1/account/joins/"+b64u(j.id), d2.token, map[string]any{"enc": b64u(rnd(32)), "blob": b64u(rnd(88))}), 401, "session_invalid")
+
+	// The sign-in that registered it ends: the join is no longer shown or answered.
+	e.want(e.call("POST", "/v1/auth/sign-out", tok, map[string]any{}), 204, "")
+	if n := len(e.want(e.call("GET", "/v1/account/joins/live", d1.token, nil), 200, "").Body["joins"].([]any)); n != 0 {
+		t.Fatalf("%d live joins for an ended sign-in", n)
+	}
+	e.want(e.call("GET", "/v1/account/joins/"+b64u(j.id), d1.token, nil), 404, "not_found")
+	e.answerJoin(d1.token, j, 404, "not_found")
+}
+
+func TestJoinsGoWithTheAccount(t *testing.T) {
+	e := newDeviceEnv(t)
+	_, d1 := e.emailPerson("ana@example.com", "ana")
+	tok := e.freshSignIn("ana@example.com")
+	e.startJoin(tok, 201, "")
+	e.clock.Advance(31 * time.Second)
+	e.want(e.call("POST", "/v1/auth/email/start", d1.token, map[string]any{"purpose": "reauth"}), 204, "")
+	e.want(e.call("POST", "/v1/auth/email/finish", d1.token, map[string]any{"purpose": "reauth", "code": e.lastCode("ana@example.com")}), 204, "")
+	e.want(e.call("POST", "/v1/account/delete", d1.token, map[string]any{}), 200, "")
+	if n := e.count(`SELECT count(*) FROM device_joins`); n != 0 {
+		t.Fatalf("%d joins outlived the account", n)
+	}
+}
+
+func TestStartFreshReplayEmailsOnce(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	tok := e.freshSignIn("ana@example.com")
+	// The same request twice (a lost answer, retried with its key): one replacement, one email.
+	_, newKey, _ := ed25519.GenerateKey(rand.Reader)
+	d := newDevice()
+	l := &protocol.DeviceList{Account: ana.account, AccountKey: pub32(newKey), Version: ana.list.Version + 1,
+		PrevHash: protocol.ListHash(ana.list.Encode(), ana.listSig), IssuedAt: uint64(e.clock.Now().UnixMilli()),
+		Devices: []protocol.Device{{ID: d.id, Key: pub32(d.key), AddedIn: ana.list.Version + 1}}}
+	np := &person{e: e, account: ana.account, accountKey: newKey}
+	body := map[string]any{"device_id": d.id, "account_key": b(newKey.Public().(ed25519.PublicKey)), "list": np.sign(l),
+		"prekeys": np.prekeys(d, l.Version, e.clock.Now(), 5)}
+	key := ids.NewV7(e.clock.Now())
+	e.want(e.idem("POST", "/v1/account/identity/replace", tok, key, body), 200, "")
+	e.want(e.idem("POST", "/v1/account/identity/replace", tok, key, body), 200, "")
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 1 {
+		t.Fatalf("%d notices for one Start Fresh", n)
+	}
+	if n := e.count(`SELECT count(*) FROM retired_account_keys WHERE account_id = $1`, ana.account); n != 1 {
+		t.Fatalf("the replay counted %d replacements", n)
+	}
 }

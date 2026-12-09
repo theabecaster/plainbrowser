@@ -35,6 +35,10 @@ var (
 	limJoinPoll  = ratelimit.Rule{Bucket: "join_poll", Limit: 40, Window: time.Minute}
 	limJoinRead  = ratelimit.Rule{Bucket: "join_read", Limit: 60, Window: time.Hour}
 	limJoinSend  = ratelimit.Rule{Bucket: "join_send", Limit: 10, Window: time.Hour}
+	limJoinEnd   = ratelimit.Rule{Bucket: "join_end", Limit: 60, Window: time.Hour}
+	limJoinLive  = ratelimit.Rule{Bucket: "join_live", Limit: 120, Window: time.Hour}
+	limJoinState = ratelimit.Rule{Bucket: "join_status", Limit: 120, Window: time.Hour}
+	limJoinAble  = ratelimit.Rule{Bucket: "join_capable", Limit: 30, Window: time.Hour}
 
 	errJoinUnavailable = httpx.E(http.StatusForbidden, "join_unavailable", "this account cannot let devices in by a code")
 	errJoinUsed        = httpx.E(http.StatusConflict, "join_used", "this code was already used")
@@ -45,6 +49,11 @@ const (
 	joinKindPhone = 1
 	joinKindPad   = 2
 )
+
+// cond keeps only joins whose registering session is still a live, unbound
+// sign-in ($3 is now).
+const cond = `AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = device_joins.session_id
+	AND s.device_id IS NULL AND s.expires_at > $3)`
 
 func sessionKey(prefix string, id ids.ID) []byte { return append([]byte(prefix+"\x00"), id[:]...) }
 
@@ -84,6 +93,9 @@ func (s *Service) HandleJoinStatus(w http.ResponseWriter, r *http.Request) error
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
 	if err != nil {
+		return err
+	}
+	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limJoinState, sessionKey("join_status", sess.ID)); err != nil {
 		return err
 	}
 	state := "none"
@@ -142,6 +154,20 @@ func (s *Service) HandleJoinStart(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// Lock 3, exclusive: enrollment and Start Fresh publish under it, so
+		// a join is never registered for a session that just enrolled or was
+		// ended, and two registrations of one session never interleave.
+		id, err := lockIdentity(ctx, tx, sess.Account, true)
+		if err != nil {
+			return err
+		}
+		if id == nil {
+			return errJoinUnavailable // nothing to join yet: the account has no key
+		}
+		if id.Deleted {
+			return httpx.ErrSessionInvalid
+		}
+		now := s.now()
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
 		}
@@ -149,13 +175,27 @@ func (s *Service) HandleJoinStart(w http.ResponseWriter, r *http.Request) error 
 		rows, err := tx.Query(ctx, `DELETE FROM device_joins WHERE session_id = $1 AND join_id NOT IN (
 				SELECT join_id FROM device_joins WHERE session_id = $1 AND expires_at > $2
 				ORDER BY created_at DESC LIMIT $3)
-			RETURNING join_id`, sess.ID, now, joinsPerSession-1)
+			RETURNING join_id, blob IS NULL AND expires_at > $2`, sess.ID, now, joinsPerSession-1)
 		if err != nil {
 			return err
 		}
-		gone, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+		type old struct {
+			id   []byte
+			live bool
+		}
+		dropped, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (old, error) {
+			var o old
+			return o, r.Scan(&o.id, &o.live)
+		})
 		if err != nil {
 			return err
+		}
+		// Only a join the other devices still show needs its row taken away.
+		var gone [][]byte
+		for _, o := range dropped {
+			if o.live {
+				gone = append(gone, o.id)
+			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO device_joins (join_id, account_id, session_id, kind, commit, created_at, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`, []byte(req.JoinID), sess.Account, sess.ID, req.Kind, []byte(req.Commit), now, now.Add(joinLife)); err != nil {
@@ -189,10 +229,16 @@ func (s *Service) HandleJoinDelete(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	if sess.Bound() {
+		return httpx.ErrForbidden
+	}
 	join, ok := joinIDParam(r)
 	reason := r.URL.Query().Get("reason")
 	if !ok || (reason != "cancelled" && reason != "failed") {
 		return httpx.ErrMalformed
+	}
+	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limJoinEnd, sessionKey("join_end", sess.ID)); err != nil {
+		return err
 	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM device_joins WHERE join_id = $1 AND session_id = $2`, join, sess.ID)
@@ -217,8 +263,13 @@ func (s *Service) HandleJoinLive(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now := s.now()
+	if err := ratelimit.Hit(ctx, s.Pool, now, limJoinLive, sess.Account[:]); err != nil {
+		return err
+	}
 	rows, err := s.Pool.Query(ctx, `SELECT join_id, kind, expires_at FROM device_joins
-		WHERE account_id = $1 AND blob IS NULL AND expires_at > $2 ORDER BY created_at`, sess.Account, now)
+		WHERE account_id = $1 AND blob IS NULL AND expires_at > $2
+		AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = device_joins.session_id AND s.device_id IS NULL AND s.expires_at > $2)
+		ORDER BY created_at`, sess.Account, now)
 	if err != nil {
 		return err
 	}
@@ -262,7 +313,8 @@ func (s *Service) HandleJoinGet(w http.ResponseWriter, r *http.Request) error {
 	var kind int
 	var commit []byte
 	err = s.Pool.QueryRow(ctx, `SELECT kind, commit FROM device_joins
-		WHERE join_id = $1 AND account_id = $2 AND blob IS NULL AND expires_at > $3`, join, sess.Account, now).Scan(&kind, &commit)
+		WHERE join_id = $1 AND account_id = $2 AND blob IS NULL AND expires_at > $3
+		`+cond, join, sess.Account, now).Scan(&kind, &commit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.ErrNotFound
 	}
@@ -339,8 +391,11 @@ func (s *Service) HandleJoinPut(w http.ResponseWriter, r *http.Request) error {
 			return httpx.ErrForbidden
 		}
 		var written bool
+		// The registering session must still be a live sign-in waiting to
+		// enroll: a key is never sealed for a session that ended.
 		err := tx.QueryRow(ctx, `SELECT blob IS NOT NULL FROM device_joins
-			WHERE join_id = $1 AND account_id = $2 AND expires_at > $3 FOR UPDATE`, join, sess.Account, now).Scan(&written)
+			WHERE join_id = $1 AND account_id = $2 AND expires_at > $3
+			`+cond+` FOR UPDATE OF device_joins`, join, sess.Account, now).Scan(&written)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.ErrNotFound
 		}
@@ -373,6 +428,9 @@ func (s *Service) HandleJoinBlob(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if sess.Bound() {
+		return httpx.ErrForbidden
+	}
 	now := s.now()
 	if err := ratelimit.Hit(ctx, s.Pool, now, limJoinPoll, sessionKey("join_poll", sess.ID)); err != nil {
 		return err
@@ -399,6 +457,9 @@ func (s *Service) HandleJoinsCapable(w http.ResponseWriter, r *http.Request) err
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
 	if err != nil {
+		return err
+	}
+	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limJoinAble, sessionKey("join_capable", *sess.Device)); err != nil {
 		return err
 	}
 	if _, err := s.Pool.Exec(ctx, `UPDATE devices SET supports_joins = true WHERE device_id = $1 AND NOT supports_joins`, *sess.Device); err != nil {

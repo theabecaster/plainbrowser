@@ -92,6 +92,36 @@ import Testing
         #expect(c.commit.hex == "50083d02ffbf63ab52ca50bb5eeeafd979d6f3a421c4c8813923163a27dc438a")
     }
 
+    /// An answer sealed by an independent RFC 9180 implementation (Go, PSK mode, fixed ephemeral
+    /// key; key-recovery-design §4.4), so the PSK id, `info` and the plaintext's layout are the
+    /// protocol's and not only this file's agreement with itself.
+    @Test func opensAnIndependentlySealedFixture() throws {
+        func bytes(_ r: Range<Int>) -> Data { Data(r.map { UInt8($0) }) }
+        func hex(_ s: String) -> Data {
+            var out = Data(), i = s.startIndex
+            while i < s.endIndex {
+                let j = s.index(i, offsetBy: 2)
+                out.append(UInt8(s[i..<j], radix: 16)!)
+                i = j
+            }
+            return out
+        }
+        let skR = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: bytes(0x40..<0x60))
+        #expect(skR.publicKey.rawRepresentation == hex("79a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51a"))
+        let c = DeviceJoin.Code(
+            account: ID16(bytes(0..<16))!, join: ID16(bytes(16..<32))!, secret: Bytes32(bytes(32..<64))!,
+            recipient: Bytes32(skR.publicKey.rawRepresentation)!, deviceKey: Bytes32(bytes(96..<128))!, kind: .phone
+        )
+        let sealed = DeviceJoin.Sealed(
+            enc: Bytes32(hex("736845d54e87de09d6bb114aa7042c50a4a015bd9901d1a0026f5956533a1519"))!,
+            blob: hex("a16fe657c0d00256cd23dceebfef42375b34eb857b864f9f81b25ee49f5b9891e6590172156365cc31797a9aa588777b77fa85446e911861691839b117cc76a690da414ab2548b666c3023c965998655643630b63476fb82")
+        )
+        let payload = try DeviceJoin.open(sealed, code: c, privateKey: skR)
+        #expect(payload == DeviceJoin.Payload(
+            seed: Bytes32(bytes(0xA0..<0xC0))!, checkpoint: .init(version: 12, listHash: Bytes32(bytes(0xC0..<0xE0))!)
+        ))
+    }
+
     @Test func theCommitmentHoldsNoSecretAndNamesTheCode() {
         let (c, _) = code()
         let sameButSecret = DeviceJoin.Code(

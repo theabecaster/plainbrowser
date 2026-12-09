@@ -11,6 +11,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
@@ -234,6 +235,12 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM rate_counters WHERE account_id = $1`, a.ID); err != nil {
+		return err
+	}
+	// Its moderation notices and appeals go (design §9): a waiting appeal
+	// ends unanswered. The ban record (tombstones, sanctions, the banned/
+	// object) stays.
+	if err := modevents.DeleteAccount(ctx, tx, a.ID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO deletion_list (account_id, deleted_at, token_hash) VALUES ($1, $2, $3)

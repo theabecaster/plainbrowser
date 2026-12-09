@@ -14,8 +14,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/testpg"
 )
+
+// ids prints a 16-byte id as a UUID string.
+func ids(b [16]byte) string {
+	const hex = "0123456789abcdef"
+	out := make([]byte, 0, 36)
+	for i, c := range b {
+		if i == 4 || i == 6 || i == 8 || i == 10 {
+			out = append(out, '-')
+		}
+		out = append(out, hex[c>>4], hex[c&15])
+	}
+	return string(out)
+}
 
 func TestEmbeddedMigrationsLoad(t *testing.T) {
 	ms, err := db.Migrations()
@@ -383,8 +397,54 @@ func TestUpgradeFromProduction(t *testing.T) {
 	}
 
 	pool := open()
+	// 0031 (moderation decisions): what stands in production gets its
+	// decision in the migration's backfill. A banned account, a held
+	// comment and a comment removed yesterday, as the old build left them.
+	banned, author := [16]byte{0xAC, 3}, [16]byte{0xAC, 4}
+	held, removed := [16]byte{0xC0, 1}, [16]byte{0xC0, 2}
+	for _, st := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id, banned_at, ban_rule) VALUES ($1, now(), 'active', 'bad', $2, now(), 3)`, []any{banned, []byte("b")}},
+		{`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 3, now())`, []any{banned}},
+		{`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id) VALUES ($1, now(), 'active', 'writer', $2)`, []any{author, []byte("w")}},
+		{`INSERT INTO comments (id, host, account_id, body, body_hash, state, author_tag, created_at, last_reply_at, expires_at)
+			VALUES ($1, 'example.com', $3, 'held text', '\x00', 'held', '\x00000000', now(), now(), now() + interval '1 year'),
+			       ($2, 'example.com', $3, 'removed text', '\x00', 'removed', '\x00000000', now(), now(), now() + interval '1 year')`, []any{held, removed, author}},
+		{`INSERT INTO ops_log (at, command, note) VALUES (now(), 'comments hold', $1)`, []any{ids(held)}},
+		{`INSERT INTO ops_log (at, command, rule, note) VALUES (now() - interval '1 day', 'comments remove', 6, $1)`, []any{ids(removed)}},
+	} {
+		if _, err := pool.Exec(ctx, st.sql, st.args...); err != nil {
+			t.Fatalf("%s: %v", st.sql, err)
+		}
+	}
 	if err := db.Migrate(ctx, pool, ms); err != nil {
 		t.Fatalf("upgrade from %04d: %v", prodVersion, err)
+	}
+	var bans, holds, removals int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mod_events WHERE account_id = $1 AND kind = 'ban' AND state = 'active' AND rule = 3 AND toast_rev = 0),
+		(SELECT count(*) FROM mod_events WHERE comment_id = $2 AND phase = 'hidden' AND state = 'active'),
+		(SELECT count(*) FROM mod_events WHERE comment_id = $3 AND phase = 'removed' AND rule = 6)`, banned, held, removed).Scan(&bans, &holds, &removals); err != nil ||
+		bans != 1 || holds != 1 || removals != 1 {
+		t.Fatalf("0031's backfill: bans %d holds %d removals %d: %v", bans, holds, removals, err)
+	}
+	// During the overlap the old build's Delete Account deletes an account
+	// that has decisions (no foreign key holds it); the decisions it leaves
+	// are removed by the next retention run or backfill.
+	if _, err := pool.Exec(ctx, `DELETE FROM comments WHERE account_id = $1`, author); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, author); err != nil {
+		t.Fatalf("the old build's delete with decisions: %v", err)
+	}
+	if err := modevents.Expire(ctx, pool, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var orphans int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE account_id = $1`, author).Scan(&orphans); err != nil || orphans != 0 {
+		t.Fatalf("%d decisions outlived their account: %v", orphans, err)
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(ms) {
@@ -471,6 +531,41 @@ func TestProductionMigrationsUnchanged(t *testing.T) {
 		if m.Sum != productionSums[m.Version] {
 			t.Errorf("%04d_%s differs from what production applied", m.Version, m.Name)
 		}
+	}
+}
+
+// 0031 takes no table lock an old build's write holds: with a write open on
+// accounts and on comments, the migration goes through at once.
+func TestModNoticesMigrationTakesNoTableLock(t *testing.T) {
+	ctx := context.Background()
+	ms, _ := db.Migrations()
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:30]); err != nil {
+		t.Fatal(err)
+	}
+	account := [16]byte{0xAC, 9}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		account, []byte("w")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE accounts SET auth_version = auth_version + 1 WHERE id = $1`, account); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatalf("0031 behind an account write: %v", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("0031 waited %v behind a row write", took)
 	}
 }
 

@@ -1,0 +1,277 @@
+package notices
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"plainbrowser.com/server/internal/apns"
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/modevents"
+)
+
+// The account push and the ban emails (design §6 "Push and email"). Each
+// waits in mod_outbox until its not_before (10 minutes after the action),
+// is sent under the decision's lock with a 10-second limit, and is dropped
+// when the decision moved on (a newer revision, a retraction, a closed or
+// deleted entry). Pushes over 2 a day for an account are cancelled: the
+// app's toast covers them. An email goes only to an account that signs in
+// with email, read at send time; it holds no link that signs in.
+
+// RuleNames are the short names of docs/terms.md's rules, for the emails.
+var RuleNames = map[int]string{
+	1: "Child safety", 2: "Threats and violence", 3: "Harassment", 4: "Private images and information",
+	5: "Sexual content sent to people who did not ask for it", 6: "Spam and scams", 7: "Illegal goods and services",
+	8: "Pretending to be someone else", 9: "Getting around Plain's limits or a ban", 10: "Others' work", 11: "Explicit content in public",
+}
+
+// PushBody is the push's only text: no rule, site or handle on a lock
+// screen.
+const PushBody = "An update about your account"
+
+type outRow struct {
+	id      int64
+	event   ids.ID
+	account ids.ID
+	rev     int
+	channel string
+	tries   int
+	created time.Time
+}
+
+// Send is the mod_notices job: it sends the due rows, one transaction
+// each. With PLAIN_MOD_NOTICES below "all" it sends nothing and the rows
+// wait (rows older than a day are dropped once it is on, never sent late).
+func (s *Service) Send(ctx context.Context) error {
+	if !s.ReachOn() {
+		return nil
+	}
+	now := s.now()
+	if _, err := s.Pool.Exec(ctx, `UPDATE mod_outbox SET state = 'cancelled', outcome = 'stale', done_at = $1
+		WHERE state = 'pending' AND not_before < $2`, now, now.Add(-staleAfter)); err != nil {
+		return err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT id, event_id, account_id, rev, channel, tries, created_at FROM mod_outbox
+		WHERE state = 'pending' AND not_before <= $1 ORDER BY not_before, id LIMIT $2`, now, sendBatch)
+	if err != nil {
+		return err
+	}
+	due, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (outRow, error) {
+		var o outRow
+		return o, r.Scan(&o.id, &o.event, &o.account, &o.rev, &o.channel, &o.tries, &o.created)
+	})
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, o := range due {
+		if err := s.sendOne(ctx, o); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+type gone struct {
+	device ids.ID
+	token  string
+}
+
+func (s *Service) sendOne(ctx context.Context, o outRow) error {
+	var tokensGone []gone
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		tokensGone = nil
+		now := s.now()
+		// The decision's lock first, then the row (design §6's order).
+		ev, err := modevents.Lock(ctx, tx, o.event)
+		if err != nil || ev == nil {
+			return err
+		}
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT state FROM mod_outbox WHERE id = $1 FOR UPDATE`, o.id).Scan(&state); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if state != "pending" {
+			return nil
+		}
+		finish := func(state, outcome string) error {
+			_, err := tx.Exec(ctx, `UPDATE mod_outbox SET state = $2, outcome = $3, done_at = $4 WHERE id = $1`, o.id, state, outcome, now)
+			return err
+		}
+		if ev.State == modevents.StateRetracted || ev.State == modevents.StateClosed || ev.Rev != o.rev {
+			return finish("cancelled", "moved_on")
+		}
+		var sendErr error
+		var outcome string
+		switch o.channel {
+		case "push":
+			var sent int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM mod_outbox WHERE account_id = $1 AND channel = 'push' AND state = 'sent'
+				AND done_at > $2`, o.account, now.Add(-24*time.Hour)).Scan(&sent); err != nil {
+				return err
+			}
+			if sent >= pushesPerDay {
+				return finish("cancelled", "day_limit")
+			}
+			outcome, tokensGone, sendErr = s.push(ctx, tx, o.account, now)
+		case "email":
+			outcome, sendErr = s.email(ctx, tx, ev, now)
+		default:
+			return finish("cancelled", "unknown_channel")
+		}
+		switch {
+		case sendErr == nil && outcome == "sent":
+			return finish("sent", "sent")
+		case sendErr == nil:
+			return finish("cancelled", outcome)
+		case now.Sub(o.created) > retryFor:
+			return finish("failed", outcome)
+		}
+		// 1, 4, 16, 64 minutes, then every 4 hours, for a day.
+		wait := min(time.Minute<<(2*min(o.tries, 4)), 4*time.Hour)
+		_, err = tx.Exec(ctx, `UPDATE mod_outbox SET tries = tries + 1, not_before = $2, outcome = $3 WHERE id = $1`, o.id, now.Add(wait), "retry:"+outcome)
+		return err
+	})
+	// A token APNs called gone is forgotten after the commit, only if it is
+	// still the one used (no device lock while the decision is held).
+	for _, g := range tokensGone {
+		if _, err := s.Pool.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
+			WHERE device_id = $1 AND push_token = $2`, g.device, g.token); err != nil {
+			s.Log.Error("mod notices", slog.String("kind", "token_gone"))
+		}
+	}
+	if err != nil {
+		s.Log.Error("mod notices", slog.String("kind", "send"))
+	}
+	return err
+}
+
+// push sends the plain alert to every signed-in device of the account
+// with a push token. "sent" when one device took it; "no_device" when
+// there is none; an error when every device failed and a retry may help.
+func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) (string, []gone, error) {
+	if s.Push == nil {
+		return "no_push", nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT device_id, push_token, push_environment FROM devices
+		WHERE account_id = $1 AND in_list AND signed_out_at IS NULL AND push_token IS NOT NULL AND push_environment IS NOT NULL
+		ORDER BY device_id`, account)
+	if err != nil {
+		return "", nil, err
+	}
+	type dev struct {
+		id         ids.ID
+		token, env string
+	}
+	devs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (dev, error) {
+		var d dev
+		return d, r.Scan(&d.id, &d.token, &d.env)
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	if len(devs) == 0 {
+		return "no_device", nil, nil
+	}
+	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"body": PushBody}}})
+	var tokensGone []gone
+	delivered, retry := false, false
+	for _, d := range devs {
+		sctx, cancel := context.WithTimeout(ctx, sendTimeout)
+		res, err := s.Push.Send(sctx, apns.Environment(d.env), apns.Notification{Token: d.token, Topic: s.Topic, PushType: "alert",
+			Priority: 10, CollapseID: collapseAccount, Expiration: now.Add(24 * time.Hour), Payload: payload})
+		cancel()
+		switch {
+		case err != nil:
+			retry = true
+		case res.OK():
+			delivered = true
+		case res.TokenGone():
+			tokensGone = append(tokensGone, gone{d.id, d.token})
+		case res.Retryable() || res.AuthFailed():
+			retry = true
+		}
+	}
+	switch {
+	case delivered:
+		return "sent", tokensGone, nil
+	case retry:
+		return "apns", tokensGone, errors.New("push: no device took it")
+	}
+	return "rejected", tokensGone, nil
+}
+
+// email sends the ban, unban or ban-answer email, text only, to the
+// account's email sign-in address. "no_address" for an account that signs
+// in with Apple or passkeys only; a comment decision never mails.
+func (s *Service) email(ctx context.Context, tx pgx.Tx, ev *modevents.Event, now time.Time) (string, error) {
+	if ev.Kind != modevents.KindBan || s.Mail == nil {
+		return "no_email", nil
+	}
+	if _, off := s.Mail.(mail.Off); off {
+		return "mail_off", nil
+	}
+	var to string
+	var handle *string
+	err := tx.QueryRow(ctx, `SELECT e.email, a.handle FROM email_identities e JOIN accounts a ON a.id = e.account_id WHERE e.account_id = $1`, ev.Account).Scan(&to, &handle)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "no_address", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	ap, err := modevents.AppealOf(ctx, tx, ev.ID, modevents.PhaseBan, false)
+	if err != nil {
+		return "", err
+	}
+	m := BanEmail(ev, ap, handle, s.WebHost)
+	m.To = to
+	m.IdempotencyKey = fmt.Sprintf("plain-mod-%s-%d", ev.ID, ev.Rev)
+	sctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	if err := s.Mail.Send(sctx, m); err != nil {
+		return "mail", err
+	}
+	return "sent", nil
+}
+
+// BanEmail is the text of a ban's email: closed, reopened, or the answer
+// to an appeal. It names the rule, never a report or a message, and holds
+// no link that signs in.
+func BanEmail(ev *modevents.Event, ap *modevents.Appeal, handle *string, webHost string) mail.Message {
+	who := "your account"
+	if handle != nil {
+		who = "your account @" + *handle
+	}
+	rule := "Plain's rules"
+	if ev.Rule != nil {
+		if name, ok := RuleNames[*ev.Rule]; ok {
+			rule = name
+		}
+	}
+	if webHost == "" {
+		webHost = "plainbrowser.com"
+	}
+	rules := "The rules: https://" + webHost + "/terms"
+	safety := "Plain never asks you to sign in from an email."
+	switch {
+	case ev.State == modevents.StateReversed:
+		return mail.Message{Subject: "Your Plain account is open again",
+			Text: fmt.Sprintf("Plain reopened %s. Messages and Site Comments work again.\n\nOpen Plain to see more. %s\n\n%s\n", who, safety, rules)}
+	case ap != nil && ap.State == modevents.AppealUpheld:
+		return mail.Message{Subject: "Plain answered your appeal",
+			Text: fmt.Sprintf("Plain looked at your appeal and kept its decision to close %s for breaking this rule: %s.\n\nTo see the answer, open Plain and go to Messages. %s\n\n%s\n", who, rule, safety, rules)}
+	}
+	return mail.Message{Subject: "Your Plain account was closed",
+		Text: fmt.Sprintf("Plain closed %s for breaking this rule: %s.\n\nTo see more or to appeal, open Plain and go to Messages. %s\n\n%s\n", who, rule, safety, rules)}
+}

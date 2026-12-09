@@ -150,10 +150,12 @@ func OpenReportNames(ctx context.Context, q db.Querier, account ids.ID) (bool, e
 
 // ExpireReports is comment reports' part of the daily expire_reports job
 // (moderation 9): 90 days after receipt; a held one never; one released
-// from hold 7 days after the release at the earliest.
+// from hold 7 days after the release at the earliest; one a moderation
+// decision rests on (report_holds) not while that row stays.
 func ExpireReports(ctx context.Context, q db.Querier, now time.Time) error {
 	_, err := q.Exec(ctx, `DELETE FROM comment_reports WHERE NOT hold AND created_at < $1
-		AND (hold_released_at IS NULL OR hold_released_at < $2)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour))
+		AND (hold_released_at IS NULL OR hold_released_at < $2)
+		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = comment_reports.id)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour))
 	return err
 }
 

@@ -357,7 +357,7 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 			}
 			return httpx.ErrForbidden
 		}
-		return deleteOwn(ctx, tx, c, root)
+		return deleteOwn(ctx, tx, c, root, s.now())
 	})
 	if err != nil {
 		return err
@@ -368,16 +368,18 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 
 // deleteOwn is §7's delete rule for a comment its author deletes. The
 // caller holds the root's and the comment's locks.
-func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row) error {
+func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) error {
 	switch c.State {
 	case "deleted":
 		return nil
 	case "held", "removed":
 		// Its author no longer sees it. The text goes; the state stays
 		// hidden for good, so a deletion never loosens moderation. The
-		// report keeps its copy.
-		_, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID)
-		return err
+		// report keeps its copy. Its decision closes (E9).
+		if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID); err != nil {
+			return err
+		}
+		return closeOnDelete(ctx, tx, c, now)
 	}
 	if c != root {
 		// A visible reply goes.

@@ -332,8 +332,11 @@ func (s *Service) RemindReports(ctx context.Context) error {
 // pending cases that no open report names, ops_log after 12 months.
 func (s *Service) ExpireReports(ctx context.Context) error {
 	now := s.now()
+	// A report a moderation decision rests on (report_holds) stays while
+	// that decision can be appealed (docs/research/mod-notices-design.md §9).
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM reports WHERE NOT hold AND received_at < $1
-		AND (hold_released_at IS NULL OR hold_released_at < $2)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour)); err != nil {
+		AND (hold_released_at IS NULL OR hold_released_at < $2)
+		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = reports.report_id)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour)); err != nil {
 		return err
 	}
 	if err := comments.ExpireReports(ctx, s.Pool, now); err != nil {

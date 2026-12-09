@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -155,12 +156,13 @@ func command(args []string) int {
 			AccessKey: cfg.Bucket.AccessKey, SecretKey: cfg.Bucket.SecretKey, PathStyle: cfg.Bucket.PathStyle}); err != nil {
 			return fail(err)
 		}
-	} else if len(rest) > 0 && (rest[0] == "ban" || rest[0] == "unban") {
-		return fail(errors.New("ban and unban need the bucket (PLAIN_BUCKET_*)"))
+	} else if len(rest) > 0 && (rest[0] == "ban" || rest[0] == "unban" || rest[0] == "appeals") {
+		return fail(errors.New("ban, unban and appeals need the bucket (PLAIN_BUCKET_*)"))
 	}
 	c := clock.System{}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: os.Stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
+		Operator: strings.TrimSpace(os.Getenv("PLAIN_OPERATOR")), Notices: cfg.ModNotices, ServerEnv: cfg.Env, Version: version(),
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.
 		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg)},
@@ -188,6 +190,22 @@ func command(args []string) int {
 		return fail(err)
 	}
 	return 0
+}
+
+// version names this build: Railway's commit, else the module's VCS
+// revision, else "dev".
+func version() string {
+	if v := os.Getenv("RAILWAY_GIT_COMMIT_SHA"); v != "" {
+		return v
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" && s.Value != "" {
+				return s.Value
+			}
+		}
+	}
+	return "dev"
 }
 
 // reviewSignIns hands config's review sign-ins to the review command.

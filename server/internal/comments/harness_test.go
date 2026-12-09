@@ -8,9 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -263,7 +265,7 @@ func (e *env) ops(args ...string) (string, error) {
 	e.t.Helper()
 	var out bytes.Buffer
 	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out}
-	err := env.Run(context.Background(), args)
+	err := env.Run(context.Background(), withTarget(e.app.Pool, args))
 	return out.String(), err
 }
 
@@ -407,4 +409,46 @@ func (e *env) seen(host string, id ids.ID) (read, index, get, one bool) {
 	get = g.Status == 200 && has(g.list("comments"), id)
 	one = e.one(host, id).Status == 200
 	return
+}
+
+// withTarget adds what an operator reads before a change: --account (the
+// comment's author, or the account) and --rev when there is a decision.
+// Tests of the target check pass their own; the others predate it.
+func withTarget(q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, args []string) []string {
+	has := func(f string) bool {
+		for _, a := range args {
+			if a == f {
+				return true
+			}
+		}
+		return false
+	}
+	ctx := context.Background()
+	if len(args) >= 3 && args[0] == "comments" && (args[1] == "hold" || args[1] == "remove" || args[1] == "restore" || args[1] == "unsilence") {
+		var author *string
+		if err := q.QueryRow(ctx, `SELECT account_id::text FROM comments WHERE id::text = $1`, args[2]).Scan(&author); err != nil {
+			return args
+		}
+		if !has("--account") {
+			acc := "none"
+			if author != nil {
+				acc = *author
+			}
+			args = append(append([]string(nil), args...), "--account", acc)
+		}
+		var rev int
+		if !has("--rev") && q.QueryRow(ctx, `SELECT rev FROM mod_events WHERE comment_id::text = $1 AND kind = 'comment' AND state = 'active'`, args[2]).Scan(&rev) == nil {
+			args = append(args, "--rev", strconv.Itoa(rev))
+		}
+	}
+	if len(args) >= 2 && args[0] == "unban" && !has("--rev") {
+		var rev int
+		if q.QueryRow(ctx, `SELECT e.rev FROM mod_events e WHERE e.kind = 'ban' AND e.state = 'active' AND (e.account_id::text = $1
+			OR e.account_id = (SELECT id FROM accounts WHERE '@' || handle = $1))`, args[1]).Scan(&rev) == nil {
+			args = append(append([]string(nil), args...), "--rev", strconv.Itoa(rev))
+		}
+	}
+	return args
 }

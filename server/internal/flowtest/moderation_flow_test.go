@@ -388,7 +388,7 @@ func TestReportsAndBan(t *testing.T) {
 	if out = e.mustOps("reports", "list"); !strings.Contains(out, "closed") || !strings.Contains(out, "hold") {
 		t.Fatalf("a held report is not listed:\n%s", out)
 	}
-	if n := e.count(`SELECT count(*) FROM ops_log`); n != 6 { // moderators add, show, ban twice, close, hold
+	if n := e.count(`SELECT count(*) FROM ops_log`); n != 5 { // moderators add, show, ban (the repeat changed nothing), close, hold
 		t.Fatalf("%d ops_log rows", n)
 	}
 	if n := e.count(`SELECT count(*) FROM ops_log WHERE note LIKE '%See you%'`); n != 0 {
@@ -419,6 +419,14 @@ func TestReportsAndBan(t *testing.T) {
 		t.Fatal("a released report went before 7 days")
 	}
 	e.clock.Advance(7*24*time.Hour + time.Second)
+	e.run("expire_reports")
+	// The standing ban rests on it (mod-notices: report_holds), at most 180
+	// days after the ban.
+	if n := e.count(`SELECT count(*) FROM reports`); n != 1 {
+		t.Fatal("a report a ban rests on went")
+	}
+	e.clock.Advance(83 * 24 * time.Hour)
+	e.run("expire_mod_events")
 	e.run("expire_reports")
 	if n := e.count(`SELECT count(*) FROM reports`); n != 0 {
 		t.Fatal("a released report stayed")

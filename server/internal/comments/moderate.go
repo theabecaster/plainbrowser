@@ -1,0 +1,525 @@
+package comments
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
+)
+
+// The operator's moves on one comment, each with its event in the same
+// transaction (docs/research/mod-notices-design.md §5, §8). Every move
+// says what the operator believes the target is (Target): a comment whose
+// author is not that account, or whose decision is not at that revision,
+// changes nothing.
+
+// Target is what the operator read before acting.
+type Target struct {
+	// Account is the comment's author; nil means "none" (the author's
+	// account is gone).
+	Account *ids.ID
+	// Rev is the revision of the comment's active decision; nil when the
+	// operator saw none.
+	Rev *int
+	// By is who decides (PLAIN_OPERATOR), recorded on the event.
+	By  string
+	Now time.Time
+}
+
+// Result is what a move did, for the command's one line.
+type Result struct {
+	Comment ids.ID
+	Host    string
+	Author  *ids.ID
+	Body    *string
+	State   string // the comment's state after the move
+	Event   *modevents.Event
+	// Note says more in a few words: "already held", "retracted", "the
+	// decision alone" and the like. Empty when the move is the plain one.
+	Note string
+}
+
+func result(c *row, state string) *Result {
+	return &Result{Comment: c.ID, Host: c.Host, Author: c.Account, Body: c.Body, State: state}
+}
+
+// moveGuarded runs one operator move under design §6's locks: the author
+// is read without a lock, the author's guard is taken (the lock a
+// deletion of that account and the author's own writes also take), then
+// the comment's root and the comment; if the author changed in between,
+// the transaction starts over.
+func moveGuarded(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pgx.Tx, c, root *row) error) error {
+	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var author *ids.ID
+		err := tx.QueryRow(ctx, `SELECT account_id FROM comments WHERE id = $1`, id).Scan(&author)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoComment
+		}
+		if err != nil {
+			return err
+		}
+		if author != nil {
+			if err := guard(ctx, tx, *author); err != nil {
+				return err
+			}
+		}
+		c, root, err := lockWithRoot(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if c == nil {
+			return ErrNoComment
+		}
+		if !sameAccount(c.Account, author) {
+			return errStartOver
+		}
+		return fn(tx, c, root)
+	})
+}
+
+func sameAccount(a, b *ids.ID) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// ErrWrongAccount: the comment's author is not the account the operator
+// named.
+var ErrWrongAccount = errors.New("refused: the comment's author is not the account given with --account (read it again). Nothing changed")
+
+func checkAccount(c *row, t Target) error {
+	if !sameAccount(c.Account, t.Account) {
+		return ErrWrongAccount
+	}
+	return nil
+}
+
+// openReports lists the comment's open reports: the ones a hold rests on.
+func openReports(ctx context.Context, tx pgx.Tx, comment ids.ID) ([]ids.ID, error) {
+	rows, err := tx.Query(ctx, `SELECT id FROM comment_reports WHERE comment_id = $1 AND state = 'open' ORDER BY id`, comment)
+	return collectIDs(rows, err)
+}
+
+func collectIDs(rows pgx.Rows, err error) ([]ids.ID, error) {
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+}
+
+// Hold moves a visible comment to held, hidden from all with its
+// sub-thread, and records E1 (quiet: no toast, no push). Held already: it
+// says so and changes nothing, so a repeat after a lost answer is safe.
+func Hold(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, error) {
+	var res *Result
+	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+		res = result(c, c.State)
+		if err := checkAccount(c, t); err != nil {
+			return err
+		}
+		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		res.Event = ev
+		if c.State == "held" {
+			res.Note = "already held; nothing changed"
+			return nil
+		}
+		if c.State != "visible" {
+			return errors.New("refused: only a visible comment can be held; this one is " + c.State + ". Nothing changed")
+		}
+		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+			return err
+		}
+		if err := setState(ctx, tx, c, root, "held"); err != nil {
+			return err
+		}
+		res.State = "held"
+		if c.Account == nil {
+			return nil
+		}
+		reports, err := openReports(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		res.Event, err = modevents.RecordComment(ctx, tx, modevents.NewComment{Account: *c.Account, Comment: c.ID, Host: c.Host,
+			Body: c.Body, Phase: modevents.PhaseHidden, By: t.By, Reports: reports, Now: t.Now})
+		return err
+	})
+	return res, err
+}
+
+// AutoHold holds a visible comment that the rule's count of reporters
+// reached, records E1 with auto set and the counted reports as what it
+// rests on, and writes why in ops_log, in one transaction under the
+// author's guard and the comment's locks. It reports whether it held the
+// comment. A comment that is not visible, or a day that used its holds,
+// is left alone.
+func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, now time.Time) (bool, error) {
+	if rule.Reporters < 2 {
+		return false, nil
+	}
+	held := false
+	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+		held = false
+		if c.State != "visible" || c.Account == nil {
+			return nil
+		}
+		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (r.reporter) r.id FROM comment_reports r JOIN accounts a ON a.id = r.reporter
+			JOIN comments c ON c.id = r.comment_id WHERE r.comment_id = $1 AND`+counted+` ORDER BY r.reporter, r.created_at`, c.ID, interval(rule.MinAge))
+		reports, err := collectIDs(rows, err)
+		if err != nil || len(reports) < rule.Reporters {
+			return err
+		}
+		// The day's cap, counted from the log under a lock of its own, so
+		// two holds at once cannot both take the last one.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('plain-auto-hold'))`); err != nil {
+			return err
+		}
+		day := now.UTC().Truncate(24 * time.Hour)
+		var today int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM ops_log WHERE command = $1 AND at >= $2`, AutoHoldCommand, day).Scan(&today); err != nil {
+			return err
+		}
+		if rule.PerDay > 0 && today >= rule.PerDay {
+			return nil
+		}
+		if err := setState(ctx, tx, c, root, "held"); err != nil {
+			return err
+		}
+		if _, err := modevents.RecordComment(ctx, tx, modevents.NewComment{Account: *c.Account, Comment: c.ID, Host: c.Host,
+			Body: c.Body, Phase: modevents.PhaseHidden, Auto: true, By: "auto", Reports: reports, Now: now}); err != nil {
+			return err
+		}
+		why := fmt.Sprintf("%s: %d reporters (accounts %d+ days old, active, not banned, not blocked by the author)",
+			c.ID, len(reports), int(rule.MinAge/(24*time.Hour)))
+		if _, err := tx.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, note) VALUES ($1, $2, $3, $4)`, now, AutoHoldCommand, *c.Account, why); err != nil {
+			return err
+		}
+		held = true
+		return nil
+	})
+	if errors.Is(err, ErrNoComment) {
+		return false, nil
+	}
+	return held, err
+}
+
+// Silent is a silent removal's two requirements (design §3): rule 6 and
+// the operator's written reason.
+type Silent struct {
+	Reason string
+}
+
+// Remove moves a visible or held comment to removed for good, closes its
+// reports and records E2, or E3 for a held comment with an active hold
+// decision (refused while an appeal of the hold waits: answer it). A
+// comment already removed or deleted is refused, so a repeat changes
+// nothing. silent, when set, is only for a visible comment with no
+// decision, under rule 6 with a reason: the event is never listed.
+func Remove(ctx context.Context, pool db.Beginner, id ids.ID, t Target, rule int, silent *Silent) (*Result, error) {
+	var res *Result
+	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+		res = result(c, c.State)
+		if err := checkAccount(c, t); err != nil {
+			return err
+		}
+		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		res.Event = ev
+		if c.State != "visible" && c.State != "held" {
+			return errors.New("refused: the comment is already " + c.State + ". Nothing changed")
+		}
+		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+			return err
+		}
+		if silent != nil {
+			switch {
+			case rule != modevents.SilentRule || silent.Reason == "":
+				return errors.New("refused: --silent is only for rule 6 (spam and scams) with --reason. Nothing changed")
+			case c.State != "visible" || ev != nil:
+				return errors.New("refused: --silent is only for a visible comment with no decision; its author may have seen this one. Nothing changed")
+			}
+		}
+		if err := setState(ctx, tx, c, root, "removed"); err != nil {
+			return err
+		}
+		res.State = "removed"
+		reports, err := closeReports(ctx, tx, c.ID, "removed", t.Now)
+		if err != nil {
+			return err
+		}
+		if c.Account == nil {
+			return nil
+		}
+		if ev != nil {
+			return modevents.Remove(ctx, tx, ev, rule, t.By, reports, t.Now)
+		}
+		n := modevents.NewComment{Account: *c.Account, Comment: c.ID, Host: c.Host, Body: c.Body, Phase: modevents.PhaseRemoved,
+			Rule: &rule, By: t.By, Reports: reports, Now: t.Now}
+		if silent != nil {
+			n.Silent, n.SilentReason = true, silent.Reason
+		}
+		res.Event, err = modevents.RecordComment(ctx, tx, n)
+		return err
+	})
+	return res, err
+}
+
+// restorable says why a held or removed comment cannot be made visible
+// again, or "".
+func restorable(c *row) string {
+	switch {
+	case c.State != "held" && c.State != "removed":
+		return "it is " + c.State
+	case c.Account == nil:
+		return "its author's account is gone"
+	case c.Body == nil:
+		return "its author deleted it"
+	}
+	return ""
+}
+
+// restoreLocked makes a held or removed comment visible, closes a hold's
+// reports as no_action, and reports whether a reader can read it again
+// (its root is live, its author not banned, its site's comments not off).
+func restoreLocked(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) (bool, error) {
+	from := c.State
+	if err := setState(ctx, tx, c, root, "visible"); err != nil {
+		return false, err
+	}
+	c.State = "visible"
+	if from == "held" {
+		if _, err := closeReports(ctx, tx, c.ID, "no_action", now); err != nil {
+			return false, err
+		}
+	}
+	ok, err := readableLocked(ctx, tx, c, root, now)
+	if err != nil || !ok {
+		return false, err
+	}
+	mode, err := modeOf(ctx, tx, c.Host)
+	return err == nil && !hidden(mode), err
+}
+
+// Restore makes a held or removed comment visible again (E4, E5; A3 for a
+// waiting appeal). With mistake, when nothing has told the person yet, the
+// decision is retracted instead (E8): never listed, nothing sent. A
+// comment with no decision (restricted before events, or aged out) is
+// restored and nobody is told.
+func Restore(ctx context.Context, pool db.Beginner, id ids.ID, t Target, mistake bool) (*Result, error) {
+	var res *Result
+	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+		res = result(c, c.State)
+		if err := checkAccount(c, t); err != nil {
+			return err
+		}
+		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		res.Event = ev
+		if why := restorable(c); why != "" {
+			return errors.New("refused: the comment cannot be restored: " + why + ". Nothing changed")
+		}
+		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+			return err
+		}
+		restored, err := restoreLocked(ctx, tx, c, root, t.Now)
+		if err != nil {
+			return err
+		}
+		res.State = "visible"
+		if ev == nil {
+			res.Note = "no decision to undo; nobody is told"
+			return nil
+		}
+		if mistake {
+			ok, err := modevents.Retractable(ctx, tx, ev)
+			if err != nil {
+				return err
+			}
+			if ok {
+				res.Note = "retracted: the person was never told"
+				return modevents.Retract(ctx, tx, ev, t.Now)
+			}
+			res.Note = "already told: reversed, and the person is told"
+		}
+		_, err = modevents.Reverse(ctx, tx, ev, modevents.Reversal{Restored: &restored, By: t.By, Now: t.Now})
+		return err
+	})
+	return res, err
+}
+
+// Unsilence is E10: a silent removal becomes an ordinary one, listed and
+// appealable.
+func Unsilence(ctx context.Context, pool db.Beginner, id ids.ID, t Target) (*Result, error) {
+	var res *Result
+	err := moveGuarded(ctx, pool, id, func(tx pgx.Tx, c, root *row) error {
+		res = result(c, c.State)
+		if err := checkAccount(c, t); err != nil {
+			return err
+		}
+		ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		res.Event = ev
+		if ev == nil {
+			return errors.New("refused: the comment has no active decision. Nothing changed")
+		}
+		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+			return err
+		}
+		reports, err := collectIDs(tx.Query(ctx, `SELECT id FROM comment_reports WHERE comment_id = $1 AND outcome = 'removed'`, c.ID))
+		if err != nil {
+			return err
+		}
+		return modevents.Unsilence(ctx, tx, ev, reports, t.Now)
+	})
+	return res, err
+}
+
+// onEvent runs fn on a comment event under design §6's locks: the
+// comment's when its row exists (moveGuarded), else the account's guard
+// alone; then the event row. It refuses an event of another account, and
+// one that is not the comment's active decision.
+func onEvent(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, fn func(tx pgx.Tx, ev *modevents.Event, c, root *row) error) error {
+	var seen *modevents.Event
+	if err := db.Tx(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		seen, err = modevents.Get(ctx, tx, eventID)
+		return err
+	}); err != nil {
+		return err
+	}
+	if seen == nil || seen.Kind != modevents.KindComment || seen.Comment == nil {
+		return errors.New("no such comment decision")
+	}
+	locked := func(tx pgx.Tx, c, root *row) error {
+		ev, err := modevents.Lock(ctx, tx, eventID)
+		if err != nil {
+			return err
+		}
+		if ev == nil {
+			return errors.New("no such comment decision")
+		}
+		if t.Account == nil || ev.Account != *t.Account {
+			return errors.New("refused: the decision belongs to another account than --account (read it again). Nothing changed")
+		}
+		if ev.State != modevents.StateActive {
+			return modevents.ErrNotActive
+		}
+		if err := modevents.CheckRev(ev, t.Rev); err != nil {
+			return err
+		}
+		return fn(tx, ev, c, root)
+	}
+	err := moveGuarded(ctx, pool, *seen.Comment, func(tx pgx.Tx, c, root *row) error { return locked(tx, c, root) })
+	if !errors.Is(err, ErrNoComment) {
+		return err
+	}
+	// The comment's row is gone (its thread expired): the decision stands
+	// alone.
+	return db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := guard(ctx, tx, seen.Account); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comments WHERE id = $1)`, *seen.Comment).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return errStartOver
+		}
+		return locked(tx, nil, nil)
+	})
+}
+
+// UpholdAppeal is A2 on a comment's decision. For a hidden comment it is
+// the removal (E3, rule needed, no code or note): the comment is removed
+// and its reports closed as removed. For a removed one the decision stands
+// with code and note.
+func UpholdAppeal(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, rule *int, code string, note *string) (*Result, error) {
+	var res *Result
+	err := onEvent(ctx, pool, eventID, t, func(tx pgx.Tx, ev *modevents.Event, c, root *row) error {
+		res = &Result{Event: ev}
+		if c != nil {
+			res = result(c, c.State)
+			res.Event = ev
+		}
+		if *ev.Phase == modevents.PhaseHidden {
+			if rule == nil {
+				return errors.New("refused: upholding a hidden comment's appeal removes it: --rule <1-11> is needed. Nothing changed")
+			}
+			if code != "" || note != nil {
+				return errors.New("refused: upholding a hidden comment's appeal is its removal; the removal and its rule are the answer (no --answer or --note). Nothing changed")
+			}
+			var reports []ids.ID
+			if c != nil && (c.State == "visible" || c.State == "held") {
+				if err := setState(ctx, tx, c, root, "removed"); err != nil {
+					return err
+				}
+				res.State = "removed"
+				var err error
+				if reports, err = closeReports(ctx, tx, c.ID, "removed", t.Now); err != nil {
+					return err
+				}
+			}
+			return modevents.UpholdHidden(ctx, tx, ev, *rule, t.By, reports, t.Now)
+		}
+		if rule != nil {
+			return errors.New("refused: --rule is only for upholding a hidden comment's appeal. Nothing changed")
+		}
+		if code == "" {
+			code = "kept"
+		}
+		return modevents.Uphold(ctx, tx, ev, code, note, t.By, t.Now)
+	})
+	return res, err
+}
+
+// ReverseDecision is E4 or E5 (and A3) from appeals reverse: the comment
+// comes back when it can; when it cannot (its thread expired, its author
+// deleted it), the decision alone is reversed and the person is told the
+// comment is not back.
+func ReverseDecision(ctx context.Context, pool db.Beginner, eventID ids.ID, t Target, note *string) (*Result, error) {
+	var res *Result
+	err := onEvent(ctx, pool, eventID, t, func(tx pgx.Tx, ev *modevents.Event, c, root *row) error {
+		res = &Result{Event: ev, Note: "the decision alone: the comment cannot come back"}
+		restored := false
+		if c != nil {
+			res = result(c, c.State)
+			res.Event = ev
+			if restorable(c) == "" {
+				var err error
+				if restored, err = restoreLocked(ctx, tx, c, root, t.Now); err != nil {
+					return err
+				}
+				res.State = "visible"
+			} else {
+				res.Note = "the decision alone: the comment cannot come back (" + restorable(c) + ")"
+			}
+		}
+		_, err := modevents.Reverse(ctx, tx, ev, modevents.Reversal{Restored: &restored, By: t.By, Note: note, Now: t.Now})
+		return err
+	})
+	return res, err
+}
+
+// closeOnDelete is E9: the author deleted a held or removed comment. Its
+// decision closes (quietly) and a waiting appeal is withdrawn.
+func closeOnDelete(ctx context.Context, tx pgx.Tx, c *row, now time.Time) error {
+	ev, err := modevents.ActiveForComment(ctx, tx, c.ID)
+	if err != nil || ev == nil {
+		return err
+	}
+	return modevents.Close(ctx, tx, ev, now)
+}

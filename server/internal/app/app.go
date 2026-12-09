@@ -31,7 +31,9 @@ import (
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/nearby"
+	"plainbrowser.com/server/internal/notices"
 	"plainbrowser.com/server/internal/ratelimit"
 	"plainbrowser.com/server/internal/reportalerts"
 	"plainbrowser.com/server/internal/web"
@@ -76,7 +78,11 @@ type App struct {
 	Cmts   *comments.Service
 	Near   *nearby.Service
 	AIRep  *aireports.Service
+	Notes  *notices.Service
 	Jobs   *jobs.Runner
+	// Patterns are the API routes' patterns, in the order routes() made
+	// them (the banned-session test walks them).
+	Patterns []string
 
 	apiLn    net.Listener
 	healthLn net.Listener
@@ -554,6 +560,16 @@ func (a *App) buildAuth() error {
 	a.Cmts.ReportStored, a.Devs.ReportStored, a.AIRep.ReportStored = wake, wake, wake
 	a.Jobs.Add(jobs.Job{Name: "report_alerts", Interval: time.Minute, Run: alerts.Alert})
 	a.Jobs.Add(jobs.Job{Name: "report_digest", Interval: time.Hour, Run: alerts.Digest})
+	// Moderation notices (docs/research/mod-notices-design.md): the app's
+	// routes and the push and email behind PLAIN_MOD_NOTICES; decisions are
+	// recorded and kept whatever it says.
+	a.Notes = &notices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, RateKey: cfg.RateKey, Mode: cfg.ModNotices,
+		Push: deps.Push, Topic: cfg.APNs.Topic, Mail: deps.Mail, WebHost: cfg.WebHost}
+	deps.Log.Info("moderation notices", slog.String("mode", modeName(cfg.ModNotices)))
+	a.Jobs.Add(jobs.Job{Name: "mod_notices", Interval: time.Minute, Run: a.Notes.Send})
+	a.Jobs.Add(jobs.Job{Name: "expire_mod_events", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
+		return modevents.Expire(ctx, a.Pool, deps.Clock.Now())
+	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err
@@ -562,6 +578,13 @@ func (a *App) buildAuth() error {
 	}})
 	a.deps = deps
 	return nil
+}
+
+func modeName(m string) string {
+	if m == "" {
+		return "off"
+	}
+	return m
 }
 
 // pushOffCheck reports "apns_off" in prod while no push provider is

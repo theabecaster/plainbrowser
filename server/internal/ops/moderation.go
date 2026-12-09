@@ -268,7 +268,15 @@ func (e *Env) reportsShowJSON(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if m, err = merge(j, map[string]any{"note": safep(cr.Note), "text_when_reported": devices.Safe(cr.Body)}); err != nil {
+		var rep *repeatMark
+		if cr.Author != nil {
+			r, err := e.repeat(ctx, *cr.Author)
+			if err != nil {
+				return err
+			}
+			rep = &r
+		}
+		if m, err = merge(j, map[string]any{"note": safep(cr.Note), "text_when_reported": devices.Safe(cr.Body), "author_repeat": rep}); err != nil {
 			return err
 		}
 		logID = cr.ID
@@ -314,10 +322,14 @@ func (e *Env) reportsShowJSON(ctx context.Context, id string) error {
 			InvitedBy *acct          `json:"invited_by"`
 			Banned    bool           `json:"banned"`
 			Reports   map[string]int `json:"reports_90d"`
+			Repeat    repeatMark     `json:"repeat"`
 		}
 		accounts := []reported{}
 		for _, a := range r.Reported {
 			x := reported{Account: e.acct(ctx, a), Reports: map[string]int{"open": 0, "no_action": 0, "banned": 0}}
+			if x.Repeat, err = e.repeat(ctx, a); err != nil {
+				return err
+			}
 			var member int64
 			var created time.Time
 			var invited *ids.ID
@@ -445,7 +457,19 @@ func (e *Env) commentsShowJSON(ctx context.Context, s string) error {
 			return err
 		}
 	}
-	return e.printJSON(map[string]any{"now": jt(now), "comment": c, "parent": parent, "reports": reports})
+	ev, err := e.eventPin(ctx, id)
+	if err != nil {
+		return err
+	}
+	var rep *repeatMark
+	if c.Author != nil {
+		r, err := e.repeat(ctx, c.Author.ID)
+		if err != nil {
+			return err
+		}
+		rep = &r
+	}
+	return e.printJSON(map[string]any{"now": jt(now), "comment": c, "parent": parent, "reports": reports, "event": ev, "author_repeat": rep})
 }
 
 // commentsHeld is `comments held [--json]`: every held comment, oldest
@@ -677,7 +701,16 @@ func (e *Env) reportsSummary(ctx context.Context) error {
 		Scan(&sentAt, &failures, &nextTry, &digestOn); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	waiting, oldestAppeal, overdue, silent30, err := e.appealsSummary(ctx)
+	if err != nil {
+		return err
+	}
 	if e.JSON {
+		var oldestS *int64
+		if oldestAppeal != nil {
+			v := ageS(now, *oldestAppeal)
+			oldestS = &v
+		}
 		var old any
 		if oldest != nil {
 			old = map[string]any{"id": oldest.id, "kind": oldest.kind, "received_at": jt(oldest.at), "age_s": ageS(now, oldest.at)}
@@ -696,6 +729,8 @@ func (e *Env) reportsSummary(ctx context.Context) error {
 			"held_comments":   held,
 			"alerts": map[string]any{"email_set": e.AlertEmailSet, "not_alerted_open": notAlerted, "last_sent_at": jtp(sentAt),
 				"failures": failures, "next_try_at": jtp(nextTry), "digest_on": digest},
+			"appeals":             map[string]any{"waiting": waiting, "oldest_waiting_s": oldestS, "overdue": overdue},
+			"silent_removals_30d": silent30,
 		})
 	}
 	e.printf("open reports %d  (messages %d, comments %d, AI summaries %d)\n", len(opens), byKind["message"], byKind["comment"], byKind["ai"])
@@ -709,6 +744,14 @@ func (e *Env) reportsSummary(ctx context.Context) error {
 	}
 	e.printf("closed in 7 days: messages %d, comments %d, AI summaries %d\n", cm, cc, ca)
 	e.printf("held comments %d (comments held)  retention holds %d\n", held, retention)
+	e.printf("appeals waiting %d", waiting)
+	if oldestAppeal != nil {
+		e.printf(" (oldest %s)", age(now, *oldestAppeal))
+	}
+	if overdue > 0 {
+		e.printf("  OVERDUE: %d past 14 days", overdue)
+	}
+	e.printf("  silent removals in 30 days %d\n", silent30)
 	mail := "off (PLAIN_REPORT_ALERT_EMAIL is not set here)"
 	if e.AlertEmailSet {
 		mail = "on"

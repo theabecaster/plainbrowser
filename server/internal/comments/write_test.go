@@ -491,9 +491,13 @@ func TestHiddenOnEveryRoute(t *testing.T) {
 	if replyShown() || e.state(rep) != "removed" || e.count(`SELECT reply_count FROM comments WHERE id = $1`, root) != 0 {
 		t.Fatal("a removed reply")
 	}
-	if _, err := e.ops("comments", "restore", rep.String()); err == nil {
-		t.Fatal("a removed reply was restored")
+	// A removal can be undone (mod-notices: restore takes removed too),
+	// and done again.
+	e.mustOps("comments", "restore", rep.String())
+	if !replyShown() || e.count(`SELECT reply_count FROM comments WHERE id = $1`, root) != 1 {
+		t.Fatal("a restored reply")
 	}
+	e.mustOps("comments", "remove", rep.String(), "--rule", "2")
 	// The removed root, for good.
 	e.mustOps("comments", "remove", root.String(), "--rule", "2")
 	if read, index, get, one := e.seen(host, root); read || index || get || one {
@@ -616,8 +620,17 @@ func TestReportsAndOwnerCommands(t *testing.T) {
 		t.Fatal("ops_log holds a comment's text")
 	}
 
-	// expire_reports: 90 days, a held one never.
+	// expire_reports: 90 days, a held one never, one a decision rests on
+	// while that decision can be appealed (at most 180 days after it).
 	e.clock.Advance(91 * day)
+	e.run("expire_reports")
+	if e.count(`SELECT count(*) FROM comment_reports r WHERE r.id <> $1 AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = r.id)`, first) != 0 ||
+		e.count(`SELECT count(*) FROM comment_reports r WHERE EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = r.id)`) == 0 ||
+		e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, first) != 1 {
+		t.Fatal("expire_reports at 91 days")
+	}
+	e.clock.Advance(90 * day)
+	e.run("expire_mod_events")
 	e.run("expire_reports")
 	if e.count(`SELECT count(*) FROM comment_reports`) != 1 || e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, first) != 1 {
 		t.Fatal("expire_reports")
@@ -988,7 +1001,16 @@ func TestRepliesReadWithTheirRoot(t *testing.T) {
 	ana, ben := e.old("ana"), e.old("ben")
 	root := e.post(ana, host, "root")
 	rep := e.reply(ben, host, root, "reply", nil)
-	if err := comments.Hold(ctx, e.app.Pool, rep); err != nil {
+	one := 1
+	hold := func(id ids.ID, by *user) error {
+		_, err := comments.Hold(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Now: e.clock.Now()})
+		return err
+	}
+	restore := func(id ids.ID, by *user) error {
+		_, err := comments.Restore(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Rev: &one, Now: e.clock.Now()}, false)
+		return err
+	}
+	if err := hold(rep, ben); err != nil {
 		t.Fatal(err)
 	}
 	stop := make(chan struct{})
@@ -1000,10 +1022,10 @@ func TestRepliesReadWithTheirRoot(t *testing.T) {
 			// root visible, reply held: hold the root, restore the reply,
 			// hold the reply, restore the root.
 			steps := []func() error{
-				func() error { return comments.Hold(ctx, e.app.Pool, root) },
-				func() error { return comments.Restore(ctx, e.app.Pool, rep, e.clock.Now()) },
-				func() error { return comments.Hold(ctx, e.app.Pool, rep) },
-				func() error { return comments.Restore(ctx, e.app.Pool, root, e.clock.Now()) },
+				func() error { return hold(root, ana) },
+				func() error { return restore(rep, ben) },
+				func() error { return hold(rep, ben) },
+				func() error { return restore(root, ana) },
 			}
 			for _, step := range steps {
 				if err := step(); err != nil {

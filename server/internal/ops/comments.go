@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/comments"
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // The Site Comments commands (site-comments §10). Like the others, each
@@ -35,30 +38,12 @@ func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]st
 		return e.commentsShow(ctx, arg(2))
 	case "held":
 		return e.commentsHeld(ctx)
-	case "hold", "remove", "restore":
-		id, err := ids.Parse(arg(2))
-		if err != nil {
-			return errors.New("a comment id is needed")
+	case "sites":
+		if len(pos) == 2 {
+			return e.commentsSites(ctx)
 		}
-		var rule *int
-		switch arg(1) {
-		case "hold":
-			err = comments.Hold(ctx, e.Pool, id)
-		case "remove":
-			n, perr := strconv.Atoi(flags["rule"])
-			if perr != nil || n < 1 || n > maxRule {
-				return errors.New("--rule <1-11> is needed")
-			}
-			rule = &n
-			err = comments.Remove(ctx, e.Pool, id, now)
-		case "restore":
-			err = comments.Restore(ctx, e.Pool, id, now)
-		}
-		if err != nil {
-			return err
-		}
-		e.printf("%s: %s\n", id, map[string]string{"hold": "held", "remove": "removed", "restore": "visible"}[arg(1)])
-		return e.logRow(ctx, "comments "+arg(1), nil, nil, rule, id.String())
+	case "hold", "remove", "restore", "unsilence":
+		return e.commentMove(ctx, arg(1), arg(2), flags)
 	case "host":
 		host, state := arg(2), arg(3)
 		if err := comments.SetHost(ctx, e.Pool, host, state, flags["reason"], now); err != nil {
@@ -92,6 +77,138 @@ func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]st
 		return e.logRow(ctx, "comments mode", nil, nil, nil, arg(2))
 	}
 	return errors.New("unknown command\n" + Usage)
+}
+
+// targetAccount reads --account: the account the operator believes the
+// target belongs to, as an @handle, an account id, or "none" for a
+// comment whose author is gone (design §5 "The right item").
+func (e *Env) targetAccount(ctx context.Context, flags map[string]string) (*ids.ID, error) {
+	v := flags["account"]
+	switch v {
+	case "":
+		return nil, errors.New("--account <@handle|account id|none> is needed: the author or account as you read it")
+	case "none":
+		return nil, nil
+	}
+	id, err := e.account(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+// optRev reads --rev: the revision of the decision the operator read.
+func optRev(flags map[string]string) (*int, error) {
+	v := flags["rev"]
+	if v == "" {
+		return nil, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return nil, errors.New("--rev is a revision number (1 or more)")
+	}
+	return &n, nil
+}
+
+// clip is the first n characters of a text, escaped for a terminal.
+func clip(s *string, n int) string {
+	if s == nil {
+		return "(no text)"
+	}
+	r := []rune(*s)
+	if len(r) > n {
+		return devices.Safe(string(r[:n])) + "…"
+	}
+	return devices.Safe(*s)
+}
+
+// commentMove is comments hold|remove|restore|unsilence (design §5): each
+// names the author it believes the comment has and, when it has a
+// decision, the revision read; then one transaction does the move and its
+// decision, and one line says what happened: the comment, its new state,
+// the author, the site, the time, the first 80 characters, and the
+// decision with its revision.
+func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[string]string) error {
+	id, err := ids.Parse(idArg)
+	if err != nil {
+		return errors.New("a comment id is needed")
+	}
+	account, err := e.targetAccount(ctx, flags)
+	if err != nil {
+		return err
+	}
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	now := e.Clock.Now()
+	t := comments.Target{Account: account, Rev: rev, By: e.operator(), Now: now}
+	silentFlag, mistake := flags["silent"] == "1", flags["mistake"] == "1"
+	if silentFlag && verb != "remove" {
+		return errors.New("--silent is only for comments remove")
+	}
+	if mistake && verb != "restore" {
+		return errors.New("--mistake is only for comments restore and unban")
+	}
+	var rule *int
+	var res *comments.Result
+	switch verb {
+	case "hold":
+		res, err = comments.Hold(ctx, e.Pool, id, t)
+	case "remove":
+		n, perr := strconv.Atoi(flags["rule"])
+		if perr != nil || n < 1 || n > maxRule {
+			return errors.New("--rule <1-11> is needed")
+		}
+		rule = &n
+		var silent *comments.Silent
+		if silentFlag {
+			silent = &comments.Silent{Reason: strings.TrimSpace(flags["reason"])}
+		} else if flags["reason"] != "" {
+			return errors.New("--reason is only for --silent")
+		}
+		res, err = comments.Remove(ctx, e.Pool, id, t, n, silent)
+	case "restore":
+		res, err = comments.Restore(ctx, e.Pool, id, t, mistake)
+	case "unsilence":
+		res, err = comments.Unsilence(ctx, e.Pool, id, t)
+	}
+	if err != nil {
+		return err
+	}
+	author := "deleted account"
+	if res.Author != nil {
+		author = e.handleOf(ctx, *res.Author)
+	}
+	line := fmt.Sprintf("%s: %s", id, map[string]string{"hold": "held", "remove": "removed", "restore": "visible", "unsilence": "unsilenced"}[verb])
+	if res.Note != "" && strings.HasPrefix(res.Note, "already") {
+		line = fmt.Sprintf("%s: %s", id, res.Note)
+	}
+	if rule != nil {
+		line += fmt.Sprintf(" (rule %d)", *rule)
+	}
+	if silentFlag {
+		line += " silently"
+	}
+	line += fmt.Sprintf("  %s  %s  %s  %q", author, devices.Safe(res.Host), now.UTC().Format(time.RFC3339), clip(res.Body, 80))
+	if res.Event != nil {
+		line += fmt.Sprintf("  decision %s rev %d %s", res.Event.ID, res.Event.Rev, res.Event.State)
+	}
+	if res.Note != "" && !strings.HasPrefix(res.Note, "already") {
+		line += "  (" + res.Note + ")"
+	}
+	e.printf("%s\n", line)
+	if strings.HasPrefix(res.Note, "already") {
+		return nil // nothing changed: no log row
+	}
+	logNote := id.String()
+	switch {
+	case silentFlag:
+		logNote += ": silent: " + strings.TrimSpace(flags["reason"])
+	case mistake:
+		logNote += ": mistake: " + res.Note
+	}
+	return e.logRow(ctx, "comments "+verb, res.Author, nil, rule, logNote)
 }
 
 // note joins a host and the owner's words for an ops_log row.
@@ -144,6 +261,22 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 	parent, err := show("Comment", id)
 	if err != nil {
 		return err
+	}
+	if ev, err := e.eventPin(ctx, id); err != nil {
+		return err
+	} else if ev != nil {
+		phase := ""
+		if ev.Phase != nil {
+			phase = *ev.Phase
+		}
+		line := fmt.Sprintf("    Decision %s  %s  rev %d (pass --rev %d)", ev.ID, phase, ev.Rev, ev.Rev)
+		if ev.Silent {
+			line += "  silent"
+		}
+		if ev.CanRetract {
+			line += "  nobody told yet (--mistake retracts)"
+		}
+		e.printf("%s\n", line)
 	}
 	if parent != nil {
 		if _, err := show("Parent", *parent); err != nil && !errors.Is(err, comments.ErrNoComment) {
@@ -256,6 +389,11 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	e.printf("Host: %s\nComment: %s (comments show)\n", devices.Safe(r.Host), r.Comment)
 	if r.Author != nil {
 		e.printf("Author: %s  %s\n", e.handleOf(ctx, *r.Author), *r.Author)
+		if rep, err := e.repeat(ctx, *r.Author); err != nil {
+			return err
+		} else if t := rep.text(); t != "" {
+			e.printf("%s\n", t)
+		}
 	}
 	e.printf("Text when reported: %s\n", devices.Safe(r.Body))
 	if e.ReadOnly {
@@ -278,8 +416,15 @@ func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome,
 			return errors.New("refused: the reported comment's author is not banned")
 		}
 	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE id = $1`,
-		r.ID, outcome, e.Clock.Now()); err != nil {
+	now := e.Clock.Now()
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE comment_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE id = $1`,
+			r.ID, outcome, now); err != nil {
+			return err
+		}
+		host := r.Host
+		return modevents.ReportOutcome(ctx, tx, r.Reporter, r.ID, r.Created, &host, outcome == "banned", now)
+	}); err != nil {
 		return err
 	}
 	e.printf("closed: %s\n", outcome)

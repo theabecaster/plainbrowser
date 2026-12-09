@@ -1,0 +1,227 @@
+package notices_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"plainbrowser.com/server/internal/ids"
+)
+
+func decode(t *testing.T, out string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil || m["v"] != float64(1) {
+		t.Fatalf("not a v1 JSON object: %v %s", err, out)
+	}
+	return m
+}
+
+// appeals list and show, account history, the repeat marker, comments
+// show's event, reports summary's appeals: the shapes of
+// docs/moderation-cli.md.
+func TestOperatorJSON(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.user("ana"), e.user("ben")
+	c := e.post(ana, "some ‮text")
+	r := e.report(ben, c)
+	cs := decode(t, e.mustOps("comments", "show", c.String(), "--json"))
+	if cs["event"] != nil || cs["author_repeat"].(map[string]any)["removals_12m"] != float64(0) {
+		t.Fatalf("comments show: %v", cs)
+	}
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	cs = decode(t, e.mustOps("comments", "show", c.String(), "--json"))
+	pin := cs["event"].(map[string]any)
+	if pin["id"] != ev.ID || pin["rev"] != float64(1) || pin["can_retract"] != true || pin["phase"] != "removed" {
+		t.Fatalf("event pin: %v", pin)
+	}
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "removed", 1, "This is ‮not spam, really."), 200, "")
+	e.clock.Advance(15 * 24 * time.Hour)
+	list := decode(t, e.mustOps("appeals", "list", "--json"))
+	a := list["appeals"].([]any)[0].(map[string]any)
+	if list["routes"] != "on" || a["event_id"] != ev.ID || a["overdue"] != true || a["own_decision"] != true || a["kind"] != "comment" ||
+		a["account"].(map[string]any)["handle"] != "ana" || a["comment"].(map[string]any)["host"] != host {
+		t.Fatalf("appeals list: %v", list)
+	}
+	logged := e.count(`SELECT count(*) FROM ops_log WHERE command = 'appeals show'`)
+	show := decode(t, e.mustOps("appeals", "show", ev.ID, "--json"))
+	ap := show["appeal"].(map[string]any)
+	if ap["text"] != `This is not spam, really.` || ap["appeal_state"] != "waiting" || ap["report_ids"].([]any)[0] != r.String() ||
+		ap["comment"].(map[string]any)["can_restore"] != true || ap["can_retract"] != false || ap["decided_by"] != "owner" ||
+		e.count(`SELECT count(*) FROM ops_log WHERE command = 'appeals show'`) != logged+1 {
+		t.Fatalf("appeals show: %v", ap)
+	}
+	if show["repeat"].(map[string]any)["removals_12m"] != float64(1) || len(show["history"].([]any)) != 1 {
+		t.Fatalf("history in show: %v", show)
+	}
+	sum := decode(t, e.mustOps("reports", "summary", "--json"))
+	if s := sum["appeals"].(map[string]any); s["waiting"] != float64(1) || s["overdue"] != float64(1) || s["oldest_waiting_s"] == nil {
+		t.Fatalf("summary: %v", sum["appeals"])
+	}
+	// The history of a person who keeps getting these.
+	for i := 0; i < 2; i++ {
+		d := e.post(ana, "again")
+		e.mustOps("comments", "hold", d.String(), "--account", "@ana")
+		e.mustOps("comments", "remove", d.String(), "--account", "@ana", "--rule", "6", "--rev", "1")
+	}
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "repeat spam")
+	h := decode(t, e.mustOps("account", "history", "@ana", "--json"))
+	counts, c12, rep := h["counts"].(map[string]any), h["counts_12m"].(map[string]any), h["repeat"].(map[string]any)
+	if counts["removals"] != float64(3) || counts["bans"] != float64(1) || counts["appeals"].(map[string]any)["waiting"] != float64(1) ||
+		c12["holds"] != float64(2) || c12["removals"] != float64(3) || c12["bans"] != float64(1) || rep["bans_12m"] != float64(1) ||
+		h["banned"] != true || len(h["events"].([]any)) != 4 || len(h["sanctions"].([]any)) != 1 {
+		t.Fatalf("history: %v", h)
+	}
+	if out := e.mustOps("account", "history", "@ana"); !strings.Contains(out, "REPEAT: 2 holds, 3 removals, 1 bans in 12 months") {
+		t.Fatalf("human history: %s", out)
+	}
+	// After Delete Account the bare counts stay (ids only), the decisions go.
+	if err := e.app.Auth.DeleteWithoutSession(t.Context(), ana.id, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	h = decode(t, e.mustOps("account", "history", ana.id.String(), "--json"))
+	if h["deleted"] != true || len(h["events"].([]any)) != 0 || h["counts_12m"].(map[string]any)["removals"] != float64(3) {
+		t.Fatalf("after deletion: %v", h)
+	}
+}
+
+// capabilities, comments sites and free text as base64url (only --note-b64
+// and --reason-b64; NUL, duplicates and both forms refused).
+func TestCapabilitiesAndB64(t *testing.T) {
+	e := newEnv(t)
+	caps := decode(t, e.mustOps("capabilities", "--json"))
+	names := []string{}
+	for _, c := range caps["capabilities"].([]any) {
+		names = append(names, c.(string))
+	}
+	if strings.Join(names, " ") != "b64 sites guards targets appeals silent mistake history notices" || caps["env"] != "prod" ||
+		caps["version"] != "test" || len(caps["tells"].([]any)) != 3 {
+		t.Fatalf("capabilities: %v", caps)
+	}
+	reason := "owner asked; $(reboot) `x` 'q' \x1b[31m"
+	e.mustOps("comments", "host", host, "slow", "--reason-b64", base64.RawURLEncoding.EncodeToString([]byte(reason)))
+	if e.str(`SELECT reason FROM comment_hosts WHERE host = $1`, host) != reason {
+		t.Fatal("the reason was not stored as written")
+	}
+	sites := decode(t, e.mustOps("comments", "sites", "--json"))
+	s := sites["sites"].([]any)[0].(map[string]any)
+	if s["host"] != host || s["state"] != "slow" || strings.ContainsRune(s["reason"].(string), 0x1b) {
+		t.Fatalf("sites: %v", sites)
+	}
+	for _, args := range [][]string{
+		{"comments", "host", host, "off", "--reason", "a", "--reason-b64", "Yg"},
+		{"comments", "host", host, "off", "--reason-b64", "not base64!"},
+		{"comments", "host", host, "off", "--reason-b64", base64.RawURLEncoding.EncodeToString([]byte{0xff})},
+		{"comments", "host", host, "off", "--reason-b64", base64.RawURLEncoding.EncodeToString([]byte("a\x00b"))},
+		{"comments", "host", host, "off", "--host-b64", "Yg"},
+		{"comments", "host", host, "off", "--reason", "a", "--reason", "b"},
+	} {
+		e.refused("", args...)
+	}
+	// A note through base64url reaches the guard as written.
+	ana := e.user("ana")
+	c := e.post(ana, "x")
+	e.mustOps("comments", "remove", c.String(), "--account", "@ana", "--rule", "6")
+	ev := e.commentEvent(c)
+	e.seen(ana, ev.ID, 1)
+	e.want(e.appeal(ana, ev.ID, "removed", 1, "Please look at it again."), 200, "")
+	e.refused("link", "appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1", "--note-b64", base64.RawURLEncoding.EncodeToString([]byte("see www.x.org")))
+	e.mustOps("appeals", "uphold", ev.ID, "--account", "@ana", "--rev", "1", "--note-b64", base64.RawURLEncoding.EncodeToString([]byte("It's spam; sorry.")))
+	if e.str(`SELECT answer_note FROM mod_appeals WHERE event_id::text = $1`, ev.ID) != "It's spam; sorry." {
+		t.Fatal("note")
+	}
+}
+
+// The backfill (migration and notices backfill): standing holds, recent
+// removals and bans get their decision, unshown and without a toast; run
+// twice, it adds nothing; it repairs what an older build left.
+func TestBackfill(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cat := e.user("ana"), e.user("ben"), e.user("cat")
+	held, removed, old := e.post(ana, "held"), e.post(ana, "removed"), e.post(ana, "removed long ago")
+	// What an older build did, without decisions.
+	now := e.clock.Now()
+	e.exec(`UPDATE comments SET state = 'held' WHERE id = $1`, held)
+	e.exec(`INSERT INTO ops_log (at, command, note) VALUES ($1, 'comments auto-hold', $2)`, now, held.String()+": 3 reporters")
+	e.exec(`UPDATE comments SET state = 'removed' WHERE id = ANY($1)`, []ids.ID{removed, old})
+	e.exec(`INSERT INTO ops_log (at, command, rule, note) VALUES ($1, 'comments remove', 6, $2), ($3, 'comments remove', 2, $4)`,
+		now, removed.String(), now.Add(-100*day), old.String())
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 4 WHERE id = $1`, ben.id, now)
+	e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) VALUES ($1, 'ban', 4, $2)`, ben.id, now)
+	// An orphan event (an old build's Delete Account) and a ban event of an
+	// account an old build unbanned.
+	e.mustOps("ban", "@cat", "--rule", "3", "--reason", "x")
+	e.exec(`UPDATE accounts SET banned_at = NULL, ban_rule = NULL WHERE id = $1`, cat.id)
+	e.exec(`INSERT INTO mod_events (id, account_id, kind, at, state, changed_at) VALUES ($1, $2, 'ban', $3, 'active', $3)`, ids.NewV4(), ids.NewV4(), now)
+	out := e.mustOps("notices", "backfill")
+	if !strings.Contains(out, "ban events added 1, hidden 1, removed 1; events reversed 1") || !strings.Contains(out, "removed 1") {
+		t.Fatalf("backfill: %s", out)
+	}
+	if ev := e.commentEvent(held); ev.Phase != "hidden" || ev.ToastRev != 0 || e.str(`SELECT auto::text FROM mod_events WHERE comment_id = $1`, held) != "true" {
+		t.Fatalf("held: %+v", ev)
+	}
+	if e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, old) != 0 || e.str(`SELECT rule::text FROM mod_events WHERE comment_id = $1`, removed) != "6" {
+		t.Fatal("removals")
+	}
+	if ev := e.banEvent(ben); ev.State != "active" || ev.ToastRev != 0 || e.banEvent(cat).State != "reversed" {
+		t.Fatal("bans")
+	}
+	before := e.snapshot()
+	if out := e.mustOps("notices", "backfill"); !strings.HasPrefix(out, "ban events added 0, hidden 0, removed 0; events reversed 0, closed 0; events of deleted accounts removed 0") {
+		t.Fatalf("second run: %s", out)
+	}
+	if e.snapshot() != before {
+		t.Fatal("the second run changed something")
+	}
+	// A backfilled entry has its whole window when first shown, and no
+	// toast.
+	n := e.notices(ben).list("notices")[0]
+	if n["toast"] != false || n["appeal_until"] != nil {
+		t.Fatalf("backfilled ban: %v", n)
+	}
+}
+
+// Retention (design §9): standing holds and bans, waiting appeals and open
+// windows keep an event; otherwise 90 days after the last change, a year
+// when unseen; silent ones 90 days; report holds at most 180 days; outbox
+// rows 7 days.
+func TestRetention(t *testing.T) {
+	e := newEnv(t)
+	ana := e.user("ana")
+	hold := e.post(ana, "held forever")
+	e.mustOps("comments", "hold", hold.String(), "--account", "@ana")
+	seen := e.post(ana, "seen removal")
+	e.mustOps("comments", "remove", seen.String(), "--account", "@ana", "--rule", "6")
+	sev := e.commentEvent(seen)
+	e.seen(ana, sev.ID, 1)
+	unseen := e.post(ana, "unseen removal")
+	e.mustOps("comments", "remove", unseen.String(), "--account", "@ana", "--rule", "6")
+	appealed := e.post(ana, "appealed")
+	e.mustOps("comments", "remove", appealed.String(), "--account", "@ana", "--rule", "6")
+	aev := e.commentEvent(appealed)
+	e.seen(ana, aev.ID, 1)
+	e.want(e.appeal(ana, aev.ID, "removed", 1, "Look at it once more."), 200, "")
+	silent := e.post(ana, "silent")
+	e.mustOps("comments", "remove", silent.String(), "--account", "@ana", "--rule", "6", "--silent", "--reason", "bulk")
+	e.mustOps("ban", "@ana", "--rule", "6", "--reason", "x")
+	has := func(c ids.ID) bool { return e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c) == 1 }
+	e.clock.Advance(91 * day)
+	e.runJob("expire_mod_events")
+	// The seen removal: its window closed and it last changed over 90 days
+	// ago, so it goes; the unseen one waits a year; the silent one goes.
+	if has(seen) || !has(unseen) || !has(appealed) || has(silent) || !has(hold) {
+		t.Fatalf("at 91 days: seen %v unseen %v appealed %v silent %v hold %v", has(seen), has(unseen), has(appealed), has(silent), has(hold))
+	}
+	if e.count(`SELECT count(*) FROM mod_outbox`) != 0 {
+		t.Fatal("outbox rows kept")
+	}
+	e.clock.Advance(275 * day)
+	e.runJob("expire_mod_events")
+	if has(unseen) || !has(appealed) || !has(hold) || e.count(`SELECT count(*) FROM mod_events WHERE kind = 'ban'`) != 1 {
+		t.Fatal("at a year: the unseen removal stays, or a standing one went")
+	}
+}

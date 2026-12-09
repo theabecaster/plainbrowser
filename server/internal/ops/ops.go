@@ -21,9 +21,11 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 )
 
 // Env is what a command runs against.
@@ -45,6 +47,23 @@ type Env struct {
 	// AlertEmailSet: PLAIN_REPORT_ALERT_EMAIL is set where the command
 	// runs (reports summary).
 	AlertEmailSet bool
+	// Operator is who decides (PLAIN_OPERATOR, default "owner"): recorded
+	// on every decision and answer (design §5 "One person").
+	Operator string
+	// Notices is PLAIN_MOD_NOTICES where the command runs: "off", "routes"
+	// or "all" (appeals list's "routes", capabilities).
+	Notices string
+	// ServerEnv is PLAIN_ENV ("dev" or "prod"), for capabilities.
+	ServerEnv string
+	// Version names the build (capabilities).
+	Version string
+}
+
+func (e *Env) operator() string {
+	if e.Operator == "" {
+		return "owner"
+	}
+	return e.Operator
 }
 
 // Usage is the command list.
@@ -52,24 +71,34 @@ const Usage = `plain-server [serve]
 plain-server check-config   (also prints which word list would run: source, count, hash)
 plain-server words encode < list.txt > value   (PLAIN_BLOCKED_WORDS from a word list; no configuration, no database)
 plain-server status [--database <url>]
+plain-server capabilities [--json]   (what this build offers to a client of the --json contract)
 plain-server reports list|show <id>|summary [--json] [--database <url>]   (Messages, comment and AI summary reports)
 plain-server reports close <id> --outcome no_action|banned [--note <text>]
 plain-server reports hold <id> on|off --reason <text>
-plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>)   (--report: rules 1-9)
-plain-server unban <account_id>
+plain-server ban <account_id|@handle> --rule <1-11> (--report <id> | --comment-report <id> | --reason <text>)   (--report: rules 1-9; a banned account: no change)
+plain-server unban <account_id|@handle> [--rev <n>] [--mistake]   (not banned: no change)
 plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
 plain-server away <RFC 3339 time>|off
 plain-server gate off
 plain-server accounts cap [<n>]   (no number: show max_accounts and the active accounts; n is 1 to 1,000,000 and not below the active count)
+plain-server account history <account_id|@handle> [--json] [--database <url>]   (holds, removals, bans and appeals of one account)
 plain-server moderators add|remove <@handle>
-plain-server comments show <id> | comments held [--json] [--database <url>]
-plain-server comments hold <id> | comments remove <id> --rule <1-11> | comments restore <id>
+plain-server comments show <id> | comments held | comments sites [--json] [--database <url>]
+plain-server comments hold <id> --account <a> | comments remove <id> --account <a> --rule <1-11> [--rev <n>] [--silent --reason <text>]
+plain-server comments restore <id> --account <a> [--rev <n>] [--mistake] | comments unsilence <id> --account <a> --rev <n>
+    (<a>: the comment's author as read, @handle, account id or none; --rev: the decision's revision when it has one)
 plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
+plain-server appeals list|show <event_id> [--json] [--database <url>]
+plain-server appeals uphold <event_id> --account <a> --rev <n> [--answer kept|rule|context] [--note <text>] [--rule <1-11>]
+plain-server appeals reverse <event_id> --account <a> --rev <n> [--note <text>]
+    (--note: shown to the person; at most 280 characters, no links, no other handles)
+plain-server notices backfill   (gives standing holds, removals and bans their decision; safe to repeat)
 plain-server log [--limit n] [--before <id>] [--json] [--database <url>]   (the moderation log, newest first)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
+Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8>.
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -77,29 +106,62 @@ func ReadOnlyCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	return args[0] == "status" || args[0] == "log" ||
-		(args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show" || args[1] == "summary")) ||
-		(args[0] == "comments" && len(args) > 1 && (args[1] == "show" || args[1] == "held"))
+	sub := ""
+	if len(args) > 1 {
+		sub = args[1]
+	}
+	switch args[0] {
+	case "status", "log", "capabilities":
+		return true
+	case "reports":
+		return sub == "list" || sub == "show" || sub == "summary"
+	case "comments":
+		return sub == "show" || sub == "held" || sub == "sites"
+	case "appeals":
+		return sub == "list" || sub == "show"
+	case "account":
+		return sub == "history"
+	}
+	return false
 }
 
-// parse splits args into positionals and --flag value pairs.
+// switches are the flags that take no value.
+var switches = map[string]bool{"json": true, "silent": true, "mistake": true}
+
+// parse splits args into positionals and --flag value pairs. A flag given
+// twice is refused: a repeated word must never pick one of two values.
+// Free text may come as --note-b64 or --reason-b64 (decodeB64Flags).
 func parse(args []string) (pos []string, flags map[string]string, err error) {
 	flags = map[string]string{}
+	set := func(name, value string) error {
+		if _, dup := flags[name]; dup {
+			return fmt.Errorf("--%s was given twice", name)
+		}
+		flags[name] = value
+		return nil
+	}
 	for i := 0; i < len(args); i++ {
-		if name, ok := strings.CutPrefix(args[i], "--"); ok {
-			if name == "json" {
-				// The one flag without a value.
-				flags[name] = "1"
-				continue
-			}
-			if i+1 >= len(args) {
-				return nil, nil, fmt.Errorf("--%s needs a value", name)
-			}
-			flags[name] = args[i+1]
-			i++
+		name, ok := strings.CutPrefix(args[i], "--")
+		if !ok {
+			pos = append(pos, args[i])
 			continue
 		}
-		pos = append(pos, args[i])
+		if switches[name] {
+			if err := set(name, "1"); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		if i+1 >= len(args) {
+			return nil, nil, fmt.Errorf("--%s needs a value", name)
+		}
+		if err := set(name, args[i+1]); err != nil {
+			return nil, nil, err
+		}
+		i++
+	}
+	if err := decodeB64Flags(flags); err != nil {
+		return nil, nil, err
 	}
 	return pos, flags, nil
 }
@@ -114,11 +176,11 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("no command")
 	}
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
-		return errors.New("--database is for status, reports list|show|summary, comments show|held and log only")
+		return errors.New("--database is for the commands that only read (status, capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log)")
 	}
 	e.JSON = flags["json"] == "1"
 	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
-		return errors.New("--json is for reports list|show|summary, comments show|held and log only")
+		return errors.New("--json is for capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history and log only")
 	}
 	arg := func(i int) string {
 		if i < len(pos) {
@@ -129,6 +191,20 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	switch pos[0] {
 	case "status":
 		return e.status(ctx)
+	case "capabilities":
+		if len(pos) == 1 {
+			return e.capabilities()
+		}
+	case "appeals":
+		return e.appealsRun(ctx, pos, flags)
+	case "account":
+		if arg(1) == "history" && len(pos) == 3 {
+			return e.accountHistory(ctx, arg(2))
+		}
+	case "notices":
+		if arg(1) == "backfill" && len(pos) == 2 {
+			return e.noticesBackfill(ctx)
+		}
 	case "reports":
 		switch arg(1) {
 		case "list":
@@ -155,7 +231,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 	case "ban":
 		return e.ban(ctx, arg(1), flags)
 	case "unban":
-		return e.unban(ctx, arg(1))
+		return e.unban(ctx, arg(1), flags)
 	case "invite":
 		switch arg(1) {
 		case "mint":
@@ -387,6 +463,11 @@ func (e *Env) reportsShow(ctx context.Context, id string) error {
 			return err
 		}
 		e.printf("    reports naming it in the last 90 days: %s\n", strings.Join(parts, ", "))
+		if rep, err := e.repeat(ctx, a); err != nil {
+			return err
+		} else if t := rep.text(); t != "" {
+			e.printf("    %s\n", t)
+		}
 	}
 	if e.ReadOnly {
 		return nil
@@ -438,8 +519,16 @@ func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error 
 	if note != "" {
 		n = &note
 	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE reports SET state = 'closed', outcome = $2, note = $3, closed_at = $4 WHERE report_id = $1`,
-		r.ID, outcome, n, e.Clock.Now()); err != nil {
+	// The close and the reporter's quiet entry (design §11 step 5) are one
+	// transaction.
+	now := e.Clock.Now()
+	if err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE reports SET state = 'closed', outcome = $2, note = $3, closed_at = $4 WHERE report_id = $1`,
+			r.ID, outcome, n, now); err != nil {
+			return err
+		}
+		return modevents.ReportOutcome(ctx, tx, r.Reporter, r.ID, r.Received, nil, outcome == "banned", now)
+	}); err != nil {
 		return err
 	}
 	e.printf("closed: %s\n", outcome)
@@ -485,6 +574,9 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	rule, err := strconv.Atoi(flags["rule"])
 	if err != nil || rule < 1 || rule > maxRule {
 		return errors.New("--rule <1-11> is needed")
+	}
+	if flags["silent"] == "1" || flags["mistake"] == "1" {
+		return errors.New("--silent and --mistake are not for a ban: a ban is never silent, and unban --mistake undoes one")
 	}
 	report, commentReport, reason := flags["report"], flags["comment-report"], flags["reason"]
 	given := 0
@@ -534,24 +626,58 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 			return errors.New("refused: a deleted account needs --report")
 		}
 	}
-	result, err := e.Auth.Ban(ctx, id, rule, reportID)
+	basis := "account"
+	switch {
+	case report != "":
+		basis = "messages"
+	case commentReport != "":
+		basis = "comments"
+	}
+	res, err := e.Auth.Ban(ctx, id, rule, reportID, basis, e.operator())
 	if err != nil {
 		return err
 	}
-	e.printf("%s: %s (rule %d)\n", id, result, rule)
+	line := fmt.Sprintf("%s: %s (rule %d)  %s", id, res.Result, res.Rule, e.handleOf(ctx, id))
+	if res.Event != nil {
+		line += fmt.Sprintf("  decision %s rev %d  at %s", res.Event.ID, res.Event.Rev, res.Event.At.UTC().Format(time.RFC3339))
+	}
+	e.printf("%s\n", line)
+	if res.Result != "banned" {
+		return nil // nothing changed: no second log row
+	}
 	return e.logRow(ctx, "ban", &id, reportID, &rule, reason)
 }
 
-func (e *Env) unban(ctx context.Context, who string) error {
-	id, err := ids.Parse(who)
+// unban is moderation 7.6, with the ban's decision (design §5): --rev
+// when the account has one, --mistake to retract it while nobody was told.
+func (e *Env) unban(ctx context.Context, who string, flags map[string]string) error {
+	id, err := e.account(ctx, who)
 	if err != nil {
-		return errors.New("an account id is needed")
-	}
-	if err := e.Auth.Unban(ctx, id); err != nil {
 		return err
 	}
-	e.printf("%s: unbanned. Its inviter's hold is not cleared (invite release).\n", id)
-	return e.logRow(ctx, "unban", &id, nil, nil, "")
+	rev, err := optRev(flags)
+	if err != nil {
+		return err
+	}
+	res, err := e.Auth.Unban(ctx, id, auth.Unbanning{Rev: rev, Mistake: flags["mistake"] == "1", By: e.operator()})
+	if err != nil {
+		return err
+	}
+	line := fmt.Sprintf("%s: %s  %s", id, res.Result, e.handleOf(ctx, id))
+	if res.Event != nil {
+		line += fmt.Sprintf("  decision %s", res.Event.ID)
+	}
+	if res.Note != "" {
+		line += "  (" + res.Note + ")"
+	}
+	if res.Result == "unbanned" {
+		line += ". Its inviter's hold is not cleared (invite release)."
+	}
+	e.printf("%s\n", line)
+	if res.Result != "unbanned" {
+		return nil
+	}
+	return e.logRow(ctx, "unban", &id, nil, nil, res.Note)
 }
 
 // inviteMint mints codes with no inviter, for the first account and for

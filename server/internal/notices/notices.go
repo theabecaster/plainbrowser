@@ -1,0 +1,553 @@
+// Package notices is the affected person's side of moderation
+// (docs/research/mod-notices-design.md §4, §6, §7; docs/messages-api.md
+// "Moderation notices"): the four app routes that list a person's
+// notices, acknowledge them and appeal, behind PLAIN_MOD_NOTICES, and the
+// outbox job that sends the account push and the ban emails. The
+// decisions themselves are recorded by modevents, whatever the flag says.
+package notices
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"plainbrowser.com/server/internal/apns"
+	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/modevents"
+	"plainbrowser.com/server/internal/ratelimit"
+)
+
+// Modes of PLAIN_MOD_NOTICES.
+const (
+	// ModeOff: the routes answer 404 and nothing is sent (the default).
+	ModeOff = "off"
+	// ModeRoutes: the four app routes answer; no push, no email.
+	ModeRoutes = "routes"
+	// ModeAll: the routes, the account push and the ban emails.
+	ModeAll = "all"
+)
+
+// The limits of design §7.
+const (
+	pageSize        = 50
+	seenMax         = 50
+	appealMinChars  = 10
+	appealMaxChars  = 1000
+	appealMaxBytes  = 4000
+	bodyLimit       = 16 << 10
+	pushesPerDay    = 2
+	sendTimeout     = 10 * time.Second
+	sendBatch       = 50
+	retryFor        = 24 * time.Hour
+	staleAfter      = 24 * time.Hour
+	collapseAccount = "plain.account"
+)
+
+var (
+	limRead          = ratelimit.Rule{Bucket: "notices_read", Limit: 120, Window: time.Hour}
+	limSeen          = ratelimit.Rule{Bucket: "notices_seen", Limit: 120, Window: time.Hour}
+	limAppealAccount = ratelimit.Rule{Bucket: "appeal_account", Limit: 3, Window: 24 * time.Hour}
+	limAppealDevice  = ratelimit.Rule{Bucket: "appeal_device", Limit: 3, Window: 24 * time.Hour}
+	limAppealAddr    = ratelimit.Rule{Bucket: "appeal_addr", Limit: 10, Window: 24 * time.Hour}
+)
+
+var errBadRequest = httpx.E(http.StatusBadRequest, "bad_request", "malformed body")
+
+// Service is the notices layer.
+type Service struct {
+	Pool    *pgxpool.Pool
+	Clock   clock.Clock
+	Log     *slog.Logger
+	Auth    *auth.Service
+	RateKey []byte
+	// Mode is PLAIN_MOD_NOTICES: off, routes or all.
+	Mode string
+	// Push sends the account push; nil sends none. Topic is its bundle id.
+	Push  apns.Sender
+	Topic string
+	// Mail sends the ban emails; WebHost names the terms page in them.
+	Mail    mail.Sender
+	WebHost string
+}
+
+func (s *Service) routesOn() bool { return s.Mode == ModeRoutes || s.Mode == ModeAll }
+
+// ReachOn reports whether the push and the emails go.
+func (s *Service) ReachOn() bool { return s.Mode == ModeAll }
+
+func (s *Service) now() time.Time { return s.Clock.Now() }
+
+// Appeal is a Notice's appeal of the current decision.
+type Appeal struct {
+	State      string  `json:"state"`
+	At         int64   `json:"at"`
+	AnsweredAt *int64  `json:"answered_at"`
+	Answer     *string `json:"answer"`
+	Note       *string `json:"note"`
+}
+
+// Notice is one entry as the app reads it. No field carries a reporter, a
+// report's words or a count of reports; auto (an automatic hold, after
+// reports by at least three people) is sent only while the comment is
+// hidden.
+type Notice struct {
+	ID          ids.ID  `json:"id"`
+	Rev         int     `json:"rev"`
+	Kind        string  `json:"kind"`
+	Phase       *string `json:"phase"`
+	Rule        *int    `json:"rule"`
+	Auto        bool    `json:"auto"`
+	Basis       *string `json:"basis"`
+	At          int64   `json:"at"`
+	ChangedAt   int64   `json:"changed_at"`
+	Host        *string `json:"host"`
+	Text        *string `json:"text"`
+	State       string  `json:"state"`
+	Restored    *bool   `json:"restored"`
+	Outcome     *string `json:"outcome"`
+	Appeal      *Appeal `json:"appeal"`
+	CanAppeal   bool    `json:"can_appeal"`
+	AppealUntil *int64  `json:"appeal_until"`
+	Seen        bool    `json:"seen"`
+	Toast       bool    `json:"toast"`
+}
+
+func msp(t *time.Time) *int64 {
+	if t == nil {
+		return nil
+	}
+	v := t.UnixMilli()
+	return &v
+}
+
+// NoticeOf builds an event's Notice. q reads its appeal.
+func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, now time.Time) (*Notice, error) {
+	n := &Notice{ID: ev.ID, Rev: ev.Rev, Kind: ev.Kind, Phase: ev.Phase, Rule: ev.Rule, At: ev.At.UnixMilli(), ChangedAt: ev.ChangedAt.UnixMilli(),
+		Host: ev.Host, State: ev.State, AppealUntil: msp(ev.AppealUntil), Seen: ev.SeenRev >= ev.Rev,
+		Toast: ev.ToastRev == ev.Rev && ev.SeenRev < ev.Rev}
+	switch ev.Kind {
+	case modevents.KindComment:
+		n.Text = ev.Body
+		n.Auto = ev.Auto && ev.State == modevents.StateActive && ev.Phase != nil && *ev.Phase == modevents.PhaseHidden
+		if ev.State == modevents.StateReversed {
+			n.Restored = ev.Restored
+		}
+	case modevents.KindBan:
+		n.Basis = ev.Basis
+	case modevents.KindReport:
+		n.Outcome, n.Rule, n.Phase = ev.Outcome, nil, nil
+	}
+	if ev.Kind == modevents.KindReport {
+		return n, nil
+	}
+	ap, err := modevents.AppealOf(ctx, q, ev.ID, ev.AppealPhase(), false)
+	if err != nil {
+		return nil, err
+	}
+	// After a reversal, an appeal that was upheld before is the
+	// operator's record only: the entry shows the reversal.
+	if ap != nil && !(ev.State == modevents.StateReversed && ap.State == modevents.AppealUpheld) {
+		n.Appeal = &Appeal{State: ap.State, At: ap.At.UnixMilli(), AnsweredAt: msp(ap.AnsweredAt), Answer: ap.Code, Note: ap.Note}
+	}
+	n.CanAppeal = ev.State == modevents.StateActive && !ev.Silent && ap == nil && ev.AppealUntil != nil && now.Before(*ev.AppealUntil)
+	return n, nil
+}
+
+// listed is the filter of what a person may see: their own, never a
+// silent or a retracted entry.
+const listed = `account_id = $1 AND NOT silent AND state <> 'retracted'`
+
+// group orders the list (design §6): the standing ban, then entries with
+// a waiting appeal, then unseen ones, then the rest.
+const group = `CASE WHEN kind = 'ban' AND state = 'active' THEN 0
+	WHEN EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = mod_events.id AND p.state = 'waiting') THEN 1
+	WHEN seen_rev < rev THEN 2 ELSE 3 END`
+
+type cursor struct {
+	g  int
+	at time.Time
+	id ids.ID
+}
+
+func (c cursor) String() string {
+	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d.%d.%s", c.g, c.at.UnixMicro(), c.id)))
+}
+
+func parseCursor(s string) (*cursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return nil, errBadRequest
+	}
+	parts := strings.SplitN(string(raw), ".", 3)
+	if len(parts) != 3 {
+		return nil, errBadRequest
+	}
+	g, err1 := strconv.Atoi(parts[0])
+	micros, err2 := strconv.ParseInt(parts[1], 10, 64)
+	id, err3 := ids.Parse(parts[2])
+	if err1 != nil || err2 != nil || err3 != nil || g < 0 || g > 3 {
+		return nil, errBadRequest
+	}
+	return &cursor{g: g, at: time.UnixMicro(micros), id: id}, nil
+}
+
+func (s *Service) session(r *http.Request) (*auth.Session, error) {
+	if !s.routesOn() {
+		return nil, httpx.ErrNotFound
+	}
+	return s.Auth.Authenticate(r.Context(), r, auth.NeedBanOK)
+}
+
+func accountKey(id ids.ID) []byte { return id[:] }
+
+// HandleList is GET /v1/account/notices[?before=<cursor>].
+func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
+	sess, err := s.session(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limRead, accountKey(sess.Account)); err != nil {
+		return err
+	}
+	var after *cursor
+	if v := r.URL.Query().Get("before"); v != "" {
+		if after, err = parseCursor(v); err != nil {
+			return err
+		}
+	}
+	args := []any{sess.Account, pageSize + 1}
+	where := ""
+	if after != nil {
+		where = ` AND (g > $3 OR (g = $3 AND (changed_at < $4 OR (changed_at = $4 AND id < $5))))`
+		args = append(args, after.g, after.at, after.id)
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+modevents.Columns+`, g FROM (SELECT *, `+group+` AS g FROM mod_events WHERE `+listed+`) x
+		WHERE true`+where+` ORDER BY g, changed_at DESC, id DESC LIMIT $2`, args...)
+	if err != nil {
+		return err
+	}
+	type withG struct {
+		ev *modevents.Event
+		g  int
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (withG, error) {
+		var x withG
+		var e modevents.Event
+		err := row.Scan(&e.ID, &e.Account, &e.Kind, &e.Phase, &e.Rule, &e.Auto, &e.Basis, &e.At, &e.Silent, &e.SilentReason, &e.Source,
+			&e.Comment, &e.Host, &e.Body, &e.State, &e.Restored, &e.ReversedAt, &e.DecidedBy, &e.Rev, &e.ToastRev, &e.SeenRev,
+			&e.ShownAt, &e.AppealUntil, &e.ChangedAt, &e.Backfilled, &e.ReportID, &e.Outcome, &x.g)
+		x.ev = &e
+		return x, err
+	})
+	if err != nil {
+		return err
+	}
+	var next *string
+	if len(list) > pageSize {
+		list = list[:pageSize]
+		last := list[pageSize-1]
+		c := cursor{g: last.g, at: last.ev.ChangedAt, id: last.ev.ID}.String()
+		next = &c
+	}
+	now := s.now()
+	out := []*Notice{}
+	for _, x := range list {
+		n, err := NoticeOf(ctx, s.Pool, x.ev, now)
+		if err != nil {
+			return err
+		}
+		out = append(out, n)
+	}
+	var unseen int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM mod_events WHERE `+listed+` AND seen_rev < rev`, sess.Account).Scan(&unseen); err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"notices": out, "unseen": unseen, "next": next})
+	return nil
+}
+
+func pathID(r *http.Request) (ids.ID, error) {
+	id, err := ids.Parse(r.PathValue("id"))
+	if err != nil {
+		return id, httpx.ErrNotFound
+	}
+	return id, nil
+}
+
+// own reads one of the caller's listed entries, or nil.
+func own(ctx context.Context, q db.Querier, account, id ids.ID, lock bool) (*modevents.Event, error) {
+	sql := `SELECT ` + modevents.Columns + ` FROM mod_events WHERE ` + listed + ` AND id = $2`
+	if lock {
+		sql += ` FOR UPDATE`
+	}
+	return modevents.Scan(q.QueryRow(ctx, sql, account, id))
+}
+
+// HandleOne is GET /v1/account/notices/{id}.
+func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
+	sess, err := s.session(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limRead, accountKey(sess.Account)); err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	ev, err := own(ctx, s.Pool, sess.Account, id, false)
+	if err != nil {
+		return err
+	}
+	if ev == nil {
+		return httpx.ErrNotFound
+	}
+	n, err := NoticeOf(ctx, s.Pool, ev, s.now())
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"notice": n})
+	return nil
+}
+
+// lockAccount takes the account's row lock, first in the notices routes'
+// transactions (design §6's order), as Delete Account and a ban do.
+func lockAccount(ctx context.Context, tx pgx.Tx, id ids.ID) (bool, error) {
+	var one int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, id).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// HandleSeen is POST /v1/account/notices/seen {"seen": [{"id", "rev"}]}:
+// the app says it is about to show these entries at these revisions. Only
+// a revision equal to the entry's counts: it marks it seen and, the first
+// time the current decision is shown, starts its appeal window. An older
+// revision changes nothing; a higher one refuses the whole call.
+func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
+	sess, err := s.session(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if err := ratelimit.Hit(ctx, s.Pool, s.now(), limSeen, accountKey(sess.Account)); err != nil {
+		return err
+	}
+	var req struct {
+		Seen []struct {
+			ID  *ids.ID `json:"id"`
+			Rev *int    `json:"rev"`
+		} `json:"seen"`
+	}
+	if err := httpx.Body(w, r, bodyLimit, &req); err != nil {
+		if errors.Is(err, httpx.ErrTooLarge) {
+			return err
+		}
+		return errBadRequest
+	}
+	if len(req.Seen) == 0 || len(req.Seen) > seenMax {
+		return errBadRequest
+	}
+	want := map[ids.ID]int{}
+	var order []ids.ID
+	for _, x := range req.Seen {
+		if x.ID == nil || x.Rev == nil || *x.Rev < 1 {
+			return errBadRequest
+		}
+		if old, dup := want[*x.ID]; !dup {
+			order = append(order, *x.ID)
+		} else if old > *x.Rev {
+			continue
+		}
+		want[*x.ID] = *x.Rev
+	}
+	var out []*Notice
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		out = []*Notice{}
+		now := s.now()
+		if ok, err := lockAccount(ctx, tx, sess.Account); err != nil || !ok {
+			if err == nil {
+				err = httpx.ErrSessionInvalid
+			}
+			return err
+		}
+		list, err := modevents.ScanAll(tx.Query(ctx, `SELECT `+modevents.Columns+` FROM mod_events WHERE `+listed+` AND id = ANY($2)
+			ORDER BY id FOR UPDATE`, sess.Account, order))
+		if err != nil {
+			return err
+		}
+		byID := map[ids.ID]*modevents.Event{}
+		for _, ev := range list {
+			if want[ev.ID] > ev.Rev {
+				return httpx.E(http.StatusBadRequest, "bad_request", "a revision above the entry's")
+			}
+			byID[ev.ID] = ev
+		}
+		for _, ev := range list {
+			if want[ev.ID] != ev.Rev {
+				continue
+			}
+			ev.SeenRev = max(ev.SeenRev, ev.Rev)
+			if ev.ShownAt == nil && ev.State == modevents.StateActive && ev.Kind != modevents.KindReport && !ev.Silent {
+				until := now.Add(modevents.AppealWindow)
+				ev.ShownAt, ev.AppealUntil = &now, &until
+			}
+			if _, err := tx.Exec(ctx, `UPDATE mod_events SET seen_rev = $2, shown_at = $3, appeal_until = $4 WHERE id = $1`,
+				ev.ID, ev.SeenRev, ev.ShownAt, ev.AppealUntil); err != nil {
+				return err
+			}
+		}
+		for _, id := range order {
+			ev := byID[id]
+			if ev == nil {
+				continue
+			}
+			n, err := NoticeOf(ctx, tx, ev, now)
+			if err != nil {
+				return err
+			}
+			out = append(out, n)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"notices": out})
+	return nil
+}
+
+// CleanAppeal is design §7's rule for an appeal's text: line breaks become
+// spaces, control, format and bidi characters are dropped, the ends are
+// trimmed; then 10 to 1,000 characters and at most 4,000 bytes.
+func CleanAppeal(raw string) (string, bool) {
+	t := modevents.CleanText(raw)
+	n := utf8.RuneCountInString(t)
+	return t, n >= appealMinChars && n <= appealMaxChars && len(t) <= appealMaxBytes
+}
+
+func conflict(code string, n *Notice) error {
+	return httpx.E(http.StatusConflict, code, code).With("notice", n)
+}
+
+// HandleAppeal is POST /v1/account/notices/{id}/appeal {"text", "phase",
+// "rev"}: one appeal per decision (A1).
+func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
+	sess, err := s.session(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Text  *string `json:"text"`
+		Phase *string `json:"phase"`
+		Rev   *int    `json:"rev"`
+	}
+	if err := httpx.Body(w, r, bodyLimit, &req); err != nil {
+		if errors.Is(err, httpx.ErrTooLarge) {
+			return err
+		}
+		return errBadRequest
+	}
+	if req.Text == nil || req.Phase == nil || req.Rev == nil || *req.Rev < 1 {
+		return errBadRequest
+	}
+	switch *req.Phase {
+	case modevents.PhaseHidden, modevents.PhaseRemoved, modevents.PhaseBan:
+	default:
+		return errBadRequest
+	}
+	text, ok := CleanAppeal(*req.Text)
+	if !ok {
+		return errBadRequest
+	}
+	addr := ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r))
+	var out *Notice
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		now := s.now()
+		if ok, err := lockAccount(ctx, tx, sess.Account); err != nil || !ok {
+			if err == nil {
+				err = httpx.ErrSessionInvalid
+			}
+			return err
+		}
+		ev, err := own(ctx, tx, sess.Account, id, true)
+		if err != nil {
+			return err
+		}
+		if ev == nil || ev.Kind == modevents.KindReport {
+			return httpx.ErrNotFound
+		}
+		n, err := NoticeOf(ctx, tx, ev, now)
+		if err != nil {
+			return err
+		}
+		if ev.AppealPhase() != *req.Phase || ev.Rev != *req.Rev {
+			return conflict("changed", n)
+		}
+		if ap, err := modevents.AppealOf(ctx, tx, ev.ID, ev.AppealPhase(), true); err != nil {
+			return err
+		} else if ap != nil {
+			return conflict("appeal_exists", n)
+		}
+		if ev.State != modevents.StateActive || ev.AppealUntil == nil || !now.Before(*ev.AppealUntil) {
+			return conflict("appeal_closed", n)
+		}
+		// The limits count only an appeal that is stored: a refusal above or
+		// a rollback counts nothing.
+		if err := ratelimit.Reserve(ctx, tx, now, limAppealAccount, accountKey(sess.Account)); err != nil {
+			return err
+		}
+		if sess.Device != nil {
+			if err := ratelimit.Reserve(ctx, tx, now, limAppealDevice, sess.Device[:]); err != nil {
+				return err
+			}
+		}
+		if err := ratelimit.Reserve(ctx, tx, now, limAppealAddr, addr); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO mod_appeals (event_id, phase, account_id, text, at, state) VALUES ($1, $2, $3, $4, $5, 'waiting')`,
+			ev.ID, ev.AppealPhase(), sess.Account, text, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE mod_events SET changed_at = $2 WHERE id = $1`, ev.ID, now); err != nil {
+			return err
+		}
+		ev.ChangedAt = now
+		out, err = NoticeOf(ctx, tx, ev, now)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"notice": out})
+	return nil
+}

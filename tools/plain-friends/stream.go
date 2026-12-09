@@ -47,6 +47,11 @@ var defaultTiming = timing{
 	quickEnd:    10 * time.Second,
 }
 
+// errHalted: the friend stopped after the server's queue fell behind its
+// cursor (a database restore). It stays stopped across restarts, making no
+// requests, until an operator runs new-device (State.Halted).
+var errHalted = errors.New("halted: the server's queue is behind this bot's cursor (a database restore?); run launchagent.sh new-device")
+
 // errReplaced: a newer stream for this device opened somewhere else, so
 // another instance of the bot runs with this state. The process exits.
 var errReplaced = errors.New("replaced: another instance holds this device's event stream")
@@ -85,9 +90,8 @@ type receiver struct {
 	lastErrAt      time.Time
 	lastLogged     string
 	lastLoggedAt   time.Time
-	// halted: the server's queue is behind the cursor (a database restore).
-	// The friend stops reading and acknowledging until an operator runs
-	// new-device: an acknowledgement could delete renumbered rows unread.
+	// halted: the server's queue is behind the cursor (a database restore);
+	// State.Halted keeps it across restarts (errHalted).
 	halted bool
 	state  string
 }
@@ -108,10 +112,11 @@ func (f *Friend) serve(ctx context.Context) error {
 	lastTopUp := time.Now()
 	for ctx.Err() == nil {
 		if r.halted {
+			return errHalted
+		}
+		if fatal.isStopping() {
 			f.endStream()
-			r.state = "stopped: database restore, run new-device"
-			f.nap(ctx, f.tm.heartbeat)
-			continue
+			return f.park(ctx)
 		}
 		now := time.Now()
 		if r.needCatchUp && !now.Before(r.catchUpAt) {
@@ -492,21 +497,6 @@ func (f *Friend) skipExpired(through int64) {
 // can't answer a message twice. The LaunchAgent restarts it (exit 1).
 var saveFailed = exitOnSaveFailure
 
-func exitOnSaveFailure(f *Friend, err error) {
-	// Replies already due for acknowledged messages go out first: after the
-	// restart nothing would bring them back.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	for _, j := range f.jobs {
-		if err := j.fn(ctx); err != nil {
-			f.logf("%s: %v", j.do, err)
-		}
-	}
-	f.logf("FATAL: cannot save the state, so the bot stops (exit 1) and the LaunchAgent starts it "+
-		"again in 30 s, until the disk is fixed: %v (docs/app-review-guide.md, \"Keeping Plain Team up\")", err)
-	os.Exit(1)
-}
-
 func (f *Friend) saveFailed(err error) { saveFailed(f, err) }
 
 // take processes rows in order, skipping any already processed, saves the
@@ -518,6 +508,9 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 	for _, row := range rows {
 		if row.Q <= done {
 			continue // a repeated q
+		}
+		if fatal.isStopping() {
+			break // another friend's save failed: the process stops
 		}
 		if err := f.process(ctx, row); err != nil {
 			if api.Transient(err) || errors.Is(err, context.Canceled) || api.Code(err) == "session_invalid" {
@@ -559,6 +552,10 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 // moves it to a new device (docs/app-review-guide.md).
 func (f *Friend) halt(err error) {
 	f.rx.halted = true
+	f.st.Halted = "ack_ahead at row " + fmt.Sprint(f.st.LastQ)
+	if serr := f.st.save(); serr != nil {
+		f.saveFailed(serr)
+	}
 	f.failed("queue", fmt.Errorf("%w: the server's queue is behind row %d (a database restore?); "+
 		"stopped; run launchagent.sh new-device (docs/app-review-guide.md)", err, f.st.LastQ))
 }

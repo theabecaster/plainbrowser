@@ -14311,7 +14311,10 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
 - **Never acknowledged past the saved cursor.** A failed state save ends the process (exit 1;
   the LaunchAgent restarts it from the disk, every 30 s while the disk stays broken, each time
   with a `FATAL` log line; `health` shows the start count): what it did is ahead of its saved
-  replay records, and only a restart from the disk can't answer a message twice. A catch-up reads at most 5
+  replay records, and only a restart from the disk can't answer a message twice. The stop is
+  process-wide (`fatal.go`): every friend stops taking rows and sends its replies already due,
+  5 s for all of them, then the process exits. A reply scheduled but not yet due at that moment
+  is lost; that was already so whenever the process stopped. A catch-up reads at most 5
   pages before jobs run; the heartbeat is written between pages and rows.
 - **`revoked` and 401** never reopen the stream with that session. The bot is not a person who
   can be asked to sign in, so, as before, a queue answer of 401 makes it sign in again as a new
@@ -14319,8 +14322,9 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   after 5 minutes and the safety poll covers the gap.
 - **A database restore is an operator step**, not handled by the bot (lead, 2026-12-09). A
   cursor above the server's queue (`ack_ahead` on a connect or an acknowledgement) stops the
-  friend, which then sends nothing to the queue, since a later acknowledgement could delete
-  renumbered rows unread; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
+  friend, since a later acknowledgement could delete renumbered rows unread. The halt is saved
+  in the state file (`Halted`): a restart makes no request at all, not even a sign-in, and exits
+  2, so `health` says NOT OK; the LaunchAgent's 30 s restarts stay local; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
   the next start enrolls a new device, whose queue starts at row 1.
 - **Observable:** `<state>/<name>.heartbeat.json`, rewritten every minute: state, connected
   since, last row, last error, requests in the last hour; no content or secrets.

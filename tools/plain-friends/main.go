@@ -112,25 +112,16 @@ func main() {
 		log.Fatal(err)
 	}
 	if *newDevice {
-		// The keys stay; only the session goes. The next start signs in and
-		// enrolls a new device, whose queue starts at row 1.
-		for _, n := range cfg.Names {
-			st, err := loadState(*stateDir, n)
-			if err != nil {
-				log.Fatalf("%s: %v", n, err)
-			}
-			st.Session, st.Bound = "", false
-			if err := st.save(); err != nil {
-				log.Fatalf("%s: %v", n, err)
-			}
-			log.Printf("%s: the next start signs in as a new device", n)
+		if err := forgetSessions(*stateDir, cfg.Names); err != nil {
+			log.Fatal(err)
 		}
 		return
 	}
+	fatal.friends = len(cfg.Names)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var wg sync.WaitGroup
-	var replaced atomic.Int64
+	var replaced, halted atomic.Int64
 	for i, n := range cfg.Names {
 		f, err := newFriend(cfg, *stateDir, n, i)
 		if err != nil {
@@ -141,12 +132,21 @@ func main() {
 			defer wg.Done()
 			// A replaced friend stops alone: with two instances, each keeps
 			// the friends it still holds, and only one that holds none exits.
-			if errors.Is(f.run(ctx), errReplaced) {
+			switch err := f.run(ctx); {
+			case errors.Is(err, errReplaced):
 				replaced.Add(1)
+			case errors.Is(err, errHalted):
+				halted.Add(1)
 			}
 		}()
 	}
 	wg.Wait()
+	if halted.Load() > 0 {
+		// Exit 2: health says NOT OK. The LaunchAgent starts it again every
+		// 30 s, and a halted start makes no request at all.
+		log.Print("stopped: halted after a database restore; run launchagent.sh new-device (docs/app-review-guide.md)")
+		os.Exit(2)
+	}
 	if replaced.Load() == int64(len(cfg.Names)) {
 		// Exit 0, the only clean exit: the LaunchAgent restarts every other
 		// one (launchagent.sh), so two instances never take turns.
@@ -158,6 +158,24 @@ func main() {
 	// was unloaded (launchctl bootout, launchagent.sh install or uninstall).
 	log.Print("stopped by a signal")
 	os.Exit(1)
+}
+
+// forgetSessions is -new-device: each friend's session and halt go, the
+// keys stay. The next start signs in and enrolls a new device, whose queue
+// starts at row 1.
+func forgetSessions(dir string, names []string) error {
+	for _, n := range names {
+		st, err := loadState(dir, n)
+		if err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		st.Session, st.Bound, st.Halted = "", false, ""
+		if err := st.save(); err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		log.Printf("%s: the next start signs in as a new device", n)
+	}
+	return nil
 }
 
 func newFriend(cfg *Config, dir, name string, index int) (*Friend, error) {
@@ -179,6 +197,16 @@ func (f *Friend) run(ctx context.Context) error {
 	backoff := time.Second
 	waited := false
 	for ctx.Err() == nil {
+		if fatal.isStopping() {
+			return f.park(ctx)
+		}
+		if f.st.Halted != "" {
+			// No request at all: not even a sign-in.
+			f.rx.state, f.rx.lastErr = "halted: restore, run new-device", f.st.Halted
+			f.beat(true)
+			f.logf("%v (%s)", errHalted, f.st.Halted)
+			return errHalted
+		}
 		f.rx.state = "signing in"
 		f.beat(true)
 		err := f.ready(ctx)
@@ -204,6 +232,12 @@ func (f *Friend) run(ctx context.Context) error {
 			continue
 		}
 		err = f.serve(ctx)
+		if errors.Is(err, errStopping) {
+			return err
+		}
+		if errors.Is(err, errHalted) {
+			continue // the check above stops it
+		}
 		if errors.Is(err, errReplaced) {
 			f.rx.state = "stopped: replaced by another instance"
 			f.beat(true)

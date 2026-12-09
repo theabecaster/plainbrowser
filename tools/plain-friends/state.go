@@ -96,6 +96,9 @@ type State struct {
 	GroupWith      map[string]bool  // the people the host made a group with (account id)
 	Welcomed       map[string]bool  // review mode: the review accounts greeted (account id)
 	CommentsSeeded bool             // review mode: the comments were posted
+	// Halted: why receiving stopped (a database restore, stream.go); the
+	// friend makes no requests until new-device clears it.
+	Halted string `json:",omitempty"`
 	// Before GroupWith: the one person the host made its one group with.
 	Owner     proto.ID `json:",omitempty"`
 	GroupMade bool     `json:",omitempty"`

@@ -275,9 +275,10 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
   could answer a message twice), after sending the replies already due, and the LaunchAgent
   starts it again every 30 s. Free the disk.
 - After a **server database restore**, the bot's queue position can be above the server's
-  queue: the state says `stopped: database restore` and the last error `ack_ahead`. It stops
-  reading and acknowledging (an acknowledgement could delete renumbered messages unread) and
-  does not recover by itself; a plain restart does not fix it. Move it to a new device (keys kept, a new queue from row 1):
+  queue: the state says `halted: restore, run new-device` and the last error `ack_ahead`. It
+  stops reading and acknowledging (an acknowledgement could delete renumbered messages unread),
+  and the halt is saved: each restart exits at once without a request, and `health` says NOT
+  OK, until you run new-device. Move it to a new device (keys kept, a new queue from row 1):
   `ssh <mac2> 'sh -s -- --review new-device' < tools/plain-friends/launchagent.sh`.
 
 ### Testing the review accounts

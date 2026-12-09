@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -516,15 +517,125 @@ func TestNoAckPastSavedCursor(t *testing.T) {
 }
 
 // ack_ahead (the server's queue is behind the cursor: a database restore)
-// stops the friend: no more reads or acknowledgements until new-device.
+// stops the friend and is saved: a restart makes no request at all until
+// new-device clears it.
 func TestAckAheadHalts(t *testing.T) {
 	fs := newFakeServer(t)
 	fs.ackAhead = true
-	startFriend(t, fs, func(tm *timing) { tm.fallback = 30 * time.Millisecond })
-	eventually(t, "the refused connect", func() bool { _, c, _ := fs.snapshot(); return len(c) == 1 })
-	time.Sleep(200 * time.Millisecond)
+	tf, _ := startFriend(t, fs, func(tm *timing) { tm.fallback = 30 * time.Millisecond })
+	select {
+	case err := <-tf.done:
+		if !errors.Is(err, errHalted) {
+			t.Fatalf("serve returned %v, want errHalted", err)
+		}
+		tf.done <- err
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not stop on ack_ahead")
+	}
+	time.Sleep(100 * time.Millisecond)
 	calls, cursors, _ := fs.snapshot()
 	if len(calls) != 1 || len(cursors) != 1 {
 		t.Errorf("after ack_ahead: %d queue reads, %d connects; want 1, 1", len(calls), len(cursors))
 	}
+
+	// A restart: run returns at once, without a request.
+	dir := filepath.Dir(tf.st.path)
+	again, err := newFriend(&Config{Server: fs.srv.URL}, dir, "t", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.log = log.New(io.Discard, "", 0)
+	if again.st.Halted == "" {
+		t.Fatal("the halt was not saved")
+	}
+	if err := again.run(context.Background()); !errors.Is(err, errHalted) {
+		t.Fatalf("run after a restart returned %v, want errHalted", err)
+	}
+	if c, s, _ := fs.snapshot(); len(c) != 1 || len(s) != 1 || again.c.Requests.Load() != 0 {
+		t.Errorf("a halted start made requests: %d queue reads, %d connects, %d in all", len(c), len(s), again.c.Requests.Load())
+	}
+	b, _ := os.ReadFile(again.heartbeatPath)
+	if !strings.Contains(string(b), "halted: restore, run new-device") {
+		t.Errorf("heartbeat %s", b)
+	}
+
+	// new-device clears it, with the session; the keys stay.
+	seedBefore := again.st.AccountKeySeed
+	if err := forgetSessions(dir, []string{"t"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := loadState(dir, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Halted != "" || st.Session != "" || st.Bound || string(st.AccountKeySeed) != string(seedBefore) {
+		t.Errorf("after new-device: halted %q, session %q, bound %v", st.Halted, st.Session, st.Bound)
+	}
+}
+
+// A failed save stops the whole process: every friend stops taking rows
+// and sends only its replies already due, then the process exits 1.
+func TestFatalStopsEveryFriend(t *testing.T) {
+	fatal = newFatalState()
+	fatal.friends = 2
+	exited := make(chan int, 1)
+	osExit = func(code int) { exited <- code }
+	t.Cleanup(func() { fatal, osExit = newFatalState(), os.Exit })
+
+	fs := newFakeServer(t)
+	fs.conns = []func(*sse, int64){func(s *sse, after int64) { s.meta(0); s.hold() }}
+	b, err := newFriend(&Config{Server: fs.srv.URL}, t.TempDir(), "b", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.st.Session, b.st.Bound, b.c.Token = "tok", true, "tok"
+	b.log = log.New(io.Discard, "", 0)
+	b.tm.tick = 10 * time.Millisecond
+	var mu sync.Mutex
+	ran := map[string]bool{}
+	note := func(k string) func(context.Context) error {
+		return func(context.Context) error { mu.Lock(); ran[k] = true; mu.Unlock(); return nil }
+	}
+	b.jobs = []job{{at: time.Now().Add(time.Hour), fn: note("later"), do: "later"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- b.serve(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	eventually(t, "b's stream", func() bool { _, c, _ := fs.snapshot(); return len(c) == 1 })
+
+	a, err := newFriend(&Config{Server: fs.srv.URL}, t.TempDir(), "a", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.log = log.New(io.Discard, "", 0)
+	a.jobs = []job{{at: time.Now(), fn: note("a due"), do: "a due"}}
+	start := time.Now()
+	go exitOnSaveFailure(a, errors.New("disk full"))
+	select {
+	case code := <-exited:
+		if code != 1 {
+			t.Errorf("exit %d, want 1", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no exit")
+	}
+	if took := time.Since(start); took > fatalDrain+time.Second {
+		t.Errorf("the stop took %s", took)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !ran["a due"] || ran["later"] {
+		t.Errorf("jobs run: %v; want a's due reply, not b's later one", ran)
+	}
+	// b parked: it reads no more rows, and stops with errStopping.
+	calls, _, _ := fs.snapshot()
+	time.Sleep(100 * time.Millisecond)
+	if again, _, _ := fs.snapshot(); len(again) != len(calls) {
+		t.Errorf("b read the queue after the stop")
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, errStopping) {
+		t.Errorf("b's serve returned %v, want errStopping", err)
+	}
+	done <- errStopping
 }

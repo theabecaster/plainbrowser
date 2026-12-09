@@ -249,9 +249,10 @@ dependency):
 
 - `https://cloudflare-dns.com/dns-query`
 - `https://dns.google/dns-query`
-- `https://dns.quad9.net/dns-query`
+- `https://dns10.quad9.net/dns-query` (Quad9's service without its threat list; it validates
+  DNSSEC like the others, [Quad9](https://www.quad9.net/service/service-addresses-and-features/) [V])
 
-(Google's endpoint checked 2026-12-09; the other two are to be confirmed when built.)
+(All three endpoints read in the resolvers' own docs, 2026-12-09; §8.5.)
 
 Why these and not Plain's own lookups:
 
@@ -281,8 +282,6 @@ are compared without regard to ASCII case (resolvers may send mixed case back).
   minutes, at random, so a resolver's bad hour does not make a wave).
 
 A plain majority, so no single resolver can confirm, keep alive, or veto (review, 2026-12-09).
-Quad9's main service also refuses names on its threat list; with a majority that costs such a
-site one vote, not its claim.
 
 **Every check asks all three.** One resolver's word never confirms anything and never keeps a
 claim alive (review, 2026-12-09: with a single resolver in turn, one resolver an attacker can
@@ -1067,7 +1066,8 @@ on someone's phone never sees a difference.**
 | 7 | **Hide, in the app.** Hide and Unhide, the hidden row and view | App | `on` | Unchanged | The row's count, the view, replies inside it, the motion, Reduce Motion, the matrix rows |
 | 8 | **Off and Slow, self-service.** `owner_mode`, the precedence below Plain's switches, `can_turn_on`, `claims adopt-optout`; then Slow Mode, Turn Off and Turn On Comments in the app; the support page and the terms and privacy text of §5.7 | Server, then app | `on` | An owner's Off as `opted_out`, Slow as `slow`: both known to it | Every combination of Plain's and the owner's modes; Plain's answer wins when both closed; a claim never touches `comment_optouts`; no Turn On button under Plain's Off; paused keeps the mode until `effects_until`, ended opens it; 6 changes a day |
 | 9 | **Pin.** Server, then app | Server, then app | `on` | The pinned comment in its normal place | Pin moves with unpin, hide, removal, expiry and the claim's end; never a hidden or removed comment; left out of `comments` only for a build that draws the pin |
-| 10 | **The provider's name** in the claim sentence (one NS lookup through the same resolvers, kept on the host's row, a table) | Server, then app | `on` | Nothing | The table's vectors; unknown falls back |
+| 10 | **The provider's name and its door** (§8 phase 1): the claim sentence names the DNS provider and Open GoDaddy opens its DNS page in a tab. One NS lookup through the same resolvers, kept on the host's row; the table of names and links lives on the server | Server, then app | `on` | Nothing | The table's vectors; unknown falls back; a link is only ever one of the table's fixed `https` addresses |
+| 10b | **One-tap add** (§8 phase 2): Domain Connect at the providers that took Plain's template, Porkbun's DNS Connect | Server (signing, the table), then app | Per provider, in the table | Nothing | §8.7's tests |
 | 11 | Later, each only if owners ask: Hide All from a person; co-moderators; handing a claim to a colleague with its settings; the file proof (§2.4), which the owner decided against for now | | | | |
 
 Steps 1 to 4 and 6 are server only and can land before any design work on the app. Steps 5 and
@@ -1075,6 +1075,193 @@ Steps 1 to 4 and 6 are server only and can land before any design work on the ap
 and 9 (the sheet's first frame must not wait for the claims list). Each server step is one
 deploy that can be undone by setting the switch back to `off`; no migration here drops or
 rewrites a column.
+
+## 8. Making the DNS step easy
+
+Owner, 2026-12-09: "ensure to research the best way to implement the way users verify or check
+the DNS records; there's some good integrations and I want to make it easy while keeping it all
+secure all the time." Sources read on 2026-12-09; marks as in §1.
+
+**The rule that keeps it secure: an integration only ever WRITES the record. The proof is
+always Plain's server reading DNS (§2.5), the same for every path.** A provider saying "done"
+proves nothing and is treated as "look now". And: **Plain never holds a DNS login, an API
+token or standing access to anyone's zone.** Only a one-time write of this one record, approved
+by the person at their own provider, is acceptable.
+
+### 8.1 Domain Connect
+
+An open protocol by which a service asks a DNS provider to add records it described beforehand
+in a public template ([spec v2.3, 2025-03-02](https://github.com/Domain-Connect/spec/blob/master/Domain%20Connect%20Spec%20Draft.adoc) [V];
+an IETF working group aims to submit it by 2026-12-31, [DCONN](https://datatracker.ietf.org/wg/dconn/about/) [V]).
+
+- **Two flows.** Synchronous: the app opens one URL at the provider
+  (`{urlSyncUX}/v2/domainTemplates/providers/{providerId}/services/{serviceId}/apply?domain=&host=&<variables>&redirect_uri=&state=&sig=&key=`);
+  the person signs in there, sees the record, taps Connect; nothing is left behind.
+  Asynchronous: OAuth, a token, later writes. Plain needs one write once: **synchronous only**.
+  The async flow would give Plain a token, which the rule forbids.
+- **Templates.** A JSON file in a public repository
+  ([Domain-Connect/Templates](https://github.com/Domain-Connect/Templates) [V]) naming the
+  records: here one TXT, host `_plain`, data `plain-site=%token%`. A pull request, checked by a
+  linter; passing ones merge quickly. No fee, no rule against an individual; the `providerId`
+  must be a domain the submitter owns (`plainbrowser.com`).
+- **Each provider then takes templates in by itself**, and this is where it is slow:
+
+  | Provider | Zones on its name servers ([2026-08-29](https://webhosting.today/2026/09/15/we-ranked-hosting-two-ways-we-resolved-108-godaddy-domains-96-point-at-amazon/) [V]) | Domain Connect, one-time flow | Getting a template in |
+  |---|---|---|---|
+  | GoDaddy | 73.1 M | Yes | Was closed to new templates in 2026-10; on 2026-12-08 a maintainer reports GoDaddy "is now onboarding almost all templates", automated. Secondhand ([issue 2151](https://github.com/Domain-Connect/Templates/issues/2151) [V]) |
+  | Cloudflare | 49.8 M | Yes, signature always required | Merged PR, then an email with the template, the key's domain and a logo ([Cloudflare, 2026-09-23](https://developers.cloudflare.com/dns/reference/domain-connect/) [V]). It took in 46 % of templates merged since 2025-06 ([vendor blog, 2026-09-14](https://domainee.dev/blog/godaddy-domain-connect-2026) [V]) |
+  | Namecheap | 11.7 M | **No** | Its API key covers the whole account [S] |
+  | Hostinger | 10.0 M | **No** | |
+  | Squarespace | 9.6 M `.com` as registrar | Implements it; served no third-party template in a 2026-11-20 probe ([vendor](https://dodomain.io/state-of-domain-connect) [V]) | No contact found |
+  | IONOS | 6.0 M `.com` as registrar | Yes | Its contact "has not reached anyone" ([issue 3661, 2026-12-03](https://github.com/Domain-Connect/Templates/issues/3661) [V]) |
+  | Vercel | small | Yes, signed, only for zones on Vercel's name servers | Email with the template and a short video ([Vercel, 2026-06-08](https://vercel.com/docs/domains/domain-connect) [V]) |
+  | WordPress.com, Plesk, NameSilo, Simply.com, others | small | Yes | An email each; no process published ([providers](https://www.domainconnect.org/dns-providers) [V]) |
+  | Porkbun | small | No, its own "DNS Connect": a signed request, sign-in with 2FA, a consent box, a 30-day undo link, "no standing access" | A reviewed application, no fee listed ([Porkbun](https://porkbun.com/llms/guides/connect-a-service-to-porkbun-dns) [V]) |
+  | Wix, Route 53, Google Cloud DNS, Netlify | | **No** scoped one-time write found | |
+
+  So a sole developer can get a template merged, and can expect Cloudflare and probably
+  GoDaddy: by name-server share the two largest. Everyone else gets the manual path.
+- **Signing.** A template with `syncPubKeyDomain` must be called with a signature: RSA-SHA256
+  over the query string, the public key in a TXT record under that domain. Cloudflare and
+  Vercel require it; the repository's rules ask for it always. Consequence: **Plain's server
+  signs each link**; the app holds no key.
+- **Finding the provider.** `TXT _domainconnect.<zone>` names the provider's API host; a
+  `settings` call there returns the flow's address and a control-panel link.
+- **What the person sees.** Their provider's sign-in, then a page naming the service and the
+  record, Connect or Cancel.
+- **What goes wrong** (spec, and the IETF review's
+  [slides, 2025-10-05](https://datatracker.ietf.org/meeting/124/materials/slides-124-dconn-ietf-124-domain-connect-issue-summary-03) [V]):
+  a link carries the variable, so **a link made for an attacker's token, sent to a site's
+  admin, adds the attacker's record with one tap**; people do not read consent pages;
+  `_domainconnect` can point anywhere; a return to the app says nothing about DNS.
+
+### 8.2 One-time writes at single providers
+
+Only the Domain Connect providers above and Porkbun have one. Cloudflare's OAuth lets a person
+pick accounts, not zones or records ([2026-06-03](https://developers.cloudflare.com/changelog/post/2026-06-03-public-oauth-clients/) [V]);
+GoDaddy's, Namecheap's and Netlify's APIs use account-wide keys; Route 53 can limit a policy to
+one record, but the person must write the policy
+([AWS](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-rrset-conditions.html) [V]).
+**All of these would put a token for someone's DNS on Plain's server or phone. Rejected, for
+good.**
+
+### 8.3 Services that wrap it
+
+| Service | What it does | Price | Verdict |
+|---|---|---|---|
+| Entri Connect | A modal that "logs in on their behalf" at 60+ providers and writes the records ([docs](https://developers.entri.com/connect/overview) [V]) | From $249 a month, no free tier ([pricing, 2026-12-07](https://www.entri.com/pricing) [V]) | **Rejected whatever the numbers.** It collects the person's "username and password, or a security token" for their registrar ([privacy policy, 2026-03-06](https://www.entri.com/legal/privacy-policy) [V]): exactly what the rule forbids, by a third party, in Plain's name. It may also remove conflicting records, and it fails on passkeys and security keys |
+| DoDomain | Domain Connect and provider flows as a service; one-click on Cloudflare, GoDaddy, Porkbun, Vercel and a few more | Free to 50 a month, then $29 ([pricing](https://dodomain.io/pricing) [V]) | **Not now.** It reaches the same providers Plain can reach itself for nothing, and puts a company between Plain and every claim. Look again only if a provider will not take Plain's template but takes theirs |
+| Domainee | DNS setup pages | Free to 20 domains | Same |
+
+### 8.4 How others present the manual step
+
+| Who | Finds the provider | Copy buttons | Checks by itself | What it says when it fails |
+|---|---|---|---|---|
+| Google Search Console | Lists some providers for a one-click start ([2019-09-03](https://developers.google.com/search/blog/2019/09/auto-dns-verification) [V]) | Yes | **No**: Verify | "record was not found", "did not match" ([help](https://support.google.com/webmasters/answer/9008080) [V]) |
+| Bluesky | No | Yes; shows the full name the record should make | **No**: "Verify DNS Record" | "Wrong DID returned from server" ([source](https://raw.githubusercontent.com/bluesky-social/social-app/main/src/screens/Settings/components/ChangeHandleDialog.tsx) [V]) |
+| Microsoft 365 | **Yes**, shows the registrar it found, opens its Domain Connect page ([2026-12-05](https://learn.microsoft.com/en-us/microsoft-365/admin/setup/add-domain) [V]) | Yes | No: Verify | |
+| Resend | One-click for Cloudflare and a few ([2025-02-06](https://resend.com/changelog/new-domains-workflow) [V]) | Yes | **Yes, for 72 hours** after one press; then "Restart verification" ([docs](https://resend.com/docs/dashboard/domains/manage-domains) [V]) | Per-record states; wrong values underlined |
+| Stripe | Links to six providers' guides | Yes | **Yes**, "up to 72 hours… Stripe lets you know", and keeps checking afterwards ([docs](https://docs.stripe.com/get-started/account/email-domain) [V]) | "names don't include your domain twice" |
+| Vercel | No | Yes | Not documented | Strips the domain if the full name was entered ([2026-09-18](https://vercel.com/docs/domains/troubleshooting) [V]) |
+| Cloudflare for SaaS | | Yes | Yes, minutes | "pending", then Active ([2026-06-20](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/pre-validation/) [V]) |
+
+What nobody does, and Plain can: name the provider from the name servers **and** open its DNS
+page, check with no button at all, and say which mistake was made. The mistakes every vendor's
+help page lists are the ones §4.4 already detects: the doubled name
+([Namecheap, 2025-04-14](https://www.namecheap.com/support/knowledgebase/article.aspx/317/2237/) [V],
+Stripe, [SendGrid, 2026-07-23](https://www.twilio.com/docs/sendgrid/ui/account-and-settings/troubleshooting-sender-authentication) [V]),
+the record at the root, quotes and cut values, a CNAME at the name, and one more: **the record
+added at the registrar while the DNS is hosted elsewhere** (Resend). Naming the provider from
+the name servers, not the registrar, is the cure for that one. Cloudflare's proxy does not
+apply: TXT records are "always DNS-only" ([2026-04-21](https://developers.cloudflare.com/dns/proxy-status/) [V]).
+
+**Provider names and doors** (name-server pattern, then the page to open):
+
+| Provider | Name servers end in | Opens | Mark |
+|---|---|---|---|
+| GoDaddy | `domaincontrol.com` | `https://dcc.godaddy.com/control/portfolio` | [V] |
+| Cloudflare | `ns.cloudflare.com` | `https://dash.cloudflare.com/?to=/:account/:zone/dns/records` (Cloudflare's own picker, then the records) | [V] |
+| Namecheap | `registrar-servers.com` | Its domain list (Advanced DNS tab) | pattern [V], link [M] |
+| Squarespace | `squarespacedns.com`; older ones `googledomains.com` | `https://account.squarespace.com/domains` | link [V], pattern [S] |
+| Wix | `wixdns.net` | Its domains page | pattern [V] |
+| Hostinger | `dns-parking.com` | | pattern [V] |
+| Route 53 | `awsdns-` | | pattern [V] |
+| Gandi, Bluehost | `gandi.net`, `bluehost.com` | | pattern [V] |
+| IONOS, OVH, Hover, Porkbun, Name.com, DigitalOcean, Vercel, Netlify | | | [M], to be checked when built |
+
+Patterns from [Heroku](https://help.heroku.com/N65VSK2Y/which-dns-provider-am-i-using) [V] and
+[Namecheap, 2026-09-28](https://www.namecheap.com/support/knowledgebase/article.aspx/10837/93/how-to-find-your-domains-dns-provider/) [V].
+No open list or library for this was found. The table lives on the server, so a changed link
+is fixed without an app release.
+
+### 8.5 Security, always
+
+| Question | Answer |
+|---|---|
+| DNSSEC | All three resolvers validate: Cloudflare ("a DNSSEC-validating resolver", [2026-04-30](https://developers.cloudflare.com/1.1.1.1/faq/) [V]), Google (fails with SERVFAIL unless `CD` is set, [FAQ](https://developers.google.com/speed/public-dns/faq) [V]), Quad9 on every address [V]. So for a signed zone a forged answer never reaches Plain as data; no rule of Plain's is needed on top. The `AD` bit is stored in the log. About 5 % of domains are signed (97 % of Squarespace's, 2.3 % of Cloudflare's, 0.3 % of GoDaddy's; [CircleID, 2026-11-16](https://circleid.com/posts/how-dns-hosting-defaults-shape-dnssec-adoption) [V]) |
+| An unsigned zone | The IETF draft's advice (§1.3): several resolvers in different places, repeated over time. That is the majority of three and the lease |
+| Caches | Google keeps an answer at most about six hours ([FAQ](https://developers.google.com/speed/public-dns/faq) [V]); Cloudflare three [S]; Quad9 twelve [S]. No resolver documents a cap for "no such name". §2.3's one-day TTL rule stands on its own |
+| Dangling and expired domains, delegated subdomains, shared hosts | Unchanged by any easy path (§2.1, §6): the proof is still the record at `_plain.<host>`, read by the server |
+| A token reused | Never: one per account and host, dead when the claim ends (§2.3). A one-tap link carries a token the server made; the template cannot carry anything else |
+| An integration used to claim without control | It cannot: an integration never tells the server "verified". Only a person signed in at the DNS provider, with the right to edit that zone, can approve the write; then the server reads DNS as always |
+| **The one-tap phishing link** | The real new risk (§8.1): an attacker starts a claim for a victim's site, takes the signed link out of his own app and sends it to the site's admin. Manual DNS has the same attack (§6, row 2) with more friction. Kept small: the provider's page names Plain and shows the record; the link is made only for a claim that exists and is **dead after 10 minutes** (`state` is a one-time value kept on the claim; Plain's return page counts a return only for a live `state`, and the server refuses to make a new link for a claim more than 6 times a day); the template is signed, so nobody else can make links in Plain's name; Plain's owner gets the push for every new claim; everything a claim did is undone when it is revoked. A link cannot be bound to the person who taps Connect: Domain Connect has no such thing. **Stated, not solved** |
+| The signing key | One RSA key in the server's secrets; the public half in a TXT record under `plainbrowser.com`. A stolen key lets someone make consent links for `_plain` records, nothing else: no claim is won without the server's own token. Rotated by publishing a second key name |
+| `_domainconnect` pointing somewhere bad | The server **never fetches a provider's settings** from a host that DNS names: that would be a request to an address a stranger chose (§2.5). It only reads the TXT through the resolvers and compares it with its own table; the flow's address always comes from the table |
+| The web flow in the app | `ASWebAuthenticationSession`, never a web view of Plain's own (RFC 8252: an app "MUST NOT use embedded user-agents", [RFC](https://www.rfc-editor.org/rfc/rfc8252) [V]), so the provider's sign-in happens where Plain cannot read it. The return is an `https` callback on `plainbrowser.com` ([Apple](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback) [V]) with the `state`. The app treats the callback as untrusted: it carries no token, changes no state, and only makes the app ask the server to look. No OAuth code exists in this flow, so there is nothing for PKCE to protect |
+| Who learns the owner | Nobody new (§3.5). The provider learns that its customer added a Plain record, which the zone shows anyway; the link names no account |
+| Other TXT records at `_plain` | The template adds beside them (`txtConflictMatchingMode` `None`): a tap on Connect never deletes another account's record. Removing a rival's record stays a deliberate act in the DNS panel (§2.6) |
+
+### 8.6 The flow for Plain
+
+The same screen as §4.2; one thing changes by what the server found.
+
+```
+Your Site
+nytimes.com                                             Done
+
+Add this record at Cloudflare.
+
+  [ Add It at Cloudflare ]              (phase 2, where the template is in)
+
+  Type      TXT                                   [copy]
+  Name      _plain                                [copy]
+  Value     plain-site=k7f3m2qx9d4hvw8z…          [copy]
+
+  [ Open Cloudflare ]   [ Send to Someone ]
+
+  ◌  Waiting for the record.
+```
+
+- **The provider is found, never asked**: from the zone's name servers and its `_domainconnect`
+  record, through the same resolvers, by the job (§5.4). Until it is known, and when it is
+  unknown, the sentence is "Add this record where nytimes.com's domain is managed."
+- **Add It at Cloudflare** (only where one-tap exists for that zone) opens the provider's own
+  page in a system sign-in sheet. Connect there, the sheet closes, and the status line is
+  already looking. Cancel there: the sheet closes, nothing else happens. No "Verify", no
+  "Done" to press.
+- **Open Cloudflare** (the manual door) opens the provider's DNS page in a new tab of Plain
+  itself: Plain is a browser, the person is signed in there or signs in, pastes, and comes
+  back by the tab switcher. Copying the Value first is what starts the looking (§2.5).
+- The rows stay on every path: they are the truth of what gets added, and the way for anyone
+  whose provider has no button.
+- **State is motion**, as §4.3: the spinner, then the checkmark drawn. The status line's words
+  are §4.4's. New ones: "Cloudflare didn't add the record." (the person came back from the
+  sheet and 5 minutes of looking found nothing), and for a provider that refused the request,
+  the same line; the rows are right there.
+- Strings added: "Add It at Cloudflare" (the provider's name), "Open Cloudflare", "Add this
+  record at Cloudflare.", "Cloudflare didn't add the record."
+
+### 8.7 Phases and cost
+
+| Phase | What | Cost | Tests |
+|---|---|---|---|
+| **1** (step 10) | Manual, made easy: the provider named from the name servers; its DNS page one tap away, in a tab; copy rows; looking with no button; each mistake named (§4.4, plus the TTL and wrong-provider cases) | **$0.** One more lookup per new claim | The table's vectors; every link in it is a fixed `https` address and nothing from DNS is ever opened or fetched; unknown falls back |
+| **2** (step 10b) | One-tap: Plain's template merged; Cloudflare first, GoDaddy when it answers, Porkbun's DNS Connect, others as they reply. Per provider, a row in the server's table turns it on; `claims easy <provider> on\|off` turns it off at once | **$0** in fees. An RSA key, a TXT record, a logo, some emails and waiting | The signature against the spec's vectors and Cloudflare's rule (`sig` last); a link only for the claimant's own live claim, 6 a day, `state` single-use and dead after 10 minutes; the callback with a wrong, used or old `state` does nothing; **a "success" callback with no record in DNS leaves the claim pending**; the template's data can only be `plain-site=` and 32 base32 characters; no route ever stores or returns a provider credential; one-tap off for a provider leaves the manual path whole |
+| **3** | A paid wrapper, only if phase 2's numbers show many claims abandoned at providers with no button, and only one that never takes the person's DNS login | $0 to $29 a month (DoDomain today); Entri is out at any price | |
+
+Old builds see none of it: the claim screen is new with step 5, and each addition here is a
+field in the claim's answer (`provider`, `open_url`, `easy_url`) that a build without it
+ignores.
 
 ## Decided (owner, 2026-12-09)
 
@@ -1173,8 +1360,9 @@ should check them.
 
 - *Accept only TTLs of an hour or less* (Neon). Some panels fix the TTL above an hour, and their
   owners could never claim. A day, with the first re-check after the TTL, bounds the same risk.
-- *Replace Quad9 with an unfiltered resolver* (Neon). Quad9's unfiltered service does not
-  validate DNSSEC [M]; a majority makes the filter harmless instead.
+- (Withdrawn: Neon's "replace Quad9's filtered service" was first rejected on a wrong memory.
+  Quad9's `dns10` has no threat list and does validate DNSSEC, read in its docs; §2.5 now uses
+  it.)
 - *An "I've Added It" button or a confirmation step before the record* (Neon). The owner asked
   for no Verify loop, and Plain adds no step where a rule can do it: looks start with the
   copy, and an unused claim deletes itself.

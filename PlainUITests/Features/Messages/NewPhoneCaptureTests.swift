@@ -24,6 +24,15 @@ final class NewPhoneCaptureTests: XCTestCase {
             if scene == "update" {
                 XCTAssertTrue(app.buttons["passportUpdate"].firstMatch.exists, "the line has its Update button")
             }
+            if scene == "setup-missing" {
+                // The ask's one action, and the line it confirms with.
+                let fresh = app.buttons["passportStartFresh"].firstMatch
+                XCTAssertTrue(fresh.waitFor(timeout: 5), "the ask has Start Fresh")
+                XCTAssertTrue(fresh.isHittable, "Start Fresh is on screen without scrolling")
+                fresh.tap()
+                pause(1.5)
+                shot("np-passport-setup-confirm")
+            }
             app.terminate()
         }
     }

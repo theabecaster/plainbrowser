@@ -166,7 +166,16 @@ extension MessagesEngine {
         let key = Base64URL.encode(t.pinnedKey.raw)
         let verified = t.state == .verified
         if let stored = await accountTrust(account), stored.key == key, stored.verified == verified, automatic || !stored.auto { return }
-        await noteSettings([automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)])
+        // Not stored: asked again after a rest, from the pin as it is then, so the account's
+        // other phones still hear this choice.
+        guard await noteSettings([automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)])
+        else {
+            Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                await self?.noteTrustChoice(account, automatic: automatic)
+            }
+            return
+        }
     }
 
     /// What the account's settings record says about a contact's key, with this device's changes

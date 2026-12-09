@@ -721,11 +721,31 @@ extension MessagesEngine {
     /// After Accept, or when a left-out account publishes a list again: what it was left out of
     /// goes to it. A DM's waiting message is sent as it is. A message that went to everyone else
     /// gets a copy to this account alone, for messages inside the resend window still there.
+    /// At connect: copies still owed to accounts whose key this device took (one that failed to
+    /// be made, a run that ended first), made now. Idempotent, like `resendExcluded`.
+    func resendOwedExclusions() async {
+        guard let store else { return }
+        let accounts = (try? await store.read { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT DISTINCT c.account_id FROM message_exclusion x JOIN contact c ON c.id = x.contact_id
+                    WHERE x.delivered = 0 AND x.content IS NOT NULL AND x.copy_client_id IS NULL AND c.state NOT IN (2, 3)
+                      AND c.account_id NOT IN (SELECT account_id FROM block)
+                    """
+            )
+        }) ?? []
+        for account in accounts.compactMap(ID16.init(uuidString:)) {
+            guard let t = await pin(of: account), t.state != .changed else { continue }
+            await resendExcluded(to: account)
+        }
+    }
+
     func resendExcluded(to account: ID16) async {
         guard let store else { return }
         let now = nowMs
-        // Lost, the copies are made the next time this account's list or key moves (`afterAccept`).
-        await store.attempt("messages.resendExcluded") { db -> Void in
+        // Not stored: tried again after a rest, and at every connect (`resendOwedExclusions`).
+        let done = await store.attempt("messages.resendExcluded") { db -> Void in
             // Past the resend window nothing more is copied: what was kept to copy goes.
             try db.execute(
                 sql: "UPDATE message_exclusion SET content = NULL WHERE content IS NOT NULL AND message_id IN (SELECT id FROM message WHERE sent_at < ?)",
@@ -769,6 +789,12 @@ extension MessagesEngine {
                     sql: "UPDATE message_exclusion SET copy_client_id = ? WHERE message_id = ? AND contact_id = ?",
                     arguments: [client.bytes, message, contact]
                 )
+            }
+        }
+        if done == nil {
+            Task { [weak self, sleep = config.sleep] in
+                await sleep(FixedChoices.messagesWriteRetryDelay)
+                await self?.resendExcluded(to: account)
             }
         }
         wakeOutbox()

@@ -115,6 +115,10 @@ actor MessagesEngine: MessagesBackend {
     /// Counts `saveTrust` writes that failed, so a caller that must not go on without its pin
     /// stored (a queue row) can tell.
     var trustWriteFailures = 0
+    /// Drafts whose last write failed, by conversation, written again after a rest
+    /// (`messagesWriteRetryDelay`) unless a newer draft lands first.
+    var unsavedDrafts: [String: String] = [:]
+    var draftRetryScheduled = false
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 

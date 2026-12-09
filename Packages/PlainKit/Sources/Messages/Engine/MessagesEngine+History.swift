@@ -347,13 +347,17 @@ extension MessagesEngine {
             }
             let through = page.records.last?.pos ?? cursor
             let done = page.records.isEmpty || through >= page.head
-            await store.attempt("messages.rescanCursor") { db -> Void in
+            // Not stored: this pass stops rather than reading the same page again and again.
+            guard await store.attempt("messages.rescanCursor", { db -> Void in
                 if done {
                     try db.setEngineValue("history.rescan-deletions", nil)
                     try db.setEngineValue("history.rescan-cursor", nil)
                 } else {
                     try db.setEngineValue("history.rescan-cursor", Data(String(through).utf8))
                 }
+            }) != nil else {
+                retryHistoryAfterWriteFailure(flush: false)
+                break
             }
             if done { break }
         }

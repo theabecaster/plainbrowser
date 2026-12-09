@@ -835,8 +835,10 @@ extension MessagesEngine {
     func setDraft(_ text: String, conversationID: String) async {
         guard let store else { return }
         let now = nowMs
-        // A draft is kept as typed on the next change; lost, the composer still holds the words.
-        await store.attempt("messages.setDraft") { db -> Void in
+        // A newer draft replaces one still waiting to be written.
+        unsavedDrafts[conversationID] = nil
+        // Not stored: written again after a rest, unless a newer draft comes first.
+        let saved = await store.attempt("messages.setDraft") { db -> Void in
             guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
             if text.isEmpty {
                 try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
@@ -847,7 +849,28 @@ extension MessagesEngine {
                 )
             }
         }
+        if saved == nil {
+            unsavedDrafts[conversationID] = text
+            retryDraftsLater()
+        }
         await publishAll()
+    }
+
+    private func retryDraftsLater() {
+        guard !draftRetryScheduled else { return }
+        draftRetryScheduled = true
+        Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await self?.retryDrafts()
+        }
+    }
+
+    private func retryDrafts() async {
+        draftRetryScheduled = false
+        let waiting = unsavedDrafts
+        for (conversation, text) in waiting where unsavedDrafts[conversation] == text {
+            await setDraft(text, conversationID: conversation)
+        }
     }
 
     func setMuted(until: Date?, conversationID: String) async throws {

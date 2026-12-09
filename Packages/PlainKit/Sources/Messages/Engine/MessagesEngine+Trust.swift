@@ -546,7 +546,10 @@ extension MessagesEngine {
             // This device took a later key by itself while someone on the account verified this
             // one (the mark had not reached it yet): the later key waits here too.
             guard verified else { return }
-            await holdVerified(ContactTrust.held(at: keyBytes, chain: local, source: source), else: t, source: source)
+            // Not stored: compared again at the next settings read.
+            if await !holdVerified(ContactTrust.held(at: keyBytes, chain: local, source: source), else: t, source: source) {
+                trustReconciled.remove(pair)
+            }
             return
         }
         // Not in this device's lists (a new phone, a reinstall): the server's chain, checked
@@ -560,14 +563,15 @@ extension MessagesEngine {
                 // and the record's choice takes it (`keyPolicy`). If it does not come, nothing
                 // from them is trusted meanwhile.
                 _ = try? await refreshDevices(account)
-                if let now = trust[account], now.pinnedKey != keyBytes, now.state != .changed {
-                    await holdVerified(nil, else: now, source: source)
+                if let now = trust[account], now.pinnedKey != keyBytes, now.state != .changed,
+                   await !holdVerified(nil, else: now, source: source) {
+                    trustReconciled.remove(pair)
                 }
             } else {
                 // An earlier key someone verified (a new phone, review N13), a key none of their
                 // lists holds, or no chain to read: the pin waits for the person, never taken on
                 // the server's word.
-                await saveTrust(await heldForVerified(account, pin: t, key: keyBytes, chain: full))
+                if await !saveTrust(await heldForVerified(account, pin: t, key: keyBytes, chain: full)) { trustReconciled.remove(pair) }
                 await publishAll()
             }
             return
@@ -584,7 +588,10 @@ extension MessagesEngine {
                 trustReconciled.remove(pair)
                 return
             }
-            await saveTrust(t, notice: KeyNotice(quiet: true, devicesOnly: false))
+            guard await saveTrust(t, notice: KeyNotice(quiet: true, devicesOnly: false)) else {
+                trustReconciled.remove(pair)
+                return
+            }
             await noteTrustChoice(account, automatic: true)
         } else if later {
             // The account took a key this device has not seen yet: the list brings it.
@@ -623,7 +630,9 @@ extension MessagesEngine {
 
     /// A verified friend's later key waits: from the last list of the verified key when `held`
     /// could be built, else the whole pin as it stands. Never left trusted for want of a chain.
-    private func holdVerified(_ held: ContactTrust?, else pin: ContactTrust, source: ListSource) async {
+    /// False when the hold could not be stored.
+    @discardableResult
+    private func holdVerified(_ held: ContactTrust?, else pin: ContactTrust, source: ListSource) async -> Bool {
         var out: ContactTrust
         if let held {
             out = held
@@ -632,8 +641,9 @@ extension MessagesEngine {
             out.holdForReview(source: source)
         }
         if pin.deleted { out.markDeleted() }
-        await saveTrust(out)
+        guard await saveTrust(out) else { return false }
         await publishAll()
+        return true
     }
 
     /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified. A

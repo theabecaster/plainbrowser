@@ -412,6 +412,15 @@ extension MessagesEngine {
 extension MessagesEngine {
     /// Every countdown that may still need a reminder or a card on this phone (running, or ended
     /// less than the settle ago), with what the planner needs (chat-timer-plan §13.3, §14.8 R18).
+    /// A reminder's and card's words (§5.1): the text without the line old builds read, else a
+    /// link card's title, else "Countdown".
+    nonisolated static func countdownLabel(body: String?, cardTitle: String?, line: Int?) -> String {
+        let words = CountdownBody.display(body ?? "", line: line).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !words.isEmpty { return words }
+        if let title = cardTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
+        return CountdownWords.countdown
+    }
+
     func countdownCatchingUp() -> Bool { queueDrains > 0 || !queueCaughtUpOnce }
 
     func countdownReminderInputs() async -> [CountdownReminderInput] {
@@ -455,7 +464,7 @@ extension MessagesEngine {
                     var provisional = false
                     var folded = read.state
                     if folded == nil, read.origin == nil, !read.unsent, read.sender == own.account,
-                       try db.int("SELECT state FROM message WHERE id = ?", [messageID]) == StoredMessageState.queued.rawValue {
+                       try db.int("SELECT 1 FROM message WHERE id = ? AND server_at IS NULL AND state IN (0, 1)", [messageID]) != nil {
                         let age = localNow > read.sentAtMs ? localNow - read.sentAtMs : 0
                         let at = serverNow > age ? serverNow - age : 0
                         folded = CountdownTimeline.fold(.init(seq: 0, at: at, durationS: read.durationS, sender: own.account), events: [])
@@ -465,7 +474,8 @@ extension MessagesEngine {
                     guard let m = try Row.fetchOne(
                         db,
                         sql: """
-                            SELECT m.body, m.kind, a.handle, a.display_name, a.state AS contact_state FROM message m JOIN contact a ON a.id = m.author_id
+                            SELECT m.body, m.kind, m.card_title, a.handle, a.display_name,
+                              EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked FROM message m JOIN contact a ON a.id = m.author_id
                             WHERE m.id = ?
                             """,
                         arguments: [messageID]
@@ -489,18 +499,18 @@ extension MessagesEngine {
                     var input = CountdownReminderInput(
                         key: read.key, conversationID: c["server_id"], thread: c["push_ref"],
                         title: isGroup ? ((c["title"] as String?) ?? senderName) : senderName, senderName: senderName, isGroup: isGroup,
-                        label: CountdownBody.display((m["body"] as String?) ?? "", line: read.line), isHidden: hidden,
+                        label: Self.countdownLabel(body: m["body"], cardTitle: m["card_title"], line: read.line), isHidden: hidden,
                         isMine: read.sender == own.account, myAnswer: read.myAnswer, phase: phase, endServerMs: state.end, sender: read.sender.uuidString,
                         seq: read.origin?.seq ?? 0, goingNames: names,
                         member: (c["state"] as Int64) == StoredConversationState.active.rawValue,
-                        senderBlocked: (m["contact_state"] as Int64) == 2,
+                        senderBlocked: (m["blocked"] as Int64) == 1,
                         armed: (local?["scheduled_for"] as Int64?) != nil,
                         consumed: (local?["fired"] as Int64?) == 1 || tombstones.consumed.contains(read.key),
                         suppressed: (local?["suppressed"] as Int64?) == 1 || suppressedHere,
                         dismissed: (local?["dismissed"] as Int64?) == 1 || tombstones.dismissed.contains(read.key)
                     )
                     input.messageID = read.client.uuidString
-                    input.startServerMs = read.origin?.at ?? 0
+                    input.startServerMs = read.origin?.at ?? (state.end - read.durationS * 1000)
                     input.provisional = provisional
                     input.muted = ((c["muted_until"] as Int64?) ?? 0) > Int64(localNow)
                     out.append(input)
@@ -534,12 +544,15 @@ extension MessagesEngine {
             db,
             sql: """
                 SELECT c.account_id, c.handle, c.display_name, (SELECT 1 FROM member m WHERE m.conversation_id = ? AND m.contact_id = c.id
-                  AND m.left_version IS NULL LIMIT 1) AS current, c.state FROM contact c
+                  AND m.left_version IS NULL LIMIT 1) AS current, c.state,
+                  EXISTS (SELECT 1 FROM block b WHERE b.account_id = c.account_id) AS blocked FROM contact c
                 WHERE c.id IN (SELECT contact_id FROM member WHERE conversation_id = ?)
                 """,
             arguments: [conversationRow, conversationRow]
         ) {
             let account: String = r["account_id"]
+            // A blocked account is no one to nudge and shows no face (§14 L5, P7).
+            if (r["blocked"] as Int64) == 1 { continue }
             people[account] = .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me)
             if (r["current"] as Int64?) == 1, (r["state"] as Int64) != 2, (r["state"] as Int64) != 3 { members.insert(account) }
         }
@@ -665,7 +678,7 @@ final class CountdownTombstones: @unchecked Sendable {
             if let key { e.consumed[key] = untilMs }
             if let dismissed { e.dismissed[dismissed] = untilMs }
             // Expired ones go at every write.
-            let now = untilMs - 2 * MessagesRules.dayMs
+            let now = untilMs > 2 * MessagesRules.dayMs ? untilMs - 2 * MessagesRules.dayMs : 0
             e.consumed = e.consumed.filter { $0.value > now }
             e.dismissed = e.dismissed.filter { $0.value > now }
             guard let url, let data = try? JSONEncoder().encode(e) else { return }

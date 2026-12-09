@@ -1345,7 +1345,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return true
             })
         }
-        for action in ChatInfoView.leaves([menu(for: message)]) {
+        // The countdown's own actions come first; the menu's copies of them are not said twice.
+        let countdownNames = Set(out.map(\.name))
+        for action in ChatInfoView.leaves([menu(for: message)]) where !countdownNames.contains(action.title) {
             var name = action.title
             if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)

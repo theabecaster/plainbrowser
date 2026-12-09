@@ -32,6 +32,7 @@ enum CountdownActivities {
     private static let localIDsKey = "messages.countdownLocalActivities"
 
     static func install(service: MessagesService) {
+        guard !TestIsolation.isActive else { return }
         self.service = service
         // Tier B: the push-to-start token goes to the server with the push token; Live
         // Activities turned off clear it (§14 S2, S16).
@@ -100,7 +101,13 @@ enum CountdownActivities {
         }
     }
 
-    static func reconcile() async { schedule() }
+    /// One pass, awaited: a card's button returns only after the card and the reminder follow
+    /// the answer (Neon review B #3).
+    static func reconcile() async {
+        schedule()
+        await task?.value
+        await MessagesNotifications.current?.reconcileCountdownsAndWait()
+    }
 
     private static func end(_ activity: Activity<CountdownActivityAttributes>, _ why: String) async {
         ending.insert(activity.id)
@@ -118,7 +125,7 @@ enum CountdownActivities {
         if pruned != localIDs { localIDs = pruned }
         // Signed out: no card of the account stays (§14 P11).
         switch service.account {
-        case .signedOut, .signInAgain:
+        case .signedOut, .signInAgain, .banned:
             for activity in activities { await end(activity, "signed-out") }
             await write([:])
             return
@@ -137,9 +144,14 @@ enum CountdownActivities {
         if !catchingUp {
             for activity in activities where !localIDs.contains(activity.id) {
                 guard let input = byKey[activity.attributes.c] else { continue }
+                // The server writes its own time, this phone writes its clock's: a skewed clock is
+                // never a conflict (R7), so the end must match neither to be one. A zero not yet
+                // pushed is no conflict either: the pass below turns the card to Now.
                 let pushedEnd = activity.content.state.e
-                let localEnd = Double(ServerTime.shared.wallTime(ofServer: input.endServerMs, wallMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))) / 1000
-                if abs(pushedEnd - localEnd) > 2 || (activity.content.state.z == 1) != (input.phase != .running) {
+                let serverEnd = Double(input.endServerMs) / 1000
+                let wallEnd = Double(ServerTime.shared.wallTime(ofServer: input.endServerMs, wallMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))) / 1000
+                let endDiffers = abs(pushedEnd - serverEnd) > 2 && abs(pushedEnd - wallEnd) > 2
+                if endDiffers || (activity.content.state.z == 1 && input.phase == .running) {
                     await end(activity, "conflict")
                 }
             }

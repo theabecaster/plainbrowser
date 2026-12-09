@@ -617,7 +617,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         } catch {
             center.removeDeliveredNotifications(withIdentifiers: [response.identifier])
         }
+        // The reminder is set before Plain may be suspended (Neon review B #3).
+        await reconcileCountdownsAndWait()
+    }
+
+    /// One pass, awaited (the background time of a notification action ends after it).
+    public func reconcileCountdownsAndWait() async {
         reconcileCountdowns()
+        await countdownTask?.value
     }
 
     /// A tap on a reminder opens its chat; the sender's Nudge first puts the mentions of who said

@@ -55,7 +55,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private(set) var attachments: [ChatAttachmentDraft] = [] {
         didSet {
             guard oldValue.isEmpty != attachments.isEmpty else { return }
-            attachButton.menu = attachMenu()
+            refreshCountdownWays()
             // A countdown never rides on photos or files (chat-timer-plan §4.1).
             if !attachments.isEmpty, pendingCountdown != nil { setPendingCountdown(nil) }
         }
@@ -243,7 +243,11 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Characters left of what one message holds (the protocol counts Unicode scalars).
-    private var remaining: Int { MessagesTextLimit.scalars - trimmed.unicodeScalars.count }
+    /// Room left: a countdown's line for old builds takes its share (§14 T25).
+    private var remaining: Int {
+        let line = pendingCountdown.map { "\n⏱ \(CountdownWording.duration($0))".unicodeScalars.count } ?? 0
+        return MessagesTextLimit.scalars - line - trimmed.unicodeScalars.count
+    }
     /// Nothing can be sent here (review N11): a draft or a card that arrives later never turns Send on.
     private(set) var isReadOnly = false
     private var canSend: Bool {
@@ -463,7 +467,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// presets; a pick sits above the field as a chip and Send shows even with nothing typed.
     /// Gestures are never the only way: + offers it too (docs/ui-reference.md).
     private func refreshCountdownWays() {
-        let offered = countdownsAllowed && onSendCountdown != nil && !isEditingMessage && !isReadOnly
+        let offered = countdownsAllowed && onSendCountdown != nil && !isEditingMessage && !isReadOnly && attachments.isEmpty
         sendButton.menu = offered ? UIMenu(title: CountdownWording.countdown, image: UIImage(systemName: "timer"), children: presets { [weak self] seconds in
             guard let self, self.canSend || !self.trimmed.isEmpty else { return }
             Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "hold \(seconds / 60)")

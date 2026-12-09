@@ -161,6 +161,7 @@ extension MessagesEngine {
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.id AS m_id, m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.card_author,
                       m.card_data, m.delivered, m.read, m.client_id AS m_client,
+                      (SELECT CASE WHEN d.void = 0 THEN coalesce(d.line, 0) END FROM countdown d WHERE d.message_id = m.id) AS m_countdown_line,
                       a.account_id AS m_author
                     FROM conversation c
                     LEFT JOIN contact p ON p.id = c.peer_contact_id
@@ -233,7 +234,11 @@ extension MessagesEngine {
                     let kinds = try Int64.fetchAll(db, sql: "SELECT kind FROM attachment WHERE message_id = ? AND kind IN (0, 1)", arguments: [r["m_id"] as Int64])
                     preview = Self.hiddenText(kind: r["m_kind"], marked: lastMarked, attachments: kinds)
                 } else if hasMessage {
-                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                    // A countdown's words without the line old builds read (§14 G10).
+                    let shownBody = (r["m_body"] as String?).map { body in
+                        (r["m_countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
+                    }
+                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: shownBody, cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
                 }
                 let own = (r["m_author"] as String?) == me
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1

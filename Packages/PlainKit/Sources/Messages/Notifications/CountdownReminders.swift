@@ -36,7 +36,18 @@ public enum CountdownReminders {
         if !plan.removePending.isEmpty { center.removePendingNotificationRequests(withIdentifiers: plan.removePending) }
         if !plan.removeDelivered.isEmpty { center.removeDeliveredNotifications(withIdentifiers: plan.removeDelivered) }
         var armed = [String: UInt64]()
+        let held = Dictionary(pendingRequests.map { ($0.identifier, $0) }, uniquingKeysWith: { a, _ in a })
+        let nowDate = Date()
         for reminder in plan.schedule {
+            // One already set for the same moment and words stays as it is: setting it again each
+            // pass would push a last-second reminder later (Neon review B #5).
+            if let existing = held[reminder.id],
+               let fire = (existing.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate(),
+               abs(fire.timeIntervalSince(nowDate) - Double(reminder.inMs) / 1000) < 2,
+               existing.content.body == reminder.body, existing.content.subtitle == reminder.subtitle, existing.content.title == reminder.title {
+                armed[reminder.key] = reminder.endServerMs
+                continue
+            }
             do {
                 try await center.add(request(reminder))
                 armed[reminder.key] = reminder.endServerMs

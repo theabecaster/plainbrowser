@@ -225,7 +225,11 @@ public final class MessagesService {
 
     public func accept(_ request: FriendRequest) async throws { try await backend.accept(requestID: request.id) }
     public func delete(_ request: FriendRequest) async throws { try await backend.delete(requestID: request.id) }
-    public func block(accountID: String) async throws { try await backend.setBlocked(true, accountID: accountID) }
+    public func block(accountID: String) async throws {
+        try await backend.setBlocked(true, accountID: accountID)
+        // Their countdowns' reminders and cards go now (§14 P6, R4).
+        countdownRevision &+= 1
+    }
     public func unblock(accountID: String) async throws { try await backend.setBlocked(false, accountID: accountID) }
 
     /// The device's block list with handles resolved, `isBlocked` true on each.
@@ -346,7 +350,11 @@ public final class MessagesService {
                     key: "", phase: .running, end: now.addingTimeInterval(TimeInterval(c.durationS)), durationS: c.durationS, extensions: 0,
                     answers: [], myAnswer: nil, isMine: true, isProvisional: true
                 )
-                if message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { item.content = .text(c.emptyText) }
+                // Nothing typed: the words say it, beside a link's card when there is one, as the
+                // stored copy will (Neon review B #8).
+                if message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if case .card(let card, _) = item.content { item.content = .card(card, text: c.emptyText) } else { item.content = .text(c.emptyText) }
+                }
             }
             thread?.insertOptimistic(item)
         }

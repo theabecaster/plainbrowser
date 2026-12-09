@@ -221,6 +221,17 @@ extension MessagesEngine {
                         ]
                     )
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
+                    // Its countdown or change too (§14 T15, Neon review B #6).
+                    if kind == .text || kind == .card {
+                        try Self.recordCountdown(
+                            opened.plaintext.body, messageID: existing["id"], conversationRow: conversationID, sender: fields.senderAccount,
+                            client: fields.clientID, in: db
+                        )
+                        try Self.recordCountdownChange(
+                            opened.plaintext.body, reply: header.reply, conversationRow: conversationID, sender: fields.senderAccount,
+                            client: fields.clientID, seq: fields.seq, at: fields.at, in: db
+                        )
+                    }
                     try db.execute(
                         sql: "DELETE FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
                         arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes]
@@ -259,10 +270,18 @@ extension MessagesEngine {
                         // Unsent while it was on its way: the unsend follows it now.
                         if fromThisDevice, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
                            try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 2", [id]) == nil {
-                            let content = OutboxContent(
+                            var content = OutboxContent(
                                 body: BodyEncoder.unsend(target: fields.clientID, targetSeq: fields.seq),
                                 envelopeClass: EnvelopeClass.control.rawValue, audience: .members, retractSeq: fields.seq
                             )
+                            // Tier B: a countdown's Lock Screen cards end with it.
+                            if try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [id]) != nil,
+                               let server = try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [conversationID]),
+                               let conversation = ID16(uuidString: server) {
+                                content.countdownChange = .init(
+                                    key: CountdownBody.key(conversation: conversation, sender: fields.senderAccount, clientID: fields.clientID), unsend: true
+                                )
+                            }
                             try Self.enqueue(
                                 content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversationID,
                                 messageID: id, nowMs: now, in: db

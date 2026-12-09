@@ -68,7 +68,8 @@ public enum CountdownNotifications {
         let end = senderTs + duration * 1000
         c.userInfo[keyKey] = key
         if let message = plan.messageID { c.userInfo[messageKey] = message.uuidString }
-        guard end > nowMs else { return }
+        // A hidden message, or a link under a chat's hidden media, says nothing of its countdown.
+        guard end > nowMs, !plan.madeHidden, !(plan.carriesMedia && plan.madeHidingMedia) else { return }
         c.categoryIdentifier = category
         c.subtitle = CountdownWords.left(ms: end - nowMs)
     }

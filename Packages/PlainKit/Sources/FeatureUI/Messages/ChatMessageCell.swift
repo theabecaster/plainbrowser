@@ -851,6 +851,8 @@ final class ChatMessageCell: UICollectionViewCell {
             if let url = link(at: body.convert(inBody, to: textLabel)) { return .link(url) }
             return .bubble
         }
+        // The countdown's ring, time and record are the bubble too (Neon review B #11).
+        if !countdownTime.isHidden, countdownTime.frame.union(countdownRing.frame).insetBy(dx: -12, dy: -8).contains(inBody) { return .bubble }
         return .none
     }
 

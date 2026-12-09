@@ -373,6 +373,16 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.isEmojiOnly = false
         covered.reactions = nil
         covered.reactionText = nil
+        // A countdown under the cover: no ring, no time, no answers (Neon review B #4).
+        covered.countdownLine = nil
+        covered.countdownRing = nil
+        covered.countdownTime = nil
+        covered.countdownRecord = nil
+        covered.answers = nil
+        covered.answerCapsules = []
+        covered.answerFaces = []
+        covered.answerMore = nil
+        covered.answerMoreText = nil
         covered.cover = content
         return covered
     }
@@ -739,7 +749,7 @@ nonisolated extension ChatMeasurer {
                 ceil((widest as NSString).size(withAttributes: [.font: font]).width),
                 ceil((CountdownWording.now as NSString).size(withAttributes: [.font: font]).width)
             )
-            return (CGSize(width: ring + ChatRowLayout.countdownRingGap + w, height: ceil(font.lineHeight)), ring, nil)
+            return (CGSize(width: min(maxWidth, ring + ChatRowLayout.countdownRingGap + w), height: ceil(font.lineHeight)), ring, nil)
         }
         let record = CountdownWording.record(c)
         let size = (record as NSString).boundingRect(
@@ -768,7 +778,8 @@ nonisolated extension ChatMeasurer {
             }
             let total = x - ChatRowLayout.capsuleGap
             // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
-            let room = width - 2 * margin
+            // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
+            let room = own ? bubble.maxX - margin : width - margin - bubble.minX
             var rows = 1
             if total > room {
                 rows = frames.count

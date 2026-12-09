@@ -199,7 +199,8 @@ public enum NotificationPresenter {
     /// A delivered message row as a sweep reads it; nil for any other row (a friend request's).
     public static func shown(_ n: UNNotification) -> NotificationRows.Shown? {
         let content = n.request.content
-        guard content.categoryIdentifier == NotificationChoices.category else { return nil }
+        // A countdown's message row is a message row too (its own category for In, Late, Can't).
+        guard content.categoryIdentifier == NotificationChoices.category || content.categoryIdentifier == CountdownNotifications.category else { return nil }
         return NotificationRows.Shown(
             identifier: n.request.identifier,
             conversation: (content.userInfo[NotificationChoices.conversationKey] as? String).flatMap { ID16(uuidString: $0.lowercased()) },

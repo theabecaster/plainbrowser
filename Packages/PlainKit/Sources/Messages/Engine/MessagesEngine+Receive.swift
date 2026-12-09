@@ -923,12 +923,12 @@ extension MessagesEngine {
             ) != nil
             if !repeated { try db.execute(
                 sql: """
-                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     Int64(row.q), Int64(row.seq), row.conversationID.uuidString, row.senderAccount.uuidString, row.senderDevice.uuidString,
-                    row.clientID.bytes, reason, bytes, Int64(now),
+                    row.clientID.bytes, reason, bytes, Int64(now), Int64(row.at),
                 ]
             ) }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
@@ -1162,12 +1162,12 @@ extension MessagesEngine {
         let rows = (try? await store.read { db in
             try Row.fetchAll(
                 db,
-                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext FROM held_envelope WHERE \(filter) ORDER BY queue_number",
+                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at FROM held_envelope WHERE \(filter) ORDER BY queue_number",
                 arguments: StatementArguments(arguments)
             ).map { r in
                 (id: r["id"] as Int64, q: UInt64(r["queue_number"] as Int64), seq: UInt64(r["seq"] as Int64),
                  conversation: r["conversation_server_id"] as String, sender: r["sender_account"] as String, device: r["sender_device"] as String,
-                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data)
+                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) })
             }
         }) ?? []
         var touched = Set<ID16>()
@@ -1224,7 +1224,9 @@ extension MessagesEngine {
                 }
                 continue
             }
-            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: h.senderTs, conversationID: conversation, header: h)
+            // The server's time when it took it (a countdown counts from it, §14 G2); rows held
+            // before it was kept have only the sender's.
+            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
             // Its removal commits with its effect: a failed write keeps it held for the next re-check.
             do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {
                 WriteFailures.note("messages.applyHeldEnvelope", error)

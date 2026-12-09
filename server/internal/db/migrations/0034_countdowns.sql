@@ -1,9 +1,11 @@
 -- Countdowns, tier B (docs/research/chat-timer-plan.md §5.3, §14.7, §14.8 R13, R15): the
 -- Live Activity a countdown message starts on its recipients' Lock Screens, by push.
 --
--- RENUMBER AT MERGE: this lane took 0031 after dev's 0029 and report-alerts' 0030. If another
--- lane merged a 0031 first, rename this file to the next free number (it depends on nothing
--- added after 0030).
+-- NUMBER 0034, assigned by the lead (2026-12-09): 0031 is new-device-journey, 0032 and 0033
+-- are mod-notices. Migrations must be contiguous (db.LoadMigrations), so on its own branch
+-- (whose last migration is 0030) the server refuses to start: this lands only after 0031 to
+-- 0033 are merged below it. Its tests ran as 0031 on the branch. It depends on nothing added
+-- after 0030; renumber again at merge if those numbers moved.
 --
 -- Additive only: the old build never reads these columns or tables. During the deploy overlap
 -- the old build's bundles carry no countdown and its Delete Account leaves no row here that

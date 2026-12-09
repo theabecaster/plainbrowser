@@ -162,6 +162,18 @@ nonisolated enum MessagesWording {
     static let remove = String(localized: "Remove")
     static let leaveGroup = String(localized: "Leave Group")
     static let groupName = String(localized: "Group Name")
+    // A group's photo (the profile's own words, `ProfileEditView`).
+    static let addGroupPhoto = String(localized: "Add Photo")
+    static let changeGroupPhoto = String(localized: "Change Photo")
+    static let choosePhoto = String(localized: "Choose Photo")
+    static let takePhoto = String(localized: "Take Photo")
+    static let removePhoto = String(localized: "Remove Photo")
+    static let cameraOff = String(localized: "Camera is off for Plain. Turn it on in Settings.")
+    static let cameraRestricted = String(localized: "Camera is restricted")
+    /// The photo did not reach the group: nothing changed.
+    static func groupPhotoFailed(_ failure: ChatFailure) -> String {
+        failure == .offline ? String(localized: "You're offline. The photo didn't change.") : String(localized: "Couldn't change the photo.")
+    }
     static let groupNameOptional = String(localized: "Group name (optional)")
     static let admin = String(localized: "Admin")
     static let to = String(localized: "To")

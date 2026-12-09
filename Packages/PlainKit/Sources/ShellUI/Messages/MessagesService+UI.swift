@@ -234,7 +234,7 @@ final class MessagesServiceModel: MessagesUIModel {
             if case .notice(let notice) = item.content {
                 switch notice {
                 case .added, .removed, .left, .created: return true
-                case .renamed, .keyChanged: return false
+                case .renamed, .photoChanged, .keyChanged: return false
                 }
             }
             return false
@@ -474,6 +474,16 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.renameGroup(Self.string(conversation), name: name) }
     }
 
+    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> Bool {
+        do {
+            try await service.setGroupPhoto(Self.string(conversation), jpeg: jpeg)
+            return true
+        } catch {
+            failure = Self.failure(error)
+            return false
+        }
+    }
+
     func add(_ people: [UUID], to conversation: UUID) {
         run {
             try await self.service.addMembers(people.map(Self.string), to: Self.string(conversation))
@@ -643,6 +653,10 @@ final class MessagesServiceModel: MessagesUIModel {
             return actor.isMe ? String(localized: "You named the group “\(name)”.") : String(localized: "\(who) named the group “\(name)”.")
         case .renamed(nil):
             return actor.isMe ? String(localized: "You removed the group's name.") : String(localized: "\(who) removed the group's name.")
+        case .photoChanged(removed: false):
+            return actor.isMe ? String(localized: "You changed the group photo.") : String(localized: "\(who) changed the group photo.")
+        case .photoChanged(removed: true):
+            return actor.isMe ? String(localized: "You removed the group photo.") : String(localized: "\(who) removed the group photo.")
         case .keyChanged(let change):
             // Shown as its own row (`ChatKeyChangeCell`); this is its words anywhere else.
             if change.isQuiet {

@@ -493,6 +493,9 @@ public protocol MessagesUIModel: AnyObject {
     /// could not be made; `failure` says why.
     func startConversation(with people: [UUID], name: String?) async -> UUID?
     func rename(_ conversation: UUID, to name: String)
+    /// Sets a group's photo (a square JPEG, as the profile's), or with nil removes it. Any member.
+    /// False when it could not be sent (`failure` says why): nothing changed.
+    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> Bool
     func add(_ people: [UUID], to conversation: UUID)
     func remove(_ person: UUID, from conversation: UUID)
     func leave(_ conversation: UUID)

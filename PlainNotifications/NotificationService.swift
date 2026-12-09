@@ -1,3 +1,4 @@
+import BrowserCore
 import Messages
 import UserNotifications
 
@@ -12,6 +13,9 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     private var work: Task<Void, Never>?
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
+        // A test build on real data (`TestBuildGuard`): the push is shown as it came. No key is
+        // read from the Keychain, no file from the App Group, and nothing is fetched.
+        if TestBuildGuard.currentExtensionIsInert { return contentHandler(request.content) }
         nonisolated(unsafe) let original = request.content
         nonisolated(unsafe) let handler = contentHandler
         lock.withLock {

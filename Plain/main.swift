@@ -1,3 +1,4 @@
+import BrowserCore
 import PerfSignposts
 import UIKit
 
@@ -8,4 +9,7 @@ let launchInterval = Signposts.signposter.beginInterval(Signposts.launch)
 // Cold launch for the perf gate: ends at the first frame of the first window (SceneDelegate).
 let launchFirstFrameInterval = Signposts.signposter.beginInterval(Signposts.launchFirstFrame)
 
-_ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))
+// A test build on real data, opened any other way than for its probe, runs none of the app:
+// decided here, before anything of the app's own exists (`TestBuildGuard`, `StoppedLaunch.swift`).
+let appDelegate: AnyClass = TestBuildGuard.current == .stopped ? StoppedAppDelegate.self : AppDelegate.self
+_ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(appDelegate))

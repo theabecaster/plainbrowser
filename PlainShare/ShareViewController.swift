@@ -1,3 +1,4 @@
+import BrowserCore
 import DesignSystem
 import ImageIO
 import Messages
@@ -28,12 +29,13 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
     /// shows as signed out. A test sets it, with `input`, before the view loads.
-    var source: (any ShareSource)? = MessagesSharedEnvironment.current().map {
+    /// Nil too in a test build that sits on real data (`TestBuildGuard`): no session, no Keychain.
+    var source: (any ShareSource)? = TestBuildGuard.currentExtensionIsInert ? nil : MessagesSharedEnvironment.current().map {
         ShareSession(environment: $0, secrets: KeychainSecretStore.make(configuration: $0.keychain, process: .appExtension))
     }
     /// Where Read Later and Add to Favorites go: the App Group's inbox, which needs no sign-in.
     /// Nil when the extension is not signed with the group: the two are not offered.
-    var saves: (any ShareSaving)? = ShareSaveInbox.shared
+    var saves: (any ShareSaving)? = TestBuildGuard.currentExtensionIsInert ? nil : ShareSaveInbox.shared
     /// What was shared; nil reads the host app's items.
     var input: HandoffRecord.Content?
     /// Closes the sheet: `true` after a send or a save, `false` on Cancel.
@@ -93,6 +95,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // A test build on real data (`TestBuildGuard`): the sheet says so and does nothing. It
+        // reads no shared item, no App Group file and no Keychain, and sends and saves nothing.
+        if TestBuildGuard.currentExtensionIsInert { return showTestBuild() }
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesShareOpen)
         Paper.apply(to: view)
         view.tintColor = Palette.accent
@@ -110,6 +115,31 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     /// The first load, for a test to wait on.
     private(set) var loading: Task<Void, Never>?
+
+    /// All a test build's share sheet shows: what it is, and Close.
+    private func showTestBuild() {
+        view.backgroundColor = .systemBackground
+        let label = UILabel()
+        label.text = TestBuildGuard.stoppedTitle + ". Sharing is off."
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        var configuration = UIButton.Configuration.bordered()
+        configuration.title = "Close"
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+        })
+        let stack = UIStackView(arrangedSubviews: [label, button])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+        ])
+    }
 
     // MARK: Layout
 
@@ -408,6 +438,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// The composer's height over the grid's foot, so the last row scrolls clear of it.
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if TestBuildGuard.currentExtensionIsInert { return }
         let covered = composer.isHidden ? 0 : composer.frame.height
         if grid.contentInset.bottom != covered {
             grid.contentInset.bottom = covered

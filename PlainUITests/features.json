@@ -711,10 +711,14 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passwords.swift",
         "Packages/PlainKit/Sources/Storage/Passwords/**",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+PasswordProbe.swift",
+        "Packages/PlainKit/Sources/BrowserCore/TestBuildGuard.swift",
+        "Plain/StoppedLaunch.swift",
+        "Plain/main.swift",
         "scripts/password-probe.sh"
       ],
       "classes": [
-        "PasswordProbeTests"
+        "PasswordProbeTests",
+        "TestBuildGuardTests"
       ]
     },
     "store-listing": {

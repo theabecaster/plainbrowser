@@ -283,3 +283,75 @@ struct PasswordSaveProbeTests {
         #expect(PasswordSaveProbe.host == "example.com" && PasswordSaveProbe.username == "plain-probe")
     }
 }
+
+/// The guard on a test build that sits on real data (`TestBuildGuard`).
+struct TestBuildGuardTests {
+    private let production = "dev.abrahamgonzalez.plainbrowser"
+    private let both = ["Plain", "-PlainPasswordSaveProbe", "-PlainInMemoryStore"]
+
+    private func launch(
+        debug: Bool = true, simulator: Bool = false, bundle: String? = "dev.abrahamgonzalez.plainbrowser", _ arguments: [String],
+        environment: [String: String] = [:]
+    ) -> TestBuildGuard.Launch {
+        TestBuildGuard.launch(isDebug: debug, isSimulator: simulator, bundleID: bundle, arguments: arguments, environment: environment)
+    }
+
+    @Test func aDebugBuildWithTheProductionIdRunsOnlyForTheProbeInMemory() {
+        #expect(launch(both) == .probe)
+        #expect(launch(both + ["-PlainIntroSeen", "YES"]) == .probe)
+    }
+
+    @Test func openedAnyOtherWayItStops() {
+        // Its icon, a link, a notification, a background launch: no arguments at all.
+        #expect(launch(["Plain"]) == .stopped)
+        #expect(launch([]) == .stopped)
+        // One of the two is not enough, in either order of asking.
+        #expect(launch(["Plain", "-PlainPasswordSaveProbe"]) == .stopped)
+        #expect(launch(["Plain", "-PlainInMemoryStore"]) == .stopped)
+        // A store on disk that survives launches is not "in memory", even with the probe.
+        #expect(launch(both + ["-PlainTestStore"]) == .stopped)
+        #expect(launch(["Plain", "-PlainPasswordSaveProbe", "-PlainTestStore"]) == .stopped)
+        // Near misses.
+        #expect(launch(["Plain", "-plainpasswordsaveprobe", "-PlainInMemoryStore"]) == .stopped)
+        #expect(launch(["Plain", "-PlainPasswordSaveProbe -PlainInMemoryStore"]) == .stopped)
+    }
+
+    @Test func releaseBuildsAreNeverGuarded() {
+        // TestFlight and the App Store: the same bundle id, and the guard is not there.
+        #expect(launch(debug: false, ["Plain"]) == .normal)
+        #expect(launch(debug: false, both) == .normal)
+        #expect(launch(debug: false, ["Plain"], environment: [TestBuildGuard.environmentOverride: "1"]) == .normal)
+    }
+
+    @Test func plainDevAndSimulatorsAreNotGuarded() {
+        #expect(launch(bundle: "dev.abrahamgonzalez.plainbrowser.dev", ["Plain"]) == .normal)
+        #expect(launch(simulator: true, ["Plain"]) == .normal)
+        #expect(launch(bundle: nil, ["Plain"]) == .normal)
+        #expect(launch(bundle: "dev.abrahamgonzalez.plainbrowser.uitests", ["Plain"]) == .normal)
+    }
+
+    @Test func theOverrideOnlyAddsTheGuard() {
+        let on = [TestBuildGuard.environmentOverride: "1"]
+        #expect(launch(simulator: true, ["Plain"], environment: on) == .stopped)
+        #expect(launch(simulator: true, both, environment: on) == .probe)
+        #expect(launch(bundle: "dev.abrahamgonzalez.plainbrowser.dev", ["Plain"], environment: on) == .stopped)
+        // "0", or anything else, takes no guard away.
+        #expect(launch(["Plain"], environment: [TestBuildGuard.environmentOverride: "0"]) == .stopped)
+        #expect(launch(simulator: true, ["Plain"], environment: [TestBuildGuard.environmentOverride: "0"]) == .normal)
+    }
+
+    @Test func theExtensionsOfAGuardedBuildAreInert() {
+        func inert(_ bundle: String?, debug: Bool = true, simulator: Bool = false) -> Bool {
+            TestBuildGuard.extensionIsInert(isDebug: debug, isSimulator: simulator, bundleID: bundle, environment: [:])
+        }
+        for name in ["share", "notifications", "widgets"] {
+            #expect(inert("\(production).\(name)"))
+            // Plain Dev's, TestFlight's and a simulator's work as ever.
+            #expect(!inert("\(production).dev.\(name)"))
+            #expect(!inert("\(production).\(name)", debug: false))
+            #expect(!inert("\(production).\(name)", simulator: true))
+        }
+        #expect(!inert(nil))
+        #expect(!inert("share"))
+    }
+}

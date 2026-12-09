@@ -20,7 +20,11 @@ import WebEngine
 /// browser state, docs/plan.md, section 6.
 @MainActor
 final class AppServices {
-    static let shared = AppServices()
+    static let shared: AppServices = {
+        // The composition root is the door to every store: a stopped test build ends here.
+        TestBuildGuard.requireNotStopped("AppServices")
+        return AppServices()
+    }()
 
     let options = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
     /// makeDatabase and seed are @concurrent: the disk work runs on the global executor.
@@ -190,7 +194,7 @@ final class AppServices {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    private let services = AppServices.shared
+    private lazy var services = AppServices.shared
     private var options: LaunchOptions { services.options }
     /// The engine: pool, the window's tabs and the reader. Made when the scene connects, for the
     /// window the scene showed last time.
@@ -234,8 +238,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var replayObserver: (any NSObjectProtocol)?
     var showedUpdateIntro = false
 
+    /// A test build opened any other way than for its probe (`TestBuildGuard`): every scene
+    /// callback returns at once. UIKit makes this class for a scene session it restores whatever
+    /// the app delegate says, so the stop is here too, before `services` is first read.
+    private var isStopped: Bool { TestBuildGuard.current == .stopped }
+
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        if isStopped {
+            // Nothing of the session is read or written: the owner's windows restore as they were.
+            let window = StoppedScreen.show(in: windowScene)
+            if TestIsolation.isActive { TestIsolationMarker.install(in: window) }
+            self.window = window
+            return
+        }
         // A window a test run opened never comes back in the owner's app.
         if SceneState.isTestSession(session) {
             SceneState.destroy(session)
@@ -489,6 +505,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// The window the user is in takes App Intents' commands.
     func sceneDidBecomeActive(_ scene: UIScene) {
+        if isStopped { return }
         guard let windowScene = scene as? UIWindowScene else { return }
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
@@ -505,6 +522,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        if isStopped { return }
         // Pushes from iCloud can be late: a return to Plain looks for other devices' changes.
         services.cloudSync?.fetchSoon()
         // What was kept from another app's share sheet while Plain was away.
@@ -521,6 +539,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Web links another app opens in Plain (as the default browser), and widget links, while it
     /// runs.
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        if isStopped { return }
         // iOS sends another app's web links only to the default browser: the card retires.
         DefaultBrowserStatus.recordLinkFromAnotherApp(URLContexts.map(\.url))
         receive(Self.commands(urls: URLContexts.map(\.url), activities: []), in: scene)
@@ -529,6 +548,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// A Spotlight result, or a page continued from another device; or another browser's data
     /// the system brings for an import.
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if isStopped { return }
         if receiveBrowserData(userActivity, in: scene) { return }
         receive(Self.commands(urls: [], activities: [userActivity]), in: scene)
     }
@@ -624,6 +644,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        if isStopped { return }
         launchSplash?.sceneDidLeave()
         updateIntroSceneLeft()
         // Private tabs are covered before the system's snapshot (the app switcher).
@@ -641,6 +662,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        if isStopped { return }
         // This window shows nothing now; another may stay in front (iPad, the Duo's two screens).
         browser?.privateSceneDidLeave()
         // Also a scene that goes to the background without ever becoming active (a launch the
@@ -690,6 +712,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// tabs, so the scene comes back to it; the app delegate closes it if the session is discarded.
     /// Intents wait in the inbox for the next window.
     func sceneDidDisconnect(_ scene: UIScene) {
+        if isStopped { return }
         launchSplash?.sceneDidLeave()
         if showedIntro || showedUpdateIntro { IntroMusic.introSceneDisconnected() }
         UpdateIntroAttempt.shared.sceneDisconnected(self)

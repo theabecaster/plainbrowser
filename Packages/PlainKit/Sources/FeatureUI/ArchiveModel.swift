@@ -164,6 +164,12 @@ public final class ArchiveModel {
         }
     }
 
+    /// Returns once the search last scheduled has ended (tests: a fixed wait for the pause raced
+    /// a loaded Mac).
+    func searchSettled() async {
+        await loadTask?.value
+    }
+
     private func scheduleReload(after delay: Duration) {
         loadTask?.cancel()
         loadTask = Task { [weak self] in

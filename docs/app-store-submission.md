@@ -520,6 +520,122 @@ one Codex design round:
    **Add for Review** and **Submit to App Review**. Release is manual: after approval, press
    **Release This Version**. Nobody but the owner presses these.
 
+## Lead-only checks before Submit
+
+None of these can be done from the repo. Each is read-only unless it says otherwise.
+
+1. **CloudKit production schema.** An App Store build reads only the Production environment;
+   if the schema was never deployed there, sync fails with no message. One of:
+   - CloudKit Console > `iCloud.dev.abrahamgonzalez.plainbrowser` > Production > Schema > Record
+     Types: the seven types of `CloudSync/SyncRecords.swift`, with their fields. If they are
+     missing: Development > Deploy Schema Changes (a write; additive).
+   - `xcrun cktool export-schema --team-id R2PVQ496X7 --container-id
+     iCloud.dev.abrahamgonzalez.plainbrowser --environment production`, the same with
+     `development`, and `diff` (needs a CloudKit management token: `xcrun cktool save-token`).
+   - Two TestFlight installs on one Apple Account: a new favorite on one appears on the other
+     within a minute (TestFlight uses Production).
+2. **Production for review** (state read on 2026-12-09: `docs/app-review-guide.md`, "Steps for
+   the lead"). From a directory linked to `plainbrowser-prod` / `plain-server`:
+   - `railway ssh -- ./plain-server review status`: both accounts, `friends true`.
+   - `railway ssh -- ./plain-server status`: `readyz: ok`, every job recent.
+   - `railway ssh -- ./plain-server moderators add @<owner's handle>` (a write; item 8), then a
+     test report from another account must push the owner's phone.
+   - The bot: `ssh <mac2> 'sh -s -- --review status' < tools/plain-friends/launchagent.sh` says
+     running; `--review logs` shows "ready as @plain.team".
+   - Last, after the build is attached: `scripts/review-account.sh reset`, then
+     `railway ssh -- ./plain-server review setup` (writes; the reviewer then starts with no key).
+   - The word filter: as `@plain.review` before that reset, post a word from
+     `server/internal/comments/blocked-words.txt` on plainbrowser.com's comments: refused.
+3. **A fresh install of the 1.0 Release build**, on an iPhone and an iPad simulator (through the
+   job queue) or the test iPhone, each from a deleted app:
+   - Airplane mode: launch, the intro, Skip, type an address (the error page, no crash); turn the
+     network on, reload.
+   - No Apple Account on the device: browse, add a favorite, open Messages (sign-in shows).
+   - Deny camera, microphone, location, notifications and Local Network when asked, then use each
+     feature again: a site's camera prompt, Scan Code, dictation, Nearby's Turn On.
+   - Open a `.vcf` link and tap Done, an `.ics` link and tap Add, a `.pkpass`: the system sheet,
+     no prompt, no crash (the contact sheet runs with no contacts usage string; not verifiable
+     from the repo).
+   - Sign in with Apple once: the name field is filled.
+   - iPad: sign in with the review account, More > Share, the tab switcher's Close All, a chat's
+     Mute, Report on a message, Downloads > Share. Every sheet has an anchor in code (read
+     2026-12-09); this is the run that proves it.
+   - On the archive: `codesign -d --entitlements :- Plain.app` shows `aps-environment`
+     `production` and `com.apple.developer.web-browser`; `plutil -p Plain.app/Info.plist` shows
+     none of the usage strings a browser must not have.
+4. **Public pages a reviewer can reach.**
+   - plainbrowser.com's home page says "Android · Coming soon": `~/plainbrowser-site`,
+     `src/index.html` lines 39 to 42 (the `<div class="soon">` block). Guideline 2.3.10 covers the
+     app and its metadata, not a linked site, so this is low; the notes now send the reviewer to
+     `plainbrowser.com/support`, which has no such line. Removing the block until approval costs
+     one site deploy (the lead's; not done here). The home page is still the listing's Marketing
+     URL.
+   - The home page's "Get it on iPhone" button follows production's `GET_PLAIN_URL` (the
+     TestFlight public link today). On release day set it to
+     `https://apps.apple.com/app/id6839659861` (`docs/messages-prod-deploy.md`).
+   - `README.md` said "in public beta on TestFlight" (About > Source Code leads there): reworded
+     on this branch.
+
+## Field by field: what the lead pastes in App Store Connect
+
+App Store Connect > Plain > iOS App 1.0. The API set the text fields on 2026-12-09 (read-back in
+`build/store-1-0-proof/asc/`); check each against this doc rather than retyping.
+
+| Where | Field | Value |
+|---|---|---|
+| Version page | Promotional Text, Description, Keywords, Support URL, Marketing URL | As in "Version 1.0 (en-US)" above; set by API |
+| Version page | Screenshots | iPhone 6.9" 8, iPad 13" 7, iPhone Duo 8, replaced 2026-12-09 from `dev` (see "Audit of 2026-12-09") |
+| Version page | Build | The 1.0 build `scripts/testflight.sh --app-store` attached; never `2612070846` |
+| App Review Information | Sign-in required | On |
+| App Review Information | User name | `scripts/review-account.sh address` (already set; check it) |
+| App Review Information | Password | `scripts/review-account.sh code` copies it; paste. **Empty today** |
+| App Review Information | Contact | Already set (4 of 4) |
+| App Review Information | Notes | The block in "App Review information"; set by API with the placeholder. Replace `<paste at submission>` with the same code |
+| App Review Information | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` (none attached today). It does not show Listen to Page on the lock screen or Show Website; a v4 with those two clips would answer 2.5.4 and Post View questions before they are asked |
+| Version Release | Release | Manually release this version (set) |
+| App Privacy | Data types | Add Browsing History and Search History, not linked, App Functionality; Publish (owner, item 3) |
+
+## Audit of 2026-12-09
+
+Against `dev` ec890a58 (the day's merges: Listen to Page, Add to Home Screen, the simpler page
+sheet, pop-up notice, group photo and read faces, share-sheet saves, hidden messages, calendar,
+contact and 3D files, clean links, inline completion). Proof: `build/store-1-0-proof/`.
+
+**Wrong, and fixed on `store-1-0`:**
+
+| What | Was | Now |
+|---|---|---|
+| Review notes in App Store Connect | Sent the reviewer to a start-screen Messages button, had no background-audio block, promised background video | Rewritten: the bar's button, the arrow after the address, Listen to Page with a named article, video pauses outside Picture in Picture, Post View, AI, 1.2 answers, the notification limit |
+| "Update Plain" (`FixedChoices.passportUpdateURLs`) | Opened TestFlight in every build | The App Store for an App Store install, TestFlight only for a TestFlight install (by the receipt's name) |
+| Version | `0.1.0` | `1.0` |
+| Description | "never the pages you visit"; no Listen to Page; private lock with no exception; "on your phone" | "never the page you are on"; Listen to Page; "(unless one is playing sound or video)"; "on your device" |
+| Privacy manifest | 8 types | 11: Browsing History and Search History (summary reports) and Other Diagnostic Data, not linked |
+| Camera usage string | No group photo | Names a group's photo |
+| iPad wording | "iPhone" or "your phone" in 8 strings and 2 usage strings | Device-neutral, or the device's own word (`DeviceWord`) |
+| Screenshot scene (Add Friends) | A request's card named a real trail site | A made-up `.example` page |
+| The gate | Entitlement blocks 1.0 in five docs | First update, in all of them |
+| Ops commands in docs | `railway ssh -- plain-server …` (not found on the container) | `./plain-server` |
+| `scripts/testflight.sh` | TestFlight only | `--app-store` attaches the build to the version and reads it back |
+
+**Checked, nothing to change:** every `NS…UsageDescription` is used and none a browser must not
+have is present; calendar, contact, Wallet and 3D files use the system's sheets (no usage
+string); required-reason APIs (no disk-space or keyboard API; `PrivacyManifestTests`); the signed
+entitlements of build `2612091029` as App Store Connect reports them (`web-browser`,
+`aps-environment production`, Sign in with Apple, no filtering entitlement); age rating answers;
+Sign in with Apple beside email sign-in; Delete Account as the Passport's last row
+(`delete_flow_test.go`, `PassportFlowTests`; the server job of CI is green at 4984374b); the
+AGPL line and Source Code link in Settings > About (the repo is public); the update intro never
+follows onboarding on a first install (`UpdateIntroGate.onboardingFinished`); every action sheet
+and share sheet has a popover anchor; no analytics or third-party SDK; group photos, group names
+and read receipts are end-to-end encrypted, and no feature of the day adds a server data type
+except the summary report.
+
+**New features and the server's data:** group photo and name, group read faces, typing, hidden
+messages and Hide Media: no new type (encrypted; the server sees sizes and timing it already
+saw). Share-sheet saves, pop-ups, inline completion, clean links, Listen to Page, Add to Home
+Screen, tappable details, file sheets, Post View: nothing goes to Plain's server. Summary report:
+Browsing History and Search History, not linked (item 3).
+
 ## Read back on 2026-12-07
 
 Every field above was read back through the API after it was set:

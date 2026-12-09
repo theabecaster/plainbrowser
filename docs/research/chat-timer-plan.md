@@ -208,7 +208,7 @@ In tier B the activity's start takes the message's place as the first alert.
 | A poke from the sender | **Possible, by hand** | **Nudge** fills the composer with mentions of who is Late or silent; the existing mention rules and caps (3 a minute per sender per chat; 10 an hour with the group-mentions lane) decide who is alerted. A person chose to be annoying, in words everyone in the chat sees |
 | Breaking through Silent mode like an alarm | **Not from a friend** | Time Sensitive does not pass the Ring/Silent switch. Only AlarmKit does, for alarms the person sets themselves (tier C) |
 | Haptics and motion | **Possible, small** | One pulse at zero; nothing ticks or loops for decoration (ui-motion) |
-| One tap for the recipient to make it stop | **Possible** | **Can't** (notification, bubble, activity); swiping the activity away; Mute on the chat (a nudge that mentions you still alerts in a muted group, as any mention does today) |
+| One tap for the recipient to make it stop | **Possible** | **Can't** (notification, bubble, activity); swiping the activity away. Mute silences the chat's notifications but keeps a reminder the person asked for (§14.8 R5) |
 
 ### 4.4 Rules for the edge cases
 
@@ -216,7 +216,7 @@ In tier B the activity's start takes the message's place as the first alert.
 |---|---|
 | Several at once | One running countdown per sender per chat: a newer one from the same sender replaces theirs ("Replaced"); a sleeping phone drops the old reminder only if the new message's push reaches its NSE. Another member's countdown never ends yours |
 | Who may change it | Only its sender: +5 Min (3 at most), Cancel (any number of times, idempotent), Undo Send |
-| Muted chat | No notification, as for any message (mentions of you in a muted group excepted, as today). An answer In given in the bubble still sets a reminder: the person asked for it. But a muted chat's change messages push nothing, so a cancel cannot reach that reminder on a sleeping phone: it rings unless Plain ran first. Muting later removes this phone's reminders for that chat when Plain next runs |
+| Muted chat | No notification, as for any message (mentions of you in a muted group excepted, as today). An answer In given in the bubble still sets a reminder: the person asked for it. But a muted chat's change messages push nothing, so a cancel cannot reach that reminder on a sleeping phone: it rings unless Plain ran first. Muting later never removes a reminder or card the person asked for (amended 2026-12-09, §14.8 R5): Can't stops it |
 | Focus | The message's notification follows today's communication rules; only the requested reminder is Time Sensitive |
 | Blocked person, request, left group | Nothing reaches the person (server rule); a request's message shows as text after Accept, ended or not. Blocking or leaving removes this phone's reminders and activity for that chat when Plain runs |
 | Hidden message (Hide), Show Previews | The Live Activity sits on the Lock Screen while the phone is locked, where iOS does not apply the notification preview setting to it. So it shows the label and the name only when Show Previews is Always; at When Unlocked (iOS's default) or Never it shows "Countdown" and the time (whether `privacySensitive()` could redact it only while locked: P2). A hidden message's reminder and activity never show the label. A Hide or an edit after the start updates the reminder and the activity |
@@ -300,8 +300,9 @@ ordinary message notifications, already bounded by the sound gates (one sound pe
 
 One eligibility rule for every path (`CountdownEligibility`, Messages engine): a reminder or an
 activity exists on a phone only while the countdown is valid and running, the person's own answer
-is In or Late (the sender: always), the chat is accepted, not muted (unless the answer was given
-after the mute), not left or deleted, and the sender not blocked. The app re-evaluates it at every
+is In or Late (the sender: always), the chat is accepted, not left or deleted, and the sender not
+blocked; mute never removes what was asked for (amended 2026-12-09: the three predicates of §14.0
+G5 and §14.8 replace this paragraph). The app re-evaluates it at every
 change it processes (answers, changes, unsend, mute, block, leave, Hide, sign-out), and at every
 launch.
 
@@ -320,7 +321,7 @@ launch.
 - **The reminder row** (an amendment to notifications spec §5, which allows only the Messages and
   Mentions rows): identifier `countdown.<countdownKey>`, the chat's `thread-id`, not counted in the
   badge, no `s`. It is removed at Cancel, at Can't, when the chat is opened after it fired, and at
-  settle; its In / Late / Can't buttons on a fired or ended countdown do nothing but open the chat.
+  settle; its In / Late / Can't buttons on a fired or ended countdown do nothing but remove the stale row (a background action cannot open Plain; §14.8 R14).
 - **While Plain is open.** Today `willPresent` shows nothing while Plain is active
   (notifications spec §5, "Presentation override"). Plain is a browser, so people are often in it
   on a page: the reminder is the one exception, presented with `[.banner, .list, .sound]` unless its
@@ -340,7 +341,7 @@ launch.
   the old reminder rings.
 - **Widget extension** (`PlainWidgets`) gains the `ActivityConfiguration`: Lock Screen (label,
   sender, ring, time left), Dynamic Island compact (ring and "12:04"), minimal (ring), expanded
-  (label, time, In / Late / Can't). Its buttons are `LiveActivityIntent`s, which "the system
+  (label, time, In / Late / Can't); the Lock Screen card carries the same three buttons for a recipient while it runs (§14.8 R14). Its buttons are `LiveActivityIntent`s, which "the system
   launches your app process without opening the app" to perform [INTENT]: they queue the answer
   and set or remove the reminder. Like `OpenPlainIntent` today, the intent types are compiled into
   the app target too, since the app's process performs them. The label and name enter the activity
@@ -629,8 +630,8 @@ Decided by the owner on 2026-12-09, after this plan's three review rounds:
 | D1 | **Attach to any message.** Hold Send and pick a time, or + › Countdown; the message text is the label. No separate card | §4.1 as written |
 | D2 | **At zero, ring only people who tapped I'm In or Late.** Everyone else is reached by the sender's manual Nudge | §4.2, §5.2 as written |
 | D4 | **The reminder at zero is Time Sensitive** (the reminder only) | The capability is on Plain Dev's App ID (Xcode, 2026-12-09); the App Store App ID needs the same (lead step) |
-| D3 | **"Go for everyone"**: the countdown on every friend's Lock Screen from the first second. He accepts that the server and Apple learn which message is a countdown and when it ends, never the words or who answered; the privacy policy gets a sentence | Tier B is built after tier A, behind a server flag, with the §5.3 privacy sentence |
-| — | Old builds show the text "with a plain '⏱ 10 min' style line and still notify" | When the person typed words, the sender adds a last line `⏱ 10 min` (the duration in the sender's language) to `text`; new builds hide a last line that starts with ⏱ on a message with a valid countdown, and its NSE does the same. With nothing typed the text is "On in 10 min" and no line is added. An edit keeps the line |
+| D3 | **"Go for everyone"**: the countdown on every friend's Lock Screen from the first second. He accepts that the server and Apple learn which message is a countdown and when it ends, never the words or who answered; the privacy policy gets a sentence | Tier B is built after tier A, behind a server flag, with the §5.3 privacy sentence. **To show the owner before deploy** (§14.8 R19): the server never learns an answer's value, but knowing which message is a countdown it can tell that a member reacted to it and when (it sees every reaction's existence today) |
+| — | Old builds show the text "with a plain '⏱ 10 min' style line and still notify" | When the person typed words, the sender adds a last line `⏱ 10 min` (the duration in the sender's language) to `text`; the countdown member says the suffix's UTF-16 length (`line`) and new builds hide exactly that suffix when it starts with "\n⏱" (§14 T25; an invalid `line` hides nothing and leaves the countdown valid), the NSE too. With nothing typed the text is "On in 10 min" and no line is added. An edit re-appends the original suffix exactly, when the original had one |
 | — | Tone: "a little bit playful, annoying, but within the guidelines of what we can and can't do" | Nudge by hand, the Time Sensitive ring for those who asked, the pulse at zero; nothing automatic beyond that |
 
 Names in this lane: the lane's **step B** is tier A plus D1, D2 and D4; its **step C** is tier B (D3).
@@ -934,6 +935,40 @@ of a countdown carries `countdown_change` `{"key", "unsend": true}` on its unsen
 channel sends one update at zero with `content-state` `{"e": end, "z": 1}`, drawn as "Now". The flag
 off stops new starts only.
 
+### 14.8 Review round 2 (2026-12-09): the resolutions
+
+Codex: 19 blocking (`edge-r2-codex.md`); Neon: 15 blocking, 6 minor (`edge-r2-neon.md`). Each rule
+below overrides any earlier sentence of this plan that disagrees; the row tests named in §14 cover
+them, with the tests added here.
+
+| # | Rule | From | Test |
+|---|---|---|---|
+| R1 | **NSE cancel removal** needs every check it can make: the change body is valid, its reply names the target, the target's key equals the pending reminder's key, and the pushed row's `seq` is above the countdown `seq` and its `at` below the end both stored in the reminder's `userInfo`. A field missing: no removal (the app decides) | Codex 1, Neon 18 | `CN.cancelRemovesOnlyMatching` |
+| R2 | **App and NSE race.** The app reconciles reminders only after a queue drain finishes, never in the middle; an NSE removal it overtakes with a stale schedule survives at most until its next drain (best effort, stated) | Codex 2 | `CR.reconcileAfterDrain` |
+| R3 | **Once armed, consumed.** A reminder the app armed that disappears without the app removing it (fired, the NSE, iOS) is consumed and never armed again, whatever the time says; the app records its own removals | Codex 3, Neon 6 | `CR.vanishedReminderConsumed` |
+| R4 | **Leave and block suppress until a fresh answer.** The local record keeps `suppressed_through_seq` (the conversation's `seq` at leave or block); a reminder or card needs an answer with a higher `seq` | Codex 4, Neon 1 | `CR.rejoinNeedsNewAnswer` |
+| R5 | **Mute never removes what was asked for**; it silences notifications only. §4.3, §4.4, §5.2 amended. Unanswered tier B cards never go to a muted chat (the server's fan-out skips muted devices; the app never starts one) | Codex 5, Neon 2 | `CR.muteKeepsAskedReminder` |
+| R6 | **Local starts need an answer.** Plain starts a card itself only for In, Late or the sender; an unanswered person's card comes only by push (tier B). A dropped push-to-start leaves the passive row only (S15 amended) | Codex 6 | `CR.unansweredNeverStartsLocally` |
+| R7 | **Conflicts end the pushed card, always in server time.** The app compares the pushed `e` (server time, kept in the local record) with the bubble's end (server time), and treats a server end, cancel or replacement the bubble does not show as a conflict: it ends the pushed card (allowed in the background) and starts a local one at the next foreground if startable. A skewed clock is never a conflict | Codex 7, 15; Neon 8 | `CR.conflictEndsPushedCard` (C) |
+| R8 | **Dismissed only when seen.** A dismissal is only ActivityKit reporting `.dismissed`; a card simply gone (a channel end, the system, a reboot) may start again in the foreground while startable and before settle | Codex 8 | `CR.goneIsNotDismissed` |
+| R9 | **One cap for both origins.** Whenever Plain runs: running countdowns by soonest end (ties by key) ahead of "Now" cards before settle; the top 2 stay, local or pushed; the rest end (eviction) | Codex 9, Neon 7 | `CR.activityCapSoonestFirst` |
+| R10 | **Late arrival suppresses only while past.** A countdown first held after its end gets effects again if a valid extension makes it run (unless consumed, R3) | Codex 10 | `CR.lateStoredThenExtended` |
+| R11 | **Pending answer overlay.** This device's own answer on its way overrides the fold for this device until its self copy lands; then the fold decides by `seq`. A failed or expired send, or one accepted after the end, drops the overlay | Codex 11 | `CE.pendingAnswerOverlay` |
+| R12 | **Cap and replacement are sender-wide**, folded over the sender's countdowns in the chat at every read; an unsent countdown keeps its row and counts; the window is prior `seq` below and `0 ≤ at − prior.at < 3,600 s` | Codex 12, Neon 13 | `CT.hourlyCapRolling`, `CE.earlierCountdownLandsLate` |
+| R13 | **Bundles never fail for countdown reasons (C).** `POST /v1/bundles` with `countdown` or `countdown_change` always takes the encrypted message; metadata it refuses (quota, terminal state, ownership, conversation mismatch) is skipped: no fan-out, normal message pushes, `"countdown": "skipped"` in the answer, never retried. `countdown` and `countdown_change` ride only on class `message` bundles, never together; `unsend: true` only on the countdown sender's `unsend` bundle, any state, within 24 h; the server checks the key against the bundle's sender and conversation | Codex 13, 14; Neon 10 | `GO.bundleNeverRejectedForCountdown` (C) |
+| R14 | **Buttons.** The Lock Screen card shows In / Late / Can't for a recipient while it runs; a button on an ended or fired countdown (notification or card) is a quiet no-op that removes the stale row or card | Neon 14 | `CR.staleButtonIsNoop` |
+| R15 | **The zero update (C).** A server job sends `{"e": end, "z": 1}` on the channel at zero, moved by each +5, dropped at cancel, replace, unsend and account deletion; channel updates and ends go at priority 10 | Neon 11 | `GO.zeroJobFollowsChanges` (C) |
+| R16 | **Delivered rows too.** Every move out of `Remindable`, and every Hide, edit or preview change, removes the delivered reminder with that identifier as well as the pending one; the sender's reminder content ("Now · Ana, Leo in") is replaced when answers change | Codex 16, Neon 5 | `CR.deliveredRowRemoved` |
+| R17 | **Redaction split (G9 amended).** The reminder is a notification: iOS applies Show Previews to it; Plain redacts it only for a hidden message. The Live Activity shows the label and names only at Show Previews Always and not hidden; the App Group label is deleted when previews stop being Always | Neon 4 | `CR.lockScreenRedaction` |
+| R18 | **Predicates (G5 amended).** `Remindable`: running (or extended back, R10); In/Late after `suppressed_through_seq`, or the sender once the server accepted it; signed in; a member; sender not blocked; above any `through_seq` deleted; not consumed; ≥ 5 s left; within the budget. `ActivityStartable`: the same with ≥ 30 s left, Live Activities enabled, Plain in the foreground. `ActivityRetained`: started, not Can't, In/Late or the sender (tier A) or any answer but Can't (pushed), until settle | Neon 3, 9 | `CR.predicates` |
+| R19 | **What the server can tell (C)** is stated in §12 D3 for the owner: never an answer's value, but which members reacted to a countdown and when | Codex 19 | — (statement) |
+| R20 | **Composer limits.** The sender's app hides Countdown only for its own caps (4 an hour in the chat, 12 a day); never for a recipient's caps | Neon 16 | `CE.senderDailyCapHidesChoice` |
+| R21 | **Time changes.** At `significantTimeChange` every pending reminder is set again from server time, unconditionally | Neon 17 | `CR.rescheduleOnTimeChange` |
+| R22 | **A duplicate cancel** gets the full check; a valid one shows as a plain reply, no second line | Neon 19 | `CT.duplicateCancelPlain` |
+| R23 | **Requests are per device** (stated): void on a device that stored it as a request; a device that first sees it after Accept (Start Fresh) folds it, which by then has almost always ended | Neon 20 | `CE.requestCountdownVoidAfterAccept` |
+| R24 | **Small ones.** The sender has no answer double tap on their own countdown; Nudge shows only while it has targets; Plain sends the push-to-start token again when Live Activities turn back on | Neon 21 | `UI.senderHasNoAnswerMenu` |
+| R25 | **Checklist** (§15): expectations per surface; delivery measurements are observations, not pass rules, where iOS or APNs decide | Codex 17, 18; Neon 15 | — |
+
 ## 15. Device checklist (the lead runs it; test phone only, never the Duo)
 
 Start state for every row: Plain Dev from the lane's branch, signed in on the test phone and on a
@@ -945,14 +980,14 @@ Sensitive on for Plain Dev, Show Previews Always, the phone unlocked unless a ro
 |---|---|---|
 | C1 | The other account sends "I'm on" + 5 min; answer In on the phone; turn on a Focus that does not allow Plain Dev but allows Time Sensitive; lock; wait for zero. Repeat with Silent mode on | Within 5 s of zero the reminder shows on the Lock Screen marked Time Sensitive, through the Focus; with Silent on, no sound |
 | C2 | Settings › Plain Dev › Notifications › Time Sensitive off; repeat C1 | No banner through the Focus; the row is in Notification Center after it |
-| C3 | Tier B build, phone locked: the other account sends "I'm on" + 10 min | A card within 5 s showing "I'm on" (or "Countdown" first, then "I'm on" within 5 s); note whether the screen lit and whether a sound played; the message's row is passive (no banner, no sound) |
+| C3 | Tier B build, phone locked, Show Previews Always: the other account sends "I'm on" + 10 min | Pass: a card appears and the message's row is passive. Observed (not pass rules): seconds to appear, seconds to "I'm on", whether the screen lit, whether a sound played |
 | C4 | Low Power Mode on; answer In on a 5 min countdown; lock | The reminder at zero ± 5 s; the card's time counts down meanwhile |
 | C5 | Answer In on a 10 min countdown; restart the phone; do not open Plain | The reminder at zero ± 5 s; note whether the card survived; after opening Plain, a card again if any time is left |
 | C6 | An iPad and an Apple Watch on the same account; a phone without the Dynamic Island (simulator iPhone SE); StandBy; CarPlay simulator | The card on each Lock Screen and in the Watch's Smart Stack; the reminder on the Watch; CarPlay shows the card without buttons |
-| C7 | Tap Allow under a Plain Dev card once | Later cards show with no prompt; tier B: `PATCH`-free channel updates (+5) move the card's time within 5 s |
-| C8 | Turn on Reduce Interruptions; repeat C1 | The countdown's own message is held; the reminder shows |
+| C7 | Tap Allow under a Plain Dev card once | Later cards show with no prompt; a pushed card shows in the Dynamic Island; tier B: +5 on the channel moves the card's time |
+| C8 | Turn on Reduce Interruptions; repeat C1 | Pass: the reminder shows. Observed: whether the countdown's own message was held |
 | C9 | Swipe Plain Dev away in the app switcher; the other account sends a countdown (tier B) | The card appears; it shows "I'm on" within 5 s if Plain was woken, else "Countdown" (note which) |
-| C10 | Show Previews When Unlocked; lock; the other account sends a countdown; press In on the notification, then (tier B) Late on the card, without unlocking | The row says "New message"; both answers reach the other account within 10 s; the card's buttons work |
+| C10 | Show Previews When Unlocked; lock; the other account sends a countdown; press In on the notification, then (tier B) Late on the card, without unlocking | The message's row shows no words (iOS's hidden previews); the card shows "Countdown" and the time with no label or name; both answers reach the other account (observed: seconds) |
 | C11 | Tier B: restart the phone, do not unlock or open Plain; the other account sends a countdown | The card shows "Countdown" and the time; after unlocking and opening Plain, "I'm on" |
-| C12 | Tier B, channels (P3), with the Broadcast capability on: (a) +5 while locked, (b) zero, (c) Airplane Mode across the end, then off, (d) cancel | (a) the time moves within 5 s; (b) "Now" within 5 s of zero; (c) the card ends within 1 min of reconnecting; (d) the card ends within 5 s |
+| C12 | Tier B, channels (P3), with the Broadcast capability on: (a) +5 while locked, (b) zero, (c) Airplane Mode from before zero until 20 min after it, then off, (d) cancel | Pass: (a) the time moves, (b) "Now" shows, (c) the card ends after reconnecting, (d) the card ends. Observed: seconds for each |
 | C13 | Tap Don't Allow under a card (after C7, on a fresh install of Plain Dev) | Later countdowns show no card; Plain sends `activity_token: null` at its next run (server log has no token, the device row's column is empty) |

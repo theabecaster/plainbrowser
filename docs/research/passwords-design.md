@@ -342,7 +342,8 @@ One Keychain item per login. No database, no file, no CloudKit record, no cipher
   - `lock()` ends every grant and any ask: one on screen is taken down
     (`LAContext.invalidate()`), one not yet shown never shows, and an answer that arrives
     anyway is thrown away. It is not `async`: a scene callback calls it as it is, and it is
-    ahead of every call made after it. The shell
+    ahead of every call made after it. A caller whose task is cancelled while the system asks
+    takes its ask down the same way and gets no grant. The shell
     calls it on background and when the screen closes. Lifetimes run on a clock that keeps
     going while the phone sleeps and that the user can't set (`ContinuousClock`).
   - Each call checks and uses its grant and does its Keychain work in one turn on the store's
@@ -685,6 +686,32 @@ Neon, round 2 (it read the text before the Codex round 2 changes above):
 | 11: a synced rename is unproven | Step 5's probe |
 | 12 to 15: in-place two-step sign-ins; pending save on Back and Reload; empty-username fill; import picker copies; one ask with the Keychain's guard | §3.4, §1.4, §2.3; the picker opens files in place at step 6 |
 | Step 1: no safety reason to wait for the probe; safe once §2 was patched; not worth building before D1 | §2 patched. Both reviewers say "not worth building before D1"; it was built on the lane's order and is dropped under S |
+
+### Code rounds (step 1)
+
+Codex and Neon each reviewed the storage layer's diff adversarially, in parallel, three times
+(`build/passwords-proof/reviews/code-1-*.md`, `code-2-*.md`, `code-3-*.md`). Found and fixed:
+
+| Finding (who) | Fix |
+|---|---|
+| A one-time unlock survived a wrong first use on a manage-only call (both, round 1) | Every call uses the unlock first; a wrong use spends it. The tests try the unlock's own use afterwards |
+| `lock()` left the system's ask on screen; a lock could land before the ask started (both) | Asks are held from before they start; a lock, a vanished passcode or a caller that gives up cancels them (`LAContext.invalidate()`); `lock()` is synchronous |
+| Sync could turn an item into a newer format between the store's read and its write (Codex) | The format is also the item's `kSecAttrType`; replace and rename are one update that matches only this build's format |
+| `SecretText` could be freed, and wiped, while being read (Neon) | Every read holds it alive; `timingsafe_bcmp`; no intermediate array |
+| The account was split by `range(of:)`: a username starting with a combining mark vanished from every list (Neon) | Split, equality and hashing by Unicode scalars; the in-memory Keychain keyed by bytes |
+| `PasswordSite` took any colons and hex for an IPv6 address, kept two spellings apart, read the address with two parsers (Neon) | One parse; `inet_pton` and `inet_ntop`; bad ports and empty user names refused |
+| Passwords that are not text, or past the limit, were accepted and stored items like them returned (both) | Checked in place when adding and when reading |
+| `make(isolated: false)` reached the real Keychain in an isolated launch (Codex) | Isolation can only be added by the caller |
+| The passcode was checked after the unlock was used; `isAvailable()` and an ask's `.noPasscode` left old unlocks alive (Neon, Codex) | Passcode first; any sight of a missing passcode ends every unlock and ask |
+| Rename: returned early for a login that is gone; trusted the format mark alone (Neon, Codex) | Checks the item and its value first |
+| A caller's cancelled task still got an unlock and left the sheet up (Neon) | Cancellation takes the ask down and gets `.cancelled` |
+| `.full` before `.exists`; `saveState` offered what `add` would refuse; unexpected Keychain results read as empty; whole-store reads for one login; copies left by buffer growth and autorelease (Neon) | Each fixed |
+
+Left as it is, with the reviewer's objection: a replace is conditional on the item's format, not
+on a per-write revision, so a same-format change that sync installs inside the one Keychain call
+between the store's read and its write is overwritten (Codex, round 2). iCloud Keychain settles
+such a conflict by its own rule on either side of that window, so a local compare-and-swap would
+not make the outcome safe; §5 says what is lost.
 
 ## 9. Decisions for the owner
 

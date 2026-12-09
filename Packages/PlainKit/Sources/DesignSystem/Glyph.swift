@@ -116,6 +116,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// A group with an unread mention of the user or reply to them (the list row's mark;
     /// group mentions).
     case mention = "at"
+    /// The same, as a pinned avatar's corner mark: filled, a state on content.
+    case mentioned = "at.circle.fill"
 
     // MARK: Places and people
 

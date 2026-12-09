@@ -1068,7 +1068,7 @@ final class PinnedTile: UIControl {
             mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
             mark.tintColor = Palette.accentOnPaper
         } else if mentioned {
-            mark.image = UIImage(glyph: .mention)
+            mark.image = UIImage(glyph: .mentioned)
             mark.preferredSymbolConfiguration = GlyphSize.plate(diameter: 22).configuration
             mark.tintColor = Palette.accentOnPaper
         }

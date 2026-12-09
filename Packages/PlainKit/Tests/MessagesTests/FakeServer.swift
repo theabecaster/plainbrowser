@@ -99,6 +99,9 @@ actor FakeServer: MessagesTransport {
     func forgeJoinBlob() { forgesJoinBlob = true }
     func expireJoins() { for id in joins.keys { joins[id]?.expires = 0 } }
     func markSupportsJoins(_ device: ID16) { supportsJoins.insert(device) }
+    /// An older build on every device: nothing it says marks it able to scan.
+    private var ignoresJoinCapability = false
+    func ignoreJoinCapability() { ignoresJoinCapability = true }
     private var conversations: [ID16: Conversation] = [:]
     /// `accepted(a, b)` as "a>b" (api §8). A DM's two members accept each other, unless
     /// `dmRequestsAtCreate`. A group add by someone not accepted makes the member's state a request.
@@ -734,7 +737,7 @@ actor FakeServer: MessagesTransport {
             publish("join_ended", ["join_id": parts[3], "reason": reason], to: me.devices.keys)
             return (204, nil)
         case ("PUT", "devices") where path == "/v1/devices/me/joins":
-            if let d = session.device { supportsJoins.insert(d) }
+            if let d = session.device, !ignoresJoinCapability { supportsJoins.insert(d) }
             return (204, nil)
         case ("PUT", "account") where path == "/v1/account/handle":
             me.handle = body["handle"] as? String
@@ -769,7 +772,7 @@ actor FakeServer: MessagesTransport {
             me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
-            if body["joins"] as? Bool == true { supportsJoins.insert(device) }
+            if body["joins"] as? Bool == true, !ignoresJoinCapability { supportsJoins.insert(device) }
             // The session's joins end with its enrollment; a replacement ends the account's.
             for (id, j) in joins where j.session == auth || (path.hasSuffix("replace") && j.name == session.name) {
                 joins[id] = nil

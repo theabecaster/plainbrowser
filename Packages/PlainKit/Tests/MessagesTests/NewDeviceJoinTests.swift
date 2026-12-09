@@ -142,9 +142,10 @@ struct NewDeviceJoinTests {
 
     @Test func aDeviceThatCannotScanSaysUpdate() async throws {
         let server = FakeServer()
+        // An older build: it never says it can scan.
+        await server.ignoreJoinCapability()
         let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore())
         try await old.signUp(name: "ana", handle: "ana")
-        // No capability reported: an older build.
         let new = await TestDevice.make(transport: server, baseURL: Self.base, secret: "s", cloud: InMemorySecretStore(), keyWait: 0.1)
         try await new.engine.signInForDevelopment(name: "ana")
         try await eventually("the ask") { await new.probe.setupStep == .keyMissing }

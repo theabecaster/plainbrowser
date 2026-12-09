@@ -15,6 +15,8 @@ enum MessagesBackendEvent: Sendable {
     case profile(MessagesProfile)
     /// Every profile photo this device holds, the account's own included, by account id.
     case photos([String: ProfilePhotoFile])
+    /// One photo changed (the preview's group photos): the others stay as they are.
+    case photo(id: String, file: ProfilePhotoFile?)
     /// Own messages still in the outbox (Sign Out warns about them).
     case unsentCount(Int)
     /// 22 base64url characters of the account key's fingerprint (protocol §13), once keys exist.
@@ -130,7 +132,12 @@ protocol MessagesBackend: Sendable {
     func createGroup(name: String, memberAccountIDs: [String]) async throws -> String
     func members(conversationID: String) async -> [GroupMember]
     func changeGroup(conversationID: String, change: GroupChange) async throws
-    func renameGroup(conversationID: String, name: String) async throws
+    /// True once the name is applied here; false while it is still on its way.
+    @discardableResult
+    func renameGroup(conversationID: String, name: String) async throws -> Bool
+    /// Nil removes the photo.
+    /// True once the change is applied; false while it is still on its way (it is sent when it can be).
+    func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool
 
     // Messages.
     /// The newest `limit` messages, oldest first, whether older ones exist, and the highest

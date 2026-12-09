@@ -126,6 +126,21 @@ extension MessagesEngine {
                 db,
                 sql: "SELECT c.account_id, a.file_name FROM contact c JOIN attachment a ON a.id = c.avatar_attachment_id WHERE a.state = 2 AND a.file_name IS NOT NULL"
             ).map { (account: $0["account_id"], file: $0["file_name"]) }
+            // Groups' photos, each under its own key (`ProfilePhotos.groupKey`: never a person's).
+            // Only an accepted group this account is in: a request shows none until Accept (as
+            // a stranger's own photo never shows in a request), and a group left or deleted
+            // shows none. And only the picture the newest word names: every phone that holds
+            // the same word shows the same thing. The one before it stays on screen only while
+            // the new one is on its way; once that fails for good, the group shows none.
+            out.photos += try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, a.file_name FROM conversation c JOIN attachment a ON a.id = c.avatar_attachment_id
+                    WHERE c.kind = 1 AND c.state = 0 AND a.state = 2 AND a.file_name IS NOT NULL AND c.photo_hash IS NOT NULL
+                      AND (a.file_name = 'avatar-' || lower(hex(c.photo_hash)) || '.jpg'
+                           OR EXISTS (SELECT 1 FROM attachment p WHERE p.id = c.photo_pending_id AND p.state = 0))
+                    """
+            ).map { (account: ProfilePhotos.groupKey($0["server_id"]), file: $0["file_name"]) }
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -441,9 +456,25 @@ extension MessagesEngine {
             items.reserveCapacity(ids.count)
             var sortKeys = [Int64]()
             sortKeys.reserveCapacity(ids.count)
+            // Someone changing the group's photo several times in a row is one line, the last:
+            // a photo line directly followed by the same person's next one is left out.
+            var coalesced = Set<Int64>()
+            var lastPhotoLine: (id: Int64, account: String, sortKey: Int64)?
+            for r in window {
+                let photoLine = (r["kind"] as Int64) == StoredMessageKind.system.rawValue
+                    && (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }?.photo != nil
+                let sortKey: Int64 = r["sort_key"]
+                // Directly: with nothing between them, a join, a leave or a key change included.
+                if photoLine, let last = lastPhotoLine, last.account == (r["account_id"] as String),
+                   !notices.contains(where: { $0.sortKey >= last.sortKey && $0.sortKey < sortKey }) {
+                    coalesced.insert(last.id)
+                }
+                lastPhotoLine = photoLine ? (r["id"], r["account_id"], sortKey) : nil
+            }
             for r in window {
                 guard let client = ID16(blob: r["client_id"] as Data) else { continue }
                 let rowID: Int64 = r["id"]
+                if coalesced.contains(rowID) { continue }
                 let account: String = r["account_id"]
                 let isMe = account == me
                 let state = StoredMessageState(rawValue: r["state"]) ?? .received
@@ -461,6 +492,8 @@ extension MessagesEngine {
                         if notice?.repeated == true { continue }
                         if let renamed = notice?.renamed {
                             content = .notice(.renamed(renamed.isEmpty ? nil : renamed))
+                        } else if let photo = notice?.photo {
+                            content = .notice(.photoChanged(removed: photo.isEmpty))
                         } else {
                             content = .unsupported
                         }

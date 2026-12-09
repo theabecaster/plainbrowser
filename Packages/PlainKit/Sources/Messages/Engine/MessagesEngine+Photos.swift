@@ -242,6 +242,7 @@ extension MessagesEngine {
         }
         for c in (work?.send ?? []).compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c) }
         for id in work?.fetch ?? [] { await fetchProfilePhoto(id) }
+        await checkGroupPhotos()
     }
 
     /// A message from someone else in a conversation that still owes this account's photo: the
@@ -333,48 +334,162 @@ extension MessagesEngine {
         defer { photoFetches.remove(server) }
         func mark(_ state: Int64) async {
             guard sessionEpoch == epoch else { return }
-            await store.attempt("messages.friendPhoto") { db -> Void in
+            let cleared = await store.attempt("messages.friendPhoto") { db -> Bool in
                 try db.execute(
                     sql: "UPDATE attachment SET state = ?, updated_at = ? WHERE id = ? AND server_id = ? AND state = 0",
                     arguments: [state, Int64(now), id, server.uuidString]
                 )
+                // A group's newest photo failed for good: the one before it is not the photo the
+                // group's word names, so it goes too, and the group shows none until a ref
+                // that works comes. Every phone that holds the word then shows the same.
+                guard db.changesCount > 0, let group = try Row.fetchOne(
+                    db, sql: "SELECT id, avatar_attachment_id FROM conversation WHERE photo_pending_id = ? AND avatar_attachment_id IS NOT NULL", arguments: [id]
+                ) else { return false }
+                try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL WHERE id = ?", arguments: [group["id"] as Int64])
+                try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [group["avatar_attachment_id"] as Int64])
+                return true
+            }
+            if cleared == true {
+                await publishAll()
+                await sweepAttachmentFiles()
             }
         }
         guard row.expires > now else { return await mark(4) }
+        var isGroup = false
+        // However a group photo's fetch ends (shown or not, thrown or not), the App Group then
+        // holds exactly the avatars the store names now: a copy made a moment before the chat
+        // was deleted, or for a photo no longer wanted, does not stay. Forced: the snapshot's
+        // inputs may not have changed.
+        defer { if isGroup { Task { await self.writeTrustSnapshotIfNeeded(force: true) } } }
         do {
-            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(server.uuidString)", token: token)
-            guard let url = URL(string: answer.url) else { throw APIError.transport }
-            // No further than the sealed size the ref states (round 2 security minor).
-            let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: size)
-            guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
-            let plain = try AttachmentCipher.open(object, key: key, expectedSize: size, expectedSHA256: digest)
+            // A group's photo is the one its `group_meta` named by hash, or it is dropped for
+            // good (`mark(3)` below): a ref never shows another picture than the one it promised.
+            let named: Data?
+            let group: (hash: Data?, state: Int64)?
+            do {
+                group = try await store.read { db in
+                    try Row.fetchOne(db, sql: "SELECT photo_hash, state FROM conversation WHERE photo_pending_id = ?", arguments: [id])
+                        .map { (hash: $0["photo_hash"] as Data?, state: $0["state"] as Int64) }
+                }
+                named = group?.hash
+            } catch {
+                // This device's own failure says nothing about the photo: tried again at the next check.
+                Self.logFailure("messages.profilePhotoRead", error)
+                return
+            }
+            isGroup = group != nil
+            // Nothing of a group is fetched before this account accepted it (its picture comes
+            // at Accept, `fetchPendingGroupPhotos`), and nothing for a chat that is gone.
+            if let group, group.state != StoredConversationState.active.rawValue { return }
+            guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
+            // This device set this photo: its own copy is under the picture's name, and the ref
+            // is its own upload, so nothing is downloaded. Anyone else's ref is downloaded and
+            // opened: one that does not hold the picture is never kept or sent on.
+            var plain: Data?
+            if let named, let hash = Bytes32(named), groupPhotoUploads.removeValue(forKey: server) == hash, let held = try? Data(contentsOf: directory.appending(path: Self.avatarFile(hash))), Crypto.sha256(held) == hash {
+                plain = held
+            }
+            if plain == nil {
+                let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(server.uuidString)", token: token)
+                guard let url = URL(string: answer.url) else { throw APIError.transport }
+                // No further than the sealed size the ref states (round 2 security minor).
+                let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: size)
+                guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
+                plain = try AttachmentCipher.open(object, key: key, expectedSize: size, expectedSHA256: digest)
+            }
             // Never trusted as an image until ImageIO reads its size and its format is the one
             // the ref states; a sane size only.
-            guard plain.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(plain) == row.mime,
+            guard let plain, plain.count <= MessagesRules.profilePhotoMaxBytes, Self.imageType(plain) == row.mime,
                   let px = Self.pixelSize(plain), px.w <= 4096, px.h <= 4096
             else { throw MessagesError.notAllowed }
-            guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
-            let hex = Crypto.sha256(plain).hex
+            guard sessionEpoch == epoch else { return }
+            let plainHash = Crypto.sha256(plain)
+            let hex = plainHash.hex
+            if let named, named != plainHash.raw { throw MessagesError.notAllowed }
             let file = "avatar-\(hex).jpg"
             let path = directory.appending(path: file)
-            if !FileManager.default.fileExists(atPath: path.path) { try plain.write(to: path, options: .atomic) }
-            copyAvatarForExtensions(plain, name: hex)
-            let shown = try await store.write { db -> Bool in
-                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil,
-                      let contact = try db.int("SELECT id FROM contact WHERE photo_pending_id = ?", [id])
-                else { return false }
-                let old = try db.int("SELECT avatar_attachment_id FROM contact WHERE id = ?", [contact])
-                try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
-                try db.execute(sql: "UPDATE contact SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, contact])
-                if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
-                return true
+            let shown: Bool
+            let landedBox = Landed()
+            // From here a failure is this device's own (the disk, the store): the photo is the
+            // right one, and it is tried again at the next check, never dropped.
+            do {
+                // The file under this name is this picture, or it is replaced: the name is the
+                // picture's hash, and what shows is read from the file.
+                if (try? Data(contentsOf: path)).map({ Crypto.sha256($0) }) != plainHash {
+                    try plain.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                }
+                shown = try await store.write { db -> Bool in
+                    guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }
+                    // A group's photo (`MessagesEngine+GroupPhoto.swift`): the same steps on its row.
+                    if let group = try Row.fetchOne(
+                        db, sql: "SELECT id, state, photo_hash, avatar_attachment_id FROM conversation WHERE photo_pending_id = ?", arguments: [id]
+                    ) {
+                        // Another photo was named while this one came, or the chat was deleted,
+                        // left or is a request again: it is not the group's to show.
+                        guard (group["photo_hash"] as Data?) == plainHash.raw, (group["state"] as Int64) == StoredConversationState.active.rawValue
+                        else { return false }
+                        let old: Int64? = group["avatar_attachment_id"]
+                        try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
+                        // The picture is here, and the server holds this copy until its ref says.
+                        try db.execute(
+                            sql: """
+                                UPDATE conversation SET avatar_attachment_id = ?, photo_pending_id = NULL,
+                                  photo_fresh_until = max(photo_fresh_until, (SELECT coalesce(expires_at, 0) FROM attachment WHERE id = ?))
+                                WHERE id = ?
+                                """,
+                            arguments: [id, id, group["id"] as Int64]
+                        )
+                        if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
+                        landedBox.row = group["id"] as Int64
+                        return true
+                    }
+                    guard let contact = try db.int("SELECT id FROM contact WHERE photo_pending_id = ?", [id]) else { return false }
+                    let old = try db.int("SELECT avatar_attachment_id FROM contact WHERE id = ?", [contact])
+                    try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
+                    try db.execute(sql: "UPDATE contact SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, contact])
+                    if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
+                    return true
+                }
+            } catch {
+                Self.logFailure("messages.profilePhotoKeep", error)
+                // Nothing names the file written above: it goes (unless a row does name it),
+                // and it is fetched again at the next check.
+                await dropUnusedPhotoFile(file)
+                await writeTrustSnapshotIfNeeded(force: true)
+                return
             }
-            if shown { await publishAll() }
-            await sweepAttachmentFiles()
+            // The row names the file from now on. A sweep that ran while the write above waited
+            // may have removed it (the same picture's file had just been left by a group or a
+            // friend, and no row named it yet): written again, so what the row names is there.
+            if shown, (try? Data(contentsOf: path)).map({ Crypto.sha256($0) }) != plainHash {
+                do { try plain.write(to: path, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) } catch {
+                    Self.logFailure("messages.profilePhotoKeep", error)
+                }
+            }
+            // In the App Group only once the store says the photo is still wanted (the chat may
+            // have been deleted while it came).
+            if shown { copyAvatarForExtensions(plain, name: hex) }
+            // Shown or not, the lists go out: what the App Group holds is then what they name
+            // (a copy made for a photo that was replaced or deleted meanwhile leaves).
+            await publishAll()
+            if shown {
+                await sweepAttachmentFiles()
+                if let row = landedBox.row { await groupPhotoLanded(row) }
+            } else {
+                // Not this group's or friend's photo any more: its file goes unless a row names it,
+                // and the App Group holds exactly what the snapshot names.
+                await dropUnusedPhotoFile(file)
+                await writeTrustSnapshotIfNeeded(force: true)
+            }
         } catch let error as APIError where error.isUnknownOutcome {
             // Tried again at the next check.
             Self.logFailure("messages.profilePhotoFetch", error)
         } catch let error as APIError where error.status == 410 || error.status == 404 {
+            await mark(4)
+        } catch let error as APIError where error.status == 403 && isGroup {
+            // A group photo's ref the server will not serve to this device (not this
+            // conversation's, or its object is gone): no later try will get it. Failed, so that
+            // another ref takes its place and the picture is asked for.
             await mark(4)
         } catch let error as APIError where error.status == 401 || error.status == 403 || error.status == 429 {
             // A session to renew, a wait: tried again at the next check.
@@ -387,6 +502,9 @@ extension MessagesEngine {
         }
     }
 
+    /// The group whose picture a fetch just stored, out of its store transaction.
+    final class Landed: @unchecked Sendable { var row: Int64? }
+
     /// The MIME type ImageIO reads from the bytes themselves (`image/jpeg`, `image/png`), or nil.
     nonisolated static func imageType(_ data: Data) -> String? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = CGImageSourceGetType(source) as String?,
@@ -397,7 +515,9 @@ extension MessagesEngine {
 
     // MARK: Publishing
 
-    /// Every photo this device holds, its own included, for the interface's avatars.
+    /// Every photo this device holds, its own included, for the interface's avatars: friends by
+    /// account id, and groups' photos by conversation id (both lowercase UUIDs; `friends` holds
+    /// both).
     func publishPhotos(friends: [(account: String, file: String)]) {
         guard let own else { return }
         var files = [String: ProfilePhotoFile]()

@@ -671,6 +671,8 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift"
       ],
       "classes": [
+        "GroupPhotoTests",
+        "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",
         "KeyboardLayoutTests",

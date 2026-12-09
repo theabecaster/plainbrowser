@@ -185,6 +185,28 @@ extension FixedChoices {
     /// one a refusal held back) and friends' photos still to fetch: often enough that a photo
     /// is never a day late, rare enough to cost nothing on quick app switches.
     public static let messagesProfilePhotoCheck: TimeInterval = 6 * 3_600
+    /// A group's photo is any member's to set, like its name (owner, 2026-12-09: "any member
+    /// should be able to change it, along with the name"); members and admins stay the admins'.
+    /// It is stored, sent again and checked with the profile photo's own values
+    /// (`profilePhotoSide`, `messagesProfilePhotoMargin`, `messagesProfilePhotoCheck`): one
+    /// picture pipeline, one set of numbers. While a picked photo goes up, Info shows it under
+    /// this much black, so it reads as not there yet without hiding what was picked.
+    public static let messagesGroupPhotoSendingDim = 0.35
+    /// How long Info waits for a change to a group's photo to come back from the server before
+    /// it says the photo changes once it is sent: longer than a slow post on a weak signal,
+    /// shorter than a person waits at a spinner.
+    public static let messagesGroupPhotoWait: TimeInterval = 20
+    /// The days after an upload on which a phone uploads the group's photo again, each phone
+    /// its own day for each picture: the server deletes a file after
+    /// `messagesGroupPhotoServerDays`, the first phone to reach its day uploads, and the others
+    /// hear of the new copy and wait. A week is left at the latest day.
+    public static let messagesGroupPhotoRefreshDays = 16...23
+    /// The server's life for an attachment, in days (docs/messages-api.md §9).
+    public static let messagesGroupPhotoServerDays = 30
+    /// No ref to a group's photo is believed to last longer than this from now (the server's
+    /// 30 days and a day of clock difference): a ref that says "never expires" would otherwise
+    /// be tried for good and keep a working one out.
+    public static let messagesGroupPhotoRefLife: TimeInterval = 31 * 86_400
     /// Sign Out first sends what the account does not have yet (settings, history, a saved
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.

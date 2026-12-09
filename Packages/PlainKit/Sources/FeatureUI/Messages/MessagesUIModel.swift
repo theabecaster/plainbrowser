@@ -418,6 +418,15 @@ nonisolated public enum ChatMute: CaseIterable, Hashable, Sendable {
     }
 }
 
+/// How a change to a group's photo ended (`MessagesUIModel.setPhoto`).
+public enum GroupPhotoResult: Hashable, Sendable {
+    case changed
+    /// Posted or waiting to be: the photo changes when the group has it.
+    case pending
+    /// Nothing was sent.
+    case failed(ChatFailure)
+}
+
 /// The Messages interface's data. Reads are cheap and synchronous (the implementation keeps what
 /// the screens show in memory); writes return at once and show optimistically, as the outbox
 /// does. Everything here is main-actor state: the work behind it is the implementation's.
@@ -493,6 +502,11 @@ public protocol MessagesUIModel: AnyObject {
     /// could not be made; `failure` says why.
     func startConversation(with people: [UUID], name: String?) async -> UUID?
     func rename(_ conversation: UUID, to name: String)
+    /// Sets a group's photo (a square JPEG, as the profile's), or with nil removes it. Any member.
+    /// Returns once the group has the change (`changed`), when it is still on its way after a
+    /// while (`pending`: it is sent when it can be), or when nothing was sent (`failed`). Info
+    /// says which under the picture, so it is not also `failure`'s toast.
+    func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> GroupPhotoResult
     func add(_ people: [UUID], to conversation: UUID)
     func remove(_ person: UUID, from conversation: UUID)
     func leave(_ conversation: UUID)

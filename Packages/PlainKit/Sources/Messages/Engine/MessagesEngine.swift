@@ -241,6 +241,17 @@ actor MessagesEngine: MessagesBackend {
     var photoUploading = false
     /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
+    /// Groups whose photo this device is sending again right now (`repeatGroupPhoto`).
+    var groupPhotoRepeats: Set<String> = []
+    /// This device's changes to a group's photo or name that are waited on right now
+    /// (`groupChangeLanded`), and the ones of them the server refused.
+    var groupChangesWaiting: Set<ID16> = []
+    var groupChangesRefused: Set<ID16> = []
+    /// Attachments this device uploaded for a group's photo, with the picture each was uploaded
+    /// as: only these are taken from this device's own file when their change comes back
+    /// (another member's ref is downloaded and opened, so a ref that does not hold the picture
+    /// is never kept). An entry leaves when its change lands, is refused, or was never queued.
+    var groupPhotoUploads: [ID16: Bytes32] = [:]
     /// `publishAll` (its pump): the number of the newest call, the newest call a finished round
     /// covered, the task running rounds, and the calls waiting with the number each waits for.
     var publishRequested: UInt64 = 0

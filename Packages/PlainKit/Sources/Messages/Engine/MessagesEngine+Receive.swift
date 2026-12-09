@@ -337,6 +337,10 @@ extension MessagesEngine {
             // A friend's new device learns this account's name and its groups' names (M25).
             let after = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
+            // This account's own new phone gets its groups' photos from this one (its history
+            // may name a copy the server no longer has; a fresh copy may have to go up, so the queue
+            // does not wait for it). A friend's new phone has them with the next fresh copy.
+            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
             return nil
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
@@ -393,6 +397,13 @@ extension MessagesEngine {
                 return forget
             }
             if !forget.isEmpty { Task { await self.flushHistory() } }
+            if state == .deleted {
+                // Deleted on another phone: its photo's file goes here now, not at some later sweep.
+                await sweepAttachmentFiles()
+            } else if state == .active {
+                // Accepted on another phone: its photo is fetched from now on.
+                Task { await self.fetchPendingGroupPhotos() }
+            }
             return r.conversationID
         case .requestAccepted(let r):
             try await takeAcceptRow(r, nowMs: now)
@@ -568,12 +579,13 @@ extension MessagesEngine {
             let unverifiable = chain.unverifiable
             chains[conversation] = unverifiable ? nil : applied
             let account = own.account
+            let leavingKeys = accountDataKeys()
             try await store.write { db in
                 if let id = try db.conversationRowID(conversation) {
                     if unverifiable {
                         try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
                     } else {
-                        try self.saveChain(applied, in: db, nowMs: now, own: account)
+                        try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys)
                         try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [Int64(row.seq), id])
                     }
                 }
@@ -584,6 +596,28 @@ extension MessagesEngine {
             // sent while the server keeps it.
             if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account), commit.commit.actorDevice != own.device {
                 await resendProfile(to: conversation)
+            }
+            // The people added get the group's photo from the phone that added them, and from
+            // whoever changed it last (a phone on a build before group photos sends none). Here,
+            // where the add comes back in the queue, and not when it was made: every change
+            // made before the add has been applied by now, so the photo sent is never one that
+            // was replaced before the people came (final review, Neon 1). If its picture is
+            // still coming, the send is owed and goes when it lands.
+            if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account) {
+                let added = commit.commit.actorDevice == own.device
+                let changedIt = commit.commit.actorAccount != own.account ? await setGroupPhotoHere(conversation) : false
+                // Not awaited here: a fresh copy may have to go up first, and the queue does
+                // not wait for an upload.
+                if added || changedIt {
+                    Task {
+                        await self.repeatGroupPhoto(conversation)
+                        // The name the same way, from the phone that added them.
+                        if added, let now = await self.chain(of: conversation) {
+                            await self.sendGroupName(conversation: conversation, hash: now.sendState.hash)
+                            self.wakeOutbox()
+                        }
+                    }
+                }
             }
             return conversation
         }
@@ -826,6 +860,11 @@ extension MessagesEngine {
                 return nil
             }
             if c.fillGap(missing, before: row.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
+                // Stored, as a gap filled for a held envelope is: a commit that took this
+                // account out of the group is acted on now (the group's photo and name go),
+                // not only when its own row comes.
+                let moved = c, account = own.account, leavingKeys = accountDataKeys(), at = nowMs
+                await store.attempt("messages.saveFilledChain") { db -> Void in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys) }
                 chain = c
                 chains[conversation] = c
                 outcome = check()
@@ -1065,6 +1104,7 @@ extension MessagesEngine {
             let applied = chain
             let unverifiable = chain.unverifiable
             let account = own.account, now = nowMs
+            let leavingKeys = accountDataKeys()
             // The chain moves in memory only once its move is stored with the held row's removal:
             // a failed write leaves both as they were, and the commit is applied on the next resume.
             let saved: Void? = await store.attempt("messages.applyHeldCommit") { db -> Void in
@@ -1075,7 +1115,7 @@ extension MessagesEngine {
                     try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
                     try Self.dropHeld(held.conversation, in: db)
                 } else {
-                    try self.saveChain(applied, in: db, nowMs: now, own: account)
+                    try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys)
                 }
             }
             guard saved != nil else {
@@ -1162,9 +1202,10 @@ extension MessagesEngine {
                 guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { continue }
                 if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                     let moved = c, account = own.account
+                    let leavingKeys = accountDataKeys()
                     // Stored before it counts: a failed write leaves the chain and the envelope
                     // as they were, for the next re-check.
-                    guard await store.attempt("messages.saveFilledChain", { db -> Void in try self.saveChain(moved, in: db, nowMs: now, own: account) }) != nil
+                    guard await store.attempt("messages.saveFilledChain", { db -> Void in try self.saveChain(moved, in: db, nowMs: now, own: account, keys: leavingKeys) }) != nil
                     else {
                         chains[conversation] = nil
                         continue

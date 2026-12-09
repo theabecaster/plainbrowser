@@ -133,6 +133,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
+  branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a
+  profile pic; any member should be able to change it, along with the name." In a group's Info
+  the picture is the control (Choose Photo, Take Photo, Remove Photo, the profile's own picker and
+  crop), with the Group Name row under it; both for any member. It shows in the list, the header,
+  Info, the share pickers and notifications, end-to-end encrypted like a profile photo, with one
+  quiet line in the chat. No server change. Phones on an older build show no group photo and keep
+  the old name when a member who is no admin renames. (docs/decisions.md, "Messages: group
+  photos")
 - **Default page zoom for all sites (2026-12-09, branch `shell-fixes`):** left as it is (feature
   gap audit, row 7). A site starts at 100% and keeps the zoom you set for it. Following the
   phone's text size would zoom the whole layout, so pages at the accessibility sizes would run off

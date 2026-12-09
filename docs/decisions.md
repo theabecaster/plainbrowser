@@ -14328,7 +14328,11 @@ button rising over the grid; signed out, the tiles and a sentence over an empty 
   - *Cost:* the system sheet's own glass, dim and pull-to-dismiss are drawn by Plain; App Review
     has no rule or known rejection against it (Apple's engineer called it "not recommended",
     meaning the look). Verified on the iOS 27.2 simulator by opening the real extension from
-    Plain's own share sheet (`ShareExtensionLiveTests`).
+    Plain's own share sheet (`ShareExtensionLiveTests`, on the SE, 17, Pro Max, Duo outer, dark
+    and Reduce Motion rows): the card sits on the screen's foot over the dimmed share sheet, and
+    a tap above it closes it. Left for the device pass: the same on a phone, and the card with the
+    software keyboard up (the simulators run with a hardware keyboard, so no capture shows it; the
+    foot is pinned to `keyboardLayoutGuide` and nothing of the card is under it by construction).
 - **Hierarchy: sending first.** The link is one compact line (its symbol on a small plate, the
   title in two lines at most, the site), no card. The people fill the card: 56 pt faces (the
   system's people row is about 60) with the name in two lines, four to a row on every phone (five
@@ -14373,7 +14377,7 @@ button rising over the grid; signed out, the tiles and a sentence over an empty 
   main button, which `share.send` was), `share.card`, `share.dim`, `share.link`, `share.count`.
 
 Fixed values (`ShareChoices`): `cardRadius` 20, `cardTopGap` 12, `grabber` 36 x 5,
-`headerHeight` 48, `linkPlate` 36, `titleLines` 2, `plate` 34, `rowsBeforeSearch` 3,
+`headerHeight` 48, `linkPlate` 36, `titleLines` 2, `plate` 34, `countFont` 11, `rowsBeforeSearch` 3,
 `dragCommit` 0.28, `dragFlick` 500 pt/s, `bodyMinimum` 96; `ShareGrid.Card` (56 pt, 85 pt
 columns, 14 pt rows, two-line names, 20 pt check), `countSide` 18. Signpost `messages.share.dismiss`. Tests:
 `ShareSheetTests` (the card's height, the foot's swap in place, the tap outside, the search

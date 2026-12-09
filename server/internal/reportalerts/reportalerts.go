@@ -280,7 +280,8 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]I
 	rows, err := q.Query(ctx, `SELECT r.report_id, r.received_at, r.category, r.items,
 		coalesce((SELECT array_agg(coalesce('@' || a.handle, 'deleted account') ORDER BY x.n)
 			FROM unnest(r.reported) WITH ORDINALITY AS x(id, n) LEFT JOIN accounts a ON a.id = x.id), '{}')
-		FROM reports r WHERE r.state = 'open' AND (NOT $2 OR r.alerted_at IS NULL) ORDER BY r.received_at LIMIT $1`, limit, onlyNew)
+		FROM reports r WHERE r.state = 'open' AND (NOT $2 OR r.alerted_at IS NULL)
+		ORDER BY r.category = 1 DESC, r.received_at LIMIT $1`, limit, onlyNew)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +299,8 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]I
 			WHERE o.command IN ('comments hold', $2) AND (o.note = r.comment_id::text OR o.note LIKE r.comment_id::text || ':%')
 			ORDER BY o.at DESC, o.id DESC LIMIT 1), false)
 		FROM comment_reports r LEFT JOIN accounts a ON a.id = r.author LEFT JOIN comments c ON c.id = r.comment_id
-		WHERE r.state = 'open' AND (NOT $3 OR r.alerted_at IS NULL) ORDER BY r.created_at LIMIT $1`, limit, comments.AutoHoldCommand, onlyNew)
+		WHERE r.state = 'open' AND (NOT $3 OR r.alerted_at IS NULL)
+		ORDER BY r.category = 1 DESC, r.created_at LIMIT $1`, limit, comments.AutoHoldCommand, onlyNew)
 	if err != nil {
 		return nil, err
 	}
@@ -418,6 +420,9 @@ func shortLine(it Item, now time.Time) string {
 	what := Categories[it.Category]
 	if it.Kind == KindAI {
 		what = it.Feature + " " + AIReasons[it.Reason]
+	}
+	if it.AutoHeld {
+		what += "  (comment held automatically)"
 	}
 	return fmt.Sprintf("%-7s  %s  %s ago", it.Kind, what, Age(now, it.Received))
 }

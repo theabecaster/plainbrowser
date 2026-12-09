@@ -20,18 +20,13 @@ extension FixedChoices {
     /// user through iCloud Keychain (end-to-end encrypted).
     public static let autoFillCardsStayOnDevice = true
     public static let autoFillAddressesSyncWithKeychain = true
-    /// Addresses and cards live in the app's own Keychain group (`<team>.<bundle id>`), which the
-    /// Share and notification extensions don't hold: they never need them, and they handle what
-    /// other apps and the network send. Items an earlier build put in the group the app shares
-    /// with them move once (docs/decisions.md, "AutoFill: the app's own Keychain group").
+    /// Addresses and cards are written to the app's own Keychain group (`<team>.<bundle id>`),
+    /// which the Share and notification extensions don't hold: they never need them, and they
+    /// handle what other apps and the network send. An item an earlier build put in the group the
+    /// app shares with them stays there until the user saves it again (a card: fills it); no
+    /// background move, which races other devices through iCloud Keychain (docs/decisions.md,
+    /// "AutoFill: the app's own Keychain group").
     public static let autoFillKeychainAppOnly = true
-    /// The move runs this long after launch, so it never competes with the first frame or the
-    /// first page; any AutoFill call before then runs it first.
-    public static let autoFillMoveDelay = Duration.seconds(10)
-    /// Passes a launch may fail (an add or a delete the Keychain refused) before the move waits for
-    /// the next launch: a fault that lasts would otherwise be retried, and logged, on every
-    /// AutoFill call. A locked phone is not a failure; it tries again once unlocked.
-    public static let autoFillMoveTries = 3
     /// Cards fill only on HTTPS pages, in HTTPS frames: on HTTP anyone on the network reads them.
     public static let autoFillCardsNeedHTTPS = true
     /// A frame from another site than the page's (a payment provider's card fields) gets a card

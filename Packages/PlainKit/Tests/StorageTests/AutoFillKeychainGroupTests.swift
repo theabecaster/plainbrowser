@@ -1,0 +1,442 @@
+import BrowserCore
+import Foundation
+import LocalAuthentication
+import PerfSignposts
+import Security
+import Synchronization
+import Testing
+@testable import Storage
+
+/// A Keychain in memory with access groups, as iOS keeps them: an item without a group goes to the
+/// process's first group, a query without a group sees every group the process holds, and a
+/// guarded item's data needs the ask (counted in `asks`; refused when the query's context says no
+/// interaction). Several processes share one store, each with its own groups (`process(_:)`).
+final class FakeKeychain: Sendable {
+    struct Item: Equatable {
+        var service: String
+        var account: String
+        var group: String
+        var synchronizable: Bool
+        var accessible: String
+        var guarded: Bool
+        var data: Data
+        var created: Date
+        var generic: Data?
+    }
+
+    struct State {
+        var items: [Item] = []
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        var asks = 0
+        /// Fails every add, or only adds to this account.
+        var failAdd: OSStatus?
+        var failAddAccount: String?
+        /// Fails deletes in this group (every group when nil).
+        var failDelete: OSStatus?
+        var failDeleteGroup: String?
+        var calls: [String] = []
+    }
+
+    let state = Mutex(State())
+
+    func process(_ groups: [String]) -> Process { Process(keychain: self, groups: groups) }
+
+    var items: [Item] { state.withLock { $0.items } }
+    var asks: Int { state.withLock { $0.asks } }
+    var calls: [String] { state.withLock { $0.calls } }
+
+    func set(_ change: (inout State) -> Void) { state.withLock { change(&$0) } }
+
+    struct Process: AutoFillKeychain {
+        let keychain: FakeKeychain
+        let groups: [String]
+
+        private func matches(_ item: Item, _ query: [CFString: Any]) -> Bool {
+            guard groups.contains(item.group) else { return false }
+            if let service = query[kSecAttrService] as? String, service != item.service { return false }
+            if let account = query[kSecAttrAccount] as? String, account != item.account { return false }
+            if let group = query[kSecAttrAccessGroup] as? String, group != item.group { return false }
+            if let sync = query[kSecAttrSynchronizable] as? Bool, sync != item.synchronizable { return false }
+            return true
+        }
+
+        func copyMatching(_ query: [CFString: Any]) -> (status: OSStatus, result: CFTypeRef?) {
+            keychain.state.withLock { state in
+                state.calls.append("copy")
+                let found = state.items.filter { matches($0, query) }
+                guard !found.isEmpty else { return (errSecItemNotFound, nil) }
+                let wantsData = query[kSecReturnData] as? Bool == true
+                let all = (query[kSecMatchLimit] as? String) == (kSecMatchLimitAll as String)
+                let picked = all ? found : [found[0]]
+                if wantsData, picked.contains(where: \.guarded) {
+                    if (query[kSecUseAuthenticationContext] as? LAContext)?.interactionNotAllowed == true {
+                        return (errSecInteractionNotAllowed, nil)
+                    }
+                    state.asks += 1
+                }
+                guard query[kSecReturnAttributes] as? Bool == true else { return (errSecSuccess, picked[0].data as CFData) }
+                let rows: [[CFString: Any]] = picked.map { item in
+                    var row: [CFString: Any] = [
+                        kSecAttrService: item.service, kSecAttrAccount: item.account, kSecAttrAccessGroup: item.group,
+                        kSecAttrSynchronizable: item.synchronizable, kSecAttrAccessible: item.accessible,
+                        kSecAttrCreationDate: item.created,
+                    ]
+                    if wantsData { row[kSecValueData] = item.data }
+                    if let generic = item.generic { row[kSecAttrGeneric] = generic }
+                    return row
+                }
+                return (errSecSuccess, (all ? rows as NSArray : rows[0] as NSDictionary) as CFTypeRef)
+            }
+        }
+
+        func add(_ attributes: [CFString: Any]) -> OSStatus {
+            keychain.state.withLock { state in
+                state.calls.append("add")
+                guard let service = attributes[kSecAttrService] as? String, let account = attributes[kSecAttrAccount] as? String,
+                      let data = attributes[kSecValueData] as? Data
+                else { return errSecParam }
+                if let fail = state.failAdd, state.failAddAccount == nil || state.failAddAccount == account { return fail }
+                let group = attributes[kSecAttrAccessGroup] as? String ?? groups[0]
+                guard groups.contains(group) else { return errSecMissingEntitlement }
+                let sync = attributes[kSecAttrSynchronizable] as? Bool ?? false
+                if state.items.contains(where: { $0.service == service && $0.account == account && $0.group == group && $0.synchronizable == sync }) {
+                    return errSecDuplicateItem
+                }
+                let guarded = attributes[kSecAttrAccessControl] != nil
+                if guarded, attributes[kSecAttrAccessible] != nil { return errSecParam }
+                state.clock += 1
+                state.items.append(Item(
+                    service: service, account: account, group: group, synchronizable: sync,
+                    accessible: attributes[kSecAttrAccessible] as? String ?? "guarded", guarded: guarded, data: data, created: state.clock,
+                    generic: attributes[kSecAttrGeneric] as? Data
+                ))
+                return errSecSuccess
+            }
+        }
+
+        func update(_ query: [CFString: Any], _ changes: [CFString: Any]) -> OSStatus {
+            keychain.state.withLock { state in
+                state.calls.append("update")
+                let found = state.items.indices.filter { matches(state.items[$0], query) }
+                guard !found.isEmpty else { return errSecItemNotFound }
+                for index in found {
+                    // Updating a guarded item asks; the store never does.
+                    if state.items[index].guarded { state.asks += 1 }
+                    if let data = changes[kSecValueData] as? Data { state.items[index].data = data }
+                    if let accessible = changes[kSecAttrAccessible] as? String { state.items[index].accessible = accessible }
+                }
+                return errSecSuccess
+            }
+        }
+
+        func delete(_ query: [CFString: Any]) -> OSStatus {
+            keychain.state.withLock { state in
+                state.calls.append("delete")
+                if let fail = state.failDelete, state.failDeleteGroup == nil || state.failDeleteGroup == query[kSecAttrAccessGroup] as? String {
+                    return fail
+                }
+                let before = state.items.count
+                state.items.removeAll { matches($0, query) }
+                return state.items.count == before ? errSecItemNotFound : errSecSuccess
+            }
+        }
+    }
+}
+
+/// AutoFill writes only to the app's own Keychain group; an item an earlier build left in the
+/// group the app shares with its extensions is read where it is and moves only when the user saves
+/// it (a card: fills it). docs/decisions.md, "AutoFill: the app's own Keychain group". Real access
+/// groups exist only on a signed build on a phone (`AutoFillDeviceTests`).
+struct AutoFillKeychainGroupTests {
+    static let shared = "TEAM123456.com.example.plain.shared"
+    static let app = "TEAM123456.com.example.plain"
+    /// The app: `keychain-access-groups` first (so the shared group is the default), then its id.
+    static let appGroups = [shared, app]
+    /// The Share and notification extensions: the shared group and their own ids.
+    static let shareGroups = [shared, "TEAM123456.com.example.plain.share"]
+
+    let keychain = FakeKeychain()
+    let address = AutoFillAddress(givenName: "Ada", line1: "1 Infinite Loop", city: "Cupertino")
+    let card = PaymentCard(number: "4242424242424242", expiryMonth: 3, expiryYear: 2029, holderName: "Ada Lovelace")
+
+    /// The store as this build makes it.
+    func store(appGroup: String? = Self.app) -> KeychainAutoFillStore {
+        KeychainAutoFillStore(asks: true, keychain: keychain.process(Self.appGroups), appGroup: appGroup, hasPasscode: { true })
+    }
+
+    /// Writes as builds before 2026-12-09 did: no group, so the default (shared) one.
+    var oldBuild: KeychainAutoFillStore { store(appGroup: nil) }
+
+    func groups(_ item: AutoFillKeychainItem, _ account: String? = nil) -> [String] {
+        keychain.items.filter { $0.service == item.service && (account == nil || $0.account == account) }.map(\.group).sorted()
+    }
+
+    func extensionSees() -> [FakeKeychain.Item] {
+        keychain.items.filter { Self.shareGroups.contains($0.group) && $0.service.hasPrefix("plain.autofill.") }
+    }
+
+    @Test func theAppGroupIsTheTeamPrefixAndTheAppsIdOrNoneWithoutATeam() {
+        #expect(KeychainAutoFillStore.appGroup(shared: Self.shared, bundleID: "com.example.plain") == Self.app)
+        #expect(KeychainAutoFillStore.appGroup(shared: "ABCDE12345.x.shared", bundleID: "com.example.plain.dev") == "ABCDE12345.com.example.plain.dev")
+        // Signed with no team: $(AppIdentifierPrefix) is empty.
+        #expect(KeychainAutoFillStore.appGroup(shared: "dev.abrahamgonzalez.plainbrowser.shared", bundleID: "dev.abrahamgonzalez.plainbrowser") == nil)
+        #expect(KeychainAutoFillStore.appGroup(shared: "", bundleID: "com.example.plain") == nil)
+        #expect(KeychainAutoFillStore.appGroup(shared: "TEAM123456.", bundleID: "com.example.plain") == nil)
+        #expect(KeychainAutoFillStore.appGroup(shared: Self.shared, bundleID: "") == nil)
+        #expect(KeychainAutoFillStore.appGroup(bundle: Bundle(for: BundleMarker.self)) == nil)
+    }
+
+    @Test func theFindingAnEarlierBuildsItemsAreInTheSharedGroup() async throws {
+        try await oldBuild.save(address)
+        try await oldBuild.save(card)
+        #expect(Set(keychain.items.map(\.group)) == [Self.shared])
+        #expect(extensionSees().count == 3)
+    }
+
+    @Test func newItemsGoToTheAppsOwnGroupOnly() async throws {
+        let store = store()
+        try await store.save(address)
+        try await store.save(card)
+        #expect(Set(keychain.items.map(\.group)) == [Self.app])
+        #expect(extensionSees().isEmpty)
+        #expect(keychain.asks == 0)
+        #expect(try await store.addresses() == [address])
+        #expect(try await store.cards() == [card.summary])
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(keychain.asks == 1)
+    }
+
+    @Test func readsListBothGroupsOnceEachPreferringTheAppsCopyInTheirOrder() async throws {
+        let grace = AutoFillAddress(givenName: "Grace", line1: "2 Navy Way")
+        let hedy = AutoFillAddress(givenName: "Hedy", line1: "3 Film Row")
+        try await oldBuild.save(address)
+        try await oldBuild.save(grace)
+        try await store().save(hedy)
+        // Ada in both groups: the app's copy is newer.
+        var edited = address
+        edited.city = "London"
+        let encoded = try JSONEncoder().encode(edited)
+        keychain.set { state in
+            var mine = state.items.first { $0.account == address.id.uuidString }!
+            mine.group = Self.app
+            mine.data = encoded
+            state.items.append(mine)
+        }
+        let store = store()
+        let before = keychain.calls.count
+        #expect(try await store.addresses() == [edited, grace, hedy])
+        // Reading only reads.
+        #expect(keychain.calls.dropFirst(before).allSatisfy { $0 == "copy" })
+        #expect(groups(.address, grace.id.uuidString) == [Self.shared])
+    }
+
+    @Test func nothingMovesUntilTheUserSavesAndThenOnlyThatItem() async throws {
+        let grace = AutoFillAddress(givenName: "Grace", line1: "2 Navy Way")
+        try await oldBuild.save(address)
+        try await oldBuild.save(grace)
+        let store = store()
+        let before = keychain.calls.count
+        _ = try await store.addresses()
+        _ = try await store.cards()
+        #expect(keychain.calls.dropFirst(before).allSatisfy { $0 == "copy" })
+        var edited = address
+        edited.city = "London"
+        try await store.save(edited)
+        #expect(groups(.address, address.id.uuidString) == [Self.app])
+        #expect(groups(.address, grace.id.uuidString) == [Self.shared])
+        let saved = try #require(keychain.items.first { $0.account == address.id.uuidString })
+        #expect(saved.synchronizable && saved.accessible == (kSecAttrAccessibleWhenUnlocked as String))
+        #expect(try await store.addresses() == [edited, grace])
+    }
+
+    @Test func aFailedAddLeavesTheSharedCopyUntouched() async throws {
+        try await oldBuild.save(address)
+        let old = keychain.items
+        keychain.set { $0.failAdd = errSecIO }
+        var edited = address
+        edited.city = "London"
+        await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store().save(edited) }
+        #expect(keychain.items == old)
+        #expect(try await store().addresses() == [address])
+    }
+
+    @Test func aFailedSharedDeleteIsLoggedNeverFailsTheSaveAndIsRetriedAtTheNextSave() async throws {
+        try await oldBuild.save(address)
+        keychain.set { state in
+            state.failDelete = errSecIO
+            state.failDeleteGroup = Self.shared
+        }
+        let failures = WriteFailures.count
+        let store = store()
+        var edited = address
+        edited.city = "London"
+        try await store.save(edited)
+        #expect(WriteFailures.count > failures)
+        #expect(groups(.address) == [Self.app, Self.shared])
+        #expect(try await store.addresses() == [edited])
+        keychain.set { $0.failDelete = nil }
+        edited.city = "Paris"
+        try await store.save(edited)
+        #expect(groups(.address) == [Self.app])
+        #expect(try await store.addresses() == [edited])
+    }
+
+    @Test func deletingRemovesBothCopies() async throws {
+        try await oldBuild.save(address)
+        try await oldBuild.save(card)
+        keychain.set { state in
+            for item in state.items {
+                var mine = item
+                mine.group = Self.app
+                state.items.append(mine)
+            }
+        }
+        let store = store()
+        try await store.deleteAddress(address.id)
+        try await store.deleteCard(card.id)
+        #expect(keychain.items.isEmpty)
+    }
+
+    @Test func theLimitCountsAnItemInBothGroupsOnce() async throws {
+        keychain.set { state in
+            state.failDelete = errSecIO
+            state.failDeleteGroup = Self.shared
+        }
+        var saved: [AutoFillAddress] = []
+        for number in 0..<FixedChoices.autoFillAddressLimit { saved.append(AutoFillAddress(givenName: "P\(number)")) }
+        for item in saved { try await oldBuild.save(item) }
+        let store = store()
+        for item in saved { try await store.save(item) }
+        #expect(keychain.items.count == 2 * FixedChoices.autoFillAddressLimit)
+        #expect(try await store.addresses().count == FixedChoices.autoFillAddressLimit)
+        await #expect(throws: AutoFillStoreError.full) { try await store.save(AutoFillAddress(givenName: "One more")) }
+    }
+
+    @Test func anOldCardMovesAtItsFillWithOneAskAndItsAccessControl() async throws {
+        try await oldBuild.save(card)
+        let store = store()
+        #expect(try await store.cards() == [card.summary])
+        #expect(keychain.asks == 0)
+        #expect(groups(.card) == [Self.shared])
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(keychain.asks == 1)
+        #expect(groups(.card) == [Self.app])
+        #expect(keychain.items.first { $0.service == AutoFillKeychainItem.card.service }?.guarded == true)
+        // Its summary moves when the card is saved again, not before.
+        #expect(groups(.cardSummary) == [Self.shared])
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(keychain.asks == 2)
+    }
+
+    @Test func aFailedAddAtTheFillKeepsTheOldCardWhichStillFills() async throws {
+        try await oldBuild.save(card)
+        keychain.set { $0.failAdd = errSecIO }
+        let store = store()
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(groups(.card) == [Self.shared])
+        keychain.set { $0.failAdd = nil }
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(groups(.card) == [Self.app])
+    }
+
+    @Test func aCardInBothGroupsFillsFromTheAppsCopy() async throws {
+        try await oldBuild.save(card)
+        var other = card
+        other.holderName = "Old Copy"
+        let old = try JSONEncoder().encode(other)
+        keychain.set { state in
+            var mine = state.items.first { $0.service == AutoFillKeychainItem.card.service }!
+            state.items[state.items.firstIndex(of: mine)!].data = old
+            mine.group = Self.app
+            state.items.append(mine)
+        }
+        #expect(try await store().card(card.id, reason: "Fill") == card)
+        #expect(keychain.asks == 1)
+    }
+
+    @Test func savingAnOldCardMovesItAndItsSummaryWithoutAnAsk() async throws {
+        try await oldBuild.save(card)
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        let store = store()
+        try await store.save(renamed)
+        #expect(groups(.card) == [Self.app])
+        #expect(groups(.cardSummary) == [Self.app])
+        #expect(keychain.asks == 0)
+        #expect(try await store.card(card.id, reason: "Fill") == renamed)
+    }
+
+    @Test func aFailedAddWhileSavingAnOldCardKeepsTheOldCard() async throws {
+        try await oldBuild.save(card)
+        keychain.set { $0.failAdd = errSecIO }
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store().save(renamed) }
+        keychain.set { $0.failAdd = nil }
+        #expect(groups(.card) == [Self.shared])
+        #expect(try await store().card(card.id, reason: "Fill") == card)
+    }
+
+    @Test func replacingACardKeepsOneItemAndNeverAsks() async throws {
+        let store = store()
+        try await store.save(card)
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        try await store.save(renamed)
+        #expect(groups(.card) == [Self.app])
+        #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [card.id.uuidString])
+        #expect(keychain.asks == 0)
+        #expect(try await store.card(card.id, reason: "Fill") == renamed)
+    }
+
+    @Test func aReplacementWhoseFirstAddFailsLeavesTheOldCard() async throws {
+        let store = store()
+        try await store.save(card)
+        keychain.set { $0.failAdd = errSecIO }
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        await #expect(throws: AutoFillStoreError.keychain(errSecIO)) { try await store.save(renamed) }
+        keychain.set { $0.failAdd = nil }
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        #expect(try await store.cards() == [card.summary])
+    }
+
+    @Test func aReplacementCutShortBeforeItsLastAddStillFillsTheNewCardAndSettles() async throws {
+        let store = store()
+        try await store.save(card)
+        // The add under the card's own account fails after the old item went: the new data is
+        // under the second account, and the summary still lists the card.
+        keychain.set { state in
+            state.failAdd = errSecIO
+            state.failAddAccount = card.id.uuidString
+        }
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        try await store.save(renamed)
+        keychain.set { $0.failAdd = nil }
+        #expect(try await store.cards() == [renamed.summary])
+        #expect(keychain.items.contains { $0.account == KeychainAutoFillStore.replacing(card.id.uuidString) })
+        // The fill reads it with one ask and puts it back under the card's account.
+        #expect(try await store.card(card.id, reason: "Fill") == renamed)
+        #expect(keychain.asks == 1)
+        #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [card.id.uuidString])
+        #expect(try await store.card(card.id, reason: "Fill") == renamed)
+        // Deleting removes every item of the card.
+        try await store.deleteCard(card.id)
+        #expect(keychain.items.isEmpty)
+    }
+
+    @Test func withoutATeamItemsGoWhereTheyAlwaysWent() async throws {
+        let store = store(appGroup: nil)
+        try await store.save(address)
+        try await store.save(card)
+        var renamed = card
+        renamed.holderName = "A. Lovelace"
+        try await store.save(renamed)
+        #expect(Set(keychain.items.map(\.group)) == [Self.shared])
+        #expect(try await store.addresses() == [address])
+        #expect(try await store.card(card.id, reason: "Fill") == renamed)
+    }
+}
+
+private final class BundleMarker {}

@@ -32,17 +32,20 @@ final class AutoFillDeviceTests: XCTestCase {
             // Only the app's own Keychain group, never the one the extensions share
             // (docs/decisions.md, "AutoFill: the app's own Keychain group").
             XCTAssertTrue(report.contains("card in: app, summary in: app"), report)
-            // An earlier build's card stays where it was until a fill reads it (no ask at launch),
-            // and its old copy goes once a copy is in the app's group.
-            XCTAssertTrue(report.contains("old card: shared, after its copy: app"), report)
-            XCTAssertTrue(report.contains("old summary: app"), report)
+            // Replacing a card keeps one item there, with no ask.
+            XCTAssertTrue(report.contains("card saved again: app"), report)
+            // An earlier build's card stays where it was (nothing moves at launch) and is listed;
+            // saving it moves the card and its summary.
+            XCTAssertTrue(report.contains("old card: shared, summary shared, listed yes"), report)
+            XCTAssertTrue(report.contains("old card saved: app, summary app"), report)
         }
         XCTAssertTrue(report.contains("app group: set"), report)
         XCTAssertTrue(report.contains("card removed: yes"), report)
         XCTAssertTrue(report.contains("address in: app"), report)
         XCTAssertTrue(report.contains("address: saved, listed, removed"), report)
-        // An earlier build's address: written to the shared group, moved, listed once.
-        XCTAssertTrue(report.contains("old address: shared moved to app, listed 1"), report)
+        // An earlier build's address: read where it is, listed once, moved by a save.
+        XCTAssertTrue(report.contains("old address: shared, listed 1"), report)
+        XCTAssertTrue(report.contains("old address saved: app, listed 1, edited"), report)
         XCTAssertTrue(report.contains("old address removed: yes"), report)
         #endif
     }

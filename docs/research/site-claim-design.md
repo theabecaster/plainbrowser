@@ -18,8 +18,9 @@ cited as "comments §n"), `docs/messages-moderation.md` and `docs/messages-api.m
 3. Plain's server reads the record through three public DNS services over HTTPS and goes by
    two of the three. It never contacts a host a user names. DNS only at first; no file on the site.
 4. The app shows the record, each part copyable, and checks by itself. Nobody presses Verify.
-5. The record must stay. Plain looks every day, and a claim only counts while two services
-   confirmed the record in the last 3 days. When it is gone the claim pauses (no powers) and ends after 7 days.
+5. The record must stay. Plain looks every day. Powers need a confirmation by two services in
+   the last 3 days; what the owner set lasts 7 days from the last confirmation, then the claim
+   ends.
 6. The zone decides disputes: whoever can delete the other's record wins, after a day's notice.
 7. A site owner can: **hide** a comment, pin one, slow the thread, turn it off. Nothing else.
    **Nobody ever learns which account that is** (owner, 2026-12-09): no mark, no name, no field
@@ -109,7 +110,7 @@ meant as a Best Current Practice;
 | One poisoned or hijacked resolver | Above (1.2) | Ask several, need agreement |
 | Provider quirks | Gandi lowercases TXT values ([Google Workspace, 2026-12-03](https://knowledge.workspace.google.com/admin/domains/domain-registrar-limitations-for-creating-txt-records) [V]). Panels append the zone, making `_x.example.com.example.com` [S]. Some refuse underscores in names [S]. Some add quotes or split the value [M]. A TXT string holds 255 bytes; several are joined without spaces ([RFC 7208 §3.3](https://www.rfc-editor.org/rfc/rfc7208.html) [V]). Cloudflare's CNAME flattening breaks CNAME proofs at the apex ([Cloudflare, 2026-04-16](https://developers.cloudflare.com/dns/manage-dns-records/troubleshooting/cname-domain-verification/) [V]) | Lowercase letters and digits only; short value; TXT, never CNAME; trim quotes and join strings; look for the doubled name and say so |
 | Delay | A "no such name" answer is cached for the zone's SOA minimum, often 1 to 3 hours ([RFC 2308](https://www.rfc-editor.org/rfc/rfc2308.html) [V]). Google: "up to two or three days" ([help](https://support.google.com/webmasters/answer/9008080) [V]). Let's Encrypt: "often as much as an hour" [V] | Looking too early makes the wait longer. Look late, look rarely, keep looking for days |
-| People | Tokens "accidentally left behind after owners have moved on" (Google, above). Stolen DNS logins were used to change records in 2019 ([CISA ED 19-01](https://www.cisa.gov/emergency-directive-19-01) [S]). Agencies and developers often hold a small business's DNS [M] | Whoever writes the zone holds the claim, for as long as his record stays. Name the holder in public, tell him when the record goes, let the zone's current writer replace him |
+| People | Tokens "accidentally left behind after owners have moved on" (Google, above). Stolen DNS logins were used to change records in 2019 ([CISA ED 19-01](https://www.cisa.gov/emergency-directive-19-01) [S]). Agencies and developers often hold a small business's DNS [M] | Whoever writes the zone holds the claim, for as long as his record stays. Tell him when the record goes, let the zone's current writer replace him |
 | A server made to fetch | A name can resolve to a safe address for the check and an inner one for the connection; redirects lead inside; `::ffff:` and `::` forms slip past filters ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) [V], [Ayer, 2019-12-20](https://www.agwa.name/blog/post/preventing_server_side_request_forgery_in_golang) [V]) | The DNS design below never connects to a user-named address. The rules for a file fetch are written down for the day one is added (§2.4) |
 | Owner powers used to censor | Fashion Nova hid reviews under four stars and paid $4.2M ([FTC, 2022-03](https://www.ftc.gov/news-events/news/press-releases/2022/03/ftc-finalizes-order-fashion-nova-over-allegations-it-blocked-negative-reviews) [S]). Fraudsters claim Google Business Profiles and lock the owner out ([BBB](https://www.bbb.org/article/scams/26465-bbb-scam-alert-dont-let-scammers-steal-your-google-business-profile) [S]). Trustpilot now shows how many reviews a business flagged ([Trustpilot](https://corporate.trustpilot.com/legal/for-everyone/action-we-take) [S]). Reddit shows "[removed]" for a moderator's removal ([The Markup, 2021-12-16](https://themarkup.org/news/2021/12/16/the-shadows-of-removed-posts-are-hiding-in-plain-sight-on-reddit) [S]). X lets a post's author hide replies, which anyone can still open [M] | Show what the owner did, in the thread. Keep hidden comments reachable |
 
@@ -122,8 +123,7 @@ by site owners who had no say; Google Sidewiki let owners claim the first commen
 2. No CNAME, no apex record, no file in the first version.
 3. Agreement between independent resolvers that validate DNSSEC.
 4. The proof gives only powers that can be undone, so a wrong proof costs little.
-5. Leftover records are the known weak point: name the holder in public and let the zone's
-   writer replace him.
+5. Leftover records are the known weak point: let the zone's writer replace the holder.
 
 ## 2. What a claim is
 
@@ -150,9 +150,15 @@ Why not the registrable domain with its subdomains:
   seeded by the migration with shared DNS services where strangers can add records under one
   name (dynamic DNS providers). One list, in the database.
 - A host over 246 bytes: `_plain.` would not fit in a DNS name.
+- A host directly under a suffix in the list's PRIVATE section (`alice.github.io`,
+  `shop.myshopify.com`), and hosts under the big hosting names the list lacks (`substack.com`,
+  `wordpress.com`, `tumblr.com`, `medium.com`: seeded in the denied list). Their users cannot
+  write DNS there, and would wait a week for nothing. A few such suffixes do give customers
+  DNS; those owners write to Plain (`claims grant`).
 
 The list is the copy inside `golang.org/x/net/publicsuffix`, which the server already depends on
-(dated 2026-02-06 in v0.58.0). It is used for one thing: refusing public suffixes. A stale list
+(dated 2026-02-06 in v0.58.0). It is used for refusing public suffixes and the hosts right under a private one, and for
+grouping hosts by registrable domain in the limits. A stale list
 lets one new suffix through; it never widens a claim. The record's short name (§4) comes from the
 zone itself, not from the list.
 
@@ -207,10 +213,10 @@ What is accepted as "the record is there", for one resolver's answer:
    surrounding `"`, equals the stored value byte for byte.
 4. Other TXT records at the name are ignored (other accounts' claims sit there, §2.6). At most 16
    records and 4 KB are read; more is "Plain can't read this site's records."
-5. The record's time to live, as the resolver reports it, is at most 1 day. A longer one is
-   `absent` ("The record's TTL is too long. Set it to an hour."). Why: a resolver may keep
-   answering from its cache for that long after the record is deleted, and the promise of §2.6
-   is counted from it. Panels default to an hour or less.
+
+No rule on the record's TTL: a resolver reports the time left in its own cache, capped by its
+own limits, not what the zone set, so a rule on it could not be enforced (review round 2). What
+bounds a deleted record's afterlife is the resolvers' caps (hours, §8.5) and the lease (§2.5).
 
 ### 2.4 A file on the site: not in the first version
 
@@ -268,7 +274,7 @@ Why these and not Plain's own lookups:
 
 | Answer | Meaning |
 |---|---|
-| `found` | The value is there (§2.3 steps 1 to 3) |
+| `found` | The value is there (§2.3 steps 1 to 4) |
 | `absent` | The name does not exist, has no TXT, or has TXT without this claim's value |
 | `alias` | A CNAME or DNAME is in the answer |
 | `broken` | Anything else: SERVFAIL or any code but NOERROR and NXDOMAIN, a truncated answer, not a response, a timeout, an HTTP error, too large, unreadable |
@@ -287,17 +293,23 @@ A plain majority, so no single resolver can confirm, keep alive, or veto (review
 claim alive (review, 2026-12-09: with a single resolver in turn, one resolver an attacker can
 influence would have renewed a claim alone).
 
-**A claim is a lease, not a state.** Each "confirmed there" sets the claim's `confirmed_until`
-to 72 hours from that check. Every use of a claim (each owner action) requires
-`now() < confirmed_until`, read from the row at that moment, whatever the job did or did not do.
-So a job that is late, overloaded or down cannot keep anyone in power: without a fresh
-confirmation by two resolvers, powers stop by the clock within 3 days. The same holds for what a
-paused claim set: it stops applying at `effects_until` (§2.6), by the clock, not by the job.
+**Two clocks on the row, both set only by a confirmation, both read at the moment of use**,
+whatever the job did or did not do:
+
+| Clock | Set to | Governs |
+|---|---|---|
+| `confirmed_until` | the confirming check + 72 hours | **Powers**: every owner action needs state `active` and `now() < confirmed_until` |
+| `effects_until` | the confirming check + 7 days. Only ever **lowered** in between, to `replace_after` when a rival is confirmed (§2.6). Never raised except by a new confirmation | **Settings** (hides, pin, mode, `claimed`): they apply while the claim is not ended and `now() < effects_until` |
+
+So settings outlive powers by design and never come back once their clock has run out: there
+is no moment where comments unhide and hide again (review round 2). A job that is late,
+overloaded or down keeps nobody in power and keeps no thread closed. A new confirmation sets
+both clocks afresh and clears `gone_since` and `replace_after`.
 
 Limits of one check: the three requests run side by side; 3 s each, 4 s in all; no retry inside a
-check; 16 KB read per answer. At most 8 checks run at once on the server: 6 places for hosts
-with a held claim, 2 for pending ones and "look now", and never two at once for names under
-one zone, so slow name servers (3 s each) can only ever fill their own lane. **Checks of one
+check; 16 KB read per answer. At most 20 checks run at once on the server: 16 places for hosts
+with a held claim, 4 for pending ones and "look now", and never two at once for names under
+one zone (or, while the zone is unknown, one registrable domain), so slow name servers (3 s each) can only ever fill their own lane. **Checks of one
 host never overlap:** a check takes a Postgres advisory lock on the host's key for its 4 seconds
 (the job and "look now" alike; a second one waits or uses the answer just stored), so an older
 answer can never be applied after a newer one.
@@ -310,13 +322,13 @@ claim on one site cost what one costs.
 
 | Claim is | Looks |
 |---|---|
-| Just started | Nothing until the Value was copied (or shared). Then when the person comes back to Plain, and every 60 s for 5 minutes while the screen stays open (they may be typing it into a laptop). Without the app: at 30 minutes. Why so late: a look before the record exists gets "no such name" cached for up to hours (§1.4), and someone copying Name, then Value, returns to Plain in between |
+| Just started | The zone and provider lookups at once (§4.2); they are not proof and do not touch `_plain`. No look for the record until the Value was copied or shared, or a one-tap flow was opened. Then when the person comes back to Plain, and every 60 s for 5 minutes while the screen stays open (they may be typing it into a laptop). Without the app: at 30 minutes. Why so late: a look before the record exists gets "no such name" cached for up to hours (§1.4), and someone copying Name, then Value, returns to Plain in between |
 | Pending | Then at 15 min, 30 min, 1 h, every 2 h until 72 h, every 12 h until day 7. Each time the app's claim screen comes to the front, at most once in 30 s and 30 times a day |
 | Pending for 7 days | Ends ("Plain stopped looking.") |
-| Active | First after the record's own TTL plus a minute, at least 1 hour (a claim won through a short hijack dies here, once the caches forget), then every 24 h, give or take 2 h so the load is spread |
-| Paused | Every 6 h |
+| Active | 1 hour and 13 hours after it became active (a claim won through a short hijack dies here, once the caches forget, §8.5), then every 24 h, give or take 2 h so the load is spread |
+| Paused | Every 6 h, and on "look now" from the claim's screen, as a pending one |
 | Waiting (§2.6) | Every 24 h |
-| Unknown result | Again in 15 to 90 minutes. The lease is not renewed, so 72 hours without a confirmation end the powers; the claim is then paused, and its 7 days count from the last confirmation, not from the pause (4 days are left) |
+| Unknown result | Again in 15 to 90 minutes, at most 4 times a day for one host. The lease is not renewed, so 72 hours without a confirmation end the powers and the claim is paused; its settings end with `effects_until`, as always |
 
 **Limits.** Every one is enforced on the server, in the transaction of the request or the job
 that it bounds; the app only words the refusal. Per-account and per-claim counts use moderation
@@ -331,16 +343,19 @@ rows under the account's guard; server-wide ones are one counter row per day and
 | A pending claim's life | 7 days | Google names "two or three days" for DNS to show (§1.4); a week covers a slow IT desk | Ends, `expired` |
 | A waiting claim's life | 30 days | Long enough to get the other record deleted; not a standing reservation | Ends, `expired` |
 | "Look now", per claim | 1 in 30 s, 30 a day | Faster than DNS changes is waste; 30 covers a long evening of trying | The last stored answer, no error |
-| "Look now", per account and host | 6 an hour | So one account's looks never use up another's on the same site | Same |
+| "Look now", per account and host | 20 an hour | The screen's own 5 looks after a copy, three times over; one account's looks never use up another's | Same |
 | Checks of one host | One at a time; an answer under 60 s old is reused | Twenty claimants cost what one costs | The stored answer |
 | The lease (`confirmed_until`) | 72 hours | Three daily checks may fail before an honest owner loses the thread; a lost domain cannot hold longer | Powers stop, by the clock |
-| A record's TTL | At most 1 day | Bounds how long a deleted record lives in caches (§2.6) | `absent`, with its own line |
-| Pause, then end | 7 days after the last confirmation or the pause; 24 hours with a confirmed rival (`replace_after`) | A DNS move gets a week to be repaired; a rival waits one day, the holder's notice | Settings stop by the clock; the job ends the claim |
+| First re-checks of a new holder | 1 hour and 13 hours after it became active | Past the longest cache any of the three resolvers keeps (12 hours, §8.5): a claim won from a record that was there for a moment dies here | Paused |
+| Settings after the last confirmation (`effects_until`) | 7 days; lowered to 24 hours after a rival is confirmed against a paused holder (`replace_after`, set once) | A DNS move gets a week to be repaired; a rival waits one day, the holder's notice | Settings stop by the clock; the job ends the claim |
 | One resolver request | 3 s; 4 s for the three; 16 KB; 16 records | A healthy resolver answers in well under a second | `broken` |
-| Checks running at once | 8: 6 for hosts with a held claim, 2 for pending and "look now"; 1 per zone | Slow name servers can only fill their own lane | They wait |
+| Checks running at once | 20: 16 for hosts with a held claim, 4 for pending and "look now"; 1 per zone or registrable domain | Slow name servers can only fill their own lane; 16 places do 345,000 checks a day even if every one took 4 s | They wait |
 | Hosts taken per job tick | 400 | 576,000 checks a day of headroom, above the budget | Next tick |
 | Requests to resolvers, whole server, a day | 1,000,000: 700,000 for held claims, 300,000 for pending, "look now" and the zone lookups | About $1.50 a month of egress at the very most (§5.6) | That lane stops until the next day; held claims' lane is never lent out |
-| Live hosts, whole server | 200,000 | 3 requests a day each must fit the held lane with room for re-asks | New claims refused, `limit: server` |
+| Hosts with a held claim, whole server | 150,000 | 3 requests a day each, plus 4 retries for one host in ten, must fit the held lane | New claims refused, `limit: server` |
+| Hosts with only unfinished claims | 20,000 on the server; 10 under one registrable domain | A stranger's subdomains must not use up the pending lane | `429`, `limit: server` |
+| Claims handled in one transaction | 500 | Many claimants on one host must not hold locks long | The rest in the next batch, same answer |
+| One-tap links, per claim | 6 a day; each link's value counts for 30 minutes (§8.5) | A link is for now, not for later | `429`; a late record matches nothing |
 | Hide, unhide, pin, unpin, per claim | 120 an hour together | Two a minute is a busy moderator; more is a script | `429` |
 | Mode changes, per claim | 6 a day | A thread that flips open and shut is being used against its readers | `429` |
 | Log rows | Changes only; every row 400 days | A year of history for a dispute, then gone | Deleted by the daily job |
@@ -359,14 +374,15 @@ rows under the account's guard; server-wide ones are one counter row per day and
 - **Only one claim per host is `active` or `paused`.**
 - **Gone means paused at once.** No grace period with powers. The holder gets one push ("Plain
   can't find nytimes.com's record.") and the claim's screen says the same.
-- **How fast, honestly.** After a record is deleted, resolvers may answer from their caches for
-  the record's TTL (at most a day, §2.3), and the next check is at most a day away. So powers
-  stop **within about two days** of the deletion, usually within one; and by the lease, within 3
-  days whatever happens. The design promises no more than that.
-- **Paused for 7 days, then ended (`lapsed`).** If the record comes back within the 7 days (a
-  DNS move that dropped it), the claim is active again by itself, same token, nothing to redo.
-  The 7 days are a time on the row (`effects_until`); reads stop applying the claim's settings
-  at that time even if the job has not yet ended it.
+- **How fast, honestly.** Counted from the last confirmation, by the clock: powers at most 72
+  hours, settings at most 7 days. Counted from the deletion of the record: a resolver may
+  answer from its cache for some hours more (12 at the longest of the three, §8.5), and the
+  next check is at most a day away, so the claim is usually paused within a day and a half; if
+  checks then fail instead of answering, powers stop at most about 3.5 days after the
+  deletion, and settings about 7.5. The design promises no more than that.
+- **Paused until `effects_until`, then ended (`lapsed`)**: 7 days after the last confirmation.
+  If the record comes back before (a DNS move that dropped it), the claim is active again by
+  itself, same token, nothing to redo.
 - **While paused, what the owner set stays**: hidden comments stay hidden, the pin stays, slow
   and off stay. Why: a DNS accident must not unhide 200 comments and reopen a thread for a week
   and then hide them again. The cost: a domain's former owner keeps a thread off for at most 7
@@ -380,13 +396,24 @@ rows under the account's guard; server-wide ones are one counter row per day and
   host. When its record is confirmed it is `waiting`, and its screen says that someone else manages
   the site, never who, and which record to delete (§4.4). Both records sit at the same name; whoever can delete the
   other's is the one who controls the zone. When one check confirms the holder's record gone,
-  the holder is paused. The row gets `replace_after`: 24 hours after the later of two moments,
-  the holder's pause and the challenger's first confirmation, so the holder always has a full
-  day's notice with a rival in view. The first check after that time decides: if the holder's record is still
-  confirmed gone, the holder is `replaced` and the thread goes to **the oldest waiting claim
-  whose own record that same check confirmed**. A waiting claim never becomes active on an
-  earlier confirmation. The 24 hours are the holder's notice. With no holder, the first
-  confirmed claim is active; of two confirmed in the same check, the one started first.
+  the holder is paused. **`replace_after`** is set once per pause, at the first moment when
+  both are true (the holder is paused, a rival's record is confirmed): 24 hours from then. It
+  is not moved when that rival leaves or another arrives, it is cleared only by the holder's
+  own new confirmation, and `effects_until` is lowered to it if it is earlier (never raised).
+  The first check at or after `replace_after` decides: if the holder's record is not confirmed
+  there, the holder is `replaced` and the thread goes to **the oldest waiting claim whose own
+  record that same check confirmed**; if no rival is confirmed in that check, the holder stays
+  paused until `effects_until`. A waiting claim never becomes active on an earlier
+  confirmation. The 24 hours are the holder's notice. With no holder, the first confirmed claim
+  is active; of two confirmed in the same check, the one started first.
+- **A granted holder** (§2.7) has no record to lose: a rival's confirmation alone sets
+  `replace_after`, and the first check after it that confirms a rival replaces the grant. Its
+  lease is the date Plain gave it; past it, it is paused and ends like any claim.
+- **One check moves every claim on the host**, the holder's too, whoever asked for it. So a
+  site's real owner who deletes a stranger's record and taps into their own claim screen
+  starts the stranger's pause then, not a day later.
+- **The cap of 20 held sites is checked at the move into `active`**, under the account's guard.
+  A confirmed claim over the cap stays `waiting` ("Finish or remove a site first.").
 - **A waiting claim whose record is confirmed gone** goes back to `pending` (it keeps its token
   and its 7 days from that moment, then `expired`). A waiting claim ends after 30 days in any
   case.
@@ -420,10 +447,10 @@ Plain's commands (`plain-server`, each writes `ops_log`):
 | `claims list [--host <host>] [--account <@handle>]` | Claims and their state |
 | `claims show <host>` | The claim, its checks and its log (§5.4) |
 | `claims revoke <host> --note <text>` | Ends the active or paused claim (`revoked`). Waiting and pending claims of **the same account** end too, and **that account can no longer claim that host** (a row in `site_claim_denied` with the account). Others' waiting claims stay: they hold their own proof |
-| `claims revoke --account <@handle> --note <text>` | Ends every claim of the account, on every host |
-| `claims deny <host> add\|remove [--exact] --note <text>` | The denied list: the host and every host under it, or with `--exact` that host alone. `add` ends **every** live claim on the host (`denied`), in one transaction, and no check can activate one afterwards |
+| `claims revoke --account <@handle> --note <text>` | Ends every claim of the account, on every host, and bars the account from each of those hosts, as above |
+| `claims deny <host> add\|remove [--exact] --note <text>` | The denied list: the host and every host under it, or with `--exact` that host alone. `add` ends **every** live claim the entry covers (the host's, and without `--exact` those of every host under it; `denied`), in one transaction; the same test guards every renewal and owner action, and no check can activate one afterwards |
 | `claims grant <host> <@handle> --days <n> --note <text>` | Makes an active claim without a record, for a site Plain verified another way (a public-suffix operator, a host without DNS). Its lease is set by hand: at most 365 days, then it pauses and ends like any claim unless Plain grants it again. It has no record: the job's DNS answers never pause it, and its screen shows no record rows. A confirmed DNS claim by another account replaces it after the usual 24 hours. Listed by `claims list --granted` |
-| `claims adopt-optout <host>` | For a host on the opt-out list whose holder asks: moves the opt-out into the claim (the holder's mode becomes Off, the list's row goes), so the holder can turn comments on. Never automatic (§5.2) |
+| `claims adopt-optout <host>` | For a host on the opt-out list whose holder asks: marks the list's row as adopted by that claim and sets the holder's mode to Off, so the holder can turn comments on. The row is kept: it counts again the moment the claim ends or `claims_mode` is `off`. Never automatic (§5.2) |
 | `comments host`, `comments optout`, `comments mode` | Unchanged, and **always stronger** than a site owner's setting (§3.1) |
 
 Every new active claim sends the owner a push ("New site claim"), at most one an hour, counted
@@ -525,7 +552,9 @@ Each way it could leak, and how it is closed:
 | Passport | Sites is a row in the account's own Passport. Nothing about claims is in the profile friends see, in Add Friends, or in any card |
 | The log, and "by" on a hide | In the database, read only by `plain-server` |
 | Reports | A holder's report is marked as such in Plain's queue only |
-| Send to Someone | The message names no account. The claimant's name is on it only if they sign it themselves |
+| Send to Someone | The message names no account. But whoever receives it knows who sent it, by whatever carried it (Messages, mail): that is the claimant telling one person, by choice, and outside what Plain can keep. Sent through Plain's Messages it is an ordinary encrypted message |
+| A ban or a deleted account | The claim ends when the account does. Someone watching both a handle's comments and a thread's first line could connect the two moments. Not closed |
+| Co-moderators (later) | An invitation tells the invited person who holds the site. To be weighed when that step is designed |
 | `plainbrowser.com/site` | Says what a record gives. It looks nothing up |
 
 **What cannot be closed, stated once:** an owner who pins their own comment, or hides the
@@ -584,8 +613,11 @@ domain is managed. Plain will find it.
   Google, Route 53, IONOS, OVH, Gandi, Hover, Porkbun). Unknown: "Add this record where
   nytimes.com's domain is managed. Plain will find it."
 - **Three rows, each copies on a tap** (`doc.on.doc`; the toast "Copied"). Name shows the short
-  form the panel wants. The server finds the host's zone when the claim starts (one SOA lookup:
-  the answer names the zone the host lives in) and gives the name relative to it: `_plain` for
+  form the panel wants. The server finds the host's zone when the claim starts: it asks for the SOA of the
+  host and of each parent up to the registrable domain (4 names at most) and takes the longest
+  one that itself has an SOA record and no CNAME. Never a name outside the host's own
+  registrable domain: a host that is a CNAME to a hosting company must not be read as that
+  company's zone. It gives the name relative to the zone: `_plain` for
   `nytimes.com`; `_plain.blog` for `blog.example.com` kept in `example.com`'s zone; `_plain`
   again when `blog.example.com` is a zone of its own. If the lookup fails, the full name is
   shown instead. The row's menu always offers Copy Full Name (`_plain.blog.example.com`). The
@@ -608,10 +640,13 @@ domain is managed. Plain will find it.
 - No Verify button. Once the Value was copied or sent, the app asks the server to look when the
   screen comes back to the front, and each minute for 5 minutes while it stays open; the server
   keeps looking for 7 days (§2.5). Done closes the sheet; the claim goes on.
-- **A look costs nothing.** Opening the screen makes the claim (the record needs its token),
-  but nothing is looked up until the Value was copied or sent. Closing the screen before that
-  deletes the claim outright: no row kept, no Sites row, no lookup ever made. So a curious tap
-  on This Is My Site leaves no trace.
+- **A look costs little.** Opening the screen makes the claim (the record needs its token) and
+  asks the resolvers which zone and provider the site has. The record itself is not looked for
+  until the Value was copied or sent or a one-tap flow opened. A claim whose Value was never
+  copied or sent is deleted outright after 24 hours (no row kept, its place in the daily limit
+  given back), unless the record turned up meanwhile (someone typed it by hand; the 30-minute
+  and later looks still run). So a curious tap on This Is My Site leaves nothing behind after a
+  day.
 
 ### 4.3 How they know it worked
 
@@ -630,9 +665,8 @@ looks for a cause when the app asked for a look (two more lookups, at one resolv
 | The server saw | The line |
 |---|---|
 | Nothing yet | "Waiting for the record." (after an hour: "Still waiting. New records can take a day.") |
-| The value at `<host>` itself, not at `_plain` | "The record is at the wrong name. Its name is _plain." |
+| The value at `<host>` itself, or at `_plain.www.<host>` | "The record is at the wrong name. Its name is _plain." (always the short name the screen shows, `_plain.blog` where that is it) |
 | The value at `<short name>.<host>` or `_plain.<host>.<zone>` (the panel added the domain again) | "The record's name is doubled. Enter only _plain." (the short name shown on the screen) |
-| The value is there with a time to live over a day | "The record's TTL is too long. Set it to an hour." |
 | TXT at `_plain` with another value from this account's older claim, or a cut or changed value | "The record's value doesn't match. Copy it again." |
 | A CNAME | "_plain points somewhere else. Remove that, then add the TXT record." |
 | Resolvers fail | "Plain can't read nytimes.com's records right now." |
@@ -724,9 +758,12 @@ CREATE TABLE site_claims (
   confirmed_until timestamptz,              -- the lease: last quorum "there" + 72 h (a grant: set
                                             -- by hand). Powers need now() < this
   gone_since    timestamptz,                -- first confirmed gone, cleared when confirmed there
-  replace_after timestamptz,                -- paused with a confirmed rival: when it is replaced
-  effects_until timestamptz,                -- paused: gone_since + 7 days (1 day once a waiting
-                                            -- claim is confirmed). Settings apply until then
+  replace_after timestamptz,                -- paused with a confirmed rival: set once (§2.6)
+  effects_until timestamptz,                -- last confirmation + 7 days, lowered to replace_after;
+                                            -- settings apply until then
+  problem       text,                       -- the last look's diagnosis (§4.4)
+  easy_value    text,                       -- a one-tap link's own value (§8.5) and the time
+  easy_until    timestamptz,                -- until which it counts
   ended_at      timestamptz
 );
 CREATE UNIQUE INDEX site_claims_holder ON site_claims (host) WHERE state IN ('active','paused');
@@ -753,6 +790,10 @@ CREATE TABLE site_claim_hides (
   at          timestamptz NOT NULL
 );
 CREATE INDEX site_claim_hides_claim ON site_claim_hides (claim_id);
+
+-- The day's resolver requests, one row per day and lane (held, pending).
+CREATE TABLE site_claim_budget (day date NOT NULL, lane text NOT NULL, used integer NOT NULL,
+                                PRIMARY KEY (day, lane));
 
 CREATE TABLE site_claim_log (
   id          bigserial PRIMARY KEY,
@@ -787,13 +828,16 @@ written by any claim route.
 
 Comments §11's one rule gains one clause and one mode source:
 
-- A comment is **hidden by the site** when it, or its root, has a row in `site_claim_hides`. Rows
-  exist only for a claim that is active or paused (ending a claim deletes them), so the read is
-  one left join, no state check.
-- **A claim's settings apply** (hides, pin, mode) while its row says so by the clock: `active`
-  with `now() < confirmed_until`, or `paused` with `now() < effects_until`. **Its powers**
-  need `active` and `now() < confirmed_until`. Both are conditions in the query, so a
-  late job changes nothing (§2.5).
+- A comment is **hidden by the site** when it, or its root, has a row in `site_claim_hides`
+  whose claim's settings apply.
+- **A claim's settings apply** (hides, pin, mode, `claimed`) while the claim is not ended,
+  `now() < effects_until`, and `claims_mode` is not `off`. **Its powers** need `active` and
+  `now() < confirmed_until`. These are conditions in every query that uses them (the hide join
+  goes through the claim's row), so a late job changes nothing (§2.5).
+- **A hidden top-level comment its author then deletes** stays in the hidden list as "Deleted
+  comment" with its replies, exactly as it would in the thread. One that Plain removes, or
+  whose author is banned, takes its sub-thread out everywhere, as today. So hiding first and
+  deleting after never makes replies vanish without a trace.
 - `read`, `replies`, `get` and the index leave hidden comments out. `read` adds `hidden_count`:
   the entries the hidden list would return, counted by the same visibility rule (a hidden comment
   that Plain removed, that expired or whose author is banned is not counted and not listed).
@@ -843,7 +887,7 @@ comments §5 requires.
 |---|---|---|---|
 | `POST /v1/sites/claims` | bound | `host` (a thread key; anything else `400 bad_host`) | `201` or `200` the claim: `{id, host, state, record: {type, name, full_name, value}?, provider?, problem?, expires_at?, paused_until?, other?: {value_start}, can_turn_on?}` (`record` absent for a granted claim; `name` and `provider` are filled in when the zone lookups return, the app shows the full name until then, so this route never waits on DNS). The account's open claim for the host is returned if there is one. `403 not_claimable` (public suffix, denied, name too long); `429 rate_limited` with `limit`: `daily`, `open`, `held` or `server` |
 | `GET /v1/sites/claims` | bound | | `200` `{claims}`: every claim of the account that is not ended, and those ended in the last 30 days. It names no host the account is reading |
-| `POST /v1/sites/claims/{id}/check` | bound, the claimant | | `200` the claim after one look now (or the shared answer under 60 s old). Sets `problem`: `none_yet`, `wrong_name`, `doubled_name`, `wrong_value`, `alias`, `unreadable`. `429` over the limit |
+| `POST /v1/sites/claims/{id}/check` | bound, the claimant | | `200` the claim after one look now (or the shared answer under 60 s old). Sets `problem`: `none_yet`, `wrong_name`, `doubled_name`, `wrong_value`, `alias`, `unreadable`. Over a limit: `200` with the stored answer, never an error |
 | `DELETE /v1/sites/claims/{id}` | bound, the claimant | | `204`; ends a claim that is not ended (`released`); an ended one is left as it is. A pending claim that was never looked up is deleted outright |
 | `PUT /v1/sites/claims/{id}/mode` | bound, the holder, claim active | `mode`: `open`, `slow`, `off` | `200` the claim, with `can_turn_on` (false while Plain's own switch or opt-out keeps the thread off). The same mode again changes and logs nothing. `429` over 6 changes a day |
 | `PUT` / `DELETE /v1/comments/{id}/hide` | bound, the holder of the comment's host, claim active | | `200` `{hidden, hidden_count}`; repeats change nothing. The holder check comes first: `403 forbidden` for anyone else, whatever the comment's state. Then only a `visible` comment can be hidden (`404` otherwise: a holder learns no more about a missing comment than a reader does). Hiding the pinned comment unpins it |
@@ -964,7 +1008,7 @@ Plain to turn Site Comments off for the site."):
 > - Claiming a site lets you hide comments, pin one, slow the thread or turn it off. It does not
 >   make the comments yours: they stay public comments from people who use Plain, and Plain
 >   decides what is removed.
-> - Do not use these controls to harass anyone or to pass as a site you do not speak for. Plain
+> - Do not use these controls to harass anyone. Plain
 >   may end a claim at any time.
 > - You still write to Plain's rules, and your comments can be reported like anyone's.
 
@@ -998,25 +1042,25 @@ the owner can hide a comment; Report still goes to Plain."
 | 6 | A wildcard TXT | No effect: only the exact value counts, and it is for one host |
 | 7 | A shared DNS service where anyone adds names under one domain | The service's name and everything under it is on the denied list, or the name is a public suffix. A service not yet on the list is the same exposure ACME has; found cases go on the list, which ends their claims |
 | 8 | Poison or hijack the path of one resolver | Fails: two must agree. Signed zones fail closed at all three |
-| 9 | Hijack the site's name servers' addresses for a while (BGP) | Can win a claim while it lasts. The first check after the record's TTL (a day at most) and the daily checks end it; what it did is undone. Not defended further |
+| 9 | Hijack the site's name servers' addresses for a while (BGP) | Can win a claim while it lasts. The checks 1 and 13 hours after activation and the daily checks end it; what it did is undone. Not defended further |
 | 10 | Temporary access to the zone (a contractor, a stolen login) | Holds the claim while the record stays. The thread says the site is claimed and the record is in the zone. The owner deletes it. Out of scope to prevent |
-| 11 | A former employee's account holds the claim | The company deletes the record: paused within about two days (§2.6). A colleague's record replaces it in a day |
-| 12 | The domain expires and someone else registers it | The old record is not in the new zone: paused within about two days, ended 7 days later, or replaced 24 h after the new owner's record is confirmed |
+| 11 | A former employee's account holds the claim | The company deletes the record: paused usually within a day and a half (§2.6). A colleague's record replaces it in a day |
+| 12 | The domain expires and someone else registers it | The old record is not in the new zone: paused usually within a day and a half, ended 7 days after the last confirmation, or replaced 24 h after the new owner's record is confirmed |
 | 13 | The domain is sold with its zone file intact | The old holder stays until the new owner deletes the record. The thread says it is claimed; the claim screen tells the new owner what to delete |
-| 14 | Keep powers after losing the domain by making DNS fail, by a long cache, by one friendly resolver, or because Plain's job is late | The lease: powers need a confirmation by two resolvers in the last 72 hours, checked by the clock on every use. A record with a TTL over a day is not accepted. One resolver alone renews nothing |
-| 15 | Keep a thread off or comments hidden after losing the domain | At most 7 days (the pause), 1 day once the new owner claims. Then undone |
+| 14 | Keep powers after losing the domain by making DNS fail, by a long cache, by one friendly resolver, or because Plain's job is late | The lease: powers need a confirmation by two resolvers in the last 72 hours, checked by the clock on every use. One resolver alone renews nothing. Settings have their own clock, 7 days from the last confirmation |
+| 15 | Keep a thread off or comments hidden after losing the domain | At most 7 days after the last confirmation (about 7.5 after the deletion), 1 day once the new owner's record is confirmed. Then undone, and never applied again |
 | 16 | An owner hides all criticism | Possible, and shown: the count on the first screen, every comment a tap away |
 | 17 | An owner pins a scam link | Reportable; Plain removes and can revoke. Links follow the same rules as everyone's (2 links, blocked hosts, no links in the first week). The owner has no mark to lend a comment weight |
-| 18 | An owner learns who a commenter or reporter is | Nothing in any answer goes beyond what a signed-out reader gets. No report data in version 1; the later filter never shows reporter, note or count |
+| 18 | An owner learns who a commenter or reporter is | Nothing in any answer goes beyond what a signed-out reader gets. No report data reaches an owner, in any version (§3.2) |
 | 19 | An owner targets one person | Hide All (later) only demotes. Harassment is rule 3: Plain revokes the claim, and that account cannot claim the host again |
 | 20 | Hide and unhide in a loop to make noise or load | 120 actions an hour per claim; no push is sent for a hide |
 | 21 | Make the server look up a great many names | 3 starts a day per account, 5 open; one check per host whatever the number of claimants; 1,000,000 requests a day for the whole server; held claims' checks go first; new claims refused before the held ones outgrow the budget; every owner action and mode change is limited, and the log is capped and expires |
 | 22 | Make the server connect somewhere it should not | It connects to three fixed resolver names only. The answers are data, never followed |
-| 23 | Slow name servers to tie up the job | 3 s per request, 8 checks at once, 200 hosts a tick; a slow host is `broken` and waits an hour |
+| 23 | Slow name servers to tie up the job | 3 s per request; separate lanes for held and pending hosts; one check per zone (or registrable domain) at a time; a `broken` host waits 15 to 90 minutes, at most 4 retries a day |
 | 24 | Fill a host with waiting claims to block the real owner | Waiting claims block nobody: the holder is whoever's record stands when the other's is gone. A waiting claim needs a record in the zone, so only the zone's writer can make one |
 | 25 | Learn who is trying to claim a site | Pending and waiting claims are not public, and the record names nobody |
 | 26 | Steal the holder's Plain account | The thief holds the claim. Passkeys and Sign in with Apple; the record's removal ends it from the site's side |
-| 27 | Plain's database is read | Tokens are public values; nothing secret is stored for claims |
+| 27 | Plain's database is read | Tokens are public values. The link between an account and a site is the one private thing the claim tables hold (§3.5); it is protected as the rest of the database is, and cleared at Delete Account |
 | 28 | A reader or another client learns which account owns a site | No answer, push, record or screen carries it (§3.5's table). Left: a guess from an owner pinning or protecting their own comment |
 
 **Out of scope, on purpose:**
@@ -1036,11 +1080,21 @@ the owner can hide a comment; Report still goes to Plain."
 **The rule for every step: the server goes first, behind a switch, and an app that is already
 on someone's phone never sees a difference.**
 
+- **Each power has its own switch too**: `settings.claims_powers`, a set of `hide`, `mode`,
+  `pin`, empty at first. A power's routes answer `404` and its effect is not applied until it
+  is in the set; accounts in `moderators` can use it before, to test in production. So a
+  server step never needs `claims_mode` turned back from `on`.
 - **The switch** is `settings.claims_mode`, next to `comments_mode`: `off` (the default the
   migration sets), `staff`, `on`. `plain-server claims mode off|staff|on` changes it.
-  - `off`: every claim route answers `404 not_found`, the job takes no host, `read` and the
-    other comment routes answer byte for byte as today, and stored claims apply nothing (no
-    hide, no pin, no mode). Turning the switch off is the kill switch for the whole feature.
+  - `off`: every route this design adds answers `404 not_found` (claims, hide, pin, the hidden
+    list, `replies` with `hidden`, one-tap links and their return page), `read` and the other
+    comment routes answer byte for byte as today, and stored claims apply nothing (no hide, no
+    pin, no mode, no `claimed`). The job keeps checking held claims quietly (no pushes, nobody
+    new becomes active) so that leases are not all dead when the switch goes back on. The mode
+    is read again in the transaction that applies a check and before a push is sent. An opt-out
+    that a claim adopted (§2.7) counts again. A shipped app shows the claim screen's "Plain
+    can't take new sites right now." A one-tap link already handed out cannot be called back;
+    its value dies in 30 minutes (§8.5). Turning the switch off is the kill switch.
   - `staff`: only accounts in `moderators` may start a claim. Everything else as `on`.
   - `on`: for everyone.
 - **Old builds keep working at every step**, by three rules the tests hold:
@@ -1049,25 +1103,26 @@ on someone's phone never sees a difference.**
      (the existing fixtures `comment-read-response.json` and `comment-one-response.json` must
      still decode, and a recorded 1.0 request must get today's answer with the switch `off`).
   2. New behaviour is given only to a build that says it understands it. The `Plain-Client`
-     version a build sends decides: below the version that ships step 5, hidden comments stay in
-     the thread; no build ever gets a mode or an error code it does not already know (an owner's
+     version a build sends decides, **one version per capability** (hidden view: the build of
+     step 7; pin: the build of step 9; never "the build of step 5 and later"): a build without
+     the hidden view keeps hidden comments in the thread; no build ever gets a mode or an error code it does not already know (an owner's
      Off is `opted_out`, Slow is `slow`).
   3. The server step lands, runs in production with the switch at `off`, then at `staff`, before
      the app step that uses it ships.
 
 | # | Step | Where | Switch when it lands | An old build sees | Tests (failing first where practical) |
 |---|---|---|---|---|---|
-| 1 | **Rules, pure.** Claimable hosts (public suffix, denied list, length), the record's name, the value's format, the answer classifier (§2.3, §2.5) | Server | none needed: no route | Nothing | Vectors: every "none" host of comments §4, `co.uk`, `github.io`, `alice.github.io`, a denied host and one under it, 247 bytes; joined and quoted TXT; CNAME and DNAME; mixed-case owner names; truncation; 17 records; 5 KB; TTL over a day |
+| 1 | **Rules, pure.** Claimable hosts (public suffix, denied list, length), the record's name, the value's format, the answer classifier (§2.3, §2.5) | Server | none needed: no route | Nothing | Vectors: every "none" host of comments §4, `co.uk`, `github.io`, `alice.github.io`, a denied host and one under it, 247 bytes; joined and quoted TXT; CNAME and DNAME; mixed-case owner names; truncation; 17 records; 5 KB; `alice.github.io` and `x.substack.com` refused |
 | 2 | **The resolver client and the check.** DoH wire format to three resolvers behind an interface; majority; lanes and budgets | Server | none needed. `plain-server claims probe <host>` prints the three answers | Nothing | A fake resolver: every row of §2.5's tables, timeouts, `429` back-off, one liar among three, one refusing among three, each budget and lane full. One live test against `plainbrowser.com`, run by hand, never in CI |
 | 3 | **Claims on the server.** The migration (additive; `claims_mode` = `off`), the claim routes, the job, the state machine, the lease, the log, pushes, `plain-server claims …`, Delete Account and ban | Server | `off`, then `staff`: Plain claims `plainbrowser.com` with `curl` | Nothing: no field is added to any comment answer yet | Each state move and each refused one; two claimants in every order; `replace_after`; pause and resume with the same token; a dead token never works again; the lease by the clock with the job stopped; one `found` among three renews nothing; a waiting claim that lost its record is never promoted; `deny` ends every claim and blocks activation; a revoked account is refused; two checks of one host never interleave; every limit of §2.5 at and over; Delete Account clears the account from claim, log and hides; **with the switch `off`, every route is `404` and `read` is byte-identical** |
 | 4 | **`read` says a thread is claimed.** `claimed` on the first page, for builds that know it | Server | `staff` | Nothing (the field is not sent to it) | Old-build decoder fixtures; `claimed` only for an active claim inside its lease; **no answer of any comment or claim route to another account contains the holder's account id or handle (a test that greps every response fixture for them)**; the read answer is byte-identical for the holder and a stranger |
 | 5 | **The claim in the app.** The header menu, the claim screen, its states and failure lines, Send to Someone, the Passport's Sites row, the `/site#` link and the page behind it, the claimed first line | App | `staff` until the build is in TestFlight, then `on` | Nothing new; a claimed thread reads as an unclaimed one | `ControlRules` and `SiteCommentRules` rows; a scripted client for every line of §4.3 and §4.4; nothing is looked up before the Value is copied; closing before that deletes the claim; signed out, then sign-in and cancel; `matrix.sh --quick` on the rows of comments §14 with the record on screen (SE, large text); VoiceOver order |
-| 6 | **Hide, on the server.** The hides table, the visibility clause, `hidden_count`, the hidden list, `replies` with `hidden`, the hide routes | Server | `staff`; the routes work, no shipped build calls them | The whole thread, nothing hidden (rule 2) | Hidden roots and replies leave `read`, `replies`, `get` and the index for a new build and stay for an old one; the shown count subtracts and the stored one never moves, through ban, unban and delete; `one` flags them; replies, likes and reports work on hidden comments; a non-holder, a paused claim, a waiting claim and an expired lease are refused; ending a claim returns every comment and takes no comment lock (a hide racing an end, 1,000 times); Plain's hold, remove and ban still win |
+| 6 | **Hide, on the server.** The hides table, the visibility clause, `hidden_count`, the hidden list, `replies` with `hidden`, the hide routes | Server | `on`; power `hide` not in `claims_powers` (staff only), then in | The whole thread, nothing hidden (rule 2) | Hidden roots and replies leave `read`, `replies`, `get` and the index for a new build and stay for an old one; the shown count subtracts and the stored one never moves, through ban, unban and delete; `one` flags them; replies, likes and reports work on hidden comments; a non-holder, a paused claim, a waiting claim and an expired lease are refused; ending a claim returns every comment and takes no comment lock (a hide racing an end, 1,000 times); Plain's hold, remove and ban still win |
 | 7 | **Hide, in the app.** Hide and Unhide, the hidden row and view | App | `on` | Unchanged | The row's count, the view, replies inside it, the motion, Reduce Motion, the matrix rows |
 | 8 | **Off and Slow, self-service.** `owner_mode`, the precedence below Plain's switches, `can_turn_on`, `claims adopt-optout`; then Slow Mode, Turn Off and Turn On Comments in the app; the support page and the terms and privacy text of §5.7 | Server, then app | `on` | An owner's Off as `opted_out`, Slow as `slow`: both known to it | Every combination of Plain's and the owner's modes; Plain's answer wins when both closed; a claim never touches `comment_optouts`; no Turn On button under Plain's Off; paused keeps the mode until `effects_until`, ended opens it; 6 changes a day |
 | 9 | **Pin.** Server, then app | Server, then app | `on` | The pinned comment in its normal place | Pin moves with unpin, hide, removal, expiry and the claim's end; never a hidden or removed comment; left out of `comments` only for a build that draws the pin |
 | 10 | **The provider's name and its door** (§8 phase 1): the claim sentence names the DNS provider and Open GoDaddy opens its DNS page in a tab. One NS lookup through the same resolvers, kept on the host's row; the table of names and links lives on the server | Server, then app | `on` | Nothing | The table's vectors; unknown falls back; a link is only ever one of the table's fixed `https` addresses |
-| 10b | **One-tap add** (§8 phase 2): Domain Connect at the providers that took Plain's template, Porkbun's DNS Connect | Server (signing, the table), then app | Per provider, in the table | Nothing | §8.7's tests |
+| 10b | **One-tap add** (§8 phase 2): Domain Connect at the providers that took Plain's template | Server (signing, the table), then app | Per provider, in the table | Nothing | §8.7's tests |
 | 11 | Later, each only if owners ask: Hide All from a person; co-moderators; handing a claim to a colleague with its settings; the file proof (§2.4), which the owner decided against for now | | | | |
 
 Steps 1 to 4 and 6 are server only and can land before any design work on the app. Steps 5 and
@@ -1204,12 +1259,12 @@ is fixed without an app release.
 | Dangling and expired domains, delegated subdomains, shared hosts | Unchanged by any easy path (§2.1, §6): the proof is still the record at `_plain.<host>`, read by the server |
 | A token reused | Never: one per account and host, dead when the claim ends (§2.3). A one-tap link carries a token the server made; the template cannot carry anything else |
 | An integration used to claim without control | It cannot: an integration never tells the server "verified". Only a person signed in at the DNS provider, with the right to edit that zone, can approve the write; then the server reads DNS as always |
-| **The one-tap phishing link** | The real new risk (§8.1): an attacker starts a claim for a victim's site, takes the signed link out of his own app and sends it to the site's admin. Manual DNS has the same attack (§6, row 2) with more friction. Kept small: the provider's page names Plain and shows the record; the link is made only for a claim that exists and is **dead after 10 minutes** (`state` is a one-time value kept on the claim; Plain's return page counts a return only for a live `state`, and the server refuses to make a new link for a claim more than 6 times a day); the template is signed, so nobody else can make links in Plain's name; Plain's owner gets the push for every new claim; everything a claim did is undone when it is revoked. A link cannot be bound to the person who taps Connect: Domain Connect has no such thing. **Stated, not solved** |
+| **The one-tap phishing link** | The real new risk (§8.1): an attacker starts a claim for a victim's site, takes the signed link out of his own app and sends it to the site's admin. Manual DNS has the same attack (§6, row 2) with more friction. A signed Domain Connect link has no expiry of its own and the provider writes before it returns, so nothing on Plain's return page can stop a late tap (review round 2). Therefore **each one-tap link carries its own value** (`easy_value`, a fresh token), and the server accepts that value as proof only if two resolvers confirm it within **30 minutes** of the link being made (a provider's own write shows in seconds). After that the value matches nothing, for ever: a link tapped the next day adds a dead record. Also: 6 links a day per claim; the provider's page names Plain and shows the record; the template is signed, so nobody else makes links in Plain's name; Plain's owner gets the push for every new claim; everything a claim did is undone when it is revoked. Within the 30 minutes a link cannot be bound to the person who taps Connect: Domain Connect has no such thing. **Narrowed, not solved** |
 | The signing key | One RSA key in the server's secrets; the public half in a TXT record under `plainbrowser.com`. A stolen key lets someone make consent links for `_plain` records, nothing else: no claim is won without the server's own token. Rotated by publishing a second key name |
 | `_domainconnect` pointing somewhere bad | The server **never fetches a provider's settings** from a host that DNS names: that would be a request to an address a stranger chose (§2.5). It only reads the TXT through the resolvers and compares it with its own table; the flow's address always comes from the table |
 | The web flow in the app | `ASWebAuthenticationSession`, never a web view of Plain's own (RFC 8252: an app "MUST NOT use embedded user-agents", [RFC](https://www.rfc-editor.org/rfc/rfc8252) [V]), so the provider's sign-in happens where Plain cannot read it. The return is an `https` callback on `plainbrowser.com` ([Apple](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback) [V]) with the `state`. The app treats the callback as untrusted: it carries no token, changes no state, and only makes the app ask the server to look. No OAuth code exists in this flow, so there is nothing for PKCE to protect |
 | Who learns the owner | Nobody new (§3.5). The provider learns that its customer added a Plain record, which the zone shows anyway; the link names no account |
-| Other TXT records at `_plain` | The template adds beside them (`txtConflictMatchingMode` `None`): a tap on Connect never deletes another account's record. Removing a rival's record stays a deliberate act in the DNS panel (§2.6) |
+| Other TXT records at `_plain` | The template adds beside them (`txtConflictMatchingMode` `None` and `multiInstance` true, so a provider that tracks applied templates does not replace an earlier instance): a tap on Connect never deletes another account's record. A provider is turned on only after two accounts applied the template to one test zone in turn and both records stood. Removing a rival's record stays a deliberate act in the DNS panel (§2.6) |
 
 ### 8.6 The flow for Plain
 
@@ -1235,7 +1290,8 @@ Add this record at Cloudflare.
 - **The provider is found, never asked**: from the zone's name servers and its `_domainconnect`
   record, through the same resolvers, by the job (§5.4). Until it is known, and when it is
   unknown, the sentence is "Add this record where nytimes.com's domain is managed."
-- **Add It at Cloudflare** (only where one-tap exists for that zone) opens the provider's own
+- **Add It at Cloudflare** (only where one-tap exists for that zone; opening it starts the
+  looking, as copying the Value does) opens the provider's own
   page in a system sign-in sheet. Connect there, the sheet closes, and the status line is
   already looking. Cancel there: the sheet closes, nothing else happens. No "Verify", no
   "Done" to press.
@@ -1245,18 +1301,21 @@ Add this record at Cloudflare.
 - The rows stay on every path: they are the truth of what gets added, and the way for anyone
   whose provider has no button.
 - **State is motion**, as §4.3: the spinner, then the checkmark drawn. The status line's words
-  are §4.4's. New ones: "Cloudflare didn't add the record." (the person came back from the
-  sheet and 5 minutes of looking found nothing), and for a provider that refused the request,
-  the same line; the rows are right there.
+  are §4.4's. New ones: none: after a one-tap flow the line is "Waiting for the record." like any other, since a
+  record that is late and a provider that refused look the same from outside; the rows are
+  right there.
 - Strings added: "Add It at Cloudflare" (the provider's name), "Open Cloudflare", "Add this
-  record at Cloudflare.", "Cloudflare didn't add the record."
+  record at Cloudflare.", and one path line per provider from the server's table, under the
+  sentence, footnote, ink secondary ("Domains, nytimes.com, DNS, Add New Record"): the taps
+  between the provider's front page and the field, since Open GoDaddy lands on a list of
+  domains.
 
 ### 8.7 Phases and cost
 
 | Phase | What | Cost | Tests |
 |---|---|---|---|
 | **1** (step 10) | Manual, made easy: the provider named from the name servers; its DNS page one tap away, in a tab; copy rows; looking with no button; each mistake named (§4.4, plus the TTL and wrong-provider cases) | **$0.** One more lookup per new claim | The table's vectors; every link in it is a fixed `https` address and nothing from DNS is ever opened or fetched; unknown falls back |
-| **2** (step 10b) | One-tap: Plain's template merged; Cloudflare first, GoDaddy when it answers, Porkbun's DNS Connect, others as they reply. Per provider, a row in the server's table turns it on; `claims easy <provider> on\|off` turns it off at once | **$0** in fees. An RSA key, a TXT record, a logo, some emails and waiting | The signature against the spec's vectors and Cloudflare's rule (`sig` last); a link only for the claimant's own live claim, 6 a day, `state` single-use and dead after 10 minutes; the callback with a wrong, used or old `state` does nothing; **a "success" callback with no record in DNS leaves the claim pending**; the template's data can only be `plain-site=` and 32 base32 characters; no route ever stores or returns a provider credential; one-tap off for a provider leaves the manual path whole |
+| **2** (step 10b) | One-tap: Plain's template merged; Cloudflare first, GoDaddy when it answers, others as they reply. Porkbun's own DNS Connect is **not** in this phase: it is a different mechanism (a signed request listing records, which can replace records and removes a conflicting CNAME), and needs its own short design first: one TXT only, no replace, a 30-minute value, its own secret, a fixed return address. Per provider, a row in the server's table turns it on; `claims easy <provider> on\|off` turns it off at once | **$0** in fees. An RSA key, a TXT record, a logo, some emails and waiting | The signature against the spec's vectors and Cloudflare's rule (`sig` last); a link only for the claimant's own live claim, 6 a day; **a link's value confirmed 31 minutes after it was made proves nothing**; `multiInstance`: two accounts apply the template to one test zone and both records stand; the callback changes no state whatever it carries; **a "success" callback with no record in DNS leaves the claim pending**; the template's data can only be `plain-site=` and 32 base32 characters; no route ever stores or returns a provider credential; one-tap off for a provider leaves the manual path whole |
 | **3** | A paid wrapper, only if phase 2's numbers show many claims abandoned at providers with no button, and only one that never takes the person's DNS login | $0 to $29 a month (DoDomain today); Entri is out at any price | |
 
 Old builds see none of it: the claim screen is new with step 5, and each addition here is a
@@ -1272,7 +1331,7 @@ All five as recommended, and a sixth of his own.
 | 1 | Can a site owner make a comment disappear, or only move it one tap away? | **One tap away** ("3 Hidden by nytimes.com"). Only Plain removes |
 | 2 | DNS only, or also a file on the site? | **The DNS record only.** §2.4's file stays unbuilt |
 | 3 | One claim per thread, or one per domain covering its subdomains? | **One per thread** |
-| 4 | When the record disappears: how long before the claim is lost? | **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days**, 1 day if someone else has proven the site |
+| 4 | When the record disappears: how long before the claim is lost? | **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days**, 1 day if someone else has proven the site. (Written down in §2.5 as two clocks: the 7 days run from the last time the record was confirmed) |
 | 5 | Does Plain approve claims first? | **No.** A push per new claim, and `claims revoke` |
 | 6 | Is the owner shown? (owner, 2026-12-09, unasked: "the site comments should show no indication of who the owner is, ever") | **Never.** No mark, no handle, no field. Acts are the site's. §3.5 |
 
@@ -1356,6 +1415,10 @@ should check them.
 - Send to Someone lacked the full name and the date; no page for a reader without Plain. Added.
 - The file fetch's address rules named too few ranges. Now: IANA's special-purpose registries.
 
+**Round 1 fixes changed again in round 2** (below): the TTL rule is gone; the lease is now two
+clocks; Quad9's unfiltered service replaced its filtered one; an unused claim is deleted after a
+day, not when the screen closes.
+
 **Rejected, and why:**
 
 - *Accept only TTLs of an hour or less* (Neon). Some panels fix the TTL above an hour, and their
@@ -1375,3 +1438,83 @@ should check them.
 - *Stopping temporary DNS access, a stolen DNS login, or a routing hijack that outlasts the
   TTL.* Out of scope (§6): whoever writes the zone runs the site. The design bounds the harm:
   every power is undoable, shown and logged.
+
+### Round 2 (2026-12-09)
+
+On the fixed design plus what was new: the owner's decisions (nobody learns the owner), §8
+(the easy DNS step), the switch and the limits table. Same two reviewers, in parallel, with
+the brief widened to "find any way a reader or another client learns which account owns a
+site" and "find where an easy path weakens the proof, leaks a token, or lets someone claim a
+site they do not control". Codex: 16 blocking, 4 minor. Neon: 19 findings. Fixed in the text
+above; **these fixes were not reviewed again** (two rounds done; the build's code reviews hold
+them).
+
+**Found by both, fixed:**
+
+- A signed one-tap link never expires and the provider writes before it returns, so "dead
+  after 10 minutes" was false. Now each link has its own value that proves anything only for
+  30 minutes.
+- The version gate said "step 5" where the hidden view ships in step 7: a build in between
+  would have lost comments. Now one version per capability, and one switch per power.
+- A lease that ran out dropped the settings, and the pause then brought them back. Now two
+  clocks, both set only by a confirmation; settings never return once theirs ran out.
+  `replace_after` is set once and not moved by rivals coming and going.
+- A granted claim could not be replaced or lapse. Now a rival's confirmation alone starts its
+  24 hours.
+- `off` did not cover the hide, pin and hidden routes, in-flight checks or an adopted opt-out,
+  and would have let every lease die. Now it covers every new route, is read again when a
+  check is applied, the opt-out row is kept, and the job keeps renewing quietly.
+- "No lookup before the copy" clashed with showing the provider and the short name first. Now
+  the zone and provider lookups run at once; only the look for the record waits.
+- "Look now" answered `429` in one place and a stored answer in another, and its 6 an hour was
+  used up by the screen's own looks. Now 20, and always the stored answer.
+- Porkbun's DNS Connect was planned under Domain Connect's rules. Now out of phase 2 until it
+  has its own design.
+- Leftovers: "name the holder in public", the "later filter", 200 hosts a tick, "pass as a
+  site". Removed.
+
+**Codex only, fixed:**
+
+- `txtConflictMatchingMode` alone does not stop a provider replacing an earlier instance of
+  the template. Now `multiInstance` too, and a two-account test before a provider is on.
+- The "3 days from deletion" promise ignored caches. Now stated from the last confirmation,
+  and from the deletion with the cache added.
+- Denying a parent did not end claims under it; the cap of 20 was not checked at activation;
+  many claimants on one host meant one unbounded transaction. Fixed.
+- The budget could not carry 200,000 hosts through a resolver outage. Now 150,000, 4 retries
+  a day per host, 16 places.
+- Send to Someone through any messenger tells the recipient who sent it. Now said plainly.
+
+**Neon only, fixed:**
+
+- An SOA lookup on a subdomain that is a CNAME returns the hosting company's zone. Now the
+  zone is the longest parent with its own SOA, inside the host's registrable domain.
+- A resolver reports the time left in its cache, not the zone's TTL, so the TTL rule could
+  not be enforced. Dropped; the re-checks at 1 and 13 hours and the lease do its work.
+- `alice.github.io` and `x.substack.com` were accepted and would wait a week. Now refused.
+- A hidden comment then deleted took its replies out of both lists. Now it stays in the
+  hidden list as "Deleted comment".
+- Closing the screen deleted a claim whose value had been typed into a laptop. Now 24 hours.
+- Slow name servers with an unknown zone could fill the pending lane; strangers' subdomains
+  could use up the host count. Now grouped by registrable domain, with a pending cap.
+- A database leak does expose who owns what; a ban or deletion can be timed against a thread;
+  a co-moderator invitation tells the invited. Now stated in §3.5 and §6.
+- `revoke --account` did not bar the account; one check must move the holder too; the schema
+  lacked `problem` and the budget's table; `_plain.www`; a paused claim's screen did not look.
+  Fixed.
+
+**Rejected, and why:**
+
+- *Keep a report path to comments while an owner has the thread off* (Codex). It is today's
+  opt-out exactly: a closed thread shows nothing, so there is nothing to report, and comments
+  expire in it as they do now. "Everything is undone" means the owner's settings, not time.
+- *A cap on unfinished claims per host* (Codex's alternative). Strangers could fill it and
+  lock the real owner out; batches bound the work instead.
+- *A provider-enforced expiry before any one-tap provider is turned on* (Codex). Domain
+  Connect has none to offer; the 30-minute value gives the same result from Plain's side.
+- *A step-by-step walkthrough per provider* (Codex). One path line from the server's table,
+  not a tutorial: Plain does not ship screens of instructions that go stale with every
+  provider redesign.
+- *Defer every unverified [M] provider pattern out of the design* (Neon). They are marked, and
+  the table is server data checked when built.
+

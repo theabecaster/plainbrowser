@@ -419,7 +419,7 @@ public actor SyncCoordinator {
             } else {
                 transport?.addPending(zoneSaves: [id.zoneID], zoneDeletes: [])
                 if let (_, database) = await database(for: id.zoneID) {
-                    do { try await database.markEverythingForSync(now: now()) } catch { WriteFailures.note("sync.markEverything", error) }
+                    await markEverything(database, zone: id.zoneID)
                 }
                 await pushOutbox()
             }
@@ -556,9 +556,26 @@ public actor SyncCoordinator {
         for zone in zones {
             guard let profile = SyncZone.profileID(of: zone), profiles.contains(profile) else { continue }
             transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
-            if let (_, database) = await database(for: zone) { do { try await database.markEverythingForSync(now: now()) } catch { WriteFailures.note("sync.markEverything", error) } }
+            if let (_, database) = await database(for: zone) { await markEverything(database, zone: zone) }
         }
         await pushOutbox()
+    }
+
+    /// Everything in `database` goes up again (a zone lost or reset in iCloud). Not stored, it is
+    /// tried again after a rest (`storeWriteRetryDelay`) until it lands, then pushed: iCloud's
+    /// copy is never left without the data this device holds.
+    private func markEverything(_ database: AppDatabase, zone: CKRecordZone.ID) async {
+        do {
+            try await database.markEverythingForSync(now: now())
+        } catch {
+            WriteFailures.note("sync.markEverything", error)
+            Task {
+                try? await Task.sleep(for: FixedChoices.storeWriteRetryDelay)
+                guard await self.isRunning, let (_, database) = await self.database(for: zone) else { return }
+                await self.markEverything(database, zone: zone)
+                await self.pushOutbox()
+            }
+        }
     }
 
     /// A zone was deleted in iCloud. A profile's zone: the profile was deleted on another device.
@@ -571,7 +588,7 @@ public actor SyncCoordinator {
             return
         }
         transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
-        if let (_, database) = await database(for: zone) { do { try await database.markEverythingForSync(now: now()) } catch { WriteFailures.note("sync.markEverything", error) } }
+        if let (_, database) = await database(for: zone) { await markEverything(database, zone: zone) }
         await pushOutbox()
     }
 
@@ -598,7 +615,7 @@ public actor SyncCoordinator {
     /// from this device (the local copy is the user's only one).
     public func encryptedDataReset(_ zone: CKRecordZone.ID) async {
         transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
-        if let (_, database) = await database(for: zone) { do { try await database.markEverythingForSync(now: now()) } catch { WriteFailures.note("sync.markEverything", error) } }
+        if let (_, database) = await database(for: zone) { await markEverything(database, zone: zone) }
         await pushOutbox()
     }
 

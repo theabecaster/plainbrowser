@@ -55,7 +55,7 @@ final class ChoiceWrites {
         guard !retryScheduled else { return }
         retryScheduled = true
         Task {
-            try? await Task.sleep(for: FixedChoices.choiceWriteRetryDelay)
+            try? await Task.sleep(for: FixedChoices.storeWriteRetryDelay)
             self.retryScheduled = false
             self.drain()
         }

@@ -39,6 +39,8 @@ final class PopupNoticeTests: XCTestCase {
         XCTAssertEqual(open.label, "Open")
         XCTAssertTrue(app.staticTexts["Pop-up blocked"].exists)
         XCTAssertFalse(app.webViews.staticTexts["Popped Page"].exists, "nothing opened by itself")
+        // The toast fades in over a few frames; the shot is of it at rest
+        pause(0.5)
         attachEveryScreen("p1-notice")
 
         open.tap()

@@ -102,35 +102,9 @@ enum PopupWatch {
             if (!text.trim()) return null;
             try { return new URLType(text, document.baseURI).href; } catch (e) { return null; }
           };
-          // `noopener` or `noreferrer` as window.open reads them (the HTML standard's tokenizer:
-          // separators are ASCII whitespace, = and ,; a boolean is on when empty, yes, true or a
-          // nonzero integer), as HeldPopup.protections reads them too.
-          const severs = (features) => {
-            const sep = (c) => c === '=' || c === ',' || c === ' ' || c === '\\t' || c === '\\n' || c === '\\f' || c === '\\r';
-            const tokens = {};
-            let i = 0;
-            while (i < features.length) {
-              while (i < features.length && sep(features[i])) i++;
-              let name = '';
-              while (i < features.length && !sep(features[i])) name += features[i++];
-              while (i < features.length && features[i] !== '=') { if (features[i] === ',' || !sep(features[i])) break; i++; }
-              let value = '';
-              if (i < features.length && sep(features[i])) {
-                while (i < features.length && sep(features[i])) { if (features[i] === ',') break; i++; }
-                while (i < features.length && !sep(features[i])) value += features[i++];
-              }
-              if (name) tokens[name.toLowerCase()] = value.toLowerCase();
-            }
-            // ASCII whitespace, a sign, ASCII digits; any digit but 0 is on (a number too large for
-            // WebKit's int reads as on: a replay never drops a protection).
-            const on = (v) => {
-              if (v === undefined) return false;
-              if (v === '' || v === 'yes' || v === 'true') return true;
-              const match = /^[ \\t\\n\\f\\r]*[-+]?([0-9]*)/.exec(v);
-              return /[1-9]/.test(match ? match[1] : '');
-            };
-            return on(tokens.noopener) || on(tokens.noreferrer);
-          };
+          // The plain substring rule HeldPopup.protections uses: a call naming noopener or
+          // noreferrer anywhere may return null although it opened.
+          const severs = (features) => /noopener|noreferrer/i.test(features);
           const wrapped = { open(...args) {
             const active = tapped();
             // Read once, before the call, as the browser reads them.
@@ -164,67 +138,15 @@ struct HeldPopup {
     /// The same origin as an address, for its site.
     var origin: URL? { URL(string: originText) }
 
-    /// The longest feature string read; a longer one keeps both protections, as if it named them.
-    static let featuresReadLimit = 4_096
-
-    /// An origin as `location.origin` spells it: "https://example.com", "http://[::1]:8080";
-    /// "null" for an opaque one (a sandboxed frame), which no document matches.
-    static func originText(of origin: WKSecurityOrigin) -> String {
-        guard !origin.host.isEmpty, !origin.protocol.isEmpty else { return "null" }
-        let host = origin.host.contains(":") ? "[\(origin.host)]" : origin.host
-        return "\(origin.protocol)://\(host)" + (origin.port == 0 ? "" : ":\(origin.port)")
-    }
-
-    /// `noopener` and/or `noreferrer`, as `window.open` reads them from `features`: the HTML
-    /// standard's "tokenize the features argument" (separators are ASCII whitespace, `=` and
-    /// `,`), each read as a boolean feature (empty, `yes`, `true` or a nonzero integer is on),
-    /// as WebKit's `WindowFeatures.cpp` does.
+    /// `noopener` and/or `noreferrer` for the replay, by a plain substring rule: a features
+    /// string that contains `noopener` or `noreferrer` anywhere, in any case, opens without an
+    /// opener, and `noreferrer` also without a referrer; otherwise the opener is kept. No
+    /// tokenizing and no values: a replay can never lose a protection the page asked for. Odd
+    /// strings such as `noopener=0` are over-protected (docs/decisions.md, "Pop-ups").
     static func protections(in features: String) -> String {
-        guard features.utf16.count <= featuresReadLimit else { return "noopener,noreferrer" }
-        let tokens = tokenized(features)
-        let opener = tokens["noopener"].map(isOn) ?? false
-        let referrer = tokens["noreferrer"].map(isOn) ?? false
-        // `noreferrer` implies `noopener`, as in the HTML standard.
+        let opener = features.range(of: "noopener", options: .caseInsensitive) != nil
+        let referrer = features.range(of: "noreferrer", options: .caseInsensitive) != nil
         return [opener || referrer ? "noopener" : nil, referrer ? "noreferrer" : nil].compactMap(\.self).joined(separator: ",")
-    }
-
-    /// The standard's tokenizer: name to value, ASCII-lowercased; a later name wins.
-    static func tokenized(_ features: String) -> [String: String] {
-        let text = Array(features.unicodeScalars)
-        func isSeparator(_ c: Unicode.Scalar) -> Bool { c == "=" || c == "," || [" ", "\t", "\n", "\u{0C}", "\r"].contains(c) }
-        var tokens: [String: String] = [:]
-        var i = 0
-        while i < text.count {
-            while i < text.count, isSeparator(text[i]) { i += 1 }
-            var name = ""
-            while i < text.count, !isSeparator(text[i]) { name.unicodeScalars.append(text[i]); i += 1 }
-            while i < text.count, text[i] != "=" {
-                if text[i] == "," || !isSeparator(text[i]) { break }
-                i += 1
-            }
-            var value = ""
-            if i < text.count, isSeparator(text[i]) {
-                while i < text.count, isSeparator(text[i]) {
-                    if text[i] == "," { break }
-                    i += 1
-                }
-                while i < text.count, !isSeparator(text[i]) { value.unicodeScalars.append(text[i]); i += 1 }
-            }
-            if !name.isEmpty { tokens[name.lowercased()] = value.lowercased() }
-        }
-        return tokens
-    }
-
-    /// The standard's boolean feature: empty, `yes` or `true`, else the integer it starts with
-    /// (ASCII whitespace, a sign, ASCII digits; read scalar by scalar) is not zero. A number too
-    /// large for WebKit's `int` reads as on here: a protection is never dropped by a replay.
-    static func isOn(_ value: String) -> Bool {
-        if value.isEmpty || value == "yes" || value == "true" { return true }
-        var scalars = Substring(value).unicodeScalars[...]
-        while let c = scalars.first, [" ", "\t", "\n", "\u{0C}", "\r"].contains(c) { scalars = scalars.dropFirst() }
-        if let c = scalars.first, c == "-" || c == "+" { scalars = scalars.dropFirst() }
-        let digits = scalars.prefix { $0.value >= 0x30 && $0.value <= 0x39 }
-        return digits.contains { $0 != "0" }
     }
 
     /// The frame that asked: the pop-up opens from it, so `window.opener` is the frame's window.

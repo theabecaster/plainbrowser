@@ -256,25 +256,16 @@ struct PopupTests {
         #expect(!popups.popupsAllowed(forSite: "elsewhere.example"))
     }
 
-    @Test func aPopupKeepsItsNoOpenerAndNoReferrerWhereverTheyAre() {
-        #expect(HeldPopup.protections(in: "") == "")
-        #expect(HeldPopup.protections(in: "=") == "")
-        #expect(HeldPopup.protections(in: "=noreferrer") == "noopener,noreferrer", "leading separators are skipped")
-        #expect(HeldPopup.protections(in: "noopener==1") == "noopener")
-        #expect(HeldPopup.protections(in: "noopener = yes") == "noopener")
-        #expect(HeldPopup.protections(in: "noopener=abc") == "", "not a number: off, as in WebKit")
-        #expect(HeldPopup.protections(in: "noopener=2x") == "noopener")
-        #expect(HeldPopup.protections(in: "noopener noreferrer=-0") == "noopener")
-        #expect(HeldPopup.protections(in: "noreferrer=0000000000000000001") == "noopener,noreferrer")
-        #expect(HeldPopup.protections(in: "noreferrer=1\u{0301}") == "noopener,noreferrer", "a digit before junk counts")
-        #expect(HeldPopup.protections(in: "noopener=\u{00A0}1") == "", "only ASCII whitespace is skipped")
-        #expect(HeldPopup.protections(in: "=,noopener,==") == "noopener")
+    @Test func aPopupNamingNoOpenerOrNoReferrerAnywhereKeepsThem() {
+        #expect(HeldPopup.protections(in: "") == "", "absent: the opener is kept")
         #expect(HeldPopup.protections(in: "width=200,height=100") == "")
-        #expect(HeldPopup.protections(in: "noopener") == "noopener")
-        #expect(HeldPopup.protections(in: "NoReferrer") == "noopener,noreferrer")
-        #expect(HeldPopup.protections(in: "noopener=0, noreferrer=no") == "")
-        #expect(HeldPopup.protections(in: String(repeating: "width=1,", count: 65) + "noreferrer") == "noopener,noreferrer")
-        #expect(HeldPopup.protections(in: String(repeating: "x", count: HeldPopup.featuresReadLimit + 1)) == "noopener,noreferrer")
+        #expect(HeldPopup.protections(in: "NoOpEnEr") == "noopener", "any case")
+        #expect(HeldPopup.protections(in: "NOREFERRER") == "noopener,noreferrer")
+        #expect(HeldPopup.protections(in: "width=1,=xnoreferrerx=0") == "noopener,noreferrer", "inside a longer string")
+        #expect(HeldPopup.protections(in: "noopener=0") == "noopener", "over-protective by choice")
+        #expect(HeldPopup.protections(in: String(repeating: "width=1,", count: 1_250) + "noopener") == "noopener", "a 10 kB string")
+        #expect(HeldPopup.protections(in: "größe=1,ñoopener,nöreferrer") == "", "non-ASCII lookalikes are not the words")
+        #expect(HeldPopup.protections(in: "größe=1,noreferrer") == "noopener,noreferrer", "the words beside non-ASCII text")
     }
 
     @Test func aReportOfAnotherSchemeIsIgnored() async throws {

@@ -13912,8 +13912,13 @@ Chrome say so and let the user open it. Owner approved the audit items, 2026-12-
   and no second (`mayOpenChild`); opens run one at a time, each bound to its document, and only
   while the frame still shows a document of the origin that asked (an iframe that went elsewhere
   gets nothing). It is Plain's own open, so the per-tab rate limit for pages does not apply to
-  it. Always a new window (`_blank`), whatever name the page gave; of the features only
-  `noopener` and `noreferrer` are kept, read from the whole string. If a main frame's document is
+  it. Always a new window (`_blank`), whatever name the page gave; of the page's window
+  features only two protections are kept, by a plain substring rule: if the string contains
+  `noopener` or `noreferrer` anywhere, in any case, the pop-up opens without an opener (and,
+  for `noreferrer`, without a referrer); otherwise it keeps its opener. No tokenizing and no
+  values: three review rounds in a row found a way a parser could drop a protection the page
+  asked for. The accepted trade is over-protection for odd strings: `noopener=0` or a word that
+  merely contains `noreferrer` also loses the opener. If a main frame's document is
   gone, the address opens in a new tab (never for a frame, whose sandbox Plain can't see, nor a
   blob).
 - **Allow Pop-ups per site**, remembered like the other site choices: a long press on Open

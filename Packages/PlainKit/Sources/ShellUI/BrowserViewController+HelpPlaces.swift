@@ -331,6 +331,9 @@ extension BrowserViewController: HelpPlaceOpening {
             guard let tabs = Self.findView("tabs", in: view) as? UIButton, Self.isOnScreen(tabs) else {
                 return finishPlace(.missing, generation: generation)
             }
+            // Nothing closed: no Reopen Closed Tab in the menu. The button pulses, the menu stays
+            // shut (a menu opened with nothing marked in it would only cover the page).
+            guard currentRules().menuReopenClosedTab else { return mark(tabs, place: place, generation: generation) }
             openMenu(of: tabs, marking: "menu.reopenClosedTab", place: place, generation: generation)
         default:
             if !isShowingGallery, presentGallery(source: "help") == nil {
@@ -502,6 +505,11 @@ extension BrowserViewController: HelpPlaceOpening {
             }
             try? await Task.sleep(for: .seconds(1))
             guard let self else { return }
+            // `-PlainHelpPlaceClosesTab`: a tab closed first, so Reopen Closed Tab is in the tabs menu.
+            if ProcessInfo.processInfo.arguments.contains("-PlainHelpPlaceClosesTab"), let tab = self.currentTab {
+                self.closeTab(tab, offer: .undoOnly)
+                try? await Task.sleep(for: .seconds(1))
+            }
             self.showMessages()
             try? await Task.sleep(for: .seconds(1.2 * slow))
             guard let place = HelpPlace(id: id) else { return self.noteOutcomeForTests("unknown id") }

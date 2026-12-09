@@ -22,7 +22,9 @@ struct HelpPlaceDriver {
         case "page.translate": return (["/french"], ["-PlainTestTranslator", "-PlainTranslateHintShown", "YES"])
         case "page.comments":
             return (["/long"], ["-PlainTestComments", "loaded", "-PlainTestCommentsHost", "nytimes.com"])
-        case "tabs.switcher", "tabs.private", "tabs.menu": return (["/a", "/b"], [])
+        case "tabs.switcher", "tabs.private": return (["/a", "/b"], [])
+        // A tab closed first: Reopen Closed Tab is in the menu, marked.
+        case "tabs.menu": return (["/a", "/b"], ["-PlainHelpPlaceClosesTab"])
         case "downloads": return (["/dl/attachment.txt", "/a"], [])
         default: return ([], [])
         }

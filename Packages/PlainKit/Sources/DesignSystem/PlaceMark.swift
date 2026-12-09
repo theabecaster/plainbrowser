@@ -12,7 +12,7 @@ import UIKit
 /// starts from what is on screen.
 @MainActor
 public enum PlaceMark {
-    /// Debug builds' UI tests: each mark leaves a probe beside its target (`probeIdentifier`,
+    /// Debug builds' UI tests: each mark leaves a probe on its target's window (`probeIdentifier`,
     /// value the place's id, label the target's identifier), so a test can read what was marked.
     public static var leavesProbe = false
     public static let probeIdentifier = "helpPlace.mark"
@@ -77,11 +77,7 @@ public enum PlaceMark {
     /// A place opened with nothing in it to mark (a screen, a list): the debug probe only.
     public static func noteShown(in view: UIView, place id: String) {
         guard leavesProbe else { return }
-        let anchor = UIView(frame: .zero)
-        anchor.isUserInteractionEnabled = false
-        view.addSubview(anchor)
-        leaveProbe(beside: anchor, place: id, target: "screen")
-        anchor.removeFromSuperview()
+        leaveProbe(beside: view, place: id, target: "screen")
     }
 
     // MARK: Menus
@@ -189,7 +185,8 @@ public enum PlaceMark {
     }
 
     private static func leaveProbe(beside view: UIView, place id: String, target: String?) {
-        guard leavesProbe, let parent = view.superview else { return }
+        // On the window itself: a menu or a modal surface hides its siblings from accessibility.
+        guard leavesProbe, let parent = view.window ?? view.superview else { return }
         let probe = parent.subviews.first { $0.accessibilityIdentifier == probeIdentifier } ?? {
             let made = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
             made.isUserInteractionEnabled = false

@@ -265,7 +265,13 @@ func (s *Service) HandleEnroll(w http.ResponseWriter, r *http.Request) error {
 
 // HandleReplace is POST /v1/account/identity/replace.
 func (s *Service) HandleReplace(w http.ResponseWriter, r *http.Request) error {
-	return s.enroll(w, r, publishReplace)
+	if err := s.enroll(w, r, publishReplace); err != nil {
+		return err
+	}
+	if s.OnReplaced != nil {
+		s.OnReplaced()
+	}
+	return nil
 }
 
 // HandlePutDevices is PUT /v1/account/devices.

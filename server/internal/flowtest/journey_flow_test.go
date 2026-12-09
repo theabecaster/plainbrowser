@@ -1,0 +1,152 @@
+package flowtest_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// Step 1b of a new device's journey (docs/research/key-recovery-design.md
+// §7.1, §0.2): Start Fresh is limited to 3 a day per account (review
+// accounts exempt), ends every other session of the account, and sends one
+// short email to the account's address.
+
+// freshSignIn signs the address in again after the resend wait.
+func (e *env) freshSignIn(email string) string {
+	e.t.Helper()
+	e.clock.Advance(31 * time.Second)
+	return e.emailSignIn(email, 200)
+}
+
+func TestStartFreshIsLimitedToThreeADay(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	for i := 0; i < 3; i++ {
+		_, r := ana.replaceKey(e.freshSignIn("ana@example.com"))
+		e.want(r, 200, "")
+		e.clock.Advance(time.Hour)
+	}
+	tok := e.freshSignIn("ana@example.com")
+	_, r := ana.replaceKey(tok)
+	e.want(r, 429, "rate_limited")
+	wait, _ := r.Body["retry_after_s"].(float64)
+	// The first of the three was about 3 hours ago: it ages out in ~21 h.
+	if wait < 20*3600 || wait > 22*3600 {
+		t.Fatalf("retry_after_s %v, want about 21 hours", wait)
+	}
+	// The refusal did not spend the sign-in's grant.
+	if n := e.count(`SELECT count(*) FROM sessions WHERE reauth_at IS NOT NULL AND account_id = $1`, ana.account); n == 0 {
+		t.Fatal("the refused Start Fresh spent the re-authentication")
+	}
+	// Once the oldest ages out, Start Fresh works again.
+	e.clock.Advance(time.Duration(wait) * time.Second)
+	_, r = ana.replaceKey(e.freshSignIn("ana@example.com"))
+	e.want(r, 200, "")
+}
+
+func TestReviewAccountsStartFreshWithoutTheLimit(t *testing.T) {
+	e := newDeviceEnv(t)
+	rev, _ := e.emailPerson("review@example.com", "reviewer")
+	e.exec(`UPDATE email_identities SET review = true WHERE account_id = $1`, rev.account)
+	for i := 0; i < 5; i++ {
+		_, r := rev.replaceKey(e.freshSignIn("review@example.com"))
+		e.want(r, 200, "")
+	}
+	// Nothing is ever emailed to a review address.
+	before := len(e.mail.Sent())
+	e.run("start_fresh_mail")
+	if got := len(e.mail.Sent()); got != before {
+		t.Fatalf("a review address got %d Start Fresh emails", got-before)
+	}
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 0 {
+		t.Fatalf("%d notices left after the job", n)
+	}
+}
+
+func TestStartFreshEndsEveryOtherSession(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, d1 := e.emailPerson("ana@example.com", "ana")
+	// A phone that signed in and never finished setting up (unbound).
+	idle := e.freshSignIn("ana@example.com")
+	// Another phone starts fresh.
+	tok := e.freshSignIn("ana@example.com")
+	d2, r := ana.replaceKey(tok)
+	e.want(r, 200, "")
+	for name, token := range map[string]string{"the old device": d1.token, "the unbound sign-in": idle} {
+		r := e.want(e.call("GET", "/v1/account/status", token, nil), 401, "session_invalid")
+		if r.str("reason") != "device_replaced" {
+			t.Fatalf("%s: reason %q, want device_replaced", name, r.str("reason"))
+		}
+	}
+	// The phone that started fresh keeps its session, now bound.
+	e.want(e.call("GET", "/v1/queue", d2.token, nil), 200, "")
+}
+
+func TestStartFreshEmailsTheAccountOnce(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	tok := e.freshSignIn("ana@example.com")
+	at := e.clock.Now()
+	_, r := ana.replaceKey(tok)
+	e.want(r, 200, "")
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail WHERE account_id = $1`, ana.account); n != 1 {
+		t.Fatalf("%d notices queued, want 1", n)
+	}
+	before := len(e.mail.Sent())
+	e.run("start_fresh_mail")
+	sent := e.mail.Sent()[before:]
+	if len(sent) != 1 {
+		t.Fatalf("%d emails, want 1", len(sent))
+	}
+	m := sent[0]
+	if m.To != "ana@example.com" || m.Subject != "Messages started fresh on a new device" {
+		t.Fatalf("email %q to %q", m.Subject, m.To)
+	}
+	want := "Messages for @ana started fresh on a new device on " + at.UTC().Format("January 2, 2006 at 15:04 UTC") + "."
+	if !strings.Contains(m.Text, want) {
+		t.Fatalf("text %q lacks %q", m.Text, want)
+	}
+	// Text only: no link, no button, nothing that leads to a sign-in page.
+	for _, part := range []string{m.Text, m.HTML} {
+		if strings.Contains(part, "href") || strings.Contains(part, "http://") || strings.Contains(strings.ReplaceAll(part, "https://plainbrowser.com/brand/", ""), "https://") {
+			t.Fatalf("the notice carries a link: %q", part)
+		}
+	}
+	// Sent once: a second run sends nothing.
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before+1 {
+		t.Fatal("the notice was sent twice")
+	}
+	// The sign-in code still reads from the code email, not the notice.
+	e.freshSignIn("ana@example.com")
+}
+
+func TestStartFreshWithoutAnAddressSendsNothing(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	// The address goes (an Apple-only account has none): nothing to send.
+	tok := e.freshSignIn("ana@example.com")
+	e.exec(`DELETE FROM email_identities WHERE account_id = $1`, ana.account)
+	_, r := ana.replaceKey(tok)
+	e.want(r, 200, "")
+	before := len(e.mail.Sent())
+	e.run("start_fresh_mail")
+	if len(e.mail.Sent()) != before {
+		t.Fatal("an account without an address got an email")
+	}
+}
+
+func TestStartFreshNoticeGoesWithTheAccount(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	tok := e.freshSignIn("ana@example.com")
+	d2, r := ana.replaceKey(tok)
+	e.want(r, 200, "")
+	e.clock.Advance(31 * time.Second)
+	e.want(e.call("POST", "/v1/auth/email/start", d2.token, map[string]any{"purpose": "reauth"}), 204, "")
+	e.want(e.call("POST", "/v1/auth/email/finish", d2.token, map[string]any{"purpose": "reauth", "code": e.lastCode("ana@example.com")}), 204, "")
+	e.want(e.call("POST", "/v1/account/delete", d2.token, map[string]any{}), 200, "")
+	if n := e.count(`SELECT count(*) FROM start_fresh_mail`); n != 0 {
+		t.Fatalf("%d notices outlived the account", n)
+	}
+}

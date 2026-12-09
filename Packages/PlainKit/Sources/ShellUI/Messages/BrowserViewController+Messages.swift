@@ -399,21 +399,18 @@ extension BrowserViewController {
             }
             return
         }
-        if wanted {
-            view.bringSubviewToFront(surface.view)
-            // Bounds and center, not frame: mid-way it has a transform.
-            surface.view.bounds.size = view.bounds.size
-            surface.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        }
+        if wanted { view.bringSubviewToFront(surface.view) }
+        layoutMessagesSurface()
         // Messages is the screen: the bar steps out with it, and comes back with it, on the
         // same value (no fade of its own to end at another time).
-        chromeFollowsGalleryRun()
+        if !isShowingGallery { chromeFollowsGalleryRun() }
         let place: (CGFloat) -> Void = { [weak self, weak surface] progress in
             guard let self, let surface else { return }
             // The height is read each frame: a rotation mid-way keeps it on the edge.
             let away = (1 - min(max(progress, 0), 1)) * view.bounds.height
             surface.view.transform = away == 0 ? .identity : CGAffineTransform(translationX: 0, y: away)
-            setChromeGalleryProgress(progress)
+            // Under the switcher the bar is the switcher's to place (it came up mid-way).
+            if !isShowingGallery { setChromeGalleryProgress(progress) }
         }
         let rest = { [weak self] in
             guard let self else { return }
@@ -433,7 +430,7 @@ extension BrowserViewController {
             if surface.view.isHidden { surface.view.alpha = 0 }
             driver.jump(to: target)
             surface.view.transform = .identity
-            setChromeGalleryProgress(target)
+            if !isShowingGallery { setChromeGalleryProgress(target) }
             surface.view.isHidden = false
             UIView.animate(
                 withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]
@@ -454,11 +451,24 @@ extension BrowserViewController {
         )
     }
 
+    /// The surface fills the window on every layout pass, and while it moves: by bounds and
+    /// center, never frame (mid-way it has a transform, and autoresizing is not to be trusted
+    /// under one), so a window that turns mid-way still ends with Messages over all of it.
+    func layoutMessagesSurface() {
+        guard let surface = messagesUI.surface?.view, !surface.isHidden, messagesUI.zoom == nil else { return }
+        let size = view.bounds.size
+        let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        if surface.bounds.size != size { surface.bounds.size = size }
+        if surface.center != center { surface.center = center }
+    }
+
     /// The app left the screen mid-way: the surface is put where the state says, so nothing
     /// comes back half way.
     @objc func settleMessagesSurface() {
         let state = messagesUI
-        guard state.surface != nil, state.surfaceDriver.isRunning || state.surfaceTarget != isMessagesSurfaceOpen else { return }
+        guard let surface = state.surface, state.zoom == nil else { return }
+        let moving = state.surfaceDriver.isRunning || surface.view.layer.animation(forKey: "opacity") != nil
+        guard moving || state.surfaceTarget != isMessagesSurfaceOpen else { return }
         state.surfaceMotion = .instant
         defer { state.surfaceMotion = .animated }
         renderMessagesSurface()
@@ -476,6 +486,7 @@ extension BrowserViewController {
         surface.view.transform = .identity
         surface.view.alpha = 1
         surface.view.isHidden = !state.surfaceTarget
+        layoutMessagesSurface()
         UIAccessibility.post(notification: .screenChanged, argument: state.surfaceTarget ? surface.view : nil)
     }
 
@@ -500,26 +511,41 @@ extension BrowserViewController {
         setMessagesOpen(false, motion: animated ? .animated : .instant)
     }
 
-    /// The window's width changed sides (a fold, an unfold, an iPad resize): where Messages shows follows the layout. The state does not change (open stays
-    /// open); the conversation on screen is carried to the form that shows now
-    /// (`messages-placement.md`, "Fold, unfold, iPad resize, windows").
+    /// The window's width changed sides (a fold, an unfold, an iPad resize), or a card's zoom
+    /// ended after one: where Messages shows follows the layout. The state does not change (open
+    /// stays open); the conversation on screen is carried to the form that shows now
+    /// (`messages-placement.md`, "Fold, unfold, iPad resize, windows"). Safe to call at any
+    /// time: it acts only while what is on screen is not what the state and the layout say.
     func messagesFollowLayout() {
         let state = messagesUI
-        let wide = messagesShowsInPane
-        guard hasMessages, state.zoom == nil, view.window != nil else { return }
+        // A card's zoom has the surface: its end calls this again.
+        guard hasMessages, state.zoom == nil else { return }
         state.surfaceMotion = .instant
         defer { state.surfaceMotion = .animated }
-        if wide, state.surfaceTarget, let surface = state.surface {
-            let conversation = surface.openConversation
-            dismissPostViewer()
-            renderMessagesSurface()
-            if isMessagesOpen {
-                let pane = makeSidePaneIfNeeded()
-                pane.show(.messages)
-                setSidePane(open: true, flicked: false, animated: false)
-                if let conversation { pane.messages?.open(conversation, animated: false) }
+        if messagesShowsInPane {
+            var carried: UUID?
+            // The surface is still up (drawn for the narrow window, or left there by a zoom).
+            if let surface = state.surface, state.surfaceTarget || !surface.view.isHidden {
+                let conversation = surface.openConversation
+                dismissPostViewer()
+                renderMessagesSurface()
+                carried = conversation
             }
-        } else if !wide, isMessagesOpen, !state.surfaceTarget {
+            // Open, with no pane on screen yet (it was never made in this window, or is hidden).
+            if isMessagesOpen, sidePaneUI.controller?.view.isHidden != false {
+                makeSidePaneIfNeeded().show(.messages)
+                setSidePane(open: true, flicked: false, animated: false)
+            }
+            if isMessagesOpen, let carried { sidePaneUI.controller?.messages?.open(carried, animated: false) }
+        } else if isMessagesOpen, !state.surfaceTarget {
+            // What cannot have Messages over it now keeps the screen, and Messages is closed
+            // (the state says so, and the button with it), as a tap there would be refused.
+            let sheetUp = presentedViewController != nil && !(presentedViewController is PageSheetController)
+            guard !isShowingGallery, !sheetUp else {
+                sidePaneUI.set(requested: false)
+                return saveSidePaneState()
+            }
+            if isEditingAddress { endAddressEditing() }
             let conversation = sidePaneUI.controller?.messages?.openConversation
             renderMessagesSurface()
             if let conversation { state.surface?.open(conversation, animated: false) }
@@ -697,6 +723,8 @@ extension BrowserViewController {
         guard generation == state.zoomGeneration, let surface = state.surface else { return }
         state.zoom = nil
         state.zoomSource = nil
+        // The window may have changed sides while the zoom ran: where Messages shows follows.
+        defer { messagesFollowLayout() }
         switch end {
         case .page:
             // The tab is the screen; Messages waits under it, at the card.
@@ -865,6 +893,8 @@ extension BrowserViewController {
         guard generation == state.zoomGeneration, let surface = state.surface else { return }
         state.zoom = nil
         state.zoomSource = nil
+        // The window may have changed sides while the zoom ran: where Messages shows follows.
+        defer { messagesFollowLayout() }
         switch end {
         case .gallery:
             // The switcher came up meanwhile: it is the screen; Messages steps aside.

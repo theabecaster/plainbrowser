@@ -323,7 +323,16 @@ extension BrowserViewController {
     /// reading the state as it is then, never what its own call asked for. (Before 2026-12-09
     /// every run's end acted on its own `open`, and a reopen first threw the pane back off screen.)
     func setSidePane(open: Bool, section: SidePaneSection? = nil, flicked: Bool, animated: Bool = true, completion: (() -> Void)? = nil) {
-        guard let controller = sidePaneUI.controller else { return }
+        guard let controller = sidePaneUI.controller else {
+            // No pane was ever made here: only the state changes (never left open with nothing
+            // to close).
+            if !open {
+                sidePaneUI.set(requested: false)
+                saveSidePaneState()
+            }
+            completion?()
+            return
+        }
         // Still on its way out (or in) from an earlier call: it turns around from there.
         let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
         sidePaneUI.motionGeneration += 1

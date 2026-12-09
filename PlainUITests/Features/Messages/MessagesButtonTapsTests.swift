@@ -85,24 +85,33 @@ final class MessagesButtonTapsTests: XCTestCase {
     }
 
     /// Real touches, no wait between them: two, three, four and five taps on the button. Where
-    /// the button keeps its place (beside the Duo's vertical bar) the last tap wins; where it
-    /// moves or is covered when Messages opens (the pane narrows the bar, a phone's surface
-    /// covers it) the later touches land elsewhere, and the button still shows what is there.
+    /// the button keeps its place and stays in reach while Messages is open (beside the Duo's
+    /// vertical bar) every tap must arrive and the last one win. Where it moves or is covered
+    /// when Messages opens (the pane narrows the bar, a phone's surface covers it) the later
+    /// touches land elsewhere, and the button still shows what is there.
     func testRealTapsWithNoWait() throws {
         let app = launch([])
         let button = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(button.waitFor(timeout: 20), "the bar has Messages")
         pause(1.5)
-        var moved = false
+        // One plain tap says which kind of bar this is: does the button stay under the finger?
+        let place = button.frame
+        button.tap()
+        pause(2)
+        XCTAssertTrue(messagesOnScreen(app), "a tap opens Messages")
+        let stays = button.exists && button.isHittable && button.frame == place
+        if button.exists, button.isHittable { button.tap() } else { app.buttons["messages.done"].firstMatch.tap() }
+        pause(1.5)
+        XCTAssertFalse(messagesOnScreen(app), "and the page comes back")
         for count in 2...5 {
+            XCTAssertTrue(button.exists && button.isHittable, "\(count) taps: the button is in the bar")
             guard button.exists, button.isHittable else { break }
             button.tap(withNumberOfTaps: count, numberOfTouches: 1)
             pause(2)
             let shown = messagesOnScreen(app)
-            // The pane narrows the bar: the button moved from under the later touches.
-            moved = moved || app.descendants(matching: .any)["sidePane"].firstMatch.exists
             // A phone's full-screen Messages covers the bar: its Done goes back.
             guard button.exists, button.isHittable else {
+                XCTAssertFalse(stays, "\(count) taps: the button left a bar it stays in")
                 XCTAssertTrue(shown, "\(count) taps: the bar is covered only by Messages")
                 app.buttons["messages.done"].firstMatch.tap()
                 pause(1.5)
@@ -110,7 +119,7 @@ final class MessagesButtonTapsTests: XCTestCase {
                 continue
             }
             XCTAssertEqual(button.isSelected, shown, "\(count) taps: the button shows what is on screen")
-            if !moved { XCTAssertEqual(shown, count % 2 == 1, "\(count) taps: the last tap wins") }
+            if stays { XCTAssertEqual(shown, count % 2 == 1, "\(count) taps: every tap arrives, the last one wins") }
             if shown {
                 button.tap()
                 pause(1.5)
@@ -172,7 +181,12 @@ final class MessagesButtonTapsTests: XCTestCase {
             XCTAssertEqual(value("button"), value("owner"), "\(run): the button shows the state (\(line))")
             XCTAssertEqual(value("shown"), value("owner"), "\(run): the screen shows the state (\(line))")
             XCTAssertEqual(value("mid"), "ok", "\(run): the button never differed from the state (\(line))")
-            if value("owner") == "0" { XCTAssertEqual(value("page"), "1", "\(run): the page takes touches again (\(line))") }
+            if value("owner") == "0" {
+                XCTAssertEqual(value("page"), "1", "\(run): the page takes touches again (\(line))")
+                XCTAssertEqual(value("chrome"), "1", "\(run): the page's bar is back (\(line))")
+            } else if value("form") == "surface" {
+                XCTAssertEqual(value("chrome"), "0", "\(run): the bar is out while Messages fills the window (\(line))")
+            }
         }
     }
 
@@ -181,7 +195,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         let messages = app.descendants(matching: .any)["messages"].firstMatch
         guard messages.exists else { return false }
         let seen = messages.frame.intersection(window)
-        return !seen.isNull && seen.width > messages.frame.width * 0.9 && seen.height > messages.frame.height * 0.5
+        return !seen.isNull && seen.width > messages.frame.width - 1 && seen.height > messages.frame.height - 1
     }
 
     private func launch(_ extra: [String]) -> XCUIApplication {

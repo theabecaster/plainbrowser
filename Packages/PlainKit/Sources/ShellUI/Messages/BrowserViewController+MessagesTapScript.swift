@@ -17,8 +17,11 @@ import UIKit
 //   want:   what the run's last intent asked for.
 //   button: the bar's Messages button shows as selected.
 //   owner:  the window's state says Messages is open (`isMessagesOpen`).
-//   shown:  Messages' view is on screen (not hidden, opaque, inside the window, at rest).
+//   shown:  Messages' view is where it belongs: not hidden, opaque, taking touches, at rest, the
+//           surface over the whole window to the point, the pane wholly inside it.
 //   page:   a touch on the page reaches the page.
+//   form:   where Messages shows here (`pane` beside the page, `surface` over the window).
+//   chrome: the page's bar is on screen, opaque and in its place.
 //   mid:    `ok` unless, at any frame of the run, the button's face and the state differed.
 //   frames: the run's frames on the main thread, how many came later than one and a half frame
 //           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
@@ -73,6 +76,7 @@ extension BrowserViewController {
                 lines.append(
                     "\(run.name) want=\(want ? 1 : 0) button=\(debugMessagesButtonSelected ? 1 : 0) owner=\(isMessagesOpen ? 1 : 0) "
                         + "shown=\(debugMessagesShown ? 1 : 0) page=\(debugPageTakesTouches ? 1 : 0) mid=\(mid) "
+                        + "form=\(messagesShowsInPane ? "pane" : "surface") chrome=\(debugChromeShown ? 1 : 0) "
                         + "frames=\(watch.frames),late\(watch.late),worst\(Int((watch.worst * 1000).rounded())) view=\(debugMessagesViewState)"
                 )
                 report.accessibilityValue = lines.joined(separator: "\n")
@@ -92,10 +96,10 @@ extension BrowserViewController {
         return usesVerticalBar ? barItems[.messages] != nil : buttonBar.button(.messages).window != nil
     }
 
-    /// The tap as the control sends it.
+    /// The tap as the control sends it: the button's own action, the system bar item's own.
     private func debugTapMessagesButton() {
         if usesVerticalBar {
-            messagesEntryTapped(source: "bar")
+            barItems[.messages]?.primaryAction?.performWithSender(nil, target: nil)
         } else {
             buttonBar.button(.messages).sendActions(for: .primaryActionTriggered)
         }
@@ -107,22 +111,33 @@ extension BrowserViewController {
         return buttonBar.button(.messages).accessibilityTraits.contains(.selected)
     }
 
-    /// What is on screen: Messages' view, in the pane or as the surface, at rest inside the window.
+    /// What is on screen: Messages' view where it belongs, whole, at rest and taking touches.
+    /// The surface: over the whole window, to the point. The pane: all of it inside the window.
     private var debugMessagesShown: Bool {
-        func onScreen(_ candidate: UIView?) -> Bool {
-            guard let candidate, candidate.window != nil else { return false }
+        func there(_ candidate: UIView?) -> CGRect? {
+            guard let candidate, candidate.window != nil else { return nil }
             var walk: UIView? = candidate
-            while let current = walk {
-                if current.isHidden || current.alpha < 0.99 { return false }
+            while let current = walk, current !== view.superview {
+                if current.isHidden || current.alpha < 0.99 || !current.isUserInteractionEnabled { return nil }
                 walk = current.superview
             }
-            let frame = (candidate.layer.presentation() ?? candidate.layer).convert(candidate.layer.bounds, to: view.layer.presentation() ?? view.layer)
-            let seen = frame.intersection(view.bounds)
-            return !seen.isNull && seen.width > frame.width * 0.9 && seen.height > frame.height * 0.5
+            return (candidate.layer.presentation() ?? candidate.layer).convert(candidate.layer.bounds, to: view.layer.presentation() ?? view.layer)
         }
-        if onScreen(messagesUI.surface?.view) { return true }
-        guard sidePaneUI.controller?.section == .messages else { return false }
-        return onScreen(sidePaneUI.controller?.view)
+        if let frame = there(messagesUI.surface?.view) {
+            let window = view.bounds
+            let whole = abs(frame.minX - window.minX) < 1 && abs(frame.minY - window.minY) < 1
+                && abs(frame.width - window.width) < 1 && abs(frame.height - window.height) < 1
+            return whole && !messagesUI.surfaceDriver.isRunning
+        }
+        guard sidePaneUI.controller?.section == .messages, let frame = there(sidePaneUI.controller?.view) else { return false }
+        let seen = frame.intersection(view.bounds)
+        return !seen.isNull && seen.width > frame.width - 1 && seen.height > frame.height - 1 && frame.width > 100
+            && !sidePaneUI.isAnimating
+    }
+
+    /// The page's bar is there: on screen, opaque and in its place.
+    private var debugChromeShown: Bool {
+        !chromeGlass.isHidden && chromeGlass.alpha > 0.99 && chromeGlass.transform.isIdentity
     }
 
     /// Where Messages' view is, for a failed run's line: `hidden`, its opacity and its offset.

@@ -163,8 +163,9 @@ case, after NFC:
   bubble fails contrast in light mode), as iMessage keeps white on blue.
 - **You:** a mention of you in an incoming bubble also gets a soft accent wash behind the name
   (accent at 16% light, 26% dark), so it is found when scrolling. Own messages never highlight.
-- **Tap:** asks the server nothing. Your own name opens your Passport; a friend's opens your chat
-  with them; anyone else's the group's Info. Once the comment-person lane merges, someone else's
+- **Tap:** asks the server nothing. Your own name opens your Passport; anyone else's the group's
+  Info, where they are listed (opening a chat with them would tell the server, by its read
+  position and visible signal). Once the comment-person lane merges, someone else's
   opens its person card (`PassportHost.commenterCard`), from the phone's own lists. A sent-words mention (person unknown) opens nothing (plain text). The tap wins over
   the bubble's own tap only on the name's glyphs, as links do today.
 - **VoiceOver:** the message reads its words as shown; each mention adds a custom action
@@ -464,4 +465,5 @@ and are fixed in the step-1/2 code; the code review rounds check them again on t
 |---|---|---|---|
 | 1 | Codex | 5 | Fixed: a tap makes no lookup; media captions' budget updates pings and the sender's ranges together; drafts keep their names before members load; DMs send no mention and their rows keep the server's level; history records go through the `ping` rule. Kept as a limit: a held message (key change) re-checked after release keeps the sender's `ping` (the queue row's lowered value is not stored; pre-existing). Minors fixed: edits checked at their own version, Backspace on a multi-unit last character, Copy copies the shown words |
 | 1 | Neon | 9 | Fixed: DM sends; media budget; catch-up copies refit and drop pings edited away; edit version; Backspace guards; arrows cross from either edge whatever the character; `setText` bounds; drafts; no restyle unless a name changed, the list animates only when its people change and measures only the rows it shows. Minors fixed: re-show from what is drawn, Escape skips picked names, every line separator ends a query, one cap constant, a picked member with no stored handle stays pickable, the trim's lead counted by scalars |
+| 2 | Codex | 3 | Fixed: a tap opens the group's Info, not a friend's chat (whose visible signal and read position would tell the server); a caption's pings always follow its final ranges, written only if the caption is still the message's; held and history-log messages never count as a mention or a reply (their lowered value is not kept: lower, never raise). Minors: restored drafts' ranges go through the composer's checks; a pasted name is plain text (the field pastes no attributes) |
 

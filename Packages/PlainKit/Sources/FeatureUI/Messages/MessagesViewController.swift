@@ -303,17 +303,15 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) { onCheckCode?(person) }
 
     /// A mention tapped. Nothing reaches the server for it (a tap must not say whom the user
-    /// looked at): one's own name opens the Passport, a friend's opens the chat with them, anyone
-    /// else's the group's Info, where they are listed. A shell that has the person card
-    /// (comment-person's, opened from the phone's own lists) takes it through `onOpenPerson`.
+    /// looked at; opening a chat with them would, by its read position and its visible signal):
+    /// one's own name opens the Passport, anyone else's the group's Info, already on screen's
+    /// conversation, where they are listed. A shell that has the person card (comment-person's,
+    /// opened from the phone's own lists) takes it through `onOpenPerson`.
     func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {
         if let onOpenPerson { return onOpenPerson(mention.person.uuidString.lowercased(), mention.handle, mention.isMe) }
         if mention.isMe {
             onShowPassport?()
             return
-        }
-        if let dm = model.conversations.first(where: { !$0.isGroup && $0.people.first?.id == mention.person && !$0.isWaitingForAccept }) {
-            return open(dm.id, animated: true)
         }
         showInfo()
     }

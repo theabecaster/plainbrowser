@@ -245,8 +245,12 @@ public enum Opening {
             // whole check, so someone removed changes nothing after their removal.
             break
         }
+        // A held envelope re-checked later has lost its queue row, and with it the server's
+        // lowered value (the ping cap): it never counts as a mention or a reply to this account
+        // (lower, never raise).
+        let ceiling: Notify = row?.notify ?? (heldAt != nil && h.notify == .ping ? .normal : h.notify)
         let notify = EnvelopeMatrix.effectiveNotify(
-            row?.notify ?? h.notify, header: h, body: body, ownAccount: own.account, ownHandle: own.handle, ownName: own.name,
+            ceiling, header: h, body: body, ownAccount: own.account, ownHandle: own.handle, ownName: own.name,
             mentionRanges: MessageMentions.ranges(inBody: p.body), isGroup: context.isGroup(conversation: h.conversationID)
         )
         return .accepted(OpenedEnvelope(plaintext: p, body: body, notify: notify))

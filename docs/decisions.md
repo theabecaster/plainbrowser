@@ -14580,9 +14580,9 @@ rounds: docs/research/group-mentions-design.md.
 - **Not in v1:** `@everyone` (a one-tap way to break everyone's mute); a switch for mentions in
   muted chats (D1, recommended none); mentions in quotes, edit history and the list's line (sent
   words, plain).
-- **A tap asks the server nothing** (who the user looked at is theirs): one's own name opens the
-  Passport, a friend's opens the chat with them, anyone else's the group's Info, where they are
-  listed. When the comment-person lane merges, `MessagesViewController.onOpenPerson` (set in
+- **A tap asks the server nothing** (who the user looked at is theirs; even opening a chat with
+  them would say it, by its read position and visible signal): one's own name opens the Passport,
+  anyone else's the group's Info, where they are listed. When the comment-person lane merges, `MessagesViewController.onOpenPerson` (set in
   `BrowserViewController+Messages.swift`) opens its person card instead, from the phone's own
   lists, for someone else's name.
 - **DMs:** the composer offers no one, the engine sends no range and no `ping` for a typed

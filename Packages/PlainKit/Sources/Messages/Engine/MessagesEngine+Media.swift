@@ -457,9 +457,9 @@ extension MessagesEngine {
         }
         body = fitted.body
         // The ranges that fit with the items' refs: who gets `ping`, and what the sender's own
-        // bubble shows, follow them in the same write (design §4.2, "Byte budget").
+        // bubble shows, follow them in the same write (design §4.2, "Byte budget"); a caption
+        // edited while the items went up has its own ranges, and its own people to ping.
         let kept = fitted.ranges
-        let trimmed = kept.count < ranges.count
         let now = nowMs
         // Not stored: every item is up, so the transfers write the body on their next look
         // (`startDueTransfers` finds a message whose items are all finalized).
@@ -467,13 +467,12 @@ extension MessagesEngine {
             guard let row = try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE id = ? AND client_id = ? AND state = 6", arguments: [read.outboxID, client.bytes]),
                   var content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
             else { return }
+            // The caption the body was made from must still be the message's: an edit that landed
+            // since is picked up on the next look.
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND body IS ?", [message, text]) != nil else { return }
             content.body = body
-            if trimmed {
-                content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
-                try db.execute(
-                    sql: "UPDATE message SET mentions = ? WHERE id = ?", arguments: [StoredMentions.bind(kept, to: text), message]
-                )
-            }
+            content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
+            try db.execute(sql: "UPDATE message SET mentions = ? WHERE id = ?", arguments: [StoredMentions.bind(kept, to: text), message])
             try db.execute(
                 sql: "UPDATE outbox SET content = ?, state = 1, next_attempt_at = ? WHERE id = ? AND client_id = ?",
                 arguments: [try JSONEncoder().encode(content), Int64(now), read.outboxID, client.bytes]

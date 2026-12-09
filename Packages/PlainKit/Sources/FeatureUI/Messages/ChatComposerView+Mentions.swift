@@ -46,7 +46,11 @@ extension ChatComposerView {
         let ns = text as NSString
         let storage = textView.textStorage
         storage.beginEditing()
-        for m in mentions where m.range.location >= 0 && m.range.length > 0 && m.range.location <= ns.length - m.range.length {
+        var lastEnd = 0
+        for m in mentions.sorted(by: { $0.range.location < $1.range.location })
+        where m.range.location >= lastEnd && m.range.length > 0 && m.range.location <= ns.length - m.range.length
+            && MessageMentions.isBoundary(m.range.location, in: text) && MessageMentions.isBoundary(NSMaxRange(m.range), in: text) {
+            lastEnd = NSMaxRange(m.range)
             // The members may not be loaded yet (a draft at the open): the name stays a unit on
             // its words, and the service checks membership when it sends.
             let words = ns.substring(with: m.range)
@@ -81,14 +85,21 @@ extension ChatComposerView {
         guard textView.markedTextRange == nil else { return }
         let runs = mentionRuns()
         guard !runs.isEmpty || !mentionTokens.isEmpty else { return }
-        let ns = textView.textStorage.string as NSString
-        var seen = [String: Int]()
-        for run in runs { seen[run.token, default: 0] += 1 }
+        let storage = textView.textStorage
+        let ns = storage.string as NSString
         var keep = Set<String>()
-        for run in runs where seen[run.token] == 1 {
-            if let info = mentionTokens[run.token], ns.substring(with: run.range) == info.name { keep.insert(run.token) }
+        var broken = false
+        for run in runs {
+            // A token's first run whose words are its name stays; a copy of it (a paste) and a
+            // run whose words changed become plain words.
+            if !keep.contains(run.token), let info = mentionTokens[run.token], ns.substring(with: run.range) == info.name {
+                keep.insert(run.token)
+            } else {
+                storage.removeAttribute(.plainMention, range: run.range)
+                broken = true
+            }
         }
-        let broken = runs.contains { !keep.contains($0.token) } || mentionTokens.keys.contains { !keep.contains($0) }
+        broken = broken || mentionTokens.keys.contains { !keep.contains($0) }
         for token in mentionTokens.keys where !keep.contains(token) { mentionTokens[token] = nil }
         if broken || restyle { restyleMentions() }
     }

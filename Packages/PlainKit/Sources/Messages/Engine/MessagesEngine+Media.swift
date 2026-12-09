@@ -469,7 +469,7 @@ extension MessagesEngine {
             else { return }
             // The caption the body was made from must still be the message's: an edit that landed
             // since is picked up on the next look.
-            guard try db.int("SELECT 1 FROM message WHERE id = ? AND body IS ?", [message, text]) != nil else { return }
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND body IS ? AND mentions IS ?", [message, text, caption?.mentions]) != nil else { return }
             content.body = body
             content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
             try db.execute(sql: "UPDATE message SET mentions = ? WHERE id = ?", arguments: [StoredMentions.bind(kept, to: text), message])

@@ -261,7 +261,7 @@ extension MessagesEngine {
     @discardableResult
     func store(
         _ message: OutgoingMessage, id: String, conversationID: String, sealed: Data? = nil, answered: Bool = false,
-        uploaded: HandoffRecord.Picture? = nil
+        uploaded: HandoffRecord.Picture? = nil, fromShare: Bool = false
     ) async -> Bool {
         // A notification's reply can be the first thing a background launch does.
         await boot()
@@ -275,8 +275,10 @@ extension MessagesEngine {
         // `@handle`s of current members, never this account or someone it blocked; the text
         // cleaned piece by piece so every range still covers its name.
         // Mentions are a group's: a DM sends its words with no range and no `ping` (design §4.3).
+        // A message from the Share extension goes as the extension sealed it (`ShareSender.body`):
+        // plain words, no range, no `ping`, so a seal made here is the same bundle.
         let chain = await chain(of: conversation)
-        let members = chain?.kind == .group ? Set(chain?.sendState.members.map(\.account) ?? []) : []
+        let members = chain?.kind == .group && !fromShare ? Set(chain?.sendState.members.map(\.account) ?? []) : []
         let mentionable = await mentionableHandles(members: members)
         let mentioned = Self.mentions(in: message, mentionable: mentionable, own: own.account, limit: limit)
         let text = mentioned.text

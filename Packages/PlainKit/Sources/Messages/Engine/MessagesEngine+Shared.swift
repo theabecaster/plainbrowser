@@ -316,7 +316,10 @@ extension MessagesEngine: HandoffOutbox {
                 message.card?.imageThumb = nil
             }
         }
-        guard await store(message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded)
+        guard await store(
+            message, id: clientID, conversationID: conversationID, sealed: bundle == nil ? nil : sealed, answered: answered, uploaded: uploaded,
+            fromShare: true
+        )
         else { return false }
         guard let bundle, let sent, sent.seq > 0, let store else { return true }
         // The extension has the server's answer: the row this import just made (and only that

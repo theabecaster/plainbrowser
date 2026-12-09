@@ -382,9 +382,17 @@ extension MessagesEngine {
                     let effect = try db.int("SELECT last_effect_seq FROM message WHERE id = ? AND state != ?", [message, StoredMessageState.unsent.rawValue])
                     if let effect, item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, in: db),
                        case .editText(_, let text)? = try? Body.parse(item.content.body) {
+                        // The ranges keep the version they were checked at when the edit was made.
+                        let checkedAt = StoredMentions.version(try String.fetchOne(db, sql: "SELECT mentions FROM message WHERE id = ?", arguments: [message]))
                         try db.execute(
                             sql: "UPDATE message SET body = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
-                            arguments: [text, Int64(seq), StoredMentions.bind(MessageMentions.ranges(inBody: item.content.body), to: text), message]
+                            arguments: [
+                                text, Int64(seq),
+                                StoredMentions.bind(
+                                    MessageMentions.ranges(inBody: item.content.body).map { StoredMention(range: $0, named: true) }, to: text, version: checkedAt
+                                ),
+                                message,
+                            ]
                         )
                     } else {
                         try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])

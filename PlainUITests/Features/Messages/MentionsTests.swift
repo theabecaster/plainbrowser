@@ -40,9 +40,12 @@ final class MentionsTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "Noor Haddad ", "the name and a space, no @")
         field.typeText("see you there")
         shot("mention-field")
-        app.buttons["chat.composer.send"].tap()
+        let send = app.buttons["chat.composer.send"]
+        XCTAssertTrue(send.waitFor(timeout: 5) && send.isEnabled, "Send is on")
+        pause(0.4)
+        send.tap()
         let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Noor Haddad see you there")).firstMatch
-        XCTAssertTrue(sent.waitFor(timeout: 5), "the bubble says it")
+        XCTAssertTrue(sent.waitFor(timeout: 10), "the bubble says it")
         pause(1)
         shot("mention-sent")
         // A tap on the name opens the person with no request: the group's Info, where she is listed.

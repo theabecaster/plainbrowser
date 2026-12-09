@@ -166,7 +166,9 @@ final class PassportDeleteAccountTests: XCTestCase {
         // Again, and close the Passport while the code is on its way.
         confirmDelete(app)
         let done = app.buttons["Done"].firstMatch
-        XCTAssertTrue(done.waitFor(timeout: 3) && done.isHittable, "no way out while the code is sent")
+        // Hittable once the confirmation's dialog has finished leaving (slow on a loaded Mac).
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: done)
+        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 6), .completed, "no way out while the code is sent")
         done.tap()
         XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.waitForNonExistence(timeout: 5), "Done did not close the Passport")
         XCTAssertFalse(app.alerts.firstMatch.waitFor(timeout: 8), "the code alert came up after the Passport closed")

@@ -229,6 +229,7 @@ struct PassportSignInForm: View {
                                     .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
                                     .contentShape(.rect)
                             }
+                            .disabled(flow.service.setupProblem != nil)
                             .accessibilityIdentifier("introMessagesSetupAgain")
                             .transition(arrival)
                         }

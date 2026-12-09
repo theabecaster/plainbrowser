@@ -372,8 +372,11 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
                 // A wait is said; a choice to make leads to it (the Passport).
                 let setup = self.setup ?? .publishing
                 let choice = setup == .keyMissing || setup == .tooManyDevices
+                // Setup cannot reach the server: the row says so (and still leads to the Passport).
+                let problem = self.model.setupProblemIsOffline
                 cell.show(
-                    symbol: setup == .tooManyDevices ? "exclamationmark.icloud" : "icloud.and.arrow.down", text: MessagesWording.setupTitle(setup),
+                    symbol: problem == true ? Glyph.offline.rawValue : setup == .tooManyDevices ? "exclamationmark.icloud" : "icloud.and.arrow.down",
+                    text: problem.map { $0 ? JoinWording.offline : JoinWording.unreachable } ?? MessagesWording.setupTitle(setup),
                     isAction: choice, identifier: "messages.setupLine"
                 )
             case .requests:

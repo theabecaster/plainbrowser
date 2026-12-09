@@ -150,6 +150,9 @@ struct JoinCodeView: View {
         }
         // Ready, signed out, the sign-in ended or banned: the code has nothing left to do.
         .onChange(of: isSettingUp, initial: true) { _, settingUp in if !settingUp { close() } }
+        // The key came but setting up did not finish (the network): back to the card, which
+        // goes on by itself; the code it showed is spent.
+        .onChange(of: service.joinCode) { old, new in if old == .bringing, new == .idle { close() } }
     }
 
     private var isSettingUp: Bool { if case .settingUp = service.account { true } else { false } }

@@ -104,6 +104,13 @@ extension BrowserViewController {
         )
         present(list, signpost: Signposts.readingListShow)
     }
+}
 
+extension BrowserViewController {
+    /// Pages kept from another app's share sheet reached the store (Read Later, Add to
+    /// Favorites): the favorites over the keyboard and the page sheet read them again.
+    public func shareSavesArrived() {
+        refreshFocusContent()
+    }
 }
 #endif

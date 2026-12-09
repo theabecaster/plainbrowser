@@ -1,0 +1,183 @@
+import Foundation
+@testable import PlainShared
+import Storage
+@testable import SystemSync
+import Testing
+
+/// Read Later and Add to Favorites from the Share extension: the record the extension writes in
+/// the App Group, and the app's import into the real stores (docs/decisions.md, "Share sheet:
+/// Read Later and Add to Favorites").
+@Suite struct ShareSavesTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "ShareSaves-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private var inbox: ShareSaveInbox { ShareSaveInbox(container: folder) }
+    private static let a = URL(string: "https://example.com/articles/the-long-way-home")!
+    private static let b = URL(string: "https://swift.org/blog")!
+    private static let day: TimeInterval = 86_400
+
+    private func clean() { try? FileManager.default.removeItem(at: folder) }
+
+    @Test func aSaveRoundTripsIntoTheReadingListAndFavorites() async throws {
+        defer { clean() }
+        let database = try AppDatabase.inMemory()
+        let first = Date(timeIntervalSince1970: 1_765_000_000.123)
+        try inbox.write(ShareSave(place: .readingList, url: Self.a, title: "  The long way home ", savedAt: first))
+        try inbox.write(ShareSave(place: .favorites, url: Self.b, title: "Swift Blog", savedAt: first.addingTimeInterval(1)))
+        try inbox.write(ShareSave(place: .favorites, url: Self.a, title: nil, savedAt: first.addingTimeInterval(2)))
+        // Written whole: nothing temporary is left beside the records.
+        let names = try FileManager.default.contentsOfDirectory(atPath: inbox.directory.path)
+        #expect(names.count == 3 && names.allSatisfy { !$0.hasPrefix(".tmp-") && $0.hasSuffix(".json") })
+        #expect(inbox.pending().map(\.save.place) == [.readingList, .favorites, .favorites], "oldest first")
+
+        #expect(await ShareSaveImport(inbox: inbox).run(into: database) == 3)
+        let item = try #require(try await database.readingListItem(for: Self.a))
+        #expect(item.title == "The long way home")
+        #expect(abs(item.addedAt.timeIntervalSince(first)) < 0.001, "the list orders by the tap, not the import")
+        #expect(!item.isRead)
+        // In the order they were shared, after any the person had.
+        #expect(try await database.favorites().map(\.url) == [Self.b, Self.a])
+        #expect(try await database.favorites().map(\.title) == ["Swift Blog", nil])
+        #expect(inbox.count == 0 && inbox.pending().isEmpty)
+    }
+
+    @Test func duplicatesAndAReimportChangeNothing() async throws {
+        defer { clean() }
+        let database = try AppDatabase.inMemory()
+        try await database.addFavorite(url: Self.b, title: "Mine")
+        let now = Date()
+        for offset in 0..<2 {
+            try inbox.write(ShareSave(place: .readingList, url: Self.a, title: "A", savedAt: now.addingTimeInterval(Double(offset))))
+            try inbox.write(ShareSave(place: .favorites, url: Self.b, title: "Shared", savedAt: now.addingTimeInterval(Double(offset))))
+        }
+        // A crash after the store took them and before the files went: the same records again.
+        let copy = folder.appending(path: "copy", directoryHint: .isDirectory)
+        try FileManager.default.copyItem(at: inbox.directory, to: copy)
+        let importer = ShareSaveImport(inbox: inbox)
+        #expect(await importer.run(into: database) == 4)
+        try FileManager.default.removeItem(at: inbox.directory)
+        try FileManager.default.moveItem(at: copy, to: inbox.directory)
+        #expect(await importer.run(into: database) == 4)
+
+        #expect(try await database.readingList().map(\.url) == [Self.a], "one item, however often it was shared")
+        let favorites = try await database.favorites()
+        #expect(favorites.map(\.url) == [Self.b] && favorites.first?.title == "Mine", "an existing favorite stays as it was")
+        #expect(inbox.count == 0)
+    }
+
+    @Test func whatCanNeverBeReadIsCleared() throws {
+        defer { clean() }
+        let fm = FileManager.default
+        try fm.createDirectory(at: inbox.directory, withIntermediateDirectories: true)
+        let now = Date()
+        // A killed extension's half-written file: gone after an hour, never read before.
+        let ms = { (date: Date) in UInt64(date.timeIntervalSince1970 * 1000) }
+        let stale = inbox.directory.appending(path: ".tmp-\(ms(now.addingTimeInterval(-2 * 3600)))-a")
+        let fresh = inbox.directory.appending(path: ".tmp-\(ms(now.addingTimeInterval(-60)))-b")
+        let nameless = inbox.directory.appending(path: ".tmp-nameless")
+        for file in [stale, fresh, nameless] { try Data("{\"v\":1".utf8).write(to: file) }
+        // Damaged, from a newer build, and not a web page: removed, never imported.
+        try Data("not json".utf8).write(to: inbox.directory.appending(path: "1-damaged.json"))
+        try Data(#"{"v":2,"place":"favorites","url":"https://a.example","saved_at":1}"#.utf8).write(to: inbox.directory.appending(path: "2-newer.json"))
+        try Data(#"{"v":1,"place":"favorites","url":"file:///etc/hosts","saved_at":1}"#.utf8).write(to: inbox.directory.appending(path: "3-file.json"))
+        try Data(#"{"v":1,"place":"elsewhere","url":"https://a.example","saved_at":1}"#.utf8).write(to: inbox.directory.appending(path: "4-place.json"))
+        try inbox.write(ShareSave(place: .readingList, url: Self.a, title: nil, savedAt: now))
+
+        #expect(inbox.pending(now: now).map(\.save.url) == [Self.a])
+        #expect(Set(try fm.contentsOfDirectory(atPath: inbox.directory.path).filter { !$0.hasSuffix(".json") }) == [fresh.lastPathComponent])
+        #expect(try fm.contentsOfDirectory(atPath: inbox.directory.path).filter { $0.hasSuffix(".json") }.count == 1)
+        // The extension never writes what the stores cannot hold.
+        #expect(throws: (any Error).self) {
+            try inbox.write(ShareSave(place: .favorites, url: URL(string: "mailto:a@b.c")!, title: nil, savedAt: now))
+        }
+    }
+
+    /// What shipped builds left for Save for Later (signed out of Messages), which no build read:
+    /// the reading list takes it, however old.
+    @Test func shippedSaveForLaterRecordsReachTheReadingList() async throws {
+        defer { clean() }
+        let database = try AppDatabase.inMemory()
+        let legacy = try #require(inbox.legacyDirectory)
+        let now = Date()
+        func record(_ name: String, _ json: String) throws {
+            let dir = legacy.appending(path: name, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(json.utf8).write(to: dir.appending(path: "record.json"))
+        }
+        let ms = { (date: Date) in UInt64(date.timeIntervalSince1970 * 1000) }
+        try record("saved-link", #"{"created_at":\#(ms(now.addingTimeInterval(-6 * Self.day))),"title":"A page","url":"https://example.com/a","v":1}"#)
+        try record("saved-old", #"{"created_at":\#(ms(now.addingTimeInterval(-9 * Self.day))),"url":"https://example.com/old","v":1}"#)
+        try record("saved-note", #"{"created_at":\#(ms(now)),"text":"look at https://swift.org/blog today","v":1}"#)
+        try record("saved-words", #"{"created_at":\#(ms(now)),"text":"just words","v":1}"#)
+        // Messages' own records are not touched.
+        try record("0190a0b0-0000-7000-8000-000000000001", #"{"v":1}"#)
+
+        #expect(await ShareSaveImport(inbox: inbox).run(into: database) == 3)
+        let list = try await database.readingList()
+        #expect(Set(list.map(\.url.absoluteString)) == ["https://example.com/a", "https://example.com/old", "https://swift.org/blog"])
+        #expect(list.first { $0.url.absoluteString == "https://example.com/a" }?.title == "A page")
+        // Imported or with no link to keep: gone. Messages' record stays.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: legacy.path) == ["0190a0b0-0000-7000-8000-000000000001"])
+    }
+
+    /// The writes are ordinary ones: with iCloud sync on, each goes to the outbox to be sent.
+    @Test func importedSavesSyncAsAnyOtherChange() async throws {
+        defer { clean() }
+        let database = try AppDatabase.inMemory()
+        _ = try await database.startSyncTracking(markingExisting: false)
+        try inbox.write(ShareSave(place: .readingList, url: Self.a, title: nil, savedAt: Date()))
+        try inbox.write(ShareSave(place: .favorites, url: Self.b, title: nil, savedAt: Date()))
+        #expect(await ShareSaveImport(inbox: inbox).run(into: database) == 2)
+        let outbox = Set(try await database.syncOutbox().map(\.entity))
+        #expect(outbox.contains(SyncEntity(.readingItem, Self.a.absoluteString)))
+        #expect(outbox.contains(SyncEntity(.favorite, Self.b.absoluteString)))
+    }
+
+    /// Plain running: a save written after an import (or during one) is picked up by the next,
+    /// which the extension's Darwin notification starts; overlapping imports store each once.
+    @Test func aSaveWrittenWhileTheAppRunsIsImported() async throws {
+        defer { clean() }
+        let database = try AppDatabase.inMemory()
+        let importer = ShareSaveImport(inbox: inbox)
+        #expect(await importer.run(into: database) == 0)
+
+        // The extension's "look again" reaches a process listening for it.
+        let name = "dev.plain.tests.share-saves.\(UUID().uuidString)"
+        let heard = Heard()
+        let observer = Unmanaged.passUnretained(heard).toOpaque()
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), observer,
+            { _, observer, _, _, _ in observer.map { Unmanaged<Heard>.fromOpaque($0).takeUnretainedValue().hear() } },
+            name as CFString, nil, .deliverImmediately
+        )
+        defer { CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), observer) }
+        try inbox.write(ShareSave(place: .favorites, url: Self.a, title: nil, savedAt: Date()))
+        ShareSaveInbox.notifyApp(name)
+        let deadline = Date().addingTimeInterval(5)
+        while !heard.value, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(heard.value)
+        #expect(await importer.run(into: database) == 1)
+
+        // Several notifications at once: overlapping imports, each save stored once.
+        for index in 0..<20 {
+            try inbox.write(ShareSave(place: .readingList, url: URL(string: "https://example.com/\(index)")!, title: nil, savedAt: Date()))
+        }
+        async let one = importer.run(into: database)
+        async let two = importer.run(into: database)
+        async let three = importer.run(into: database)
+        let total = await one + two + three
+        #expect(total == 20)
+        #expect(try await database.readingList().count == 20 && inbox.count == 0)
+    }
+
+    @Test func aNoteGivesItsFirstWebLink() {
+        #expect(ShareSaveInbox.firstLink(in: "mail me@a.b or see example.com/x and https://swift.org") != nil)
+        #expect(ShareSaveInbox.firstLink(in: "nothing here") == nil)
+        #expect(ShareSaveInbox.firstLink(in: "call tel:123") == nil)
+    }
+}
+
+private final class Heard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var heard = false
+    var value: Bool { lock.withLock { heard } }
+    func hear() { lock.withLock { heard = true } }
+}

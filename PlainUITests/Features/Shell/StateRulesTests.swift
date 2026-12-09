@@ -201,9 +201,10 @@ final class StateRulesTests: XCTestCase {
         // gallery or the search field.
         swipeUpOpensNothing(app, "nothing is open")
 
-        // More holds New Private Tab where they all can see it.
+        // More holds the app's places; the private tab is the start screen's shortcut above.
         app.buttons["more"].tap()
-        XCTAssertTrue(app.buttons["more.newPrivateTab"].waitFor(timeout: 3))
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+        XCTAssertFalse(app.buttons["menu.newPrivateTab"].exists, "New Private Tab lives with the tabs")
     }
 
     /// Forward's place waits while a finger is on the phone bar (`ControlRules.forwardHeld`,
@@ -355,7 +356,7 @@ final class StateRulesTests: XCTestCase {
         let chip = app.buttons["more.newTab"]
         XCTAssertTrue(chip.waitFor(timeout: 3), "the page sheet has New Tab")
         XCTAssertEqual(chip.label, "New Tab")
-        XCTAssertLessThan(chip.frame.minX, app.buttons["more.newPrivateTab"].frame.minX, "New Tab comes first")
+        XCTAssertLessThan(chip.frame.minX, app.buttons["menu.history"].frame.minX, "New Tab comes first")
         chip.tap()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 3), "the chip opens a new tab with its field")

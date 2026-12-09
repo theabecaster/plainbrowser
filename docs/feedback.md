@@ -13,6 +13,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Browse for Me row still sits first, above the completed page's row (the design round's minor:
   it weakens "the completed page is nearest the field"). Kept as is for now; one option is to
   fade Browse for Me while a completion shows, keeping its space.
+- **The three dots menu is getting complicated (owner, 2026-12-09):** built on branch
+  `more-menu`, for the next TestFlight once merged. More keeps every feature but shows fewer,
+  calmer blocks in one fixed order: the address row, the four tiles, one row of the page's chips
+  (Favorite, Read Later, Send, Comments), Site Settings (now with Zoom and Hide Distracting
+  Items, everything Plain remembers for the site), and the places (New Tab on a phone, History,
+  Reading List, Favorites, Settings). New Private Tab, Reopen Closed Tab and Archived Tabs moved
+  to the tabs they act on (the tabs button's long press, the switcher, the start screen).
+  docs/decisions.md, "The page sheet, simplified".
 - **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
   the device pass (the simulator has no real voice output or lock screen): the voice's rate at
   0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and

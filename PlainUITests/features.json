@@ -513,6 +513,7 @@
       ],
       "classes": [
         "PageFeatureTests",
+        "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
         "SummaryTests/testForeignArticleOffersTranslateNotSummarize",
         "HomeScreenTests"

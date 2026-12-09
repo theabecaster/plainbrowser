@@ -37,6 +37,13 @@ New items go under "Open" or "New".
   "Original"). Left: at the SE's accessibility sizes the AutoFill rows' and
   Import summary's glyphs nearly touch their text. A saved card's chevron is darker than the
   other rows' (it is a drawn glyph in a Button, the others are NavigationLink's).
+- **Settings, simplified (2026-12-09, settings-clean design round 1, minor):** `apps.iphone`
+  (App Icon) reads narrow and busy beside the other glyphs; the half-filled circle and shield
+  carry more weight than the outlines (kept: they are the suggestion's and the report's own).
+  The gaps above the person card and between cards make the SE's list long; trim modestly. At the
+  accessibility sizes the signed-out person row grows tall with its line. The dimmed Tab Layout
+  value is faint in dark (pre-existing). The Duo's inner screen was not captured in the after
+  run (Device Hub not driven); the iPad mini stood in.
 ### iCloud sync (2026-12-03, sync lane reviews)
 
 - After an account switch, history from before the switch is kept out of the new account's clears

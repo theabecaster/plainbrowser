@@ -856,13 +856,16 @@ private struct HandleMark: View {
         .animation(Motion.quick, value: status)
     }
 }
-/// Update Plain: TestFlight, else its App Store page (`FixedChoices.passportUpdateURL`).
+/// Update Plain: the App Store for an App Store install, TestFlight for a TestFlight one
+/// (`FixedChoices.passportUpdateURLs`).
 @MainActor
 enum PassportUpdate {
     static func open() {
         Signposts.signposter.emitEvent(Signposts.passportUpdate)
-        UIApplication.shared.open(FixedChoices.passportUpdateURL) { opened in
-            if !opened { UIApplication.shared.open(FixedChoices.passportUpdateFallbackURL) }
+        let testFlight = Bundle.main.appStoreReceiptURL?.lastPathComponent == FixedChoices.testFlightReceiptName
+        let urls = FixedChoices.passportUpdateURLs(testFlight: testFlight)
+        UIApplication.shared.open(urls.first) { opened in
+            if !opened { UIApplication.shared.open(urls.fallback) }
         }
     }
 }

@@ -163,8 +163,9 @@ struct PassportHomeView: View {
 
     @State private var showsBack = false
     @State private var tilt = PassportTilt()
-    @State private var confirmsSignOut = false
-    @State private var confirmsDelete = false
+    /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
+    /// beside Start Fresh's confirmation or the code alert (`ask(_:)`).
+    @State private var confirming: PassportLeaveConfirmation?
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -286,7 +287,7 @@ struct PassportHomeView: View {
             }
 
             Section {
-                Button { confirmsSignOut = true } label: {
+                Button { ask(.signOut) } label: {
                     HStack {
                         Text("Sign Out")
                         Spacer()
@@ -294,10 +295,7 @@ struct PassportHomeView: View {
                     }
                 }
                 .accessibilityIdentifier("passportSignOut")
-                .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: $confirmsSignOut, titleVisibility: .visible) {
-                    Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
-                }
-                Button { confirmsDelete = true } label: {
+                Button { ask(.delete) } label: {
                     HStack {
                         Text("Delete Account").foregroundStyle(Style.destructive)
                         Spacer()
@@ -305,9 +303,6 @@ struct PassportHomeView: View {
                     }
                 }
                 .accessibilityIdentifier("passportDelete")
-                .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: $confirmsDelete, titleVisibility: .visible) {
-                    Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
-                }
             } footer: {
                 if let line = home.leaveLine {
                     Text(line).foregroundStyle(Style.inkSecondary).accessibilityIdentifier("passportLeaveLine")
@@ -318,14 +313,22 @@ struct PassportHomeView: View {
             // or Sign Out meanwhile.
             .disabled(home.leaving != nil || home.isSettingUpAgain)
         }
-        // Start Fresh's question lives on the screen, not on a row that comes and goes: asked
-        // from here or from outside (the Messages list), answered once.
+        // Every question lives on the screen, never on a row that comes and goes or is disabled
+        // (an alert or dialog takes the enabled state of the view it hangs on): Sign Out's and
+        // Delete Account's confirmations, Start Fresh's (asked from here or from outside, the
+        // Messages list), and the code alert below. Only one is ever up.
+        .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
+        }
+        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), titleVisibility: .visible) {
+            Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
+        }
         .task(id: home.wantsStartFresh) {
             guard home.wantsStartFresh else { return }
             // The sheet's own arrival first.
             try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
             guard !Task.isCancelled else { return }
-            home.showStartFreshIfWanted(othersAsk: confirmsSignOut || confirmsDelete)
+            home.showStartFreshIfWanted(othersAsk: confirming != nil)
         }
         .onChange(of: home.setup) { _, setup in if setup != .keyMissing { home.startFreshSettled() } }
         .confirmationDialog(
@@ -394,6 +397,17 @@ struct PassportHomeView: View {
     }
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// Sign Out or Delete Account tapped: its confirmation, unless another question is up or one
+    /// of them, or Start Fresh, is running.
+    private func ask(_ confirmation: PassportLeaveConfirmation) {
+        guard confirming == nil, !home.asksStartFresh, !home.asksForEmailCode, home.leaving == nil, !home.isSettingUpAgain else { return }
+        confirming = confirmation
+    }
+
+    private func confirmationBinding(_ confirmation: PassportLeaveConfirmation) -> Binding<Bool> {
+        Binding(get: { confirming == confirmation }, set: { if !$0, confirming == confirmation { confirming = nil } })
+    }
     private var deviceName: String { isPad ? "iPad" : "iPhone" }
 
     /// The setup rows (docs/research/new-device-keys.md §3): what is happening in words a
@@ -407,7 +421,7 @@ struct PassportHomeView: View {
         case .publishing, .waitingForKey:
             EmptyView()
         case .keyMissing:
-            Button { home.startFreshTapped() } label: {
+            Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
                 PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
             }
             .passportMainButton()
@@ -437,6 +451,9 @@ struct PassportHomeView: View {
         }
     }
 }
+
+/// The Passport's leave rows' confirmations (`PassportHomeView.ask(_:)`).
+enum PassportLeaveConfirmation: Equatable { case signOut, delete }
 
 /// An email account's fresh sign-in (docs/messages-auth.md §4A), for Delete Account and Set Up
 /// on This iPhone: the code, then the action. Put it on the screen, outside anything `.disabled`:

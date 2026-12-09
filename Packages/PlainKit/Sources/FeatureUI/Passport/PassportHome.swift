@@ -367,10 +367,11 @@ public final class PassportHomeModel {
         wantsStartFresh = true
     }
 
-    /// Start Fresh tapped on the Passport itself.
-    public func startFreshTapped() {
+    /// Start Fresh tapped on the Passport itself; `othersAsk`: the screen's Sign Out or Delete
+    /// Account confirmation is up, so nothing is asked over it.
+    public func startFreshTapped(othersAsk: Bool = false) {
         wantsStartFresh = false
-        if canAskStartFresh { asksStartFresh = true }
+        if canAskStartFresh, !othersAsk { asksStartFresh = true }
     }
 
     /// Nothing else holds the screen: no Start Fresh running, no Sign Out or Delete Account

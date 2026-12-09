@@ -101,6 +101,8 @@ struct PassportSetupTests {
         home.askStartFresh()
         home.showStartFreshIfWanted(othersAsk: true)
         #expect(!home.asksStartFresh && !home.wantsStartFresh, "Delete's confirmation is up")
+        home.startFreshTapped(othersAsk: true)
+        #expect(!home.asksStartFresh, "a tap over Delete's confirmation asks nothing")
         let delete = Task { await home.deleteAccount() }
         for _ in 0..<2000 where !home.asksForEmailCode { try? await Task.sleep(for: .milliseconds(5)) }
         try #require(home.asksForEmailCode)

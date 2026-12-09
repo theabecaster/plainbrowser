@@ -74,9 +74,23 @@ extension FixedChoices {
     /// Two close matches: the second at least this share of the top (and likely itself): the
     /// chat asks which, with both cards.
     public static let helpCloseRatio = 0.85
-    /// Small talk only when at most this many of the message's words are outside its phrases:
-    /// "thanks!" is small talk, "thanks, how do I import" a question.
+    /// Small talk only when at most this many of the message's words are outside its phrases,
+    /// and none of them is a word of the help: "thanks!" is small talk, "thanks, video is
+    /// broken" a question.
     public static let helpSmalltalkExtraWords = 3
+    /// Words that never make small talk a question ("thank you so much", "hi again").
+    public static let helpSmalltalkFiller: Set<String> = [
+        "app", "much", "lot", "again", "ok", "okay", "great", "cool", "man", "guy", "bro", "there", "anyway", "mucha", "mucho",
+        "otra", "vez", "vale", "bueno",
+    ]
+    /// A feature Plain lacks ("Plain doesn't …") scoring at least this share of a feature it has
+    /// makes the chat ask which: "Can you save passwords?" must never read as yes.
+    public static let helpAbsentRatio = 0.85
+    /// With an @handle in the message, these words ask for someone else's details: off topic.
+    public static let helpOtherDataWords: Set<String> = [
+        "email", "mail", "correo", "phone", "number", "numero", "telefono", "address", "direccion", "password", "contrasena",
+        "location", "ubicacion", "live", "vive", "ip", "real", "birthday",
+    ]
     /// A trailing "s" is trimmed from words this long or longer ("tabs" is "tab", "bus" stays).
     public static let helpPluralMinLength = 4
 }

@@ -29,7 +29,8 @@ public enum HelpText {
     /// Folded words; two or more mark a message as Spanish. Mirrors `SPANISH_WORDS`.
     public static let spanishWords: Set<String> = [
         "como", "donde", "que", "mi", "mis", "el", "la", "los", "las", "una", "un", "es", "por", "para", "quiero", "no", "puedo", "se",
-        "tengo",
+        "tengo", "hola", "gracias", "buena", "carga", "funciona", "pagina", "pestana", "cuenta", "esta", "eres", "sitio", "abre",
+        "porque",
     ]
 
     /// The words of `s` as the help reads them: lowercased, accents off, apostrophes dropped
@@ -71,15 +72,27 @@ public enum HelpText {
         return false
     }
 
-    /// How many of `words` lie inside some occurrence of one of `phrases`. Mirrors `covered`.
-    public static func covered(_ words: [String], by phrases: [[String]]) -> Int {
+    /// The words of `words` outside every occurrence of the phrases, in order. Mirrors
+    /// `outside_words`.
+    public static func outside(_ words: [String], of phrases: [[String]]) -> [String] {
         var inside = [Bool](repeating: false, count: words.count)
         for phrase in phrases where !phrase.isEmpty && phrase.count <= words.count {
             for start in 0...(words.count - phrase.count) where Array(words[start..<(start + phrase.count)]) == phrase {
                 for j in start..<(start + phrase.count) { inside[j] = true }
             }
         }
-        return inside.filter { $0 }.count
+        return zip(words, inside).filter { !$0.1 }.map(\.0)
+    }
+
+    /// An @handle (an "@" right before a letter or digit) and a word about personal data:
+    /// someone else's details, which the help never has. Mirrors `other_data`.
+    public static func asksOtherData(_ message: String, words: [String]) -> Bool {
+        let scalars = Array(message.unicodeScalars)
+        let handle = scalars.indices.contains { i in
+            scalars[i] == "@" && i + 1 < scalars.count
+                && (scalars[i + 1].properties.isAlphabetic || scalars[i + 1].properties.numericType != nil)
+        }
+        return handle && words.contains { FixedChoices.helpOtherDataWords.contains($0) }
     }
 }
 
@@ -122,6 +135,9 @@ public struct HelpIndex: Sendable {
         idf = df.mapValues { log(1 + (n - Double($0) + 0.5) / (Double($0) + 0.5)) }
         averageLength = lengths.isEmpty ? 1 : lengths.reduce(0, +) / Double(lengths.count)
     }
+
+    /// Whether some article has this (folded) word. Mirrors `Index.knows`.
+    public func knows(_ word: String) -> Bool { idf[word] != nil }
 
     /// Every article by score, best first; ties by article id. Mirrors `Index.scores`.
     public func scores(_ query: String) -> [Hit] {

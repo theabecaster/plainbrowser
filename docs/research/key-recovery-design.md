@@ -100,7 +100,10 @@ code email, with no button and no link):
   >
   > If this wasn't you, secure this email account first, then open Plain and sign in again.
   >
-  > Plain · plainbrowser.com
+  > Plain
+
+  The footer names Plain without its domain: mail apps turn a bare domain into a link, and this
+  notice carries none (protocol review, 2026-12-09).
 
 ### Why the rejected options are out
 

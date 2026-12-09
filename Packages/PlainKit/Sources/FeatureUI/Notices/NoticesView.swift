@@ -77,10 +77,11 @@ struct NoticesView: View {
         .onChange(of: center.availability) { _, now in if now == .unavailable { onEmpty() } }
         .onDisappear { center.screenClosed() }
         .animation(Motion.quick, value: center.line)
+        // On the list itself: put after the header, it would name the header's Back too.
+        .accessibilityIdentifier("notices")
         .paperSheet()
         .sheetTitle(NoticeWording.title)
         .navigationTitle(NoticeWording.title)
-        .accessibilityIdentifier("notices")
         .task {
             let interval = Signposts.signposter.beginInterval(Signposts.noticesOpen)
             let wait = Task {

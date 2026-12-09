@@ -29,9 +29,11 @@ spring with no hitch, and nothing pops.
 - **Hitches.** `XCTHitchMetric` over the swipe and its settle on the 14 Pro
   (`testSwipeUpHitches`, `testSlowSwipeUpHitches`, five runs each), with `gallery.show` and
   `gallery.showFirstFrame`.
-- **Recordings.** `simctl io recordVideo` beside the simulator runs, cut into 60 fps strips.
+- **Recordings.** `simctl io recordVideo` beside the simulator runs, cut into frame strips. The
+  recorder writes a frame only when the screen changes and drops frames under load, so the
+  strips show the choreography, not the pacing: the tables are the measure of that.
 - Scripts and every table: `build/tab-gallery-feel-proof/` in the main checkout (`analyze.py`,
-  `pacing.py`, `device-run.sh`, `sim-run.sh`, `strips.sh`).
+  `summary.py`, `pacing.py`, `device-run.sh`, `sim-run.sh`, `strips.py`).
 
 ## 2. What was wrong, by how much it hurt
 
@@ -92,7 +94,7 @@ at 320 pt/s. It also decided the landing from that speed.
 
 **Not the cause.** Hitches: 0 ms/s, 0 hitches, in all ten runs before the fix (the render server
 drew every frame; half of them were the same picture). Set-up at the start:
-`gallery.showFirstFrame` 22-33 ms on the phone (after the fix; not taken before). Main-thread work per update: 0.48 ms median.
+`gallery.showFirstFrame` 21-41 ms on the phone (after the fix; not taken before). Main-thread work per update: 0.48 ms median.
 The choreography itself (a tap's zoom is smooth and monotone at 120 Hz). The Info.plist key (it
 is there).
 
@@ -149,8 +151,8 @@ scale or place changed while the finger moved (or the release ran).
 | Release to rest | 267-334 ms | 234-275 ms |
 | Gesture update on the main thread, median (95th) | 0.48 (0.99) ms | 0.16 (0.34) ms |
 | Hitch time ratio, swipe and settle | 0 ms/s | 0 ms/s |
-| `gallery.showFirstFrame`, swipe | not measured | 22-33 ms |
-| `gallery.show`, medium swipe (the finger's 0.56 s inside) | not measured | 802-833 ms |
+| `gallery.showFirstFrame`, swipe | not measured | 21-41 ms |
+| `gallery.show`, medium swipe (the finger's 0.56 s inside) | not measured | 800-833 ms |
 
 Both columns read the presentation layers. (A first after run read the model in a finger's run
 and so proved nothing; the review caught it, and the numbers above are from the last run.) The
@@ -162,8 +164,8 @@ per property: each shows a value that was set, in that frame or the one before, 
 between (0.00 pt after; up to 39 pt before, the springs' in-between values).
 
 Simulators (60 Hz; iPhone 17 and Duo closed, light and dark give the same numbers within a
-frame): behind the finger 41-42 ms before, 0 after; page to card under it 0.6-2.8 pt before, 0
-after; release to rest 274-350 ms before, 250-283 ms after; a steady finger's steps 0.84-4.31 pt
+frame): behind the finger 24-26 ms before, 0 after; still frames at a release up to 2 before, 0
+after; release to rest 296-350 ms before, 233-283 ms after; a steady finger's steps 0.84-4.31 pt
 before, 2.33 pt every frame after.
 
 The release, medium swipe on the phone (points per 120 Hz frame, bottom edge):

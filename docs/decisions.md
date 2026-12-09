@@ -13538,6 +13538,17 @@ it, along with the name."
   other ref is downloaded and opened, even when a file of that name is here already: a member
   could name a picture this phone holds beside a ref that holds nothing, and this phone, as a
   keeper, would have sent that ref on to everyone added later (second review, Neon).
+- **Third review (Codex round 3, the last).** Three fixes. (1) A phone that holds a word but
+  not its picture (the change came with a ref already gone, and the repeat with another came
+  first and was not taken) asks for it like a phone with no word, up to 3 times for each new
+  word; the keeper's repeat of that very word is the repair. (2) A word that only a repeat
+  brought (`photo_provisional`) is never passed on: an admin's repeat is believed by phones
+  that saw the changes, so an admin who came back from a deleted chat could have passed a
+  member's made-up word to everyone. Cost: a group where nobody who saw the change is left
+  shows a new member no photo until the next change. (3) This phone's own file is taken only
+  for the upload it was made as, by upload id and picture hash together. Not done, minor: a
+  change still on its way after 20 s frees the menu, and its "once it's sent" line is lost when
+  Info closes (`messages-followups.md`).
 - **A refused change says so at once.** The outbox drops a refused control; it now also tells
   the waiting change, so Info says "Couldn't change the photo." without the 20 s wait. The
   wait only reads the store, and ends when the account signs out. `want_photo` is not kept in

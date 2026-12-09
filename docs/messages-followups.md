@@ -32,6 +32,12 @@ then. Read this before every Messages release; remove an entry only when its fix
   group photo, and keeps the name it had when a member who is no admin renames the group. It also
   does not send the photo to people it adds: they get it from whoever set it, or from an admin on
   a current build at their next connect check.
+- **Group photo still on its way:** after 20 s Info says "The photo changes once it's sent." and
+  frees the menu, so a second change can be queued behind the first; the line is lost when Info
+  closes (Codex round 3, minor). Closing it means keeping the change's state per group until
+  the outbox settles it.
+- **Group photo from a word only a repeat brought:** such a phone never passes the photo on, so
+  a group where nobody who saw the change is left shows a new member none until the next change.
 - **Group photos past 30 days with nobody around:** a phone restored after the server deleted the
   photo's last copy shows it once an admin or whoever set it comes online (they send it again). A
   group whose only keeper is that restored phone loses the photo. Closing it means keeping group

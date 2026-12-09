@@ -653,6 +653,41 @@ import Testing
         await stop(ana, ben)
     }
 
+    /// Ben's phone holds the word (which photo, set where) but not the picture: the ref the
+    /// change came with was gone, and the repeat that had another came before the change and
+    /// was not taken. It asks, and a keeper's repeat of that very word brings the picture.
+    /// A member who holds the word only from a repeat passes nothing on.
+    @Test func aWordWithNoPictureIsAskedFor() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        let jpeg = ProfilePhotoTests.photo(red: 0.45, green: 0.75)
+        try await ana.engine.setGroupPhoto(conversationID: group, jpeg: jpeg)
+        try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == jpeg }
+        let store = try #require(await ben.engine.store)
+        let seq = try await photoSeq(ben, group)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL")
+            try db.execute(sql: "DELETE FROM attachment WHERE kind = 3")
+        }
+        await ben.engine.checkGroupPhotos()
+        try await eventually("ben has the picture again", seconds: 30) {
+            let held = (try? await store.read { db in try db.int("SELECT count(*) FROM conversation WHERE avatar_attachment_id IS NOT NULL") ?? 0 }) ?? 0
+            let shown = await photo(ben, of: group)
+            return held == 1 && shown == jpeg
+        }
+        #expect(try await photoSeq(ben, group) == seq)
+        #expect(await lines(ben, group) == ["ana changed"])
+
+        // Ana's phone, as if it had the word from a repeat only: asked, it sends nothing on.
+        let hers = try #require(await ana.engine.store)
+        try await hers.write { db in try db.execute(sql: "UPDATE conversation SET photo_provisional = 1") }
+        let before = try await hers.read { db in try db.int("SELECT count(*) FROM outbox") ?? 0 }
+        await ana.engine.repeatGroupPhoto(try #require(ID16(uuidString: group)))
+        #expect(try await hers.read { db in try db.int("SELECT count(*) FROM outbox") ?? 0 } == before)
+        await stop(ana, ben)
+    }
+
     /// Deleting the chat takes the group's photo off the phone (its row, with the key of the
     /// server's copy). The group comes back with the next message, asks, and shows it again.
     @Test func deletingTheChatDropsItsPhoto() async throws {

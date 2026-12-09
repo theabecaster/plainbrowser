@@ -252,10 +252,15 @@ struct PasswordStoreTests {
                 case 4: refused = await failure { try await store.password(for: grace, using: unlock) }
                 default: refused = await failure { try await store.replacePassword(of: grace, with: SecretText("junk"), using: unlock) }
                 }
-                #expect(refused == .locked, "\(purpose) attempt \(attempt)")
-                // The unlock is spent: its own right use opens nothing now.
-                #expect(await failure { try await store.password(for: ada, using: unlock) } == .locked, "\(purpose) attempt \(attempt)")
-                #expect(await failure { try await store.replacePassword(of: ada, with: SecretText("junk"), using: unlock) } == .locked)
+                #expect(refused == .locked, "attempt \(attempt)")
+                // The unlock is spent: the very use it was made for opens nothing now.
+                let after: PasswordStoreError?
+                if case .fill = purpose {
+                    after = await failure { try await store.password(for: ada, using: unlock) }
+                } else {
+                    after = await failure { try await store.replacePassword(of: ada, with: SecretText("junk"), using: unlock) }
+                }
+                #expect(after == .locked, "attempt \(attempt)")
             }
         }
         #expect(try await store.saveState(of: ada, password: SecretText("hunter2")) == .same)
@@ -404,6 +409,24 @@ struct PasswordStoreTests {
         #expect(try await store.logins(for: site).map(\.id) == [ada])
     }
 
+    @Test func learningThePasscodeIsGoneEndsEveryUnlockWhoeverAsks() async throws {
+        try await store.add(ada, password: SecretText("hunter2"))
+        // Only "can passwords be kept here?" is asked while the passcode is off.
+        let manage = try await store.unlock(.manage, reason: "test")
+        face.set(hasPasscode: false)
+        #expect(await store.isAvailable() == false)
+        face.set(hasPasscode: true)
+        #expect(await failure { try await store.allLogins(using: manage) } == .locked)
+
+        // The passcode goes while the system is asking.
+        let earlier = try await store.unlock(.manage, reason: "test")
+        face.set(beforeAnswer: { [face] in face.set(hasPasscode: false) })
+        #expect(await failure { try await store.unlock(.fill(ada), reason: "test") } == .noPasscode)
+        face.set(beforeAnswer: nil)
+        face.set(hasPasscode: true)
+        #expect(await failure { try await store.allLogins(using: earlier) } == .locked)
+    }
+
     // MARK: Replacing, renaming, deleting
 
     @Test func aReplacedPasswordIsKeptOneStepBack() async throws {
@@ -524,7 +547,10 @@ struct PasswordStoreTests {
         let manage = try await store.unlock(.manage, reason: "test")
         #expect(await failure { try await store.password(for: ada, using: manage) } == .newerFormat)
         #expect(await failure { try await store.replacePassword(of: ada, with: SecretText("x"), using: manage) } == .newerFormat)
+        #expect(await failure { try await store.rename(ada, to: "countess", using: manage) } == .newerFormat)
+        #expect(await failure { try await store.rename(ada, to: ada.username, using: manage) } == .newerFormat)
         #expect(keychain.rawValue(account: ada.account) == Data([0x02, 0xAA]))
+        #expect(try await store.allLogins(using: manage).map(\.id) == [ada])
     }
 
     @Test func aDamagedItemIsNeverWrittenOverBlind() async throws {

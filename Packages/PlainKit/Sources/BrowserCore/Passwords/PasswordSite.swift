@@ -70,7 +70,8 @@ public struct PasswordSite: Hashable, Sendable {
         guard text.utf8.allSatisfy({ $0 != 0x25 }), inet_pton(AF_INET6, text, &address) == 1 else { return nil }
         var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         guard inet_ntop(AF_INET6, &address, &buffer, socklen_t(buffer.count)) != nil else { return nil }
-        return String(cString: buffer).lowercased()
+        let written = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: written, as: UTF8.self).lowercased()
     }
 
     private static func isName(_ host: String) -> Bool {

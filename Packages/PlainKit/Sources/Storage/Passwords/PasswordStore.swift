@@ -208,9 +208,10 @@ public final class PasswordStore: Sendable {
 
     // MARK: Without an unlock
 
-    /// Whether passwords can be kept and filled here: the device has a passcode.
+    /// Whether passwords can be kept and filled here: the device has a passcode. Finding that
+    /// it has none ends every unlock, as any other call would.
     public func isAvailable() async -> Bool {
-        (try? await run("available") { [authenticator] in authenticator.canAuthenticate() }) ?? false
+        (try? await run("available") { [self] () throws(PasswordStoreError) in try requirePasscode() }) != nil
     }
 
     /// The logins saved for exactly this site, by username: what the suggestion shows before
@@ -279,6 +280,8 @@ public final class PasswordStore: Sendable {
         return try await run("unlock") { [self] () throws(PasswordStoreError) in
             state.asks[askID] = nil
             guard state.generation == generation else { throw .cancelled }
+            // The passcode went while the system was asking: nothing from before it stands.
+            if case .failure(.noPasscode) = answer { endEverything() }
             try answer.get()
             try requirePasscode()
             let now = uptime()
@@ -361,6 +364,9 @@ public final class PasswordStore: Sendable {
             try requirePasscode()
             try use(unlock, for: .manage)
             try readable(id)
+            // The value too, not only its mark: an item whose bytes this build can't read
+            // (`.newerFormat`, `.damaged`) keeps its name. The screen's unlock covers the read.
+            guard try value(of: id) != nil else { throw .notFound }
             guard let renamed = LoginID(site: id.site, username: username) else { throw .invalid }
             guard renamed != id else { return id }
             try keychainCall { () throws(PasswordKeychainError) in try keychain.rename(account: id.account, to: renamed.account) }

@@ -104,17 +104,31 @@ extension MessagesEngine {
 
     /// Sends what waits in `history_out` and `history_forget`. A failure leaves them for the next
     /// queue batch or start.
+    ///
+    /// Passes run one at a time. It returns once a pass that began after the call has ended, so
+    /// what the caller wrote before it went up (or failed and waits). A call while a pass runs
+    /// asks for one more and waits for it, never for passes asked after it. Returning at once
+    /// there let Sign Out read what is left while that pass was still sending it. A call from a
+    /// pass's own work only asks: waiting would wait for itself.
     func flushHistory() async {
-        guard !historyFlushing else {
+        if historyFlushing {
             historyFlushAgain = true
+            if HistoryPass.flushing { return }
+            let pass = historyFlushPasses &+ 1
+            await withCheckedContinuation { historyFlushWaiters.append((pass: pass, done: $0)) }
             return
         }
         historyFlushing = true
-        defer { historyFlushing = false }
         repeat {
             historyFlushAgain = false
-            await flushHistoryOnce()
+            historyFlushPasses &+= 1
+            await HistoryPass.$flushing.withValue(true) { await flushHistoryOnce() }
+            let pass = historyFlushPasses
+            let ended = historyFlushWaiters.filter { $0.pass <= pass }
+            historyFlushWaiters.removeAll { $0.pass <= pass }
+            for waiter in ended { waiter.done.resume() }
         } while historyFlushAgain
+        historyFlushing = false
     }
 
     private func flushHistoryOnce() async {
@@ -479,18 +493,27 @@ extension MessagesEngine {
     // MARK: Reading
 
     /// Reads the log from this device's cursor to its head and applies what is new. Runs after
-    /// every queue catch-up and on the stream's `history` event.
+    /// every queue catch-up and on the stream's `history` event. Like `flushHistory`, it returns
+    /// once a pass that began after the call has ended.
     func readHistory() async {
-        guard !historyReading else {
+        if historyReading {
             historyReadAgain = true
+            if HistoryPass.reading { return }
+            let pass = historyReadPasses &+ 1
+            await withCheckedContinuation { historyReadWaiters.append((pass: pass, done: $0)) }
             return
         }
         historyReading = true
-        defer { historyReading = false }
         repeat {
             historyReadAgain = false
-            await readHistoryOnce()
+            historyReadPasses &+= 1
+            await HistoryPass.$reading.withValue(true) { await readHistoryOnce() }
+            let pass = historyReadPasses
+            let ended = historyReadWaiters.filter { $0.pass <= pass }
+            historyReadWaiters.removeAll { $0.pass <= pass }
+            for waiter in ended { waiter.done.resume() }
         } while historyReadAgain
+        historyReading = false
     }
 
     private func readHistoryOnce() async {
@@ -1050,4 +1073,12 @@ struct HistorySnapshot: Codable, Sendable {
     var delivered: Bool
     var read: Bool
     var reactions: [Reaction]
+}
+
+/// Marks the work of a history flush or read pass. A pass's own work that reaches back to
+/// `flushHistory` or `readHistory` (a task it starts inherits the mark) only asks for another
+/// pass: waiting there would wait for the pass it runs in.
+enum HistoryPass {
+    @TaskLocal static var flushing = false
+    @TaskLocal static var reading = false
 }

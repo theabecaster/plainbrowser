@@ -1485,6 +1485,47 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
+    /// A flush asked while another one waits on the server returns only once a pass that began
+    /// after it ended: what was waiting when it was asked is on the server, not still on its way.
+    /// (It returned at once before: Sign Out then read as left over what that pass was sending.)
+    @Test func aFlushAskedDuringAnotherReturnsOnlyOnceItsOwnPassSent() async throws {
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("one", in: chat)
+        _ = await ana.send("two", in: chat)
+        let keys = try #require(await ana.engine.accountDataKeys())
+        try await eventually("the log has one") { await logHolds("one", of: "ana", keys: keys) }
+        try await eventually("the log has two") { await logHolds("two", of: "ana", keys: keys) }
+        await ana.engine.setActive(false)
+        let store = try #require(await ana.engine.store)
+        @Sendable func seed(_ body: String) async throws {
+            _ = try await store.write { db in
+                try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE body = ?", arguments: [body])
+            }
+        }
+        @Sendable func waiting() async -> Int {
+            Int((try? await store.read { db in
+                try db.int("SELECT (SELECT count(*) FROM history_seed) + (SELECT count(*) FROM history_out)")
+            }) ?? -1)
+        }
+
+        // A pass held on its upload.
+        await server.hold("/v1/history/records", of: "ana")
+        try await seed("one")
+        let first = Task { await ana.engine.flushHistory() }
+        try await eventually("a pass waits on the server") { await server.waitingCount("/v1/history/records") > 0 }
+        // Asked meanwhile: the second call waits for its own pass.
+        try await seed("two")
+        let second = Task { await ana.engine.flushHistory() }
+        try await eventually("asked for one more pass") { await ana.engine.historyFlushAgain }
+        await server.release("/v1/history/records")
+        await second.value
+        #expect(await waiting() == 0)
+        await first.value
+        await stop(ana, ben)
+    }
+
     /// A phone that read the log with a build before deletion records skipped them as an unknown
     /// kind and marked them seen. After the upgrade (`m10.deleted-for-me` sets the rescan) it
     /// reads the log once more for them and deletes the message.

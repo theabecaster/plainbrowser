@@ -683,7 +683,9 @@
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "MessagesMediaPerfTests",
-        "PostPreviewCaptureTests"
+        "PostPreviewCaptureTests",
+        "CommentPersonTests",
+        "CommentPersonCaptureTests"
       ]
     },
     "autofill": {

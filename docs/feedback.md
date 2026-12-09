@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Tap a person in Site Comments (owner, 2026-12-09, testing as App Review):** "I should be able
+  to tap on a person in Site Comments and it opens Messages or Passport appropriately to request
+  them as a friend." Built on branch `comment-person`, for the next TestFlight once merged. The
+  username opens that person's card (the one a scan or a link opens): Add, Requested, Accept,
+  Message or Unblock as things stand, with Report… and Block in its •••; one's own opens one's
+  Passport; signed out, the sign-in first. Opening it sends nothing. docs/decisions.md, "Site
+  Comments: a tap on a person".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for

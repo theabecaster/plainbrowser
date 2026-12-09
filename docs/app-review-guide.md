@@ -88,9 +88,9 @@ one line on it, so the reviewer knows what to expect.
 | They look for | How Plain meets it | Status |
 |---|---|---|
 | "A method for filtering objectionable material" | Comments: a word filter (249 terms, LDNOOBW, trimmed), a link filter, duplicate and rate limits. Messages are end-to-end encrypted, so the server can't scan them. Instead: a stranger's request carries one text until accepted, three declined requests stop that person, and there are send limits | Comments: Done (the filter deploys with the server). Messages: **Watch**, no rule exempts encrypted chat |
-| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report. A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report | Done |
+| Report, with "timely responses" | Message: touch and hold, Report…. Chat: list row menu or the chat's info. Requests: •••. Comment: menu, Report; or the username, then the person card's •••, Report… (it reports that comment). A group's photo and name are set by its members and are end-to-end encrypted like messages: Report on the chat reports the group and the chosen messages (a report carries no profile or group photo; say so if asked). A push reaches the owner for each report | Done |
 | Acting within 24 hours, removing the content and ejecting the user (reviewers' wording; Apple's rule says "timely") | Terms: "Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it." | **Owner**: during review and for as long as Plain ships |
-| Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view). A block stops content both ways at the server | Done |
+| Block abusive users, and their content leaves at once | Chat menu, Block. Requests' •••. Comment menu, "Block @user" (their comments leave the view), or the username, then the person card's •••, Block. A block stops content both ways at the server | Done |
 | Published contact information | `/support` (also the App Store Support URL), About > Support, the ban notice | Done |
 | Terms with "no tolerance for objectionable content or abusive users", agreed before posting | `docs/terms.md` §"Plain does not tolerate objectionable content or abusive users". The sign-in form links it: "By continuing, you agree…" | Done |
 | No random or anonymous chat ("Chatroulette-style") | Signed-in, persistent usernames. No directory or matching. People Nearby shows only people on the same Wi-Fi who have Add Friends open | Done |
@@ -169,7 +169,9 @@ How it works:
 4. The bot answers only `@plain.review`: a read receipt, typing, a short true reply, sometimes a
    reaction. It never accepts a request and ignores everyone else.
 5. Once, the bot posts two comments and one reply on plainbrowser.com's Site Comments. They have
-   no links, because a new account can't post links for 7 days.
+   no links, because a new account can't post links for 7 days. A tap on "@plain.team" there opens
+   Plain Team's person card; they are friends, so its button is Message, which opens the chat (the
+   notes' SITE COMMENTS step). A commenter the reviewer doesn't know shows Add.
 6. If the reviewer deletes the account: `scripts/review-account.sh reset` (only if it still
    exists), then `review setup`. That gives a fresh, key-less account with the same handle and
    the same code. Run both before every submission, so a new reviewer never meets an old

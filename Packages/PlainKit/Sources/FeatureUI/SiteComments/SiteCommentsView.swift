@@ -48,6 +48,18 @@ public struct SiteCommentsView: View {
         .sheet(item: $model.reporting) { comment in
             SiteCommentReportView(comment: comment, model: model)
         }
+        // A commenter's person card, over the thread (docs/decisions.md, "Site Comments: a tap
+        // on a person"): the system sheet's own motion, a crossfade under Reduce Motion.
+        .sheet(item: $model.person, onDismiss: { model.personClosed() }) { shown in
+            FoundCardView(model: shown.card, outside: FoundCardOutside(
+                openConversation: { conversation in
+                    if let message = model.onMessageFriend { message(conversation) } else { model.person = nil }
+                },
+                report: model.canReport(shown.comment) ? { model.reportFromCard(shown) } : nil,
+                block: model.canBlock(shown.comment) ? { model.blockFromCard(shown) } : nil
+            ))
+            .onAppear { model.personShown(shown) }
+        }
         .accessibilityIdentifier("siteCommentsSheet")
     }
 

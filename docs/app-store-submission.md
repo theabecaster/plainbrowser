@@ -214,13 +214,13 @@ About 15 seconds after you sign in, Plain Team (@plain.team), a test account tha
 Add Friends (person+ button in Messages): by username, or Show My Code and Scan Code. People Nearby needs two phones, each signed in to a different account, on the same Wi-Fi: on both, open Add Friends, tap Turn On under Nearby and allow Local Network.
 
 SITE COMMENTS
-Open plainbrowser.com in a regular tab, tap More (•••), then Site Comments. Plain Team's comments are there.
+Open plainbrowser.com in a regular tab, tap More (•••), then Site Comments. Plain Team's comments are there. Tap @plain.team on one of them: its card opens, and since you are friends, Message opens your chat. Someone you don't know shows Add, which sends a friend request.
 
 REPORT AND BLOCK (Guideline 1.2)
 - Message: touch and hold, Report…
 - Chat: tap its name at the top, or touch and hold it in the list: Report… or Block.
 - Friend request: its •••, Report… or Block.
-- Comment: touch and hold, Report or Block @username (their comments leave at once).
+- Comment: touch and hold, Report or Block @username (their comments leave at once). Or tap the username, then ••• on its card: Report… or Block.
 The Terms (plainbrowser.com/terms), agreed at sign-in, do not tolerate objectionable content or abusive users. We act on every report within 24 hours: we remove what breaks the rules and end the author's account. Comments pass a word and link filter. Messages can't be scanned (end-to-end encrypted), so a stranger's request carries one message until accepted, and sending is rate-limited.
 
 DELETE ACCOUNT

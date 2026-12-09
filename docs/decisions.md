@@ -14283,3 +14283,68 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## Site Comments: a tap on a person (2026-12-09, comment-person lane)
+
+Owner, 2026-12-09, testing as an App Review reviewer: "I should be able to tap on a person in Site
+Comments and it opens Messages or Passport appropriately to request them as a friend."
+
+- **What existed:** a comment shows "@ana" and the age, no avatar (a thread is for reading). The
+  row has no tap of its own; its menu (long press, •••, VoiceOver's actions) had Reply, Like, Copy
+  Text, Send in Messages, "Add @ana" (Add Friends over the sheet with Ana looked up) or "Message
+  @ana" (a friend), Report and "Block @ana". The person card (`FoundCardView`, add-friends-redesign
+  §3.4) was what a scan or a link opens: picture, name, "@username", one button.
+- **The username is a button** (`SiteCommentRow.author`, `SiteCommentsModel.authorTap`): it opens
+  the person card over the thread, the same card a scan or a link opens, never a new screen. By
+  state: a stranger, Add (the card then says Requested, with Message); a request already sent,
+  Requested with Message (no second Add); they asked you, Accept (then Friends, with Message); a
+  friend, their name and Message, which closes the thread for the conversation; blocked, "You
+  blocked @ana." and Unblock (blocked wins over their request); one's own username, one's own
+  Passport; signed out, the Passport's sign-in, then the card; this phone still setting up
+  Messages, the Passport, which says where it stands. Not a button on a deleted comment, a
+  comment still posting, for a banned reader, or in a window without Messages.
+- **The card opens from the phone's own lists, with no request** (`PassportFoundModel(commenter:)`):
+  the comment carries the author's account id and username; friends, requests and blocks are on
+  the phone. So a tap tells the server nothing, and the card is there at once (no "Checking…").
+  Only the card's button reaches the server, with the same calls Add Friends makes for a typed
+  username: a lookup by username (60 an hour) right before Add, then the ordinary request (one
+  hidden message, 20 new people a day, one quiet notification per person). The lookup must find
+  the commenter's own account: a username that changed hands since the thread loaded is refused
+  ("No account found for @ana."), never added. An account gone since the thread loaded reads the
+  same line, calm, with no button and no Share My Link.
+- **What the server learns:** nothing at the tap. At Add, what it learns from Add by username:
+  this account looked up that username, then asked that person. The request carries no host, no
+  comment and no sign of where they met. Honest limit, as for "Add @ana" before: the lookup is
+  signed in and the thread's read is not, so the server could guess from the timing that an
+  account read a thread its new contact wrote in.
+- **No faster way to find people:** a card shows only who the thread already shows (its author's
+  username), opening one sends nothing, and the lookups and requests keep the server's limits.
+- **Blocks hold both ways:** the card reads Messages' blocks (`PassportService.blockedAccountIDs`,
+  new on the seam) live, so a block from anywhere turns its button to Unblock at once; a person
+  who blocked you meets the server's refusal ("Couldn't add @ana."), as by username.
+- **Report and Block stay one tap away on the card**, in the header's ••• (the one a request's row
+  has): Report… reports the comment the person was met through, on the comment's own report sheet,
+  once the card has gone (Plain reports content, never a profile: moderation §14); Block @ana is
+  the comment menu's Block. The ••• is left out once they are blocked. The comment's own menu is
+  unchanged, except that its "Add @ana" now opens the same card (one way to a person): Add Friends
+  would turn People Nearby on and look the name up before any tap.
+- **A 44 pt target without a second tap target on the row:** the username sits at the foot of a
+  44 pt tall, at least 44 wide button that takes the row's top margin (the row is 14 pt taller);
+  the text stays right under it. The row itself still has no tap.
+- **VoiceOver:** the username is its own element, "@ana, commenter", a button with the hint
+  "Double-tap to open."; the comment's element after it reads the age, the text, likes and
+  replies (the username no longer repeats there). The username follows Dynamic Type, so it needs
+  no Large Content Viewer.
+- **Motion:** the system sheet's own (UIKit's, never re-timed; its Reduce Motion form); the card's
+  answers in place as on a scan's card.
+- **Signposts:** `comments.person` (the tap to the card's first frame; its message says where the
+  tap went: card, own, signIn, setup) and `comments.person.action` (the card's button until it
+  answers).
+- **No setting to refuse strangers' requests**, as decided for Messages ("No 'who can add me'"):
+  a commenter's username was already public in the thread and already reachable from its menu.
+  For the owner: if comments bring unwanted requests, the lever is the server's (a lower daily
+  limit for requests to people met nowhere else, or no push for them), not a switch.
+- **Tests:** `CommentPersonTests` (FeatureUITests: the card's action for each relation and what
+  each sends, the tap's route for each reader), `CommentPersonTests` and
+  `CommentPersonCaptureTests` (PlainUITests, on `-PlainTestComments loaded` with
+  `-PlainPassport comments`: the scripted reader Robin and one commenter per state).

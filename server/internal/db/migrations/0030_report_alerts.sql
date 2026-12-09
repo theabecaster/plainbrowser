@@ -4,6 +4,11 @@
 -- a report it stores during the deploy overlap has alerted_at NULL, so the
 -- new build's job mails it.
 
+-- Adding a column takes each table's ACCESS EXCLUSIVE lock for a moment. The old build may be
+-- in a report's transaction, so the wait is capped: past 3 seconds this migration rolls back and
+-- db.Migrate tries it again, instead of queueing reports behind it.
+SET LOCAL lock_timeout = '3s';
+
 -- When the alert mail that named the report went. NULL: not mailed yet.
 ALTER TABLE reports ADD COLUMN alerted_at timestamptz;
 ALTER TABLE comment_reports ADD COLUMN alerted_at timestamptz;

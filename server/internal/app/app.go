@@ -534,11 +534,14 @@ func (a *App) buildAuth() error {
 		rules = config.DefaultReportAlerts()
 	}
 	alerts := &reportalerts.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Mail: deps.Mail, Rules: rules}
-	switch _, off := deps.Mail.(mail.Off); {
+	_, off := deps.Mail.(mail.Off)
+	_, logged := deps.Mail.(mail.Log)
+	switch {
 	case cfg.ReportAlertEmail == "":
 		deps.Log.Info("report alerts: no email (PLAIN_REPORT_ALERT_EMAIL is not set); see plain-server reports summary")
-	case off:
-		deps.Log.Warn("report alerts: no email (mail is off, PLAIN_MAIL)")
+	case off || logged:
+		// Log mode sends nothing: alerts would be marked sent unseen.
+		deps.Log.Warn("report alerts: no email (PLAIN_MAIL is off or log)")
 	default:
 		alerts.To = cfg.ReportAlertEmail
 		deps.Log.Info("report alerts: email on")

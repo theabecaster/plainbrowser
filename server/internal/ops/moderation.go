@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,15 +69,6 @@ func safep(s *string) *string {
 	}
 	v := devices.Safe(*s)
 	return &v
-}
-
-// safeLines escapes each line and keeps the line breaks.
-func safeLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i := range lines {
-		lines[i] = devices.Safe(lines[i])
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (e *Env) printJSON(v map[string]any) error {
@@ -266,7 +256,7 @@ func (e *Env) reportsShowJSON(ctx context.Context, id string) error {
 		for _, s := range ar.Sources {
 			sources = append(sources, devices.Safe(s))
 		}
-		if m, err = merge(e.aiReportJSON(ctx, ar), map[string]any{"answer": safeLines(ar.Answer), "page_url": safep(ar.PageURL),
+		if m, err = merge(e.aiReportJSON(ctx, ar), map[string]any{"answer": devices.Safe(ar.Answer), "page_url": safep(ar.PageURL),
 			"query": safep(ar.Query), "sources": sources}); err != nil {
 			return err
 		}
@@ -327,7 +317,7 @@ func (e *Env) reportsShowJSON(ctx context.Context, id string) error {
 		}
 		accounts := []reported{}
 		for _, a := range r.Reported {
-			x := reported{Account: e.acct(ctx, a), Reports: map[string]int{}}
+			x := reported{Account: e.acct(ctx, a), Reports: map[string]int{"open": 0, "no_action": 0, "banned": 0}}
 			var member int64
 			var created time.Time
 			var invited *ids.ID
@@ -358,13 +348,14 @@ func (e *Env) reportsShowJSON(ctx context.Context, id string) error {
 		}
 		logID = r.ID
 	}
-	if err := e.printJSON(m); err != nil {
-		return err
+	// The audit row first: a failure prints nothing on stdout.
+	if !e.ReadOnly {
+		if err := e.logRow(ctx, "reports show", nil, &logID, nil, ""); err != nil {
+			return err
+		}
 	}
-	if e.ReadOnly {
-		return nil
-	}
-	return e.logRow(ctx, "reports show", nil, &logID, nil, "")
+	m["now"] = jt(now)
+	return e.printJSON(m)
 }
 
 // commentJSON is the contract's Comment.
@@ -449,13 +440,12 @@ func (e *Env) commentsShowJSON(ctx context.Context, s string) error {
 		reports = append(reports, report{ID: r.ID, State: r.State, Outcome: r.Outcome, Category: r.Category, CreatedAt: jt(r.Created),
 			AgeS: ageS(now, r.Created), Reporter: e.acct(ctx, r.Reporter), Note: safep(r.Note), Text: devices.Safe(r.Body), RetentionHold: r.Hold})
 	}
-	if err := e.printJSON(map[string]any{"now": jt(now), "comment": c, "parent": parent, "reports": reports}); err != nil {
-		return err
+	if !e.ReadOnly {
+		if err := e.logRow(ctx, "comments show", nil, nil, nil, id.String()); err != nil {
+			return err
+		}
 	}
-	if e.ReadOnly {
-		return nil
-	}
-	return e.logRow(ctx, "comments show", nil, nil, nil, id.String())
+	return e.printJSON(map[string]any{"now": jt(now), "comment": c, "parent": parent, "reports": reports})
 }
 
 // commentsHeld is `comments held [--json]`: every held comment, oldest

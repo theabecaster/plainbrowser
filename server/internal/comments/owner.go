@@ -94,14 +94,19 @@ type HoldRule struct {
 // the comment id, then why.
 const AutoHoldCommand = "comments auto-hold"
 
+// counted is the rule's test of one open report r (with its reporter's
+// account a) of a comment whose author is c.account_id.
+const counted = ` r.state = 'open' AND a.state = 'active' AND a.banned_at IS NULL
+	AND a.created_at <= r.created_at - $2::interval
+	AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker = c.account_id AND b.blocked = r.reporter) `
+
+func interval(d time.Duration) string { return fmt.Sprintf("%d seconds", int64(d/time.Second)) }
+
 // countedReporters counts the reporters of a comment the rule counts.
 func countedReporters(ctx context.Context, q db.Querier, c *row, minAge time.Duration) (int, error) {
 	var n int
 	err := q.QueryRow(ctx, `SELECT count(DISTINCT r.reporter) FROM comment_reports r JOIN accounts a ON a.id = r.reporter
-		WHERE r.comment_id = $1 AND r.state = 'open' AND a.state = 'active' AND a.banned_at IS NULL
-		AND a.created_at <= r.created_at - $2::interval
-		AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker = $3 AND b.blocked = r.reporter)`,
-		c.ID, fmt.Sprintf("%d seconds", int64(minAge/time.Second)), c.Account).Scan(&n)
+		JOIN comments c ON c.id = r.comment_id WHERE r.comment_id = $1 AND`+counted, c.ID, interval(minAge)).Scan(&n)
 	return n, err
 }
 
@@ -153,15 +158,17 @@ func AutoHold(ctx context.Context, pool db.Beginner, id ids.ID, rule HoldRule, n
 	return held, err
 }
 
-// AutoHoldDue lists the visible comments with at least k open reports,
-// the candidates for AutoHold (the alert job's sweep).
-func AutoHoldDue(ctx context.Context, q db.Querier, k int) ([]ids.ID, error) {
-	if k < 2 {
+// AutoHoldDue lists the visible comments the rule's count of reporters
+// reached, oldest report first: the candidates for AutoHold (the alert
+// job's sweep). Reports the rule does not count never fill the list.
+func AutoHoldDue(ctx context.Context, q db.Querier, rule HoldRule) ([]ids.ID, error) {
+	if rule.Reporters < 2 {
 		return nil, nil
 	}
-	rows, err := q.Query(ctx, `SELECT r.comment_id FROM comment_reports r JOIN comments c ON c.id = r.comment_id
-		WHERE r.state = 'open' AND c.state = 'visible' GROUP BY r.comment_id HAVING count(*) >= $1
-		ORDER BY min(r.created_at), r.comment_id LIMIT 100`, k)
+	rows, err := q.Query(ctx, `SELECT r.comment_id FROM comment_reports r JOIN accounts a ON a.id = r.reporter
+		JOIN comments c ON c.id = r.comment_id WHERE c.state = 'visible' AND`+counted+`
+		GROUP BY r.comment_id HAVING count(DISTINCT r.reporter) >= $1
+		ORDER BY min(r.created_at), r.comment_id LIMIT 100`, rule.Reporters, interval(rule.MinAge))
 	if err != nil {
 		return nil, err
 	}

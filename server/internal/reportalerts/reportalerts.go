@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,8 +46,13 @@ type Service struct {
 // and `plain-server status` the error, until a send goes.
 var ErrRetryLater = errors.New("reportalerts: the last alert failed; waiting to retry")
 
-// detailMax is how many reports one email describes; the rest are counted.
+// detailMax is how many reports one alert describes in full; the rest it
+// names one line each, so every report it marks is in it.
 const detailMax = 25
+
+// digestLines is how many reports and held comments the digest lists one
+// line each; its counts and its oldest always cover all of them.
+const digestLines = 100
 
 // batchMax is how many reports of each kind one alert takes.
 const batchMax = 200
@@ -94,7 +100,7 @@ func utcDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
 // and marks nothing, so no report is lost to an outage.
 func (s *Service) Alert(ctx context.Context) error {
 	now := s.Clock.Now()
-	due, err := comments.AutoHoldDue(ctx, s.Pool, s.Rules.HoldReporters)
+	due, err := comments.AutoHoldDue(ctx, s.Pool, s.HoldRule())
 	if err != nil {
 		return err
 	}
@@ -239,15 +245,26 @@ type Item struct {
 	Reason  int
 }
 
-// Pending lists the open reports no alert has named, oldest first, at most
-// batchMax of each kind.
+// Pending lists the open reports no alert has named, at most batchMax of
+// each kind (the rest go in the next alert): child safety first, then
+// oldest first.
 func Pending(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
-	return reports(ctx, q, true)
+	list, err := reports(ctx, q, true, batchMax)
+	sort.SliceStable(list, func(i, j int) bool {
+		ui, uj := list[i].Kind != KindAI && list[i].Category == 1, list[j].Kind != KindAI && list[j].Category == 1
+		if ui != uj {
+			return ui
+		}
+		return list[i].Received.Before(list[j].Received)
+	})
+	return list, err
 }
 
 // OpenReports lists every open report, oldest first.
 func OpenReports(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
-	return reports(ctx, q, false)
+	list, err := reports(ctx, q, false, nil)
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Received.Before(list[j].Received) })
+	return list, err
 }
 
 func handleOrGone(h *string) string {
@@ -257,12 +274,13 @@ func handleOrGone(h *string) string {
 	return "@" + *h
 }
 
-func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool) ([]Item, error) {
+// limit nil: all of them.
+func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]Item, error) {
 	var out []Item
 	rows, err := q.Query(ctx, `SELECT r.report_id, r.received_at, r.category, r.items,
 		coalesce((SELECT array_agg(coalesce('@' || a.handle, 'deleted account') ORDER BY x.n)
 			FROM unnest(r.reported) WITH ORDINALITY AS x(id, n) LEFT JOIN accounts a ON a.id = x.id), '{}')
-		FROM reports r WHERE r.state = 'open' AND (NOT $2 OR r.alerted_at IS NULL) ORDER BY r.received_at LIMIT $1`, batchMax, onlyNew)
+		FROM reports r WHERE r.state = 'open' AND (NOT $2 OR r.alerted_at IS NULL) ORDER BY r.received_at LIMIT $1`, limit, onlyNew)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +298,7 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool) ([]Item, error)
 			WHERE o.command IN ('comments hold', $2) AND (o.note = r.comment_id::text OR o.note LIKE r.comment_id::text || ':%')
 			ORDER BY o.at DESC, o.id DESC LIMIT 1), false)
 		FROM comment_reports r LEFT JOIN accounts a ON a.id = r.author LEFT JOIN comments c ON c.id = r.comment_id
-		WHERE r.state = 'open' AND (NOT $3 OR r.alerted_at IS NULL) ORDER BY r.created_at LIMIT $1`, batchMax, comments.AutoHoldCommand, onlyNew)
+		WHERE r.state = 'open' AND (NOT $3 OR r.alerted_at IS NULL) ORDER BY r.created_at LIMIT $1`, limit, comments.AutoHoldCommand, onlyNew)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +316,7 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool) ([]Item, error)
 	}
 	out = append(out, cmts...)
 	rows, err = q.Query(ctx, `SELECT report_id, received_at, feature, reason FROM ai_reports
-		WHERE state = 'open' AND (NOT $2 OR alerted_at IS NULL) ORDER BY received_at LIMIT $1`, batchMax, onlyNew)
+		WHERE state = 'open' AND (NOT $2 OR alerted_at IS NULL) ORDER BY received_at LIMIT $1`, limit, onlyNew)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +341,7 @@ type Held struct {
 // HeldComments lists the held comments, oldest first.
 func HeldComments(ctx context.Context, q *pgxpool.Pool) ([]Held, error) {
 	rows, err := q.Query(ctx, `SELECT c.id, c.host, (SELECT count(*) FROM comment_reports r WHERE r.comment_id = c.id AND r.state = 'open')
-		FROM comments c WHERE c.state = 'held' ORDER BY c.created_at LIMIT 500`)
+		FROM comments c WHERE c.state = 'held' ORDER BY c.created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -378,8 +396,11 @@ func AlertMessage(to string, list []Item, now time.Time, lastToday bool, every t
 	fmt.Fprintf(&b, "Run each command inside the service: railway ssh -- <command>\n")
 	for i, it := range list {
 		if i == detailMax {
-			fmt.Fprintf(&b, "\nAnd %d more: plain-server reports list\n", len(list)-detailMax)
-			break
+			fmt.Fprintf(&b, "\nAnd %d more, one line each (plain-server reports show <id>):\n", len(list)-detailMax)
+		}
+		if i >= detailMax {
+			fmt.Fprintf(&b, "  %s  %s\n", it.ID, shortLine(it, now))
+			continue
 		}
 		b.WriteString("\n")
 		writeItem(&b, it, now)
@@ -390,6 +411,15 @@ func AlertMessage(to string, list []Item, now time.Time, lastToday bool, every t
 		fmt.Fprintf(&b, "\nMore reports in the next %d minutes come together in one mail.\n", int(every/time.Minute))
 	}
 	return mail.Message{To: to, Subject: subject, Text: b.String()}
+}
+
+// shortLine is a report's kind, category or reason, and age.
+func shortLine(it Item, now time.Time) string {
+	what := Categories[it.Category]
+	if it.Kind == KindAI {
+		what = it.Feature + " " + AIReasons[it.Reason]
+	}
+	return fmt.Sprintf("%-7s  %s  %s ago", it.Kind, what, Age(now, it.Received))
 }
 
 // writeItem is one report's lines. Every value a person wrote goes
@@ -459,7 +489,11 @@ func DigestMessage(to string, open []Item, held []Held, now time.Time, staleAfte
 	}
 	if len(open) > 0 {
 		fmt.Fprintf(&b, "%s, oldest %d hours.\n", plural(len(open), "open report", "open reports"), int(now.Sub(oldest)/time.Hour))
-		for _, it := range open {
+		for i, it := range open {
+			if i == digestLines {
+				fmt.Fprintf(&b, "  and %d more: plain-server reports list\n", len(open)-digestLines)
+				break
+			}
 			mark := ""
 			if now.Sub(it.Received) >= staleAfter {
 				mark = "  LATE"
@@ -471,7 +505,11 @@ func DigestMessage(to string, open []Item, held []Held, now time.Time, staleAfte
 	}
 	if len(held) > 0 {
 		fmt.Fprintf(&b, "\n%s on hold, hidden until you restore or remove:\n", plural(len(held), "comment", "comments"))
-		for _, h := range held {
+		for i, h := range held {
+			if i == digestLines {
+				fmt.Fprintf(&b, "  and %d more: plain-server comments held\n", len(held)-digestLines)
+				break
+			}
 			fmt.Fprintf(&b, "  %s  %s  %s\n", h.ID, devices.Safe(h.Host), plural(h.OpenReports, "open report", "open reports"))
 		}
 	}

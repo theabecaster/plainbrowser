@@ -115,7 +115,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("--database is for status, reports list|show|summary, comments show|held and log only")
 	}
 	e.JSON = flags["json"] == "1"
-	if e.JSON && !ReadOnlyCommand(pos) {
+	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status") {
 		return errors.New("--json is for reports list|show|summary, comments show|held and log only")
 	}
 	arg := func(i int) string {

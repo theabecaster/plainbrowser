@@ -4,6 +4,21 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
+  the device pass (the simulator has no real voice output or lock screen): the voice's rate at
+  0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and
+  AirPods controls, a call pausing and resuming it, and the soundtrack handing over. Also on the
+  Duo: on the simulator a keyboard shows under any menu opened on the outer and inner screens (the
+  Listen glyph's, and the image menu in `web-content-fixes` proof alike) while the search field
+  stays closed (`ListenUITests` checks it); see whether the device does the same.
+  - Device pass: start a page's video at the instant Listen stops; the video should keep
+    playing (a known small window, docs/decisions.md, "A page's sound takes the session").
+  - Open (owner's call): on the SE at the accessibility text sizes the host's head fades while
+    Listen reads (Reload has already yielded; the headphones never do, as the one way to the voice
+    in the window). Making Listen yield would hide the controls mid-playback on other tabs (the
+    page sheet row is the controls only on the page being read), so it was left. Options: accept
+    the cut host there, or let Listen yield only on the tab being read, where More's page sheet
+    still has the controls.
 - **Large Content Viewer on the bar (2026-12-09):** built on branch `shell-fixes`, for the next
   TestFlight once merged. From the feature gap audit, section 2: at the accessibility text sizes a
   long press on any glyph in the bars and the address pill (Back, Forward, Messages, Tabs, New

@@ -694,7 +694,8 @@ extension FoundCardView {
                     Button { report() } label: { Label(AddFriendsWording.report, glyph: .report) }
                         .accessibilityIdentifier("foundReport")
                 }
-                if let block = outside.block {
+                // An account that is gone has nobody to block; its comment can still be reported.
+                if let block = outside.block, model.action != nil {
                     Button(role: .destructive) { block() } label: { Label(AddFriendsWording.block(model.handle), glyph: .block) }
                         .accessibilityIdentifier("foundBlock")
                 }

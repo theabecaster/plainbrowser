@@ -13,7 +13,8 @@ import UIKit
 /// is one centered state and nothing else.
 public struct SiteCommentsView: View {
     @Bindable private var model: SiteCommentsModel
-    /// The field took the caret: the shell moves a phone's sheet to its large detent.
+    /// The field took the caret, or a person card opens over the thread: the shell moves a
+    /// phone's sheet to its large detent.
     private let onFieldFocus: () -> Void
     @FocusState private var fieldFocused: Bool
     @State private var sheetHeight: CGFloat = 600
@@ -45,6 +46,9 @@ public struct SiteCommentsView: View {
             if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
         }
         .onChange(of: fieldFocused) { _, focused in if focused { onFieldFocus() } }
+        // A person card over a phone's half-height thread hid the thread: the thread takes its
+        // full height first, so the person stays over the comment they were tapped from.
+        .onChange(of: model.person != nil) { _, shows in if shows { onFieldFocus() } }
         .sheet(item: $model.reporting) { comment in
             SiteCommentReportView(comment: comment, model: model)
         }

@@ -14337,7 +14337,9 @@ Comments and it opens Messages or Passport appropriately to request them as a fr
   replies (the username no longer repeats there). The username follows Dynamic Type, so it needs
   no Large Content Viewer.
 - **Motion:** the system sheet's own (UIKit's, never re-timed; its Reduce Motion form); the card's
-  answers in place as on a scan's card.
+  answers in place as on a scan's card. A phone's half-height thread first takes its full height
+  (as when the field takes the caret): over a half-height sheet the card hid the thread (design
+  review 1). The ••• leaves out Block for an account that is gone; Report stays for its comment.
 - **Signposts:** `comments.person` (the tap to the card's first frame; its message says where the
   tap went: card, own, signIn, setup) and `comments.person.action` (the card's button until it
   answers).

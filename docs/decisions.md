@@ -13253,7 +13253,6 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
   outlives Sign Out; a statement that does not hold releases nothing; earlier device lists are
   fetched for a statement signed on a replaced phone; a malformed answer at the connect does
   nothing; an Accept finishes only while its own mark stands.
-||||||| 89b8dc70
 
 ## The SQLite writer waits 5 s for the WAL write lock (2026-12-08, sqlite-writer-busy)
 
@@ -13279,3 +13278,30 @@ marked Ben a friend and sent him her name and photo. Bytes and rules: protocol Â
 - **Rejected:** a retry loop around `BEGIN IMMEDIATE` (the busy handler is that loop, and it also
   covers autocommit writes); changing the checkpoint mode (checkpoints are not involved).
 
+## Under a finger the switcher's page is set, not animated; its release is sampled each frame (2026-12-08, tab-gallery-feel)
+
+- **Found:** the owner said the swipe up into the switcher "feels like an Android app". On an
+  iPhone 14 Pro the finger's page changed in every other 120 Hz frame (58 Hz in a half-second
+  swipe), 18 ms behind the finger, and its release ran at 60 Hz too. No hitch: the render server
+  drew every frame. Numbers and method: `docs/research/tab-gallery-feel.md`.
+- **Cause:** each gesture update started `UIView.animate(Motion.tracking)`, and the release ran
+  `UIView.animate(Motion.galleryZoom)`. UIKit steps a spring given as a SwiftUI `Animation`
+  itself, on the main thread, at 60 Hz for about a run's first second on that phone. A tap's zoom,
+  a Core Animation spring, changed in every frame.
+- **Chosen:** under a finger nothing animates. `track` and `update` set one pose
+  (`SwitcherSwipe.pose`, a pure function of the finger). The release is `SwitcherSettle`: three
+  springs on one clock (`Motion.galleryZoomSpring`, unchanged), starting at the finger's pace, set
+  once a frame from the transition's display link (80-120 Hz) for the time the frame will show.
+  The page's bar follows the same progress (`onProgress`), so each property has one owner. The
+  mapping's two bends are gone (`SwitcherSwipe.resist` starts at the finger's pace). The
+  recognizer's start travel (about 10 pt) is dropped as the pan begins, so the page starts from
+  rest; the finger travels that much more to the same commit line. A finger at rest for 0.1 s
+  (`paceAge`) hands on no pace. A button or a tap keeps the Core Animation spring. Reduce Motion
+  is unchanged. `Motion.tracking` is removed.
+- **Rejected:** `UIViewPropertyAnimator` or `CASpringAnimation` for the release (the offset and
+  the progress each need their own start pace, a turn-around needs the pace on screen, and the
+  bar must follow the same value: one sampled pose gives all three with no presentation reads);
+  a shorter tracking spring (still stepped at 60 Hz); a display link of our own for the finger
+  (touches already arrive once a frame).
+- **Open:** every other `Motion.animate(Animation)` in the app uses the same bridge. Only this
+  gesture was measured.

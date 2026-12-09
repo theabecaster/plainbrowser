@@ -156,9 +156,9 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | That screen going | `Motion.surfaceLeave` | spring 0.32 s, bounce 0 | Leaving never keeps the user waiting |
 | System sheets and their detents | UIKit's own | system | Never re-timed |
 | Popover from a button | `Motion.popoverOpen` / `popoverClose` | 0.28 / 0.18 s | The existing pair |
-| Shared element: a bubble into the viewer, a card into its tab, a row into its card | `Motion.zoomSpring` (tap), `Motion.zoom` (swipe release) | spring 0.3 s, bounce 0.1 | The tab gallery's zoom: every zoom in Plain lands the same way |
+| Shared element: a bubble into the viewer, a card into its tab, a row into its card | `Motion.zoomSpring` (a tap: Core Animation; a swipe's release: sampled each frame from the finger's pace) | spring 0.3 s, bounce 0.1 | The tab gallery's zoom: every zoom in Plain lands the same way |
 | A swipe to dismiss that did not commit | `Motion.zoomReturn` (= `cardReturn`) | spring 0.32 s, bounce 0.12 | The finger's momentum earns the slight give |
-| A finger moving something 1:1 | `Motion.tracking` | interactive spring 0.06 s | ~16 ms behind the finger, carries velocity into the release |
+| A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace and sets them frame by frame (`SpringDriver`, `SwitcherSettle`). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |

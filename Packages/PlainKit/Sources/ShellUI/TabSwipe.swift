@@ -131,6 +131,13 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 galleryLatch.reset()
                 Haptic.threshold.prepare(in: view)
                 galleryTransition = browser.presentGallery(source: "swipe", interactive: true)
+                // The page starts from rest under the finger, as a scroll view's content does:
+                // the travel the recognizer needed to begin (about 10 pt) is not the page's. With
+                // it, the first update moved the page that far in one frame.
+                pan.setTranslation(.zero, in: view)
+                // The page's bar follows the page after the finger lets go too: one progress
+                // moves both, in the same frame, to the end of the run.
+                galleryTransition?.onProgress = { [weak browser] in browser?.setChromeGalleryProgress($0) }
             } else {
                 beginBump(vertical: true)
             }
@@ -176,8 +183,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         // ever arming commits with a tap as the spring starts; armed and flicked back, a tick.
         if opens != galleryLatch.isArmed { (opens ? Haptic.tap : Haptic.selection).play(in: browser.view) }
         galleryLatch.reset()
-        // The finger already moved the two bars apart (`setChromeGalleryProgress`).
-        browser.setChromeHiddenForGallery(opens, animated: true, staggered: false)
+        // The finger already moved the two bars apart (`setChromeGalleryProgress`), and the run
+        // goes on moving the page's bar with the page (`onProgress`). Under Reduce Motion nothing
+        // follows a finger: the bar fades to its end with the crossfade.
+        if transition.followsFinger {
+            browser.chromeFollowsGalleryRun()
+        } else {
+            browser.setChromeHiddenForGallery(opens, animated: true, staggered: false)
+        }
     }
 
     // MARK: Nothing there: the bump

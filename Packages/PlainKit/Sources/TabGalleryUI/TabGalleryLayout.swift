@@ -544,13 +544,66 @@ enum SwitcherSwipe {
     static var flickSpeed: CGFloat { CGFloat(FixedChoices.galleryFlickSpeed) }
 
     /// 0 (the page) to 1 (the card) for a finger `translationY` points down (negative is up).
+    /// One curve with no bend on the way up: 1:1 with the travel to the card's size, then it
+    /// eases off toward `overshoot` starting at that same slope (`resist`). The page's size is
+    /// nothing the eye can place on the way (the card's rest is elsewhere), so a change of pace
+    /// there read as a catch under the finger: the rubber band used to begin at 0.55 of the
+    /// finger's pace (docs/research/tab-gallery-feel.md). Below the start the page is at full
+    /// size, an edge the eye sees: it resists at once there, as a scroll view does at its end.
     static func progress(translationY: CGFloat, pageHeight: CGFloat) -> CGFloat {
         let raw = -translationY / max(1, pageHeight * travel)
         if raw <= 0 { return max(-0.05, raw * 0.1) }
         if raw <= 1 { return raw }
-        // UIScrollView's rubber band past the card's size.
-        let excess = raw - 1
-        return 1 + (1 - 1 / (excess * CardSwipe.rubberBand / overshoot + 1)) * overshoot
+        return 1 + resist(raw - 1, limit: overshoot)
+    }
+
+    /// Resistance with no bend where it begins: `distance` past a line shows as at most `limit`,
+    /// and starts at the finger's own pace (slope 1 at 0, falling smoothly).
+    static func resist(_ distance: CGFloat, limit: CGFloat) -> CGFloat {
+        guard distance > 0, limit > 0 else { return 0 }
+        return limit * (1 - 1 / (distance / limit + 1))
+    }
+
+    /// Where a finger holds the page: how far along (0 the page, 1 the card) and how far off the
+    /// zoom's own path, in points.
+    struct Pose: Equatable {
+        var progress: CGFloat
+        var offset: CGPoint
+    }
+
+    /// The pose for a finger at `translation` (points, negative up) from where it came down: the
+    /// page shrinks with the travel, its bottom edge stays under the finger and it moves
+    /// sideways with it. Its top stays out of the status bar: past the page's own top edge it
+    /// resists, by `topOvershoot` at most, so the page's heading never slides under the clock.
+    /// A pure function of the finger: the same point always shows the same page.
+    static func pose(translation: CGPoint, page: CGRect, card: CGRect, topOvershoot: CGFloat) -> Pose {
+        let progress = progress(translationY: translation.y, pageHeight: page.height)
+        let bottom = page.maxY + (card.maxY - page.maxY) * progress
+        var offset = CGPoint(x: translation.x, y: page.maxY + min(0, translation.y) - bottom)
+        let top = page.minY + (card.minY - page.minY) * progress + offset.y
+        if top < page.minY {
+            let over = page.minY - top
+            offset.y += over - resist(over, limit: topOvershoot)
+        }
+        return Pose(progress: progress, offset: offset)
+    }
+
+    /// How fast the pose is changing for a finger at `translation` moving at `velocity` (points
+    /// per second): what the release's springs start with, so the page leaves the finger at the
+    /// pace it had under it. Measured over a 240th of a second of the finger's travel.
+    static func poseVelocity(
+        translation: CGPoint, velocity: CGPoint, page: CGRect, card: CGRect, topOvershoot: CGFloat
+    ) -> Pose {
+        let step: CGFloat = 1.0 / 240
+        let now = pose(translation: translation, page: page, card: card, topOvershoot: topOvershoot)
+        let next = pose(
+            translation: CGPoint(x: translation.x + velocity.x * step, y: translation.y + velocity.y * step),
+            page: page, card: card, topOvershoot: topOvershoot
+        )
+        return Pose(
+            progress: (next.progress - now.progress) / step,
+            offset: CGPoint(x: (next.offset.x - now.offset.x) / step, y: (next.offset.y - now.offset.y) / step)
+        )
     }
 
     /// Whether a release at `progress` moving at `velocityY` (pt/s, negative up) lands in the

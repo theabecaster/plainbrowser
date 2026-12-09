@@ -371,6 +371,14 @@ func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, reports []ids.ID,
 	return err
 }
 
+// ReportTable is one table of reports a decision can rest on: its
+// report_keeps kind and its id column.
+type ReportTable struct{ Kind, Table, ID string }
+
+// ReportTables are the reports a decision can rest on. Their ids are
+// unique only within their own table.
+var ReportTables = []ReportTable{{"message", "reports", "report_id"}, {"comment", "comment_reports", "id"}}
+
 // releaseGrace is how long both builds' expire_reports keep a report after
 // its hold was released (moderation 9).
 const releaseGrace = 7 * 24 * time.Hour
@@ -389,8 +397,8 @@ func KeepReports(ctx context.Context, tx pgx.Tx, reports []ids.ID, decided time.
 		return nil
 	}
 	until := decided.Add(HoldLife - releaseGrace)
-	for _, t := range []struct{ table, id string }{{"reports", "report_id"}, {"comment_reports", "id"}} {
-		rows, err := tx.Query(ctx, `SELECT `+t.id+`, hold_released_at FROM `+t.table+` WHERE `+t.id+` = ANY($1) ORDER BY `+t.id+` FOR UPDATE`, reports)
+	for _, t := range ReportTables {
+		rows, err := tx.Query(ctx, `SELECT `+t.ID+`, hold_released_at FROM `+t.Table+` WHERE `+t.ID+` = ANY($1) ORDER BY `+t.ID+` FOR UPDATE`, reports)
 		if err != nil {
 			return err
 		}
@@ -406,11 +414,12 @@ func KeepReports(ctx context.Context, tx pgx.Tx, reports []ids.ID, decided time.
 			return err
 		}
 		for _, f := range list {
-			if _, err := tx.Exec(ctx, `INSERT INTO report_keeps (report_id, prev_released_at, kept_until) VALUES ($1, $2, $3)
-				ON CONFLICT (report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until)`, f.id, f.was, until); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO report_keeps (kind, report_id, prev_released_at, kept_until) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (kind, report_id) DO UPDATE SET kept_until = greatest(report_keeps.kept_until, EXCLUDED.kept_until)`,
+				t.Kind, f.id, f.was, until); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE `+t.table+` SET hold_released_at = $2 WHERE `+t.id+` = $1
+			if _, err := tx.Exec(ctx, `UPDATE `+t.Table+` SET hold_released_at = $2 WHERE `+t.ID+` = $1
 				AND (hold_released_at IS NULL OR hold_released_at < $2)`, f.id, until); err != nil {
 				return err
 			}
@@ -1137,40 +1146,74 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 // builds' retention then applies as before. One report a transaction, its
 // row before its report_keeps row (the package's order).
 func releaseKeeps(ctx context.Context, q db.Querier) error {
-	list, err := collectIDs(q.Query(ctx, `SELECT k.report_id FROM report_keeps k
-		WHERE NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id) ORDER BY 1`))
-	if err != nil {
-		return err
-	}
 	pool, ok := q.(db.Beginner)
 	if !ok {
 		return errors.New("modevents: releaseKeeps needs a pool")
 	}
-	for _, id := range list {
-		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			for _, t := range []struct{ table, id string }{{"reports", "report_id"}, {"comment_reports", "id"}} {
-				if _, err := tx.Exec(ctx, `SELECT 1 FROM `+t.table+` WHERE `+t.id+` = $1 FOR UPDATE`, id); err != nil {
+	for _, t := range ReportTables {
+		list, err := collectIDs(q.Query(ctx, `SELECT k.report_id FROM report_keeps k WHERE k.kind = $1
+			AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id) ORDER BY 1`, t.Kind))
+		if err != nil {
+			return err
+		}
+		for _, id := range list {
+			if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `SELECT 1 FROM `+t.Table+` WHERE `+t.ID+` = $1 FOR UPDATE`, id); err != nil {
 					return err
 				}
-			}
-			var prev *time.Time
-			var until time.Time
-			err := tx.QueryRow(ctx, `DELETE FROM report_keeps k WHERE k.report_id = $1
-				AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id)
-				RETURNING prev_released_at, kept_until`, id).Scan(&prev, &until)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil // a decision rests on it again
-			}
-			if err != nil {
+				var prev *time.Time
+				var until time.Time
+				err := tx.QueryRow(ctx, `DELETE FROM report_keeps k WHERE k.kind = $1 AND k.report_id = $2
+					AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = k.report_id)
+					RETURNING prev_released_at, kept_until`, t.Kind, id).Scan(&prev, &until)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil // a decision rests on it again
+				}
+				if err != nil {
+					return err
+				}
+				_, err = tx.Exec(ctx, `UPDATE `+t.Table+` SET hold_released_at = $2 WHERE `+t.ID+` = $1 AND hold_released_at = $3`, id, prev, until)
+				return err
+			}); err != nil {
 				return err
 			}
-			for _, t := range []struct{ table, id string }{{"reports", "report_id"}, {"comment_reports", "id"}} {
-				if _, err := tx.Exec(ctx, `UPDATE `+t.table+` SET hold_released_at = $2 WHERE `+t.id+` = $1 AND hold_released_at = $3`,
-					id, prev, until); err != nil {
-					return err
-				}
+		}
+	}
+	return nil
+}
+
+// PurgeReports is expire_reports' deletion of one report table: a report
+// 90 days after receipt (received names the column), never one on hold,
+// one released from a hold 7 days after the release at the earliest (a
+// release time moved for the previous build counts as the one it
+// replaced), never one a decision rests on (report_holds). The candidates
+// are read first; then each batch's rows are locked and the conditions
+// checked again in a new statement, so a decision that took a report while
+// the read ran (it holds the report's row until it commits) is seen and
+// the report kept.
+func PurgeReports(ctx context.Context, pool interface {
+	db.Beginner
+	db.Querier
+}, t ReportTable, received string, now time.Time) error {
+	cond := `NOT x.hold AND x.` + received + ` < $1
+		AND (x.hold_released_at IS NULL OR x.hold_released_at < $2 OR EXISTS (SELECT 1 FROM report_keeps k WHERE k.kind = $3
+			AND k.report_id = x.` + t.ID + ` AND k.kept_until = x.hold_released_at AND (k.prev_released_at IS NULL OR k.prev_released_at < $2)))
+		AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.report_id = x.` + t.ID + `)`
+	args := []any{now.Add(-90 * 24 * time.Hour), now.Add(-releaseGrace), t.Kind}
+	list, err := collectIDs(pool.Query(ctx, `SELECT x.`+t.ID+` FROM `+t.Table+` x WHERE `+cond+` ORDER BY 1`, args...))
+	if err != nil {
+		return err
+	}
+	for len(list) > 0 {
+		n := min(len(list), 500)
+		batch := list[:n]
+		list = list[n:]
+		if err := db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM `+t.Table+` WHERE `+t.ID+` = ANY($1) ORDER BY `+t.ID+` FOR UPDATE`, batch); err != nil {
+				return err
 			}
-			return nil
+			_, err := tx.Exec(ctx, `DELETE FROM `+t.Table+` x WHERE x.`+t.ID+` = ANY($4) AND `+cond, append(args, batch)...)
+			return err
 		}); err != nil {
 			return err
 		}

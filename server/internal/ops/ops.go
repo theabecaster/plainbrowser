@@ -653,7 +653,12 @@ func releaseHold(ctx context.Context, pool *pgxpool.Pool, table, idColumn string
 		} else if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `UPDATE report_keeps SET prev_released_at = $2 WHERE report_id = $1 RETURNING kept_until`, id, now).Scan(&keep); err != nil &&
+		kind := "message"
+		if table == "comment_reports" {
+			kind = "comment"
+		}
+		if err := tx.QueryRow(ctx, `UPDATE report_keeps SET prev_released_at = $3 WHERE kind = $1 AND report_id = $2 RETURNING kept_until`,
+			kind, id, now).Scan(&keep); err != nil &&
 			!errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}

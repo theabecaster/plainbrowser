@@ -833,7 +833,7 @@ Where the build differs from the text above, and why:
   build" step. A report a decision rests on is kept from the previous build's retention through
   the column that build already honours (`hold_released_at`, moved to 7 days before the 180-day
   cap and put back after; `report_keeps`), never through the safety-or-legal `hold` flag, which
-  stays the operator's. Reports carry a revision (`rev`, moved by a trigger on any build's
+  stays the operator's. Reports carry a revision (`rev`, migration `0033`, moved by a trigger on any build's
   change of state or outcome); `reports close --rev` refuses a stale close. `appeals reverse`
   needs the bucket only for a ban.
 

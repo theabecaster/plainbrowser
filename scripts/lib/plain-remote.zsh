@@ -8,6 +8,11 @@
 #         auto:<macdesk|m6desk> -> this Mac's one local slot if free, else the first free slot on
 #                                  <preferred>, then on the other test Mac (shared queue)
 #         local -> wait for this Mac's single slot (polled every 20 s)
+#         device -> the test iPhone wired to this Mac (owner, 2026-12-07): one job at a time on
+#                   the phone, its own lock (/tmp/plain-device.lock), run in the worktree. It does
+#                   not take this Mac's slot. The job reads the phone's id from scripts/local.env.
+#         duo -> the owner's iPhone Duo wired to this Mac (owner, 2026-12-08): same as device,
+#                its own lock (/tmp/plain-duo.lock), PLAIN_PHONE=duo. Plain Dev only on it.
 #         fold -> Device Hub fold/rotate jobs: this Mac's slot or m6desk, whichever frees first
 #   lane: a short name, letters, digits, . _ - only. Use ONE stable name per worktree (its folder
 #         name) for all of its jobs: the lane folder keeps build/ (Xcode) and .build (SwiftPM)
@@ -70,7 +75,7 @@ inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6
 : >"$ran"
 rm -f "/tmp/plain-priority.$lane" 2>/dev/null
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
-if [ "$slot" = local ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
+if [ "$slot" = local ] || [ "$slot" = device ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
 start=$(date +%s)
 # A lease while the job runs (.leases/<lane>.<pid>): the lane reaper never removes a lane with a
 # live one. Taking and dropping it, and refreshing the lane mark, happen under the reaper lock, so
@@ -92,7 +97,7 @@ done_job() {
 trap "done_job 129; exit 129" HUP
 trap "done_job 130; exit 130" INT
 trap "done_job 143; exit 143" TERM
-if [ "$slot" != local ]; then
+if [ "$slot" != local ] && [ "$slot" != device ]; then
   mkdir -p "$HOME/plain-lanes/.leases"
   lease=$HOME/plain-lanes/.leases/$lane.$$
   reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
@@ -164,6 +169,21 @@ run_local() {
   rm -f $ran
   return $r
 }
+# The test iPhone: one job at a time, in the worktree itself. 75 = taken.
+if [[ $host == device || $host == duo ]]; then
+  phonelock=/tmp/plain-device.lock; phone=test; [[ $host == duo ]] && { phonelock=/tmp/plain-duo.lock; phone=duo; }
+  [[ -n $src ]] || { echo "plain-remote: device needs a git worktree" >&2; exit 2; }
+  while true; do
+    ran=$(mktemp /tmp/plain-remote-ran.XXXXXX) || exit 1
+    rm -f $ran
+    ( cd "$src" && PLAIN_ON_DEVICE=1 PLAIN_PHONE=$phone /usr/bin/lockf -s -t 0 -k $phonelock /bin/sh -c "$inner" inner device "$src" "$lane" $queued "$cmd" $ran ); r=$?
+    if (( r == 75 )) && [[ -e $ran ]]; then rm -f $ran; exit 75; fi
+    rm -f $ran
+    [[ $r -ne 75 ]] && exit $r
+    give_up
+    sleep 20
+  done
+fi
 if [[ $host == local ]]; then
   while true; do
     gone

@@ -86,8 +86,7 @@ final class ListenUITests: XCTestCase {
     }
 
     /// Speed, opened from the page sheet's controls while the voice goes on: each sentence's
-    /// update keeps Speed's own choices on screen (it never swaps in the root controls), and
-    /// when the reading ends a Site Settings menu open in the same sheet is left alone.
+    /// update keeps Speed's own choices on screen (it never swaps in the root controls).
     func testSpeedStaysOpenWhileItReads() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")

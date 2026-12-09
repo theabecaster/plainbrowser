@@ -138,12 +138,26 @@ struct HeldPopup {
     /// The same origin as an address, for its site.
     var origin: URL? { URL(string: originText) }
 
+    /// An origin as `location.origin` spells it: "https://example.com", "http://[::1]:8080";
+    /// "null" for an opaque one (a sandboxed frame), which no document matches.
+    static func originText(of origin: WKSecurityOrigin) -> String {
+        guard !origin.host.isEmpty, !origin.protocol.isEmpty else { return "null" }
+        let host = origin.host.contains(":") ? "[\(origin.host)]" : origin.host
+        return "\(origin.protocol)://\(host)" + (origin.port == 0 ? "" : ":\(origin.port)")
+    }
+
+    /// The longest features string searched; a longer one keeps both protections.
+    static let featuresReadLimit = 16_384
+
     /// `noopener` and/or `noreferrer` for the replay, by a plain substring rule: a features
     /// string that contains `noopener` or `noreferrer` anywhere, in any case, opens without an
     /// opener, and `noreferrer` also without a referrer; otherwise the opener is kept. No
     /// tokenizing and no values: a replay can never lose a protection the page asked for. Odd
     /// strings such as `noopener=0` are over-protected (docs/decisions.md, "Pop-ups").
     static func protections(in features: String) -> String {
+        // A page decides how long the string is: past this, no search runs on the main thread,
+        // and the replay keeps both protections.
+        guard features.utf16.count <= featuresReadLimit else { return "noopener,noreferrer" }
         let opener = features.range(of: "noopener", options: .caseInsensitive) != nil
         let referrer = features.range(of: "noreferrer", options: .caseInsensitive) != nil
         return [opener || referrer ? "noopener" : nil, referrer ? "noreferrer" : nil].compactMap(\.self).joined(separator: ",")

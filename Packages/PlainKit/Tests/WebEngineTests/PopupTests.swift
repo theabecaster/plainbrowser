@@ -266,6 +266,7 @@ struct PopupTests {
         #expect(HeldPopup.protections(in: String(repeating: "width=1,", count: 1_250) + "noopener") == "noopener", "a 10 kB string")
         #expect(HeldPopup.protections(in: "größe=1,ñoopener,nöreferrer") == "", "non-ASCII lookalikes are not the words")
         #expect(HeldPopup.protections(in: "größe=1,noreferrer") == "noopener,noreferrer", "the words beside non-ASCII text")
+        #expect(HeldPopup.protections(in: String(repeating: "x", count: HeldPopup.featuresReadLimit + 1)) == "noopener,noreferrer", "too long to search: both kept")
     }
 
     @Test func aReportOfAnotherSchemeIsIgnored() async throws {

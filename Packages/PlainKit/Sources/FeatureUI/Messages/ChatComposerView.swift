@@ -53,7 +53,12 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private let tray = ComposerAttachmentTray()
     /// What the next message carries besides its text, in the order picked.
     private(set) var attachments: [ChatAttachmentDraft] = [] {
-        didSet { if oldValue.isEmpty != attachments.isEmpty { attachButton.menu = attachMenu() } }
+        didSet {
+            guard oldValue.isEmpty != attachments.isEmpty else { return }
+            attachButton.menu = attachMenu()
+            // A countdown never rides on photos or files (chat-timer-plan §4.1).
+            if !attachments.isEmpty, pendingCountdown != nil { setPendingCountdown(nil) }
+        }
     }
     /// Characters left, once few are (`messagesComposerCountdownFrom`); below zero Send is off.
     private let countdown = UILabel()

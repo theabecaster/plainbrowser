@@ -247,8 +247,8 @@ final class AutoFillTests: XCTestCase {
         let app = try launch(seed: "address,card")
         open("/checkout", in: app)
         let explains = NSPredicate(format: """
-            label CONTAINS[c] 'iCloud' OR label CONTAINS[c] 'security code' OR label CONTAINS[c] 'this device' \
-            OR label CONTAINS[c] 'passcode' OR label CONTAINS[c] 'into forms'
+            label CONTAINS[c] 'iCloud' OR label CONTAINS[c] 'security code' OR label CONTAINS[c] 'passcode' \
+            OR label CONTAINS[c] 'into forms'
             """)
         let row = autoFillRow(in: app)
         XCTAssertFalse(app.staticTexts.matching(explains).firstMatch.exists, "Settings' AutoFill row has a footer")

@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Inline completion: Browse for Me above the completed row (2026-12-09, branch
+  `inline-completion`), owner's call, later.** While the field shows a completed address the
+  Browse for Me row still sits first, above the completed page's row (the design round's minor:
+  it weakens "the completed page is nearest the field"). Kept as is for now; one option is to
+  fade Browse for Me while a completion shows, keeping its space.
 - **Listen to Page (2026-12-09, branch `listen-to-page`):** built and pushed, not merged. Left for
   the device pass (the simulator has no real voice output or lock screen): the voice's rate at
   0.75× (measured only on the Mac's voice, which would not slow below 0.91×), the lock screen and

@@ -293,6 +293,9 @@ final class AddressPill: UIView {
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         glass.contentView.addSubview(textField)
+        // The inline completion is drawn on the pill, over the glass: inside the glass's content
+        // its colors come out in one tone (the highlight read as gray, never as a selection).
+        addressField.completionHost = self
 
         progressBar.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(progressBar)
@@ -383,6 +386,8 @@ final class AddressPill: UIView {
         updateReloadYield()
         updateAppearanceYield()
         fitHostText()
+        // The completion is the pill's view but follows the field's text.
+        if addressField.showsCompletion { addressField.setNeedsLayout() }
         addressElement.accessibilityFrameInContainerSpace = bounds
     }
 
@@ -1854,6 +1859,9 @@ final class AddressPill: UIView {
         let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001 || (landing && restWidth != nil)
         let content = glass.contentView
         if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
+        // The completion sits over the glass, outside the content's counter-scale and clip: it
+        // steps out while the sheet morphs the pill and is back at rest (the field keeps it).
+        if addressField.completionPaused != morphing { addressField.completionPaused = morphing }
         // The glyphs yield as they will at rest, from the morph's first frame (a quick fade).
         let restAt = morphing ? restWidth : nil
         if restAt != morphRestWidth {
@@ -2015,7 +2023,43 @@ final class AddressPill: UIView {
     /// Hides the field's caret while the sheet grows (`true`), and shows it once it is at rest
     /// (`false`), so nothing but the text rides with the field.
     func holdSelectionHighlight(_ hold: Bool) {
-        textField.tintColor = hold ? .clear : nil
+        addressField.holdsCaret = hold
+    }
+
+    /// The field as an inline completion sees it (`InlineCompletionController`).
+    var completionField: InlineCompletionField { addressField }
+
+    /// Backspace in the field: true when it was used (it took a completion away).
+    var onDeleteBackward: () -> Bool {
+        get { addressField.onDeleteBackward }
+        set { addressField.onDeleteBackward = newValue }
+    }
+
+    /// A key the completion answers (Right Arrow, End, Tab, Escape, Forward Delete): true when used.
+    var onCompletionKey: (InlineCompletionKey) -> Bool {
+        get { addressField.onCompletionKey }
+        set { addressField.onCompletionKey = newValue }
+    }
+
+    /// The change the field is making may be a key's: not Paste (the edit menu, the shortcuts
+    /// bar, ⌘V) and not dictation. UIKit says no more about where a change comes from: the
+    /// keyboard's insertion reaches the delegate through the field editor, never through the
+    /// field's own `insertText` (measured). A paste or drop of more than one character never
+    /// completes anyway (`InlineCompletionController` completes only one typed character).
+    var isKeystroke: Bool {
+        !addressField.isPasting && textField.textInputMode?.primaryLanguage != "dictation"
+    }
+
+    /// The drawn completion no longer fits where it belongs (the field narrowed, the text scrolled):
+    /// it must go, so Return and Backspace never act on what can't be seen.
+    var onCompletionUndrawable: () -> Void {
+        get { addressField.onCompletionUndrawable }
+        set { addressField.onCompletionUndrawable = newValue }
+    }
+
+    private var addressField: AddressField {
+        // swiftlint:disable:next force_cast
+        textField as! AddressField
     }
 
     /// Makes the field first responder. Resting, the field takes no touches (taps belong to the
@@ -2207,17 +2251,187 @@ private final class ReloadButton: MenuReportingButton {
 }
 
 /// The pill's field. Escape on a hardware keyboard is the field's own key (the text system takes
-/// it before any key command up the responder chain), so it is caught here.
-private final class AddressField: UITextField {
+/// it before any key command up the responder chain), so it is caught here, with the other keys
+/// an inline completion answers.
+///
+/// An inline completion is drawn, never typed: a label right after the text, in the selection's
+/// colors, with the caret hidden, while the field's text stays exactly what the user typed. Setting
+/// the text while the keyboard types put UIKit's input out of step under fast typing
+/// (docs/decisions.md, "Address focus": letters went missing), so the field never does.
+private final class AddressField: UITextField, InlineCompletionField {
     var onEscape: () -> Void = {}
+    var onDeleteBackward: () -> Bool = { false }
+    var onCompletionKey: (InlineCompletionKey) -> Bool = { _ in false }
+    var onCompletionUndrawable: () -> Void = {}
+    private(set) var isPasting = false
+    /// The pill hides the caret while the sheet grows (`holdSelectionHighlight`).
+    var holdsCaret = false {
+        didSet { applyCaret() }
+    }
+    private var completion: String?
+    /// Where the completion is drawn, over the glass the field sits in (the pill); the field
+    /// itself without one.
+    weak var completionHost: UIView?
+    var showsCompletion: Bool { completion != nil }
+    /// Not drawn for now (the pill morphing with the sheet), still the completion.
+    var completionPaused = false {
+        didSet {
+            guard completion != nil else { return }
+            completionLabel.isHidden = completionPaused
+            // Back at rest: placed again after the text, wherever the field now is.
+            if !completionPaused { setNeedsLayout() }
+        }
+    }
+    private lazy var completionLabel: UILabel = {
+        let label = UILabel()
+        label.isAccessibilityElement = false
+        // Cut short with an ellipsis, never silently: an address cut off looks finished.
+        label.lineBreakMode = .byTruncatingTail
+        label.isUserInteractionEnabled = false
+        label.isHidden = true
+        (completionHost ?? self).addSubview(label)
+        return label
+    }()
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // Marked text (an input method composing): Escape is the input method's.
-        if markedTextRange == nil, presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
+        // Marked text (an input method composing): every key is the input method's.
+        guard markedTextRange == nil else { return super.pressesBegan(presses, with: event) }
+        if completion != nil, presses.count == 1, let key = presses.first?.key,
+           let action = InlineCompletionKey.action(for: key.keyCode, modifiers: key.modifierFlags),
+           onCompletionKey(action) {
+            takenPresses.formUnion(presses)
+            return
+        }
+        if presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) {
             onEscape()
             return
         }
         super.pressesBegan(presses, with: event)
+    }
+
+    /// Presses the completion took: their end is theirs too, so UIKit never sees a key end
+    /// that it never saw begin (its own key handling would stall on it).
+    private var takenPresses: Set<UIPress> = []
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(takenPresses)
+        takenPresses.subtract(presses)
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = presses.subtracting(takenPresses)
+        takenPresses.subtract(presses)
+        if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+    }
+
+    override func deleteBackward() {
+        if onDeleteBackward() { return }
+        super.deleteBackward()
+    }
+
+    override func paste(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.paste(sender)
+    }
+
+    override func pasteAndMatchStyle(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.pasteAndMatchStyle(sender)
+    }
+
+    override func pasteAndGo(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.pasteAndGo(sender)
+    }
+
+    override func pasteAndSearch(_ sender: Any?) {
+        isPasting = true
+        defer { isPasting = false }
+        super.pasteAndSearch(sender)
+    }
+
+    // MARK: InlineCompletionField
+
+    var hasMarkedText: Bool { markedTextRange != nil }
+
+    var isCaretAtEnd: Bool {
+        guard let range = selectedTextRange, range.isEmpty else { return false }
+        return compare(range.start, to: endOfDocument) == .orderedSame
+    }
+
+    var canDrawCompletion: Bool {
+        guard let font, !(text ?? "").isEmpty else { return false }
+        let area = editingRect(forBounds: bounds)
+        let start = super.caretRect(for: beginningOfDocument)
+        let end = super.caretRect(for: endOfDocument)
+        // From the leading edge, unscrolled, left to right, with at least a letter's room after it.
+        return abs(start.minX - area.minX) <= FixedChoices.inlineCompletionEdgeSlack && end.minX > start.minX
+            && end.minX + font.pointSize <= area.maxX
+    }
+
+    func drawCompletion(_ suffix: String?) {
+        guard suffix != completion else { return }
+        completion = suffix
+        if let suffix {
+            completionLabel.text = suffix
+            completionLabel.isHidden = completionPaused
+            layoutCompletion()
+        } else if completionLabel.superview != nil {
+            completionLabel.isHidden = true
+        }
+        applyCaret()
+    }
+
+    func moveCaretToEnd() {
+        let end = endOfDocument
+        selectedTextRange = textRange(from: end, to: end)
+    }
+
+    /// The caret is hidden while the sheet grows and while a completion is drawn: the drawn text
+    /// reads as selected, as a completion does in Safari.
+    private func applyCaret() {
+        let hidden = holdsCaret || completion != nil
+        if hidden, tintColor != .clear { tintColor = .clear }
+        if !hidden, tintColor == .clear { tintColor = nil }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard completion != nil else { return }
+        if canDrawCompletion { layoutCompletion() } else { onCompletionUndrawable() }
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        if completion != nil { styleCompletion() }
+    }
+
+    /// Right after the text, in the field's font and ink on the selection's tint, cut at the field's
+    /// end (never past it, never over the clear button).
+    private func layoutCompletion() {
+        styleCompletion()
+        let area = editingRect(forBounds: bounds)
+        let end = super.caretRect(for: endOfDocument)
+        let lineHeight = (font ?? completionLabel.font).lineHeight
+        let width = min(completionLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: lineHeight)).width,
+                        max(0, area.maxX - end.minX))
+        let frame = CGRect(x: end.minX, y: end.midY - lineHeight / 2, width: width, height: lineHeight)
+        let host = completionLabel.superview ?? self
+        completionLabel.frame = convert(frame, to: host)
+        host.bringSubviewToFront(completionLabel)
+    }
+
+    private func styleCompletion() {
+        completionLabel.font = font
+        completionLabel.textColor = textColor
+        // The system's selection: Plain's accent (the shell's tint), lightly. Not the inherited
+        // tint: with the sheet up UIKit dims it to gray, and the completion read as inactive.
+        let tint = Palette.accent
+        completionLabel.backgroundColor = tint.withAlphaComponent(FixedChoices.inlineCompletionHighlightAlpha)
     }
 }
 

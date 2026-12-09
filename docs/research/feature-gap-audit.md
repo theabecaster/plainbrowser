@@ -47,7 +47,7 @@ re-checked against the code by a second set of auditors. Section 13 lists what w
 | 3 | Add to Home Screen | Safari, Chrome, Edge, Firefox, DDG | small | The share sheet passes a URL item only (`ShellUI/BrowserViewController.swift:2357-2372`). It needs the tab's `WKWebView` or `SFAddToHomeScreenActivityItem`. |
 | 4 | Listen to Page | Safari, Edge, Samsung, Opera | medium | Done (2026-12-09): the page sheet's row and the pill's glyph (docs/decisions.md, "Listen to Page"). |
 | 5 | Link tracking parameters | Safari, Brave, Firefox, DDG | small | Done (2026-12-09, web-content-fixes): copied and shared links drop click ids, campaign tags and share ids; links from other apps and typed addresses load without click ids. A page's own links are left as written (docs/decisions.md, "Link tracking parameters"). |
-| 6 | Inline completion in the address field | Safari, Chrome, Firefox, Edge, Brave | medium | Deferred, not rejected (`docs/decisions.md:2093-2095`). |
+| 6 | Inline completion in the address field | Safari, Chrome, Firefox, Edge, Brave | medium | Done (2026-12-09; docs/decisions.md, "Inline completion in the address field"). |
 | 7 | Default page zoom for all sites | Safari, Chrome Android, Samsung, Edge | small | Per site only; falls back to 100% (`WebEngine/WebViewPool.swift:1280-1300`). |
 | 8 | Calendar, contact and AR files | Safari, Chrome | small each | Done (2026-12-09, web-content-fixes): Add to Calendar, New Contact and AR Quick Look sheets (docs/decisions.md, "Calendar, contact and AR files"). |
 | 9 | Phone numbers and addresses are not tappable | Safari | one line | Done (2026-12-09, web-content-fixes): phone numbers, addresses, dates and flights (docs/decisions.md, "Phone numbers and addresses in pages"). |

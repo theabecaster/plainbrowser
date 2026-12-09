@@ -1139,7 +1139,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let draft = composer.text
             let visit = hiddenVisit.generation
             Task { [weak self] in
-                guard let self, await !self.model.edit(editingMessage.id, text: message.raw, mentions: message.mentions, in: self.conversationID)
+                guard let self, await !self.model.edit(editingMessage.id, text: message.text, mentions: message.mentions, in: self.conversationID)
                 else { return }
                 // Refused (too late, too long): the new text is not lost. The edit comes back
                 // with it, unless the field has moved on meanwhile; the failure line says why.
@@ -1150,7 +1150,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                       self.shownMessages().first(where: { $0.id == editingMessage.id }).map({ !$0.isCovered }) ?? false else { return }
                 self.editingMessage = editingMessage
                 self.composer.showEditing(editingMessage.shownText)
-                self.composer.setText(message.raw, mentions: message.mentions, people: self.composer.mentionPeople)
+                self.composer.setText(message.raw, mentions: message.rawMentions, people: self.composer.mentionPeople)
             }
             return
         }
@@ -1159,7 +1159,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         draftTask = nil
         sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
         // A link that became a card goes as the card alone when the text is only the link.
-        var body = message.raw
+        var body = message.text
         var mentions = message.mentions
         if card != nil, let link = ChatMeasurer.links(in: text).first, link.range.length == (text as NSString).length {
             body = ""
@@ -1182,7 +1182,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         draftTask = nil
         Signposts.signposter.emitEvent(Signposts.messagesSendMedia, "\(attachments.count)")
         sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
-        let ids = model.send(text: message.raw, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
+        let ids = model.send(text: message.text, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
         hiddenVisit.sent(ids)
         replyingTo = nil

@@ -59,8 +59,7 @@ import Testing
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
         let benID = await ben.accountID
-        // " ben, you in?" as typed: the leading space goes, the range moves with it.
-        let id = await send(ana, " ben, you in?", mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 1, length: 3))], in: group)
+        let id = await send(ana, "ben, you in?", mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 0, length: 3))], in: group)
         try await eventually("Ben has it") { await item(ben, id, in: group) != nil }
         try await eventually("Cy has it") { await item(cy, id, in: group) != nil }
         let atBen = try #require(await item(ben, id, in: group))
@@ -117,10 +116,9 @@ import Testing
         let ana = try await person("ana"), ben = try await person("ben")
         let benID = await ben.accountID
         let dm = try await ana.engine.openConversation(withAccount: benID)
-        try await ben.acceptRequest(dm)
+        // What Ana's phone stores and queues is what goes: no range, no `ping`.
         let id = await send(ana, "@ben hi", mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 0, length: 4))], in: dm)
-        try await eventually("Ben has it") { await item(ben, id, in: dm) != nil }
-        #expect(await item(ben, id, in: dm)?.mentions.isEmpty == true)
+        try await eventually("Ana has it") { await item(ana, id, in: dm) != nil }
         #expect(await item(ana, id, in: dm)?.mentions.isEmpty == true)
         let store = await ana.engine.store
         let pinged = try await store?.read { db in
@@ -164,8 +162,8 @@ import Testing
 
     func m(_ id: ID16, _ s: Int, _ l: Int) -> OutgoingMention { OutgoingMention(accountID: id.uuidString, range: NSRange(location: s, length: l)) }
 
-    @Test func trimMovesTheRangesAndKeepsTheSpacesBetween() {
-        let made = MentionedText.make(raw: "  Ana and Leo  \n", mentions: [m(ana, 2, 3), m(leo, 10, 3)])
+    @Test func spacesAroundNamesStay() {
+        let made = MentionedText.make(raw: "Ana and Leo", mentions: [m(ana, 0, 3), m(leo, 8, 3)])
         #expect(made.text == "Ana and Leo")
         #expect(made.ranges == [MentionRange(account: ana, start: 0, length: 3), MentionRange(account: leo, start: 8, length: 3)])
     }

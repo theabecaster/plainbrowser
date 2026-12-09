@@ -120,8 +120,9 @@ name alone, as iMessage shows it.
   composition to end.
 - **Send is one snapshot:** the field's text, its mentions (read from the attributes) and a
   revision number are taken together at the tap. Marked text is confirmed first (`unmarkText`).
-  The composer hands the untrimmed text; trimming happens in one place, the engine
-  (`MentionedText`), which shifts every range by what the trim removed. `reset()` and setting
+  The composer trims the text and moves every range by what the trim removed
+  (`ComposerMessage`); the engine never trims (the Share extension seals text as given, and the
+  two must agree byte for byte). `reset()` and setting
   the text clear the mentions and bump the revision. Send's wait for a link's card compares the
   revision, not the text: picking another Ana changes the revision, so a waiting send is dropped
   as it is today when the text changes.
@@ -254,8 +255,7 @@ A UTF-16 offset can fall inside a surrogate pair or a grapheme cluster: validati
   engine cleans each piece between mentions separately (NFC, controls), trims, cuts at 4,000
   scalars, re-derives the offsets, and checks `sanitized(text) == text`; a mention that does not
   survive whole is dropped (rare: a combining mark right after a name).
-- Every piece is cleaned, the names included; only the text's leading and trailing whitespace is
-  trimmed, never the spaces around a name.
+- Every piece is cleaned, the names included; the spaces around a name stay.
 - A typed, pasted or dictated `@username` of a current member, outside a range, becomes a range
   over those characters (today's rule, now visible), except inside a web address and when a `.`
   and a letter or digit follow it (`ana@x.com`, `@ana.dev`: an address, not a mention).

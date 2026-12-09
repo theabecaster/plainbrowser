@@ -5,13 +5,32 @@ import MessagesCore
 import PerfSignposts
 import UIKit
 
-/// What Send hands over: the text as typed (the service trims and cleans it, keeping each name
-/// on its words) and the names picked in it.
+/// What Send hands over: the text trimmed, with the names picked in it moved by what the trim
+/// took (design §3.3, "Send is one snapshot"); and the field as it was, to put back.
 struct ComposerMessage: Equatable {
+    /// The field's text and names, untouched.
     var raw: String
+    var rawMentions: [ChatComposerMention]
+    /// The text that goes, and its names in it.
+    var text: String
     var mentions: [ChatComposerMention]
 
-    var trimmed: String { raw.trimmingCharacters(in: .whitespacesAndNewlines) }
+    init(raw: String, mentions: [ChatComposerMention]) {
+        self.raw = raw
+        rawMentions = mentions
+        let ns = raw as NSString
+        let space = CharacterSet.whitespacesAndNewlines
+        let lead = String(String.UnicodeScalarView(raw.unicodeScalars.prefix { space.contains($0) })).utf16.count
+        let trail = String(String.UnicodeScalarView(raw.unicodeScalars.reversed().prefix { space.contains($0) })).utf16.count
+        let length = max(0, ns.length - lead - trail)
+        text = ns.substring(with: NSRange(location: min(lead, ns.length), length: length))
+        self.mentions = mentions.compactMap { m in
+            let moved = NSRange(location: m.range.location - lead, length: m.range.length)
+            return moved.location >= 0 && NSMaxRange(moved) <= length ? ChatComposerMention(person: m.person, range: moved) : nil
+        }
+    }
+
+    var trimmed: String { text }
 }
 
 /// The suggestions' hardware keys.

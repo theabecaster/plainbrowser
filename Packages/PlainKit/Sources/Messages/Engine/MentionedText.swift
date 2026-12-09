@@ -4,13 +4,13 @@ import MessagesCore
 
 /// A message's text and its mentions as they go out (docs/research/group-mentions-design.md
 /// §4.2): cleaned piece by piece so every range still covers its name after the text rules,
-/// trimmed and cut at the protocol's length, the offsets counted in the final text.
+/// cut at the protocol's length, the offsets counted in the final text.
 struct MentionedText: Equatable, Sendable {
     var text: String
     var ranges: [MentionRange]
 
     /// - Parameters:
-    ///   - raw: the field's text as typed (not trimmed).
+    ///   - raw: the text as handed over (the composer trims it first).
     ///   - mentions: the picked names, in `raw`'s UTF-16 units.
     ///   - limit: the most Unicode scalars the text may hold.
     static func make(raw: String, mentions: [OutgoingMention], limit: Int = MessagesRules.maxTextScalars) -> MentionedText {
@@ -63,16 +63,10 @@ struct MentionedText: Equatable, Sendable {
 
     /// The pieces cleaned one by one, then the whole trimmed at its two ends, cut at `limit`.
     private static func join(_ pieces: [(text: String, account: ID16?)], limit: Int) -> (text: String, ranges: [MentionRange], pieceAt: (Int, Bool) -> Int?) {
-        var cleaned = pieces.map { (text: BodyEncoder.clean($0.text), account: $0.account) }
+        // No trim here: the composer hands over its text trimmed (with the names moved), and
+        // the engine stores other senders' text as given, as the Share extension seals it.
+        let cleaned = pieces.map { (text: BodyEncoder.clean($0.text), account: $0.account) }
         let space = CharacterSet.whitespacesAndNewlines
-        if let first = cleaned.indices.first, cleaned[first].account == nil {
-            cleaned[first].text = String(String.UnicodeScalarView(cleaned[first].text.unicodeScalars.drop { space.contains($0) }))
-        }
-        if let last = cleaned.indices.last, cleaned[last].account == nil {
-            var scalars = Array(cleaned[last].text.unicodeScalars)
-            while let s = scalars.last, space.contains(s) { scalars.removeLast() }
-            cleaned[last].text = String(String.UnicodeScalarView(scalars))
-        }
         var text = ""
         var ranges = [MentionRange]()
         var scalars = 0

@@ -296,8 +296,15 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
-    /// An answer (§13.2): a reaction with the answer's emoji and `answer`; nil takes it back.
+    /// An answer (§13.2): a reaction with the answer's emoji and `answer`; nil takes it back. From a
+    /// notification Plain may have just been launched in the background and not hold the message
+    /// yet: the queue is read once first (as Reply does), never a guess (§5.2).
     func answerCountdown(_ answer: CountdownAnswer?, messageID: String, conversationID: String) async throws {
+        await boot()
+        if let conversation = ID16(uuidString: conversationID), let store,
+           (try? await store.read({ db in try Self.messageRef(messageID, conversation: conversation, in: db) })) == nil, token != nil {
+            _ = await drainQueue()
+        }
         guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         let serverNow = serverNowMs

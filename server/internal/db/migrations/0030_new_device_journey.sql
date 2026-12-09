@@ -12,3 +12,28 @@ CREATE TABLE start_fresh_mail (
     claimed_at timestamptz,
     PRIMARY KEY (account_id, started_at)
 );
+
+-- device_joins: Use Another Device (key-recovery-design §4.4, §4.5). A new
+-- device (unbound session) registers a join; a signed-in device of the same
+-- account, after its person scans the new device's code and taps Allow,
+-- writes the account key sealed to the new device (HPKE, PSK from the code:
+-- the server cannot open it). The new device reads it until it enrolls,
+-- cancels or the 10 minutes end. Rows never outlive their expiry by more
+-- than the minute job.
+CREATE TABLE device_joins (
+    join_id    bytea PRIMARY KEY CHECK (length(join_id) = 16),
+    account_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    kind       smallint NOT NULL CHECK (kind IN (1, 2)),
+    commit     bytea NOT NULL CHECK (length(commit) = 32),
+    enc        bytea CHECK (enc IS NULL OR length(enc) = 32),
+    blob       bytea CHECK (blob IS NULL OR length(blob) BETWEEN 16 AND 512),
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX device_joins_session ON device_joins (session_id);
+CREATE INDEX device_joins_account ON device_joins (account_id);
+
+-- A device that can scan a join code (a build with Use Another Device).
+-- Older builds never set it, so can_join says "update" until one does.
+ALTER TABLE devices ADD COLUMN supports_joins boolean NOT NULL DEFAULT false;

@@ -53,6 +53,15 @@ func (a *App) routes() http.Handler {
 	dv := a.Devs
 	app("POST /v1/account/identity", dv.HandleIdentity)
 	app("POST /v1/account/identity/replace", dv.HandleReplace)
+	// Use Another Device (docs/research/key-recovery-design.md §4.5).
+	app("GET /v1/account/joins/status", dv.HandleJoinStatus)
+	app("GET /v1/account/joins/live", dv.HandleJoinLive)
+	app("GET /v1/account/joins/mine/blob", dv.HandleJoinBlob)
+	app("POST /v1/account/joins", dv.HandleJoinStart)
+	app("GET /v1/account/joins/{join}", dv.HandleJoinGet)
+	app("PUT /v1/account/joins/{join}", dv.HandleJoinPut)
+	app("DELETE /v1/account/joins/{join}", dv.HandleJoinDelete)
+	app("PUT /v1/devices/me/joins", dv.HandleJoinsCapable)
 	app("POST /v1/devices", dv.HandleEnroll)
 	app("PUT /v1/account/devices", dv.HandlePutDevices)
 	app("GET /v1/accounts/{account_id}/devices", dv.HandleGetDevices)

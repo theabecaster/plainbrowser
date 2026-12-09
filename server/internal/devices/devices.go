@@ -428,6 +428,10 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 			ON CONFLICT DO NOTHING`, account, now); err != nil {
 			return 0, err
 		}
+		// Joins wait for the old key: none can be answered any more.
+		if _, err := tx.Exec(ctx, `DELETE FROM device_joins WHERE account_id = $1`, account); err != nil {
+			return 0, err
+		}
 	}
 	hash := protocol.ListHash(p.list.DL, p.list.Sig)
 	if _, err := tx.Exec(ctx, `INSERT INTO device_lists (account_id, version, dl, sig, published_at) VALUES ($1, $2, $3, $4, $5)`,
@@ -476,6 +480,10 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	switch {
 	case bindSession:
 		if err := auth.BindSession(ctx, tx, p.sess.ID, p.deviceID, now); err != nil {
+			return 0, err
+		}
+		// A device that came in by a code is in: its joins end.
+		if err := endSessionJoins(ctx, tx, account, p.sess.ID); err != nil {
 			return 0, err
 		}
 	case moveSession:
@@ -845,6 +853,7 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM sent_bundles WHERE account_id = $1`,
 		`DELETE FROM account_guard WHERE account_id = $1`,
 		`DELETE FROM start_fresh_mail WHERE account_id = $1`,
+		`DELETE FROM device_joins WHERE account_id = $1`,
 		// Its history log and settings record (wire §4B, §4C).
 		`DELETE FROM history_records WHERE account_id = $1`,
 		`DELETE FROM history_forgotten WHERE account_id = $1`,

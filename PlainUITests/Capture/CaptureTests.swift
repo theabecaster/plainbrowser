@@ -1515,6 +1515,7 @@ extension CaptureTests {
         attachMainScreen("pv-1-regular")
 
         // Private: a short host, a long one, a page that is not secure with a long host.
+        let more = app.buttons["more"].firstMatch
         app.pickInTabsMenu("menu.newPrivateTab")
         privateBarType(app, Self.apple)
         pause(5)

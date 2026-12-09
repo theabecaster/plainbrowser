@@ -79,6 +79,8 @@ struct AutoFillCardRecord: Equatable, Sendable {
         /// An edit after its commit: shown with the new fields, whose number is under the second
         /// account (or, once the swap moved it, under the card's own). A fill finishes the swap.
         case replacing
+        /// A state a later build wrote (after a downgrade): not shown, never acted on.
+        case unknown
     }
 
     var summary: PaymentCardSummary
@@ -103,7 +105,7 @@ struct AutoFillCardRecord: Equatable, Sendable {
         let extra = try? JSONDecoder().decode(Extra.self, from: data)
         self.summary = summary
         if let raw = extra?.journal {
-            journal = Journal(rawValue: raw) ?? .deleting
+            journal = Journal(rawValue: raw) ?? .unknown
         }
         tidy = extra?.tidy ?? false
     }

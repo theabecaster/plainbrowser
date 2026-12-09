@@ -612,6 +612,8 @@ struct AutoFillKeychainGroupTests {
             filled.append(card)
         }
         #expect(try await store.cards() == filled.map(\.summary), "the list changed after the fill: \(step)")
+        // After a listing, a fill of every shown card and another listing, no second account is left.
+        #expect(!keychain.items.contains { $0.account.hasSuffix(suffix) }, "a second account left: \(step)")
         return filled
     }
 
@@ -633,14 +635,16 @@ struct AutoFillKeychainGroupTests {
     @Test func anEditCutShortAtAnyCall() async throws {
         try await everyCutShort(setup: { store, _, _ in try await store.save(card) }, operation: { try await $0.save(renamed) }) { store, keychain, succeeded, step in
             let filled = try await invariant(store, keychain, step)
-            if succeeded { #expect(filled == [renamed], "\(step)") } else { #expect(filled == [card] || filled == [renamed], "\(step)") }
+            // An edit fails only before its commit.
+            #expect(filled == (succeeded ? [renamed] : [card]), "\(step)")
         }
     }
 
     @Test func anEditOfAnEarlierBuildsCardCutShortAtAnyCall() async throws {
         try await everyCutShort(setup: { _, old, _ in try await old.save(card) }, operation: { try await $0.save(renamed) }) { store, keychain, succeeded, step in
             let filled = try await invariant(store, keychain, step)
-            if succeeded { #expect(filled == [renamed], "\(step)") } else { #expect(filled == [card] || filled == [renamed], "\(step)") }
+            #expect(filled == (succeeded ? [renamed] : [card]), "\(step)")
+            #expect(keychain.items.allSatisfy { $0.group == Self.app }, "left in the shared group: \(step)")
         }
     }
 
@@ -648,7 +652,8 @@ struct AutoFillKeychainGroupTests {
         try await everyCutShort(setup: { store, _, _ in try await store.save(card) }, operation: { try await $0.deleteCard(card.id) }) { store, keychain, succeeded, step in
             if succeeded { await neverFillsBeforeListing(store, keychain, step) }
             let filled = try await invariant(store, keychain, step)
-            if succeeded { #expect(filled.isEmpty, "\(step)") } else { #expect(filled.isEmpty || filled == [card], "\(step)") }
+            // A delete fails only before its commit.
+            #expect(filled == (succeeded ? [] : [card]), "\(step)")
         }
     }
 
@@ -679,7 +684,7 @@ struct AutoFillKeychainGroupTests {
             setup: { store, _, keychain in try await setUpReplacing(store, keychain) }, operation: { try await $0.save(third) }
         ) { store, keychain, succeeded, step in
             let filled = try await invariant(store, keychain, step)
-            if succeeded { #expect(filled == [third], "\(step)") } else { #expect(filled == [renamed] || filled == [third], "\(step)") }
+            #expect(filled == (succeeded ? [third] : [renamed]), "\(step)")
         }
     }
 
@@ -689,8 +694,139 @@ struct AutoFillKeychainGroupTests {
         ) { store, keychain, succeeded, step in
             if succeeded { await neverFillsBeforeListing(store, keychain, step) }
             let filled = try await invariant(store, keychain, step)
-            if succeeded { #expect(filled.isEmpty, "\(step)") } else { #expect(filled.isEmpty || filled == [renamed], "\(step)") }
+            #expect(filled == (succeeded ? [] : [renamed]), "\(step)")
         }
+    }
+
+    // Every state an edit's swap can stop in after its commit, built directly.
+
+    enum Stop: CaseIterable {
+        /// `<id>` deleted, the new number only under the second account.
+        case secondOnly
+        /// `<id>` couldn't be deleted: the old number there, the new one under the second account.
+        case both
+        /// The new number under both accounts (the second couldn't be deleted).
+        case newUnderBoth
+        /// The new number under `<id>`, the second account gone, the record still replacing.
+        case primaryOnly
+        /// Live and tidy, with the second account still there (an edit of a card still replacing).
+        case tidy
+    }
+
+    /// Puts the Keychain in `stop`, with `card` as the old card and `renamed` as the new one.
+    func setUp(_ stop: Stop, _ keychain: FakeKeychain) async throws {
+        let store = KeychainAutoFillStore(
+            asks: true, keychain: keychain.process(Self.appGroups), appGroup: Self.app, sharedGroup: Self.shared, hasPasscode: { true }
+        )
+        try await store.save(card)
+        let account = card.id.uuidString, second = KeychainAutoFillStore.replacing(account)
+        let old = try JSONEncoder().encode(card), new = try JSONEncoder().encode(renamed)
+        keychain.set { state in
+            let template = state.items.first { $0.service == AutoFillKeychainItem.card.service }!
+            func number(_ name: String, _ data: Data) -> FakeKeychain.Item {
+                var item = template
+                item.account = name
+                item.data = data
+                return item
+            }
+            state.items.removeAll { $0.service == AutoFillKeychainItem.card.service }
+            let numbers: [FakeKeychain.Item] = switch stop {
+            case .secondOnly: [number(second, new)]
+            case .both: [number(account, old), number(second, new)]
+            case .newUnderBoth: [number(account, new), number(second, new)]
+            case .primaryOnly: [number(account, new)]
+            case .tidy: [number(account, new), number(second, old)]
+            }
+            state.items += numbers
+            let record = stop == .tidy ? AutoFillCardRecord(renamed.summary, tidy: true) : AutoFillCardRecord(renamed.summary, journal: .replacing)
+            let at = state.items.firstIndex { $0.service == AutoFillKeychainItem.cardSummary.service }!
+            state.items[at].data = record.data
+        }
+    }
+
+    @Test func everyStopAfterACommitFillsTheShownCardAndSettles() async throws {
+        for stop in Stop.allCases {
+            let keychain = FakeKeychain()
+            try await setUp(stop, keychain)
+            let store = KeychainAutoFillStore(
+                asks: true, keychain: keychain.process(Self.appGroups), appGroup: Self.app, sharedGroup: Self.shared, hasPasscode: { true }
+            )
+            let filled = try await invariant(store, keychain, "\(stop)")
+            #expect(filled == [renamed], "\(stop)")
+            #expect(keychain.items.filter { $0.service == AutoFillKeychainItem.card.service }.map(\.account) == [card.id.uuidString], "\(stop)")
+        }
+    }
+
+    @Test func anEditFromEveryStopCutShortAtAnyCall() async throws {
+        let third = PaymentCard(id: card.id, number: "378282246310005", expiryMonth: 7, expiryYear: 2031, holderName: "Third")
+        for stop in Stop.allCases {
+            try await everyCutShort(setup: { _, _, keychain in try await setUp(stop, keychain) }, operation: { try await $0.save(third) }) { store, keychain, succeeded, step in
+                let filled = try await invariant(store, keychain, "\(stop), \(step)")
+                #expect(filled == (succeeded ? [third] : [renamed]), "\(stop), \(step)")
+            }
+        }
+    }
+
+    @Test func aFillFromEveryStopCutShortAtAnyCall() async throws {
+        for stop in Stop.allCases {
+            try await everyCutShort(
+                setup: { _, _, keychain in try await setUp(stop, keychain) }, operation: { _ = try await $0.card(card.id, reason: "Fill") }, asks: 1
+            ) { store, keychain, _, step in
+                let filled = try await invariant(store, keychain, "\(stop), \(step)")
+                #expect(filled == [renamed], "\(stop), \(step)")
+            }
+        }
+    }
+
+    @Test func aDeleteFromEveryStopCutShortAtAnyCall() async throws {
+        for stop in Stop.allCases {
+            try await everyCutShort(setup: { _, _, keychain in try await setUp(stop, keychain) }, operation: { try await $0.deleteCard(card.id) }) { store, keychain, succeeded, step in
+                if succeeded { await neverFillsBeforeListing(store, keychain, "\(stop), \(step)") }
+                let filled = try await invariant(store, keychain, "\(stop), \(step)")
+                #expect(filled == (succeeded ? [] : [renamed]), "\(stop), \(step)")
+            }
+        }
+    }
+
+    @Test func aListingFinishingLeftoversCutShortAtAnyCall() async throws {
+        // A delete and a save that both stopped after their commit, and a tidy record.
+        try await everyCutShort(setup: { store, _, keychain in
+            try await setUp(.tidy, keychain)
+            let other = PaymentCard(number: "4242424242424242", expiryMonth: 2, expiryYear: 2032, holderName: "Other")
+            try await store.save(other)
+            let adding = AutoFillCardRecord(other.summary, journal: .adding).data
+            keychain.set { state in
+                let at = state.items.firstIndex { $0.service == AutoFillKeychainItem.cardSummary.service && $0.account == other.id.uuidString }!
+                state.items[at].data = adding
+            }
+        }, operation: { _ = try await $0.cards() }) { store, keychain, _, step in
+            let filled = try await invariant(store, keychain, step)
+            #expect(filled == [renamed], "\(step)")
+        }
+    }
+
+    @Test func aDeleteOfAnEarlierBuildsCardCutShortAtAnyCall() async throws {
+        try await everyCutShort(setup: { _, old, _ in try await old.save(card) }, operation: { try await $0.deleteCard(card.id) }) { store, keychain, succeeded, step in
+            if succeeded { await neverFillsBeforeListing(store, keychain, step) }
+            let filled = try await invariant(store, keychain, step)
+            #expect(filled == (succeeded ? [] : [card]), "\(step)")
+            if succeeded { #expect(keychain.items.isEmpty, "\(step)") }
+        }
+    }
+
+    @Test func aLaterBuildsJournalIsHiddenAndLeftAlone() async throws {
+        try await store().save(card)
+        var object = try #require(JSONSerialization.jsonObject(with: AutoFillCardRecord(card.summary).data) as? [String: Any])
+        object["journal"] = "archived"
+        let later = try JSONSerialization.data(withJSONObject: object)
+        keychain.set { state in
+            let at = state.items.firstIndex { $0.service == AutoFillKeychainItem.cardSummary.service }!
+            state.items[at].data = later
+        }
+        let before = keychain.items
+        #expect(try await store().cards().isEmpty)
+        await #expect(throws: AutoFillStoreError.notFound) { try await store().card(card.id, reason: "Fill") }
+        #expect(keychain.items == before)
     }
 
     @Test func aFillOfAnEarlierBuildsCardCutShortAtAnyCall() async throws {

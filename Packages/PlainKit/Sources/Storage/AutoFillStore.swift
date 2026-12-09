@@ -374,6 +374,9 @@ public final class KeychainAutoFillStore: AutoFillStoring {
                 case .adding, .deleting:
                     // A save or a delete cut short: finished now, by account (deletes never ask).
                     finishRemoval(account)
+                case .unknown:
+                    // A later build's state: not shown, and left as it is.
+                    continue
                 case .replacing:
                     shown.append(record.summary)
                 case nil:
@@ -474,7 +477,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         if leftover { finishRemoval(account) }
         try writeRecord(account, AutoFillCardRecord(summary, journal: .adding))
         // Hidden while adding, so a number left under the account (an earlier build's crash) goes.
-        let added = removeNumber(account) ? addNumber(account, data) : errSecIO
+        let added = removeNumber(Self.replacing(account)) && removeNumber(account) ? addNumber(account, data) : errSecIO
         guard added == errSecSuccess else {
             finishRemoval(account)
             throw AutoFillStoreError.keychain(added)
@@ -495,6 +498,9 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     /// 3. `<id>` deleted, 4. the new number added under it, 5. `<id>.replacing` deleted, 6. the
     /// record live. A failure after the commit leaves the record replacing; the next fill finishes.
     ///
+    /// Before step 1 the record is written live and `tidy` (unless it already is), so nothing reads
+    /// `<id>.replacing` before the commit, and a new number left there is deleted at the next listing.
+    ///
     /// An edit of a card still replacing whose shown number is under `<id>.replacing` uses `<id>`
     /// for the new number instead (`<id>` is not read while replacing): `<id>` deleted, the new
     /// number added there, then the record live (the commit point) with `<id>.replacing` left to
@@ -508,7 +514,13 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             if removeNumber(second) { try? writeRecord(account, AutoFillCardRecord(summary)) }
             return
         }
-        // Live: a second account left behind is not read, so it can go.
+        // From here the card's number is under `<id>`: live, or replacing with the swap's number
+        // already moved there. The record goes live first and marked `tidy`, so `<id>.replacing`
+        // is not read until this edit commits, and a new number left there by an edit cut short
+        // before its commit is deleted at the next listing.
+        if current.journal != nil || !current.tidy {
+            try writeRecord(account, AutoFillCardRecord(current.summary, tidy: true))
+        }
         guard removeNumber(second) else { throw AutoFillStoreError.keychain(errSecIO) }
         try Self.check(addNumber(second, data))
         do {
@@ -557,8 +569,11 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             let record = entry.record, recordGroup = entry.group
             // Each try is a read that asks only if the item is there (a missing item answers "not
             // found" without an ask), so the person is asked once, for the number the record shows.
-            var candidates: [(account: String, group: String?)] = record.journal == .replacing ? [(second, appGroup)] : []
-            candidates += appGroup.map { [(account, $0), (account, nil)] } ?? [(account, nil)]
+            // Replacing: only where an edit puts numbers (the app's group). Live: the app's group,
+            // then any group (an earlier build's copy).
+            let candidates: [(account: String, group: String?)] = record.journal == .replacing
+                ? [(second, appGroup), (account, appGroup)]
+                : appGroup.map { [(account, $0), (account, nil)] } ?? [(account, nil)]
             let context = LAContext()
             context.localizedReason = reason
             context.interactionNotAllowed = !asks
@@ -594,10 +609,11 @@ public final class KeychainAutoFillStore: AutoFillStoring {
                 // its exact group.
                 let added = addNumber(account, found.data)
                 if added == errSecSuccess {
-                    var query = AutoFillKeychainItem.card.query(account: account)
-                    if let group = found.group { query[kSecAttrAccessGroup] = group }
-                    let deleted = keychain.delete(query)
-                    if deleted != errSecSuccess, deleted != errSecItemNotFound { Self.note("autofill.card.move", deleted) }
+                    // Only by its exact group: with none known, a delete would take the new copy too.
+                    if let group = found.group ?? sharedGroup, group != appGroup {
+                        let deleted = keychain.delete(AutoFillKeychainItem.card.query(account: account, group: group))
+                        if deleted != errSecSuccess, deleted != errSecItemNotFound { Self.note("autofill.card.move", deleted) }
+                    }
                 } else {
                     Self.note("autofill.card.move", added)
                 }

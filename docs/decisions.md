@@ -13985,7 +13985,11 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
     number under `<id>`, `<id>.replacing` deleted, the record live. If the swap stops, the record
     stays replacing and the next fill reads `<id>.replacing` first, then finishes it. An edit of a
     card still replacing whose number is under `<id>.replacing` puts the new number under `<id>`
-    and commits by writing the record live, with `<id>.replacing` left for the next listing.
+    and commits by writing the record live, with `<id>.replacing` left for the next listing. Any
+    other edit first writes the record live and `tidy` (unless it already is): a replacing record
+    whose number already moved to `<id>` is normalized, so nothing reads `<id>.replacing` before
+    the new commit, and a new number left there by an edit cut short before its commit is deleted
+    at the next listing.
   - So what is shown is always what fills, and the ask names it ("Fill Visa •••• 1111" fills that
     card). Lists hide adding and deleting records. The number sweep and the summary rewrite after
     a read are gone.
@@ -13995,8 +13999,11 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
     edit and a delete of a card still replacing fails once, or the process dies there. After a
     relaunch: listing never asks; after it no number is left for a card not shown; every shown
     card fills with one ask and fills exactly what was shown; a deleted card never fills; a
-    failed new-card save leaves no card. Taking out the read of `<id>.replacing` first fails six
-    of these tests.
+    failed new-card save leaves no card; an edit or a delete that fails leaves the card as it was;
+    after a listing, a fill of every card and a listing, no second account is left. The same runs
+    from every state an edit's swap can stop in (built directly), for an edit, a fill and a delete,
+    and for a listing that finishes leftovers. Taking out the read of `<id>.replacing` first fails
+    six of these tests. A journal state from a later build is hidden and left alone.
 - **Nothing guarded is ever listed (2026-12-09, from the owner's Touch ID phone).** cfaf9dd34
   filled no older-build card on hardware: before the asking read, `card(_:reason:)` listed the
   card's number by attributes with the ask switched off, and the phone refused that listing

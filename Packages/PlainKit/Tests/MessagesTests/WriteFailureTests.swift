@@ -117,6 +117,66 @@ import Testing
         #expect(await pair.ana.engine.saveTrust(pinned))
         #expect(await pair.ana.engine.trust[ben] != nil)
     }
+
+    /// A person's own trust choice (here a verified code) and the account's record of it commit
+    /// together: neither is kept without the other, so the account's other phones always hear a
+    /// choice this phone keeps, even across a restart.
+    @Test func aVerificationIsKeptForTheAccountWithItsPin() async throws {
+        let pair = try await Pair.make()
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        var verified = try #require(await pair.ana.engine.pin(of: ben))
+        verified.markVerified()
+
+        try await pair.ana.failWrites(.insert, on: "engine_value")
+        #expect(await !pair.ana.engine.saveTrust(verified, choice: true))
+        #expect(await pair.ana.engine.pin(of: ben)?.state == .tofu)
+        #expect(await pair.ana.engine.accountTrust(ben)?.verified != true)
+
+        try await pair.ana.healWrites(.insert, on: "engine_value")
+        #expect(await pair.ana.engine.saveTrust(verified, choice: true))
+        #expect(await pair.ana.engine.pin(of: ben)?.state == .verified)
+        #expect(await pair.ana.engine.accountTrust(ben)?.verified == true)
+    }
+
+    /// A pin that holds a key back (the account wants it verified first) still holds it while its
+    /// write fails: nothing is sealed to that key meanwhile. The write goes again until it lands.
+    @Test func aHoldThatCannotBeStoredStillHolds() async throws {
+        let pair = try await Pair.make()
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        let pinned = try #require(await pair.ana.engine.pin(of: ben))
+        var held = pinned
+        held.holdForReview(source: .outOfBand(nowMs: 1))
+
+        try await pair.ana.failWrites(.update, on: "contact")
+        #expect(await !pair.ana.engine.saveHold(held))
+        #expect(await pair.ana.engine.trust[ben] == held)
+        #expect(await pair.ana.storedKeyState(of: ben) == 0)
+
+        try await pair.ana.healWrites(.update, on: "contact")
+        try await eventually("the hold is stored") { await pair.ana.storedKeyState(of: ben) == 2 }
+        #expect(await pair.ana.engine.trust[ben] == held)
+    }
+
+    /// A new name whose profile could not be queued is owed until it is: friends get it once
+    /// writes work again, with no new message needed.
+    @Test func aRenameThatCannotBeQueuedReachesTheFriendLater() async throws {
+        let pair = try await Pair.make()
+        let ana = await pair.ana.accountID
+        _ = await pair.ana.send("one", in: pair.conversation)
+        try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
+        // Ben writes back: the DM counts as accepted on both sides, so profiles may go.
+        _ = await pair.ben.send("two", in: pair.conversation)
+        try await eventually("two arrives") { await pair.ana.texts(in: pair.conversation) == ["one", "two"] }
+
+        try await pair.ana.failWrites(.insert, on: "outbox")
+        try await pair.ana.engine.setProfile(MessagesProfile(name: "Ana L."))
+        try await settle()
+        #expect(await pair.ana.engine.session?.profileAnnounceOwed?.marked == true)
+
+        try await pair.ana.healWrites(.insert, on: "outbox")
+        try await eventually("Ben has the new name") { await pair.ben.storedName(of: ana) == "Ana L." }
+        try await eventually("nothing is owed") { await pair.ana.engine.session?.profileAnnounceOwed == nil }
+    }
 }
 
 /// A SQLite statement kind a test makes fail.
@@ -137,6 +197,20 @@ extension TestDevice {
     func healWrites(_ kind: FailingWrite, on table: String) async throws {
         let store = try #require(await engine.store)
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.fail_\(kind.rawValue)_\(table)") }
+    }
+
+    /// The key state stored for `account` (0 tofu, 1 verified, 2 changed), read from the store.
+    func storedKeyState(of account: ID16) async -> Int64? {
+        let store = await engine.store
+        return (try? await store?.read { db in try db.int("SELECT key_state FROM contact WHERE account_id = ?", [account.uuidString]) }) ?? nil
+    }
+
+    /// The name this phone keeps for `account`.
+    func storedName(of account: String) async -> String? {
+        let store = await engine.store
+        return (try? await store?.read { db in
+            try String.fetchOne(db, sql: "SELECT display_name FROM contact WHERE account_id = ?", arguments: [account])
+        }) ?? nil
     }
 
     func unread(_ conversation: String) async -> Int? {

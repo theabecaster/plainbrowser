@@ -674,7 +674,12 @@ extension MessagesEngine {
             }
         }
         guard stored != nil else {
-            // Kept for the next batch's flush: the receipts and the read position are not lost.
+            // Kept for the next batch's flush, or a flush after a rest, whichever comes first.
+            // Receipts live in memory between a batch and its flush on purpose (a quit in that
+            // window loses them too, as before): storing each one with its message would add a
+            // write to every message received. A run that ends while the disk refuses writes
+            // loses them; the messages themselves are stored.
+            retryReceiptsLater()
             for (conversation, senders) in delivered {
                 for (sender, clients) in senders { pendingDelivered[conversation, default: [:]][sender, default: []].insert(contentsOf: clients, at: 0) }
             }
@@ -686,6 +691,20 @@ extension MessagesEngine {
         // The batch publishes the list after this; a held message's release publishes its own.
         for conversation in read.keys { await sendReadPosition(conversation) }
         wakeOutbox()
+    }
+
+    private func retryReceiptsLater() {
+        guard !receiptRetryScheduled else { return }
+        receiptRetryScheduled = true
+        Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await self?.retryReceipts()
+        }
+    }
+
+    private func retryReceipts() async {
+        receiptRetryScheduled = false
+        await flushReceipts()
     }
 
     func markRead(conversationID: String) async {

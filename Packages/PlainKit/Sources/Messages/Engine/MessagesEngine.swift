@@ -79,9 +79,18 @@ struct StoredSession: Codable, Sendable, Equatable {
     var ended: MessagesSessionEnd?
     /// The prekeys of the enrollment request in flight (`enrollmentKey`).
     var enrollmentPrekeys: [SavedPrekey]?
-    /// A new name or photo that every conversation is still owed (`announceProfile`): its write
+    /// A new name or photo that every conversation is still owed (`announceProfile`): a write
     /// failed, or the run ended first. Kept here, beside the name, so it outlives the run.
-    var profileAnnounceOwed: Bool?
+    var profileAnnounceOwed: ProfileAnnounceOwed?
+}
+
+/// What is still owed of an announcement (`announceProfile`).
+struct ProfileAnnounceOwed: Codable, Sendable, Equatable {
+    /// The photo was removed: `no_avatar` goes even where this device never sent one.
+    var removed: Bool
+    /// Every conversation is marked as owing the profile (`profile_sent = 0`): what is left is
+    /// queueing it in those that still do, never marking again (that would send it twice).
+    var marked: Bool
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -110,7 +119,10 @@ actor MessagesEngine: MessagesBackend {
         let kind: String
         switch error {
         case APIError.transport: kind = "no answer"
-        case APIError.http(let status, let code, _, _): kind = "http \(status) \(code)"
+        case APIError.http(let status, let code, _, _):
+            // The server's code is its own short constant; anything else it sent is left out.
+            let isCode = code.utf8.count <= 40 && code.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "_" || ("0"..."9").contains($0) }
+            kind = "http \(status) \(isCode ? code : "?")"
         default:
             let e = error as NSError
             kind = "\(e.domain) \(e.code)"
@@ -144,6 +156,8 @@ actor MessagesEngine: MessagesBackend {
     /// Counts each conversation's draft writes, so a failed one never comes back over a newer one.
     var draftWrites: [String: Int] = [:]
     var draftRetryScheduled = false
+    var receiptRetryScheduled = false
+    var profileAnnounceRetryScheduled = false
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
@@ -184,6 +198,10 @@ actor MessagesEngine: MessagesBackend {
     /// One outbox drain at a time: the active loop's and a background send's never interleave.
     var draining = false
     var drainAgain = false
+    /// A send's answer could not be stored: the outbox rests for `messagesWriteRetryDelay`
+    /// before it looks again, for every caller (the active loop and a background send alike), so
+    /// the same item is never posted again and again while writes fail.
+    var outboxResting = false
     /// The push token and environment the server last confirmed; nil until it does, so a failed
     /// upload is tried again on the next connect.
     var pushSentKey: String?

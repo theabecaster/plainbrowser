@@ -178,6 +178,24 @@ extension MessagesEngine {
         }
     }
 
+    /// `noteTrustChoice`'s write for a person's own choice (an Accept, a verified code), in the
+    /// transaction that stores the pin (`saveTrust`): the pin is never kept without the account's
+    /// other phones hearing of it. Nothing when the account already has it, as there.
+    nonisolated static func keepTrustChoice(_ t: ContactTrust, in db: Database) throws -> Bool {
+        guard t.state != .changed else { return false }
+        let key = Base64URL.encode(t.pinnedKey.raw)
+        let verified = t.state == .verified
+        var record = settingsJSON(try db.engineValue("settings.record"))
+        let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+        for op in pending { apply(op, to: &record) }
+        if let entry = (record["trust"] as? [String: Any])?[t.accountID.uuidString] as? [String: Any],
+           entry["key"] as? String == key, (entry["verified"] as? Bool ?? false) == verified, !(entry["auto"] as? Bool ?? false) {
+            return false
+        }
+        try keepSettings([.trust(t.accountID.uuidString, key: key, verified: verified)], in: db)
+        return true
+    }
+
     /// What the account's settings record says about a contact's key, with this device's changes
     /// that have not reached the server yet on top: the key the account accepted, whether someone
     /// on the account verified it, and whether it was taken by itself.
@@ -390,14 +408,6 @@ extension MessagesEngine {
             guard let a = ID16(uuidString: account), a != own?.account, let entry = value as? [String: Any], let key = entry["key"] as? String
             else { continue }
             await reconcileTrust(a, key: key, verified: entry["verified"] as? Bool ?? false, auto: entry["auto"] as? Bool ?? false)
-        }
-        // Keys verified here that the account never heard of (their note was not stored, or the
-        // run ended first): the account hears them now. Usually none, one small read.
-        let named = Set(((record["trust"] as? [String: Any]) ?? [:]).keys)
-        let verifiedHere = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM contact WHERE key_state = 1") }) ?? []
-        for account in verifiedHere where !named.contains(account) {
-            guard let a = ID16(uuidString: account), a != own?.account else { continue }
-            await noteTrustChoice(a)
         }
         await publishAll()
     }

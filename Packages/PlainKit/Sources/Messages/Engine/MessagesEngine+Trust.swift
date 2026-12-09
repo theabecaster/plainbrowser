@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -28,8 +29,12 @@ extension MessagesEngine {
     /// which would undo this change. A use in that window is safe: every pin comes from a list
     /// signed by the account key, or from the person's own Accept, so a seal or a check made with
     /// it is one the next try makes again.
+    ///
+    /// `choice`: the person's own choice (an Accept, a verified code): the account's record of it
+    /// (`keepTrustChoice`) commits in the same transaction, so a pin kept here always reaches the
+    /// account's other phones, even across a restart.
     @discardableResult
-    func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async -> Bool {
+    func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil, choice: Bool = false) async -> Bool {
         let wasChanged = trust[t.accountID]?.state == .changed
         // History records parked for this sender (a device not learned yet, a key change not
         // accepted yet) are tried again once its pin moves (review N7).
@@ -51,7 +56,8 @@ extension MessagesEngine {
         let removed = t.removed
         let record = t.record()
         let live = Set(head.list.devices.map(\.deviceID))
-        let saved = await store.attempt("messages.saveTrust") { db -> (noted: [String], retry: Bool) in
+        let saved = await store.attempt("messages.saveTrust") { db -> (noted: [String], retry: Bool, chose: Bool) in
+            let chose = try choice && Self.keepTrustChoice(t, in: db)
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
                 sql: """
@@ -95,7 +101,7 @@ extension MessagesEngine {
                 retry = db.changesCount > 0
             }
             if isChanged {
-                return (try Self.noteKeyChange(contact: contact, devicesOnly: devicesOnly, nowMs: now, in: db), retry)
+                return (try Self.noteKeyChange(contact: contact, devicesOnly: devicesOnly, nowMs: now, in: db), retry, chose)
             } else if wasChanged, !isChanged {
                 // Commits that waited on this change wait no longer than any other from now on
                 // (review N12): their age counts from the Accept, not from their arrival.
@@ -108,11 +114,11 @@ extension MessagesEngine {
                         """,
                     arguments: [Int64(now), account.uuidString, contact]
                 )
-                return (try Self.settleKeyChange(contact: contact, quiet: notice?.quiet ?? false, nowMs: now, in: db), retry)
+                return (try Self.settleKeyChange(contact: contact, quiet: notice?.quiet ?? false, nowMs: now, in: db), retry, chose)
             } else if let notice {
-                return (try Self.noteSettledKeyChange(contact: contact, notice: notice, nowMs: now, in: db), retry)
+                return (try Self.noteSettledKeyChange(contact: contact, notice: notice, nowMs: now, in: db), retry, chose)
             }
-            return ([], retry)
+            return ([], retry, chose)
         }
         guard let saved else {
             if trust[account] == t { trust[account] = nil }
@@ -121,6 +127,7 @@ extension MessagesEngine {
         }
         for conversation in saved.noted { emit(.messagesChanged(conversationID: conversation)) }
         if saved.retry { Task { await self.readHistory() } }
+        if saved.chose { Task { await self.syncSettings() } }
         return true
     }
 
@@ -428,7 +435,7 @@ extension MessagesEngine {
         guard var t = await pin(of: account), t.candidate != nil else { return true }
         t.accept(verified: verified)
         // Not stored: the change still waits for Accept, as the person sees it.
-        guard await saveTrust(t) else { return false }
+        guard await saveTrust(t, choice: true) else { return false }
         await afterAccept(account, automatic: false)
         return true
     }
@@ -550,10 +557,8 @@ extension MessagesEngine {
             // This device took a later key by itself while someone on the account verified this
             // one (the mark had not reached it yet): the later key waits here too.
             guard verified else { return }
-            // Not stored: compared again at the next settings read.
-            if await !holdVerified(ContactTrust.held(at: keyBytes, chain: local, source: source), else: t, source: source) {
-                trustReconciled.remove(pair)
-            }
+            // Not stored: the hold counts in memory and its write goes again (`saveHold`).
+            await holdVerified(ContactTrust.held(at: keyBytes, chain: local, source: source), else: t, source: source)
             return
         }
         // Not in this device's lists (a new phone, a reinstall): the server's chain, checked
@@ -567,15 +572,14 @@ extension MessagesEngine {
                 // and the record's choice takes it (`keyPolicy`). If it does not come, nothing
                 // from them is trusted meanwhile.
                 _ = try? await refreshDevices(account)
-                if let now = trust[account], now.pinnedKey != keyBytes, now.state != .changed,
-                   await !holdVerified(nil, else: now, source: source) {
-                    trustReconciled.remove(pair)
+                if let now = trust[account], now.pinnedKey != keyBytes, now.state != .changed {
+                    await holdVerified(nil, else: now, source: source)
                 }
             } else {
                 // An earlier key someone verified (a new phone, review N13), a key none of their
                 // lists holds, or no chain to read: the pin waits for the person, never taken on
                 // the server's word.
-                if await !saveTrust(await heldForVerified(account, pin: t, key: keyBytes, chain: full)) { trustReconciled.remove(pair) }
+                _ = await saveHold(await heldForVerified(account, pin: t, key: keyBytes, chain: full))
                 await publishAll()
             }
             return
@@ -645,9 +649,31 @@ extension MessagesEngine {
             out.holdForReview(source: source)
         }
         if pin.deleted { out.markDeleted() }
-        guard await saveTrust(out) else { return false }
+        guard await saveHold(out) else { return false }
         await publishAll()
         return true
+    }
+
+    /// Saves a pin that holds a key back. Not stored, the hold still counts in memory (unlike
+    /// `saveTrust`, which drops a pin it could not store): the store's pin trusts the key the
+    /// account wants held, so dropping the hold would let a send seal to it, or a message from
+    /// it be taken, until the next settings read. Its write goes again after a rest until it
+    /// lands or the pin moves on (an Accept, a newer list: their own writes store it).
+    func saveHold(_ hold: ContactTrust) async -> Bool {
+        if await saveTrust(hold) { return true }
+        trust[hold.accountID] = hold
+        Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            await self?.retryHold(hold)
+        }
+        return false
+    }
+
+    private func retryHold(_ hold: ContactTrust) async {
+        // No pin in memory: a later write built on the hold failed and dropped it, so the store's
+        // pin (without the hold) would be read back; the hold goes again.
+        guard store != nil, trust[hold.accountID].map({ $0 == hold }) ?? true else { return }
+        _ = await saveHold(hold)
     }
 
     /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified. A

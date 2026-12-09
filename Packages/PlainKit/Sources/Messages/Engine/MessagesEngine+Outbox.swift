@@ -90,6 +90,7 @@ extension MessagesEngine {
     private func drainOutbox() async {
         // Photos and files go up before their message can (state 0 waits for them).
         kickTransfers()
+        if outboxResting { return }
         if draining {
             drainAgain = true
             return
@@ -167,13 +168,20 @@ extension MessagesEngine {
         }
     }
 
-    /// The outbox looks again after `messagesWriteRetryDelay`, once.
+    /// The outbox rests for `messagesWriteRetryDelay` (`outboxResting`), then looks again once.
     func retryOutboxAfterWriteFailure() {
-        guard outboxWake != nil else { return }
+        guard !outboxResting else { return }
+        outboxResting = true
         Task { [weak self, sleep = config.sleep] in
             await sleep(FixedChoices.messagesWriteRetryDelay)
-            await self?.wakeOutbox()
+            await self?.endOutboxRest()
         }
+    }
+
+    private func endOutboxRest() {
+        outboxResting = false
+        // Only the active loop is woken; a background send looks again in `sendDueNow`.
+        if outboxWake != nil { wakeOutbox() }
     }
 
     enum SendOutcome: Sendable {

@@ -17,7 +17,7 @@ extension MessagesEngine {
         // Copies owed to people left out of a message whose key was taken since.
         await resendOwedExclusions()
         // A new name or photo whose announcement was not stored.
-        if session?.profileAnnounceOwed == true { await announceProfile() }
+        await resumeProfileAnnounce()
         if let pushToken, pushSentKey != pushKey(pushToken.token, sandbox: pushToken.sandbox) {
             await registerPushToken(pushToken.token, sandbox: pushToken.sandbox)
         }

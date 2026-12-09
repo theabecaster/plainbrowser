@@ -156,12 +156,12 @@ extension MessagesEngine {
                 if stagedCheck.verified, t.state == .tofu {
                     t.markVerified()
                     // Not stored: Add fails and the check stays, for the person to try again.
-                    guard await saveTrust(t) else { throw surfaced(StoreWriteFailed()) }
+                    guard await saveTrust(t, choice: true) else { throw surfaced(StoreWriteFailed()) }
                 }
             } else {
                 guard let pin = try? ContactTrust(firstContact: list, codeFingerprint: stagedCheck.verified ? stagedCheck.k : nil)
                 else { throw MessagesError.notAllowed }
-                guard await saveTrust(pin) else { throw surfaced(StoreWriteFailed()) }
+                guard await saveTrust(pin, choice: stagedCheck.verified) else { throw surfaced(StoreWriteFailed()) }
             }
         case .contact:
             // The seal is for the key that was scanned: a key or list that changed since the check
@@ -173,7 +173,7 @@ extension MessagesEngine {
                 }
                 if t.state == .tofu {
                     t.markVerified()
-                    guard await saveTrust(t) else { throw surfaced(StoreWriteFailed()) }
+                    guard await saveTrust(t, choice: true) else { throw surfaced(StoreWriteFailed()) }
                 }
             }
         case .identityChanged:
@@ -196,8 +196,12 @@ extension MessagesEngine {
                     arguments: [Int64(now), account.uuidString]
                 )
             }
-            // Verified on this device is verified on the account (protocol §9B).
+            // Verified on this device is verified on the account (protocol §9B): noted with the
+            // pin above (`saveTrust(choice:)`); this is a no-op unless that was skipped.
             await noteTrustChoice(account)
+            // The verified mark shows now (the note's own publish, before it moved into the pin's
+            // transaction).
+            await publishAll()
         }
         staged[check.token] = nil
         let isNew = (try? await store.read { db in

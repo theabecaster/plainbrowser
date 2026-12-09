@@ -51,7 +51,7 @@ final class CommentPersonTests: XCTestCase {
     /// Leo asked Robin: Accept, then Friends. Mira was asked: Requested, no second Add.
     func testRequestsBothWays() throws {
         let app = CommentPersonScene.launch(server: server)
-        app.buttons.matching(identifier: "siteComment.replies").element(boundBy: 0).tap()
+        CommentPersonScene.anasReplies(in: app).tap()
         CommentPersonScene.author("leo", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))
         let action = app.buttons["foundAction"]
@@ -145,7 +145,7 @@ final class CommentPersonCaptureTests: XCTestCase {
             }
             CommentPersonScene.close(app)
         }
-        app.buttons.matching(identifier: "siteComment.replies").element(boundBy: 0).tap()
+        CommentPersonScene.anasReplies(in: app).tap()
         CommentPersonScene.author("leo", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))
         pause(1)
@@ -238,18 +238,40 @@ enum CommentPersonScene {
 
     /// The username's button, scrolled into view.
     static func author(_ handle: String, in app: XCUIApplication) -> XCUIElement {
-        let button = app.buttons.matching(NSPredicate(format: "label == %@", "@\(handle), commenter")).firstMatch
-        if button.waitFor(timeout: 3), button.isHittable { return button }
-        // Drag the list from its lower part (not the header, which only moves the sheet), a
-        // screenful at most each time, until the username is on screen.
+        reveal(app.buttons.matching(NSPredicate(format: "label == %@", "@\(handle), commenter")).firstMatch, in: app)
+    }
+
+    /// Ana's "2 Replies" (Leo and Mira under it), scrolled into view.
+    static func anasReplies(in app: XCUIApplication) -> XCUIElement {
+        reveal(app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "siteComment.replies", "2 Replies")).firstMatch, in: app)
+    }
+
+    /// `element` on screen: the list dragged from its lower part (not the header, which only
+    /// moves the sheet), a screenful at most each time. Down first, the way a person reads; once
+    /// a drag moves nothing (the thread's end, or the element is above), back up, and it stops at
+    /// the top rather than pull the sheet down. An element the list already has goes straight
+    /// the way it lies.
+    static func reveal(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
+        if element.waitFor(timeout: 3), element.isHittable { return element }
         let sheet = sheet(in: app)
-        var drags = 0
-        while !(button.exists && button.isHittable), drags < 12 {
-            sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
-                .press(forDuration: 0.05, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-            drags += 1
+        let authors = app.buttons.matching(identifier: "siteComment.author")
+        func shown() -> [String] { authors.allElementsBoundByIndex.filter(\.isHittable).map { "\($0.label)@\(Int($0.frame.minY))" } }
+        var downward = true
+        var flipped = false
+        for _ in 0..<24 {
+            if element.exists, element.isHittable { break }
+            if element.exists, !element.frame.isEmpty { downward = element.frame.midY > sheet.frame.midY }
+            let before = shown()
+            let (from, to) = downward ? (0.8, 0.45) : (0.45, 0.8)
+            sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+                .press(forDuration: 0.05, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+            if shown() == before {
+                if flipped || !downward { break }
+                downward = false
+                flipped = true
+            }
         }
-        return button
+        return element
     }
 
     /// What the card's top reads: the name, then the username and where things stand.

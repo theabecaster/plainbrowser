@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A countdown on a message (owner, 2026-12-09):** "in a group chat or in a one-to-one chat I can
+  send some sort of timer … like a Live Activity"; "attach it to a message … I'm on … 10 minutes …
+  playful, annoying, but within the guidelines." Built on branch `chat-timer-plan` (step B, the
+  phone-only version) with the server's "Go for everyone" part on `chat-timer-server` (step C); not
+  merged. Hold Send or + › Countdown; In, Late, Can't from the bubble or the notification; a Time
+  Sensitive reminder at zero for who said In or Late; +5 Min, Cancel, Nudge; a Live Activity.
+  docs/decisions.md, "Messages: countdowns".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot

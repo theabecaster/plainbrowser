@@ -14710,3 +14710,34 @@ text view, and a plain text view offers no Paste while the pasteboard holds only
 - **Where words only go, pictures are ignored quietly:** an edit of a sent message, a read-only
   chat, Site Comments and the report's note (plain text fields, unchanged).
 
+
+## Messages: countdowns (2026-12-09, chat-timer-plan lane)
+
+Owner, 2026-12-09: "I can send some sort of timer that shows a notification on the user or every
+user in the group … I can add a timer to it for 10 minutes … a little bit playful, annoying, but
+within the guidelines of what we can and can't do." Plan, device proof, state machines and the
+edge-case table with its three review rounds: docs/research/chat-timer-plan.md.
+
+- **A countdown is something you attach to any message** (D1): hold Send for the presets, or
+  + › Countdown. The message is the label; with nothing typed it says "On in 20 min". No separate
+  card, no custom time (`FixedChoices.messagesCountdownPresets`). Old builds read the text with a
+  last line "⏱ 10 min" and get the ordinary notification.
+- **One truth, folded the same everywhere.** The countdown, its +5 and Cancel (change messages that
+  reply to it) and the answers (reactions with a fixed emoji and `answer`) are encrypted events;
+  every phone runs `CountdownTimeline` over them in `seq` order against the server's `at`. Server
+  time on a phone is a `Date` header sample on the continuous clock (`ServerClock`), so a wrong or
+  changed clock does not move a countdown.
+- **At zero, only who asked** (D2): In or Late, or the sender. The reminder is Time Sensitive (D4)
+  and is the one notification Plain shows while it is open. Nobody else hears anything automatic;
+  the sender's Nudge puts the mentions of who said Late or nothing into the composer.
+- **Mute never removes what someone asked for**; Can't does. A leave or a block suppresses it until
+  a tap on that device. A reminder Plain armed that disappears is never armed again.
+- **Live Activities**: at most two, the soonest ends, started while Plain is in front; label and
+  names only with Show Previews Always. The system asks "Allow Live Activities from Plain?" under
+  the first card, whoever started it (verified on the test phone, §9.1): Plain adds no words of its
+  own to that.
+- **The extension may only remove** a pending reminder, after every check it can make (§14.8 R1);
+  it never adds or moves one. The device proof showed it could; the reviews kept it remove-only.
+- **Tier B ("Go for everyone", D3)** is server work on branch `chat-timer-server`: the server learns
+  which message is a countdown and when it ends, never words or answer values.
+- Dependencies: none new (ActivityKit and AppIntents are Apple's).

@@ -752,6 +752,32 @@ Signposts: `messages.hidden.hide`, `messages.hidden.unhide`, `messages.hidden.sh
 `messages.hidden.showAll`, `messages.hidden.cover`, `messages.hidden.media` (events),
 `messages.hidden.ask` (interval).
 
+### Messages: countdowns (2026-12-09, chat-timer-plan lane)
+
+Rules: docs/research/chat-timer-plan.md (§4, §13, §14), docs/decisions.md, "Messages: countdowns".
+Code: `CountdownTimeline` (MessagesCore), `MessagesEngine+Countdown`, `CountdownReminderPlanner`,
+`ConversationViewController+Countdown`, `ChatCountdownViews`, `CountdownActivities` (app).
+
+| What | Shows when | Never |
+|---|---|---|
+| Hold Send: the presets (5, 10, 20, 30 min, 1 hour) | Send shows, the chat can take a countdown (accepted, not read-only, the sender under 4 this hour here and 12 today), no edit under way, nothing in the tray. A pick sends at once | A custom time, a date picker |
+| + › Countdown, and its chip above the field (`timer`, "20 min", ×) | Where + shows, under the same conditions; the chip makes Send show with nothing typed ("On in 20 min" goes) | With photos or files in the tray |
+| The ring and the time inside the bubble ("18:42"; "1:05:00" above an hour) | The countdown runs; the time moves once a second while on screen; the ring fills by itself (Core Animation; by the minute under Reduce Motion) | A tick or a sound; any motion off screen |
+| "Now" in the time's place | From zero until 15 minutes after it; at zero the digits cross-fade and the bubble pulses once (Reduce Motion: the cross-fade alone) | A loop, a haptic |
+| The record ("Ended 9:20 PM · Ana, Leo in", "Cancelled", "Replaced") | After the settle, or once cancelled or replaced | The ring |
+| In, Late, Can't (capsules under someone else's countdown) | It runs and this account has not answered; a tap answers and the capsules give way to the faces (`Motion.content`) | Under the sender's own countdown |
+| The answers' faces (In first, Late with a small clock, Can't dimmed; up to four, then "+N") | Someone answered. A tap opens Answers: the names by answer, and a recipient's own answer to change while it runs | The sender's face |
+| Double tap on someone else's running countdown | Offers In, Late, Can't instead of the reactions | On the sender's own countdown (the reactions, as any message) |
+| Message menu: +5 Min, Cancel Countdown | The sender's countdown runs; +5 Min up to three times | To anyone else |
+| Message menu: Nudge | The sender's countdown, from zero until settle, while a current member answered Late or nothing: their mentions go into the composer, nothing is sent | Once it settles, or with nobody to name |
+| Message menu: I'm In, Late, Can't (checked on one's own) | Someone else's countdown runs | |
+| The notification's In, Late, Can't | A countdown's own row while it runs by the sender's clock; they answer without opening Plain, on a locked phone too (as Reply) | On a request's message |
+| The reminder at zero (Time Sensitive; "Abe: I'm on", "Now"; the sender's "Now · Ana, Leo in" with Nudge) | This account answered In or Late (or sent it) and the countdown still ran when Plain last looked; it shows even while Plain is open | For Can't, no answer, a request, a hidden message's words |
+| The Live Activity (Lock Screen, Dynamic Island) | In, Late or the sender, started while Plain is in front; at most two, the soonest ends; ends 15 minutes after zero, at Can't, cancel or unsend. Label and names only with Show Previews Always and a message not hidden | Plain asking to turn Live Activities on |
+
+Signposts: `messages.countdown.attach`, `.send`, `.answer`, `.extend`, `.cancel`, `.nudge`,
+`.reminder`, `.activityStart`, `.activityEnd`, `.zero` (events).
+
 ### Messages: group photos (2026-12-09, group-photo lane)
 
 Rules: docs/decisions.md, "Messages: group photos". Code: `GroupPhotoControl`,

@@ -481,6 +481,10 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var canUnsend: Bool
     /// Marked hidden on this account (Hide): covered until shown.
     public var isHidden = false
+    /// A group: the members whose read position is this message, the last they read (a face
+    /// each under it, group-seen). Never this account, never the message's own author, never
+    /// with Read Receipts off. In the order of their names.
+    public var seenBy: [Sender] = []
 
     public init(
         id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,

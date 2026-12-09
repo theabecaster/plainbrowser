@@ -198,7 +198,9 @@ public enum Body: Equatable, Sendable {
     case editText(target: ID16, text: String)
     case editCard(target: ID16, CardData)
     case unsend(target: ID16, targetSeq: UInt64, previous: UnsendPrevious?)
-    case receipt(state: ReceiptState, targets: [ID16])
+    /// `seq`: a group's `read` only (2026-12-09, group-seen): the conversation `seq` of the
+    /// newest message read, the reader's position for every member. Builds before it ignore it.
+    case receipt(state: ReceiptState, targets: [ID16], seq: UInt64?)
     case groupMeta(commit: Bytes32, name: String, photo: AttachmentRef?)
     case profile(name: String, photo: ProfilePhoto)
     case resendRequest(targets: [ID16])
@@ -332,7 +334,10 @@ public enum Body: Equatable, Sendable {
             return .unsend(target: try o.id("target"), targetSeq: try o.int("target_seq"), previous: previous)
         case .receipt:
             guard let state = ReceiptState(rawValue: try o.string("state")) else { throw BodyError.malformed }
-            return .receipt(state: state, targets: try uniqueIDs(o, "targets", 1...100))
+            // A position is a message's `seq`, never 0, and only a `read` has one.
+            let seq = try o.optional("seq", o.int)
+            if let seq, seq == 0 || state != .read { throw BodyError.malformed }
+            return .receipt(state: state, targets: try uniqueIDs(o, "targets", 1...100), seq: seq)
         case .groupMeta:
             return .groupMeta(
                 commit: try o.bytes32("commit"), name: try text(o, "name", max: 64, min: 0),

@@ -79,7 +79,8 @@ import Testing
         #expect(try Body.parse(BodyEncoder.reaction(target: a, targetAuthor: b, emoji: "👍", remove: false)) == .reaction(target: a, targetAuthor: b, emoji: "👍", remove: false))
         #expect(try Body.parse(BodyEncoder.editText(target: a, text: "new")) == .editText(target: a, text: "new"))
         #expect(try Body.parse(BodyEncoder.unsend(target: a, targetSeq: 7)) == .unsend(target: a, targetSeq: 7, previous: nil))
-        #expect(try Body.parse(BodyEncoder.receipt(.read, targets: [a, b])) == .receipt(state: .read, targets: [a, b]))
+        #expect(try Body.parse(BodyEncoder.receipt(.read, targets: [a, b])) == .receipt(state: .read, targets: [a, b], seq: nil))
+        #expect(try Body.parse(BodyEncoder.receipt(.read, targets: [a], seq: 9)) == .receipt(state: .read, targets: [a], seq: 9))
         #expect(try Body.parse(BodyEncoder.profile(name: "Ana")) == .profile(name: "Ana", photo: .unchanged))
         #expect(try Body.parse(BodyEncoder.profile(name: "Ana", photo: .none)) == .profile(name: "Ana", photo: .none))
         let ref = try JSONSerialization.data(withJSONObject: [

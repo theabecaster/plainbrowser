@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import PerfSignposts
 import PlainSQLite
 
 // What the UI asks for (the `MessagesBackend` calls about people, messages and conversation state).
@@ -644,7 +645,7 @@ extension MessagesEngine {
         await store.attempt("messages.flushReceipts") { db -> Void in
             let receiptsOn = try Self.readReceiptsOn(db)
             for conversation in Set(delivered.keys).union(read.keys) {
-                guard let row = try Row.fetchOne(db, sql: "SELECT id, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, state, kind FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
                 else { continue }
                 let id: Int64 = row["id"]
                 if let targets = read[conversation]?.values.joined(), let seq = targets.map(\.seq).max() {
@@ -659,7 +660,15 @@ extension MessagesEngine {
                     let alsoRead = Set(readNow[sender] ?? [])
                     receipts.append((.delivered, sender, clients.filter { !alsoRead.contains($0) }))
                 }
-                for (sender, clients) in readNow { receipts.append((.read, sender, clients)) }
+                if (row["kind"] as Int64) == 1 {
+                    // A group: one `read` for the batch, to every other member, with the
+                    // position it reached (group-seen).
+                    if receiptsOn, let reads = read[conversation] {
+                        try Self.enqueueGroupRead(id, read: reads.values.joined().map { (client: $0.client, seq: Int64($0.seq)) }, nowMs: now, in: db)
+                    }
+                } else {
+                    for (sender, clients) in readNow { receipts.append((.read, sender, clients)) }
+                }
                 for (state, sender, clients) in receipts {
                     for chunk in stride(from: 0, to: clients.count, by: 100).map({ Array(clients[$0..<min($0 + 100, clients.count)]) }) {
                         let content = OutboxContent(
@@ -679,6 +688,32 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
+    /// This account's `read` in a group (protocol §9 `receipt`; docs/decisions.md, "Messages:
+    /// who has read a group message"): one envelope to every other member's devices, naming the
+    /// messages just read (the newest 100, whoever wrote them: a build before positions marks its
+    /// own) and the position they reach, the newest one's `seq`. Only when the position moves,
+    /// so a 20-person group read one message at a time costs one receipt per reader per new
+    /// position, never one per message and sender. The account's own member row keeps the last
+    /// position queued. The caller has checked Read Receipts and that the group is active.
+    nonisolated static func enqueueGroupRead(_ conversationRow: Int64, read: [(client: ID16, seq: Int64)], nowMs: UInt64, in db: Database) throws {
+        guard let seq = read.map(\.seq).max(), let sent = try db.int(
+            "SELECT read_seq FROM member WHERE conversation_id = ? AND contact_id = (SELECT self_contact_id FROM account WHERE id = 1) AND left_version IS NULL",
+            [conversationRow]
+        ), seq > sent else { return }
+        try db.execute(
+            sql: "UPDATE member SET read_seq = ? WHERE conversation_id = ? AND contact_id = (SELECT self_contact_id FROM account WHERE id = 1) AND left_version IS NULL",
+            arguments: [seq, conversationRow]
+        )
+        var seen = Set<ID16>()
+        let targets = read.sorted { $0.seq > $1.seq }.map(\.client).filter { seen.insert($0).inserted }.prefix(100)
+        let content = OutboxContent(
+            body: BodyEncoder.receipt(.read, targets: Array(targets), seq: UInt64(seq)), envelopeClass: EnvelopeClass.control.rawValue,
+            audience: .others
+        )
+        try enqueue(content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: nowMs), conversationRow: conversationRow, messageID: nil, nowMs: nowMs, in: db)
+        Signposts.signposter.emitEvent(Signposts.messagesSeenSend)
+    }
+
     func markRead(conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
         let now = nowMs
@@ -686,7 +721,7 @@ extension MessagesEngine {
         // Nil inside: nothing to mark; else whether it was marked unread.
         let changed = await store.attempt("messages.markRead") { db -> Bool? in
             guard let row = try Row.fetchOne(
-                db, sql: "SELECT id, state, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT id, state, kind, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
             ) else { return nil }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
@@ -695,28 +730,34 @@ extension MessagesEngine {
             // choice (protocol §9B, M18).
             let receipts = try Self.readReceiptsOn(db)
             if receipts, (row["state"] as Int64) == StoredConversationState.active.rawValue {
-                // `read` goes to each message's sender, only with the switch on (protocol §9).
+                // `read` goes to each message's sender, only with the switch on (protocol §9); in a
+                // group, once to every member, with the position (group-seen).
                 let unread = try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT m.client_id, c.account_id FROM message m JOIN contact c ON c.id = m.author_id
+                        SELECT m.client_id, m.seq, c.account_id FROM message m JOIN contact c ON c.id = m.author_id
                         WHERE m.conversation_id = ? AND m.state = 3 AND m.kind != 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
                         """,
                     arguments: [id, readSeq]
                 )
-                var bySender = [String: [ID16]]()
-                for r in unread {
-                    if let client = ID16(blob: r["client_id"] as Data) { bySender[r["account_id"], default: []].append(client) }
-                }
-                for (sender, clients) in bySender {
-                    let content = OutboxContent(
-                        body: BodyEncoder.receipt(.read, targets: clients), envelopeClass: EnvelopeClass.control.rawValue, audience: .account,
-                        toAccount: sender
-                    )
-                    try Self.enqueue(
-                        content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now,
-                        in: db
-                    )
+                if (row["kind"] as Int64) == 1 {
+                    let read = unread.compactMap { r in ID16(blob: r["client_id"] as Data).map { (client: $0, seq: r["seq"] as Int64) } }
+                    try Self.enqueueGroupRead(id, read: read, nowMs: now, in: db)
+                } else {
+                    var bySender = [String: [ID16]]()
+                    for r in unread {
+                        if let client = ID16(blob: r["client_id"] as Data) { bySender[r["account_id"], default: []].append(client) }
+                    }
+                    for (sender, clients) in bySender {
+                        let content = OutboxContent(
+                            body: BodyEncoder.receipt(.read, targets: clients), envelopeClass: EnvelopeClass.control.rawValue, audience: .account,
+                            toAccount: sender
+                        )
+                        try Self.enqueue(
+                            content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now,
+                            in: db
+                        )
+                    }
                 }
             }
             try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, last_seq), unread_count = 0, marked_unread = 0 WHERE id = ?", arguments: [id])

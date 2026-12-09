@@ -369,6 +369,8 @@ struct OutboxContent: Codable, Sendable, Equatable {
         case members
         /// One account's devices (a receipt to a message's sender), plus nothing else.
         case account
+        /// The other members' devices, not the own and not a blocked account's (a group's `read` with its position).
+        case others
         /// The own devices only (`sync`).
         case own
     }

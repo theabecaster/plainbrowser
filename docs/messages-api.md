@@ -978,6 +978,7 @@ are never sent.
 | `events.sse` | Stream bytes: `meta`, two rows, a heartbeat, `read`, `rollover` |
 | `unread.json` | Unread summary, with `last_seq` |
 | `body-media.json`, `body-file.json` | Decrypted bodies (protocol §9): a photo and a video with a caption; a file with its name, type and caption (2026-12-07). Illustrative keys and hashes, not openable |
+| `body-receipt-group.json` | A decrypted group `read` with the reader's position `seq` (protocol §9 `receipt`, 2026-12-09): one `control` bundle to the other members' devices, `notify` none. The server sees the same as for any receipt: no change here |
 | `attachment-reserve-request.json`, `attachment-reserve-response.json`, `attachment-finalize-response.json`, `attachment-download-response.json` | Attachments |
 | `push-message.json`, `push-fetch-hint.json`, `push-mention.json`, `push-clear.json`, `push-unsend.json` | APNs bodies with their headers under `_headers`. `push-fetch-hint.json` points at `queue-row.json`; the `f` values in the mention and unsend fixtures show shape only (`_note`) |
 | `invite-create-response.json`, `invite-preview.json` | Invites (the create answer with its `id`) |

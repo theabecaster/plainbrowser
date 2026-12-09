@@ -542,10 +542,17 @@ extension MessagesEngine {
         // server takes exactly every required device, so it goes to that account and to this
         // account's own devices, and names every other member excluded (api §5 check 7).
         let copyTo = item.kind == .message && content.audience == .account ? content.toAccount.flatMap(ID16.init(uuidString:)) : nil
+        let blocked: Set<ID16>? = content.audience == .others
+            ? (try? await store?.read { db in Set(try String.fetchAll(db, sql: "SELECT account_id FROM block").compactMap(ID16.init(uuidString:))) }) ?? nil
+            : []
         let members: [ID16] = switch content.audience {
         case .everyone, .members: state.members.map(\.account)
         case .account: copyTo.map { [own.account, $0] } ?? [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
         case .own: [own.account]
+        case .others:
+            // Nobody this account blocked: the server drops content between blocked accounts, and
+            // nothing is sealed to them in the first place. Unread: nobody.
+            blocked.map { blocked in state.members.map(\.account).filter { $0 != own.account && !blocked.contains($0) } } ?? []
         }
         let others = copyTo.map { to in state.members.map(\.account).filter { $0 != to && $0 != own.account } } ?? []
         // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).

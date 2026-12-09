@@ -145,6 +145,11 @@ extension MessagesEngine {
             }
 
             switch body {
+            case .unknown where header.envelopeClass != .message:
+                // An unknown `t` outside class `message` is dropped; its replay record is written
+                // (protocol §9). Builds before 2026-12-09 showed it as a message that needs a
+                // newer Plain, so new kinds of control never use a `t` of their own (group-seen).
+                return result
             case .text, .card, .media, .file, .unknown:
                 if metN != nil {
                     // `met` shows as nothing (share-profile §5.4).
@@ -286,6 +291,9 @@ extension MessagesEngine {
                     ]
                 )
                 let messageID = db.lastInsertedRowID
+                // A member who wrote here has read up to here (a group's faces, group-seen): their
+                // face leaves the older message it stood under.
+                if !fromMe { try Self.notePosition(conversationID, contact: author, seq: fields.seq, in: db) }
                 // Photos, videos and files: their rows now, their bytes after the batch (S12.3).
                 result.loads += try Self.insertIncoming(body, messageID: messageID, nowMs: now, in: db)
                 if !fromMe {
@@ -483,13 +491,22 @@ extension MessagesEngine {
                 try Self.recountUnread(conversationID, in: db)
                 result.changed = true
 
-            case .receipt(let state, let targets):
-                // Receipts are about this account's own messages.
+            case .receipt(let state, let targets, let position):
+                // Receipts are about this account's own messages, and in a group about how far
+                // their sender has read (group-seen).
                 guard !fromMe else { return result }
                 let me = try db.contactID(own.account, nowMs: now)
+                let group = (conversation["kind"] as Int64) == 1
+                // A group's `read` names everyone's messages and carries the reader's position:
+                // what it names that is not here is someone else's message, or one that will say
+                // it was read by its own snapshot, so nothing waits for it.
+                let positioned = group && state == .read && position != nil
+                // A build before positions names only this account's messages: the reader's
+                // face goes to the newest of them (storage D4), here only.
+                var named: UInt64 = 0
                 for client in targets {
                     // From the log, a receipt can come before its message: it waits for it.
-                    if history != nil, heldID != -1, try db.int(
+                    if history != nil, heldID != -1, !positioned, try db.int(
                         "SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
                     ) == nil {
                         try park(client, author: own.account)
@@ -501,6 +518,15 @@ extension MessagesEngine {
                         sql: "UPDATE message SET delivered = 1, read = max(read, ?) WHERE conversation_id = ? AND author_id = ? AND client_id = ? AND state != 4",
                         arguments: [state == .read ? 1 : 0, conversationID, me, client.bytes]
                     )
+                    if group, state == .read, position == nil, let seq = try db.int(
+                        "SELECT seq FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
+                    ) {
+                        named = max(named, UInt64(seq))
+                    }
+                }
+                // Only below the receipt's own place: nobody reads what was not there yet.
+                if group, state == .read, let seq = position ?? (named > 0 ? named : nil), seq < fields.seq {
+                    try Self.notePosition(conversationID, contact: author, seq: seq, in: db)
                 }
                 result.changed = true
 
@@ -756,6 +782,15 @@ extension MessagesEngine {
                   last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?) WHERE id = ?
                 """,
             arguments: [unread, Int64(seq), Int64(seq), Int64(at), id]
+        )
+    }
+
+    /// A group member's read position only moves forward, and only while they are a member: a
+    /// member who left keeps no face, and one added again starts with none (their new row).
+    nonisolated static func notePosition(_ conversation: Int64, contact: Int64, seq: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE member SET read_seq = max(read_seq, ?) WHERE conversation_id = ? AND contact_id = ? AND left_version IS NULL",
+            arguments: [Int64(seq), conversation, contact]
         )
     }
 

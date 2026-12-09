@@ -14983,3 +14983,33 @@ itself, its re-authentication and the trust policy are unchanged.
   before iCloud Keychain delivers loses the account's synced history; two Apple IDs cannot share
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
+
+## Plain Team on the server: friendship, greeting, watchdog, sign-in (2026-12-09, team-friend-server)
+
+- **Chosen:** the server parts of `research/team-friend-design.md` §7, §8.2, §8.4, §8.6, §11 and
+  §18, in migration 0036 (`team_greetings`, `team_dms`, `team_state`) and `PLAIN_TEAM_ACCOUNT`,
+  `PLAIN_TEAM_SIGNUP` (default off: staff only, §13.2) and `PLAIN_TEAM_SECRET`. The friendship is
+  made only in the account-creating transaction or by `team backfill`; the greeting row is made in
+  the first identity's transaction and any row of any state means "never again", so Start Fresh,
+  a new device, an unblock or a second backfill never greet twice.
+- **Why a `team_dms` table for "no push for the first message":** `sent_bundles` (the obvious
+  "has Plain Team sent here before") is deleted after 37 days, so a later reply from Abe would
+  lose its push. One row per DM Plain Team has written in, kept for the conversation's life.
+- **Why the bot's sign-in binds its existing device:** a sign-in normally gives an unbound session
+  and the bot would enroll a new device each time, which re-sends every conversation's head at
+  thousands of DMs. `POST /v1/auth/team` with a live device id binds the new session to it and
+  ends that device's earlier session (not the device). A device id never seen gets an unbound
+  session, the way back after a lost volume and bucket. The secret is 32 random bytes, kept only
+  as a hash and compared in constant time; failures count per source address (the shared finish
+  limits), so a guesser is slowed and the bot is never locked out.
+- **Why the watchdog spends the report alerts' budget:** one operator mailbox and one daily cap
+  (8); the alert job's day count now increments in place so the two jobs never lose a count. Its
+  stream check reads this process's hub, which holds every stream while the service runs one
+  replica (operations §14).
+- **Refusals reuse `not_allowed`:** a group create or add naming Plain Team and Plain Team's DM
+  create toward a banned account answer what the app already shows as "Couldn't add".
+- **`team_ai_provider`:** stored with the kill switch (`team assist on --provider`), sent only while
+  `team_assist` is `on`, so the consent card can name the provider (added at the lead lane's
+  request, 2026-12-09).
+- **Not done here:** `GET /v1/conversations` has no pagination; at 10,000 DMs it answers one list
+  (measured in `TestTeamAtManyDMs`). The bot reads it rarely; paging is a later change if it grows.

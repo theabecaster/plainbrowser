@@ -454,7 +454,8 @@ func (a *App) buildAuth() error {
 		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
 			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
 			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret,
-			MailDomain: mailDomain(cfg), MailDailyBudget: cfg.MailDailyBudget, Review: reviewSignIns(cfg)},
+			MailDomain: mailDomain(cfg), MailDailyBudget: cfg.MailDailyBudget, Review: reviewSignIns(cfg),
+			TeamAccount: cfg.Team.Account, TeamSignup: cfg.Team.Signup, TeamSecretHash: auth.TeamSecretHash(cfg.Team.Secret)},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
 		Bucket: deps.Bucket, Hooks: deps.Hooks, Mail: deps.Mail,
 		Sleep: func(ctx context.Context, d time.Duration) {
@@ -554,6 +555,10 @@ func (a *App) buildAuth() error {
 	a.Cmts.ReportStored, a.Devs.ReportStored, a.AIRep.ReportStored = wake, wake, wake
 	a.Jobs.Add(jobs.Job{Name: "report_alerts", Interval: time.Minute, Run: alerts.Alert})
 	a.Jobs.Add(jobs.Job{Name: "report_digest", Interval: time.Hour, Run: alerts.Digest})
+	// Plain Team (docs/research/team-friend-design.md §7.1.4, §8.4): greetings queued again,
+	// and the watchdog, by email through the report alerts' address and budget.
+	a.Jobs.Add(jobs.Job{Name: "team_greetings", Interval: 10 * time.Minute, Run: a.Devs.RequeueGreetings})
+	a.Jobs.Add(jobs.Job{Name: "team_watch", Interval: 5 * time.Minute, Run: alerts.TeamWatch(a.Devs.TeamProblems)})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err

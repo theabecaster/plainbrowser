@@ -508,6 +508,17 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 			pushes = append(pushes, pushTarget{device: e.Device, account: owner[e.Device], notify: notify, q: q})
 		}
 	}
+	// Plain Team's message bundle in a DM (team.go): its first is not
+	// pushed, and it completes the other member's greeting.
+	if team := s.team(); team != ids.Nil && sender == team && c.Kind == "dm" && b.class == protocol.ClassMessage {
+		first, err := s.teamBundle(ctx, tx, c.ID, accounts, now)
+		if err != nil {
+			return fail(err)
+		}
+		if first {
+			pushes = nil
+		}
+	}
 	// One notification job per recipient row whose precedence allows a push.
 	if err := s.pushForBundle(ctx, tx, c, b, plan, sender, seq, pushes, now); err != nil {
 		return fail(err)

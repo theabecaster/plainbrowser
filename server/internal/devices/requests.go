@@ -543,6 +543,10 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		if err := s.dropPushBetween(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
+		// A block with Plain Team cancels its pending greeting (team.go).
+		if err := s.teamBlock(ctx, tx, sess.Account, other, now); err != nil {
+			return err
+		}
 		return s.blockRow(ctx, tx, sess, other, true, now)
 	})
 }

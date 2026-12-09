@@ -1,0 +1,192 @@
+import Foundation
+@testable import Messages
+import MessagesCore
+import Testing
+
+/// The reminder and Live Activity planners (docs/research/chat-timer-plan.md §13.3, §13.4, §14,
+/// §14.8): pure functions of the countdowns, server now and what the notification center holds.
+@Suite struct CountdownReminderTests {
+    static let now: UInt64 = 10_000_000
+
+    static func input(
+        _ key: String = "k1", answer: CountdownAnswer? = .going, mine: Bool = false, phase: CountdownReminderInput.Phase = .running,
+        endIn: Int64 = 600_000, member: Bool = true, blocked: Bool = false, armed: Bool = false, consumed: Bool = false,
+        suppressed: Bool = false, dismissed: Bool = false, hidden: Bool = false, group: Bool = false
+    ) -> CountdownReminderInput {
+        var i = CountdownReminderInput(
+            key: key, conversationID: "c1", thread: "t1", title: group ? "Game night" : "Ana", senderName: "Ana", isGroup: group,
+            label: "I'm on", isHidden: hidden, isMine: mine, myAnswer: answer, phase: phase, endServerMs: UInt64(Int64(now) + endIn),
+            sender: "s1", seq: 7, goingNames: ["Leo"], member: member, senderBlocked: blocked, armed: armed, consumed: consumed,
+            suppressed: suppressed, dismissed: dismissed
+        )
+        i.messageID = "m-" + key
+        i.startServerMs = now - 60_000
+        return i
+    }
+
+    static func plan(_ inputs: [CountdownReminderInput], pending: Set<String> = [], delivered: Set<String> = []) -> CountdownReminderPlanner.Plan {
+        CountdownReminderPlanner.plan(inputs, serverNowMs: now, pending: pending, delivered: delivered)
+    }
+
+    static let id = CountdownNotifications.reminderID("k1")
+
+    /// §13.3: In or Late asks for the reminder; Can't and none do not; the sender always.
+    @Test func predicates() {
+        #expect(Self.plan([Self.input(answer: .going)]).schedule.map(\.key) == ["k1"])
+        #expect(Self.plan([Self.input(answer: .late)]).schedule.map(\.key) == ["k1"])
+        #expect(Self.plan([Self.input(answer: .out)]).schedule.isEmpty)
+        #expect(Self.plan([Self.input(answer: nil)]).schedule.isEmpty)
+        #expect(Self.plan([Self.input(answer: nil, mine: true)]).schedule.map(\.key) == ["k1"])
+        // Stopped, ended, blocked, left: nothing.
+        #expect(Self.plan([Self.input(phase: .stopped)]).schedule.isEmpty)
+        #expect(Self.plan([Self.input(phase: .ended, endIn: -1)]).schedule.isEmpty)
+        #expect(Self.plan([Self.input(blocked: true)]).schedule.isEmpty)
+        #expect(Self.plan([Self.input(member: false)]).schedule.isEmpty)
+    }
+
+    /// T2: the interval is from server time to the server end, whatever the phone's clock says.
+    @Test func reminderUsesServerTime() {
+        let r = Self.plan([Self.input(endIn: 90_000)]).schedule.first
+        #expect(r?.inMs == 90_000)
+        #expect(r?.endServerMs == Self.now + 90_000)
+    }
+
+    /// T8, R26: arming needs 5 s left; an armed one is kept with less.
+    @Test func minimumLead() {
+        #expect(Self.plan([Self.input(endIn: 4_000)]).schedule.isEmpty)
+        #expect(Self.plan([Self.input(endIn: 4_000, armed: true)], pending: [Self.id]).schedule.map(\.key) == ["k1"])
+    }
+
+    @Test func leadOnlyForArming() {
+        let p = Self.plan([Self.input(endIn: 2_000, armed: true)], pending: [Self.id])
+        #expect(p.removePending.isEmpty)
+    }
+
+    /// R3, T9, G8: armed and gone without Plain removing it is consumed, never armed again, even
+    /// if a late extension makes it run.
+    @Test func vanishedReminderConsumed() {
+        let p = Self.plan([Self.input(armed: true)], pending: [])
+        #expect(p.consumed == ["k1"])
+        #expect(p.schedule.isEmpty)
+    }
+
+    @Test func firedNeverRearmed() {
+        let p = Self.plan([Self.input(endIn: 300_000, consumed: true)])
+        #expect(p.schedule.isEmpty)
+    }
+
+    /// R10: stored after its end then extended: armed again (it never fired here).
+    @Test func lateStoredThenExtended() {
+        #expect(Self.plan([Self.input(endIn: 120_000)]).schedule.map(\.key) == ["k1"])
+    }
+
+    /// R4, R28: a leave or a block suppresses; suppressed stays off until a tap clears it.
+    @Test func leaveRemoves() {
+        let p = Self.plan([Self.input(member: false)], pending: [Self.id], delivered: [])
+        #expect(p.removePending == [Self.id])
+        #expect(p.suppressed == ["k1"])
+    }
+
+    @Test func blockRemoves() {
+        let p = Self.plan([Self.input(blocked: true)], pending: [Self.id])
+        #expect(p.removePending == [Self.id])
+        #expect(p.suppressed == ["k1"])
+    }
+
+    @Test func rejoinNeedsNewAnswer() {
+        #expect(Self.plan([Self.input(suppressed: true)]).schedule.isEmpty)
+    }
+
+    /// R5, P8: mute is not an input: what was asked for stays.
+    @Test func muteKeepsAskedReminder() {
+        #expect(Self.plan([Self.input()]).schedule.count == 1)
+    }
+
+    /// P1: every device of the sender is remindable.
+    @Test func senderAllDevicesRemindable() {
+        let r = Self.plan([Self.input(answer: nil, mine: true, group: true)]).schedule.first
+        #expect(r?.isMine == true)
+        #expect(r?.subtitle == "Now · Leo in")
+    }
+
+    /// T17, R16: unsent or cancelled: the pending one and a delivered one go.
+    @Test func unsendRemoves() {
+        let p = Self.plan([Self.input(phase: .stopped)], pending: [Self.id], delivered: [])
+        #expect(p.removePending == [Self.id])
+    }
+
+    @Test func deliveredRowRemoved() {
+        let p = Self.plan([Self.input(answer: .out)], pending: [Self.id], delivered: [Self.id])
+        #expect(p.removePending == [Self.id])
+        #expect(p.removeDelivered == [Self.id])
+        // A fired one (consumed) of a countdown that stopped: its row goes.
+        let q = Self.plan([Self.input(phase: .stopped, consumed: true)], delivered: [Self.id])
+        #expect(q.removeDelivered == [Self.id])
+        // A fired one that simply ended stays until settle.
+        let r = Self.plan([Self.input(phase: .ended, endIn: -60_000, consumed: true)], delivered: [Self.id])
+        #expect(r.removeDelivered.isEmpty)
+    }
+
+    /// S21: at most the budget, the soonest ends.
+    @Test func reminderBudget() {
+        let inputs = (0..<30).map { Self.input("k\($0)", endIn: Int64(600_000 + $0 * 1000)) }
+        let p = Self.plan(inputs)
+        #expect(p.schedule.count == CountdownChoices.reminderBudget)
+        #expect(p.schedule.first?.key == "k0")
+    }
+
+    /// R17: a hidden message's reminder never shows its words.
+    @Test func hiddenRedacts() {
+        let r = Self.plan([Self.input(hidden: true, group: true)]).schedule.first
+        #expect(r?.body == "Ana: Countdown")
+        #expect(r?.body.contains("I'm on") == false)
+    }
+
+    // MARK: Live Activities
+
+    static func cards(_ inputs: [CountdownReminderInput], live: Set<String> = [], canStart: Bool = true) -> (show: [String], end: [String]) {
+        let p = CountdownActivityPlanner.plan(inputs, serverNowMs: now, live: live, canStart: canStart)
+        return (p.show.map(\.input.key), p.end)
+    }
+
+    /// L2, R9: two at most, running by soonest end, ahead of "Now" ones; the rest end.
+    @Test func activityCapSoonestFirst() {
+        let inputs = [
+            Self.input("a", endIn: 900_000), Self.input("b", endIn: 300_000), Self.input("c", endIn: 600_000),
+            Self.input("d", phase: .ended, endIn: -60_000),
+        ]
+        let p = Self.cards(inputs, live: ["a", "d"])
+        #expect(p.show == ["b", "c"])
+        #expect(p.end == ["a", "d"])
+    }
+
+    /// R6: an unanswered person never gets a local card; Can't never.
+    @Test func unansweredNeverStartsLocally() {
+        #expect(Self.cards([Self.input(answer: nil)]).show.isEmpty)
+        #expect(Self.cards([Self.input(answer: .out)]).show.isEmpty)
+        #expect(Self.cards([Self.input(answer: .late)]).show == ["k1"])
+    }
+
+    /// T8: a new card needs 30 s; one showing stays to settle.
+    @Test func activityMinimumLead() {
+        #expect(Self.cards([Self.input(endIn: 20_000)]).show.isEmpty)
+        #expect(Self.cards([Self.input(endIn: 20_000)], live: ["k1"]).show == ["k1"])
+    }
+
+    /// R8: dismissed by the person: never again; gone otherwise: may start again.
+    @Test func goneIsNotDismissed() {
+        #expect(Self.cards([Self.input(dismissed: true)]).show.isEmpty)
+        #expect(Self.cards([Self.input(dismissed: false)]).show == ["k1"])
+    }
+
+    /// A card starts only in the foreground with Live Activities on (S2).
+    @Test func activitiesOffSkips() {
+        #expect(Self.cards([Self.input()], canStart: false).show.isEmpty)
+    }
+
+    /// Settle: 15 minutes after zero the card goes.
+    @Test func settleEndsTheCard() {
+        let past = Self.input(phase: .ended, endIn: -Int64(CountdownChoices.settleSeconds) * 1000 - 1)
+        #expect(Self.cards([past], live: ["k1"]).end == ["k1"])
+    }
+}

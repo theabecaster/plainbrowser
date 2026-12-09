@@ -19,13 +19,15 @@ extension BrowserViewController {
         guard !isShowingGallery, root.presentedViewController == nil,
               tab === currentTab || isShownInOtherPane(tab.id) else { return false }
         Signposts.signposter.emitEvent(Signposts.popupNotice, "\(count)")
+        // The page the notice speaks for: once the tab has left its site, Allow changes nothing.
+        let shown = tab.url
         let allow = UIAction(
             title: String(localized: "Allow Pop-ups"), subtitle: tab.url?.host().map(Self.siteName),
             image: UIImage(glyph: .popups)
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
+            guard self.session.pool.setPopupsAllowed(true, in: tab, shown: shown) else { return }
             Haptic.selection.play(in: self.view)
-            self.session.pool.setPopupsAllowed(true, in: tab)
             self.session.pool.openHeldPopup(in: tab)
         }
         allow.accessibilityIdentifier = "toast.allowPopups"
@@ -45,6 +47,7 @@ extension BrowserViewController {
     /// on, without a reload; private tabs keep it for the private session.
     func popupMenuItems(for tab: Tab) -> [UIMenuElement] {
         let pool = session.pool
+        let shown = tab.url
         let allowed = pool.popupsAllowed(in: tab)
         guard PagePopups.showsSiteSetting(allowed: allowed, heldOnPage: pool.heldPopups(in: tab)) else { return [] }
         let action = UIAction(
@@ -53,8 +56,9 @@ extension BrowserViewController {
             image: UIImage(glyph: .popups), state: allowed ? .on : .off
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
+            // The menu outlived its page (the tab went to another site): nothing changes.
+            guard self.session.pool.setPopupsAllowed(!allowed, in: tab, shown: shown) else { return }
             Haptic.selection.play(in: self.view)
-            self.session.pool.setPopupsAllowed(!allowed, in: tab)
         }
         action.accessibilityIdentifier = "menu.popups"
         return [action]

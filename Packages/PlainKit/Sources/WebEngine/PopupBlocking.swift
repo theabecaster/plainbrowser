@@ -119,18 +119,22 @@ enum PopupWatch {
             const link = target && target.closest ? target.closest('a[href]') : null;
             if (!link || (link.target || '').toLowerCase() !== '_blank' || link.hasAttribute('download')) return;
             const url = resolve(link.href);
-            const rel = (link.rel || '').toLowerCase();
-            const features = /\\bno(opener|referrer)\\b/.test(rel) ? 'noopener' : '';
+            // As the link would have: no opener unless it asks for one (a `_blank` link's
+            // default), no referrer when it says so.
+            const rel = (link.rel || '').toLowerCase().split(/\\s+/);
+            const features = [rel.includes('opener') && !rel.includes('noopener') ? '' : 'noopener',
+              rel.includes('noreferrer') ? 'noreferrer' : ''].filter(Boolean).join(',');
             setTimeout(() => { if (!event.defaultPrevented && url) post(url, '', features); }, 0);
           }, true);
         })();
         """
 }
 
-/// A pop-up the browser refused, as the page asked for it.
+/// A pop-up the browser refused, as the page asked for it. Its window name is not kept: Plain
+/// opens it as a new window (`_blank`) whatever the page named, so a report can never load over
+/// the page or one of its frames.
 struct HeldPopup {
     let url: URL
-    let name: String
     let features: String
     /// The frame that asked: the pop-up opens from it, so `window.opener` is the frame's window.
     let frame: WKFrameInfo
@@ -143,23 +147,27 @@ struct HeldPopup {
               let scheme = url.scheme?.lowercased(), ["http", "https", "blob"].contains(scheme)
         else { return nil }
         self.url = url
-        let name = (body["name"] as? String).map { String($0.prefix(256)) } ?? ""
-        // A pop-up is a new window: a name like `_top` or `_self` would load over the page instead.
-        self.name = name.hasPrefix("_") ? "_blank" : name
         features = (body["features"] as? String).map { String($0.prefix(512)) } ?? ""
         self.frame = frame
     }
 }
 
-/// What a tab keeps about pop-ups for its page load.
+/// What a tab keeps about pop-ups.
 struct SlotPopups {
+    /// This page load's count (`PagePopups`); a new document starts a new one.
     var page = PagePopups()
     /// The last one held back: the notice's Open opens it.
     var waiting: HeldPopup?
-    /// Plain is opening a held-back pop-up in this tab now: until its script returns, one child
-    /// tab may open from it, and no other.
-    var opening = false
+    /// Bumped when a new document commits: an open queued for the old one never runs.
+    var document = 0
+    /// Held-back pop-ups Plain will open, one at a time, with the document they belong to and
+    /// whether a new tab stands in when their frame is gone.
+    var queue: [(popup: HeldPopup, document: Int, fallBack: Bool)] = []
+    /// The open running now: until its script returns, one child tab may open from this tab, and
+    /// no other (`WebViewPool.mayOpenChild`).
+    var opening: Int?
     var openedWhileOpening = false
+    var nextOpen = 0
 }
 
 /// Receives `PopupWatch`'s reports for one tab.

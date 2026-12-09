@@ -420,11 +420,14 @@ final class StorageSitePopupStore {
         writes.clear("siteChoices.clearPopups") { try await database()?.savePopupsAllowedSites([]) }
     }
 
-    /// Reads the stored list off the main thread. Call once, after the first frame.
+    /// Reads the stored list off the main thread. Call once, after the first frame. A read that
+    /// fails leaves the store unloaded (the choices made meanwhile wait in `editsBeforeLoad`), so
+    /// a later write reads again before it stores the whole list: a failed read never stands for
+    /// an empty one.
     func load() async {
-        guard !isLoaded, let database = await database() else { return }
-        let stored = (try? await database.popupsAllowedSites()) ?? []
-        guard !isLoaded else { return }
+        guard !isLoaded, let database = await database(),
+              let stored = try? await database.popupsAllowedSites(), !isLoaded
+        else { return }
         var sites = stored
         for (site, allowed) in editsBeforeLoad {
             if allowed { sites.insert(site) } else { sites.remove(site) }
@@ -442,18 +445,24 @@ final class StorageSitePopupStore {
         if allowed { allowedSites.insert(site) } else { allowedSites.remove(site) }
         if !isLoaded { editsBeforeLoad[site] = allowed }
         let database = database
-        // The whole list as it is now: written in order, the last write is the last choice. A
-        // choice made before the list loaded writes only once it has (the stored sites are kept).
+        // The whole list as it is when the write runs: written in order, the last write carries
+        // the last choice. It throws (and `ChoiceWrites` tries again) while the stored list can't
+        // be read or the database isn't there, rather than store a list missing what was saved.
         writes.add("siteChoices.popups") { [weak self] in
-            guard let sites = await self?.sitesToWrite() else { return }
-            try await database()?.savePopupsAllowedSites(sites)
+            guard let self else { return }
+            let sites = try await self.sitesToWrite()
+            guard let database = await database() else { throw StoreUnavailable() }
+            try await database.savePopupsAllowedSites(sites)
         }
     }
 
+    private struct StoreUnavailable: Error {}
+
     /// The list a queued write stores: the one in memory, once the stored one is in it.
-    private func sitesToWrite() async -> Set<String>? {
+    private func sitesToWrite() async throws -> Set<String> {
         if !isLoaded { await load() }
-        return isLoaded ? allowedSites : nil
+        guard isLoaded else { throw StoreUnavailable() }
+        return allowedSites
     }
 }
 

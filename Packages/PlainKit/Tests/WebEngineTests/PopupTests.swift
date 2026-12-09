@@ -127,13 +127,13 @@ struct PopupTests {
         try await waitUntil("held back") { harness.pool.heldPopups(in: tab) == 1 }
         #expect(!harness.pool.popupsAllowed(in: tab))
 
-        harness.pool.setPopupsAllowed(true, in: tab)
+        harness.pool.setPopupsAllowed(true, in: tab, shown: tab.url)
         #expect(popups.popupsAllowed(forSite: Self.site), "remembered in the regular store")
         tab.reload()
         try await waitUntil("opened by itself") { harness.host.opened.count == 1 }
         #expect(harness.host.popupNotices == [1], "nothing more to say")
 
-        harness.pool.setPopupsAllowed(false, in: tab)
+        harness.pool.setPopupsAllowed(false, in: tab, shown: tab.url)
         #expect(!popups.popupsAllowed(forSite: Self.site))
         tab.reload()
         try await waitUntil("held back again") { harness.pool.heldPopups(in: tab) == 1 }
@@ -151,7 +151,7 @@ struct PopupTests {
         try await harness.load("/popper", in: tab)
         try await waitUntil("held back") { harness.pool.heldPopups(in: tab) == 1 }
 
-        harness.pool.setPopupsAllowed(true, in: tab)
+        harness.pool.setPopupsAllowed(true, in: tab, shown: tab.url)
         #expect(harness.pool.popupsAllowed(in: tab))
         #expect(!popups.popupsAllowed(forSite: Self.site), "never written to the regular store")
         tab.reload()
@@ -184,7 +184,7 @@ struct PopupTests {
         try await harness.load("/b", in: tab)
         #expect(harness.pool.popupsAllowed(in: tab))
         // Taken back in private: for the private session only.
-        harness.pool.setPopupsAllowed(false, in: tab)
+        harness.pool.setPopupsAllowed(false, in: tab, shown: tab.url)
         #expect(!harness.pool.popupsAllowed(in: tab))
         #expect(popups.popupsAllowed(forSite: Self.site))
     }
@@ -206,6 +206,39 @@ struct PopupTests {
         try await waitUntil("child tab") { harness.host.opened.count == 1 }
         try await settle()
         #expect(harness.host.opened.count == 1)
+    }
+
+    @Test func aReportNamingAWindowStillOpensANewTab() async throws {
+        let harness = try await harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/opener", in: tab)
+        // A forged report that names the page's own window: Open must not load over the page.
+        _ = try await harness.evaluate("""
+            window.name = 'self';
+            window.webkit.messageHandlers.plainPopup.postMessage({ url: location.origin + '/child', name: 'self', features: '' });
+            0
+            """, in: tab)
+        try await waitUntil("held back") { harness.pool.heldPopups(in: tab) == 1 }
+        #expect(harness.pool.openHeldPopup(in: tab))
+        try await waitUntil("child tab") { harness.host.opened.count == 1 }
+        try await settle()
+        #expect(tab.url == harness.server.url("/opener"), "the page stays")
+    }
+
+    @Test func aChoiceOfferedOnOneSiteNeverChangesAnother() async throws {
+        let popups = InMemorySitePopupStore()
+        let harness = try await harness(popups: popups)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/b", in: tab)
+        // A menu built on another site's page, picked after the tab moved on.
+        let other = try #require(URL(string: "https://elsewhere.example/page"))
+        #expect(!harness.pool.setPopupsAllowed(true, in: tab, shown: other))
+        #expect(!popups.popupsAllowed(forSite: Self.site))
+        #expect(!popups.popupsAllowed(forSite: "elsewhere.example"))
     }
 
     @Test func aReportOfAnotherSchemeIsIgnored() async throws {

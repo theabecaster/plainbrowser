@@ -8,8 +8,8 @@ import WebEngine
 
 /// Pop-ups a page opens without a tap (docs/decisions.md, "Pop-ups: held back without a tap, said
 /// once, allowed per site"; docs/state-rules.md, "Toasts"): the engine holds them back, and the
-/// page on screen says so once in a toast, "Pop-up blocked · Open". Open opens the last one held
-/// back; the button's menu (a long press) also has Allow Pop-ups, which remembers the site. Site
+/// page on screen says so once in a toast, "Pop-up blocked · Open". Open opens the one it speaks
+/// for; the button's menu (a long press) also has Allow Pop-ups, which remembers the site. Site
 /// Settings has the same choice as its Pop-ups row.
 extension BrowserViewController {
     /// Only a page on screen with nothing over it says it; the engine asks again on this page

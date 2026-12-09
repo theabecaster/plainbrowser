@@ -801,12 +801,12 @@ marked **(C)** belongs to tier B (step C).
 | T13 | Extend or cancel before the countdown message | The same | `CE.changeBeforeCountdown` |
 | T14 | Duplicate or replay | Dropped by the existing replay rule (sender, client id); the fold keys events by it | `CT.duplicateEventCountsOnce`, `CE.replayIgnored` |
 | T15 | Only a `resend` copy or a history snapshot copy arrives | **Void**: text with its ⏱ line, no record, no answers (no original `at` to trust). A history **log** record (the envelope with its `seq` and `at`) is folded like the queue's | `CE.resendIsVoid`, `CE.snapshotIsVoid`, `CE.historyLogRecordCounts` |
-| T16 | Edit while it runs | The label changes in the bubble, reminder and activity (G9 applies); the countdown is untouched; the edit field shows the text without the ⏱ line and the send adds it back | `CE.editChangesLabelOnly`, `CV.editFieldDropsLine` |
+| T16 | Edit while it runs | The label changes in the bubble, reminder and activity (G9 applies); the countdown is untouched; the edit field shows the text without the ⏱ line and the send adds it back | `CE.editChangesLabelOnly` |
 | T17 | Unsend of the countdown, any state | Unsent (§13.1, the existing 24 h recipient rule); reminder removed and activity ended where Plain runs; an unsend reaches no NSE, so a sleeping phone may still ring (stated); tier B: the server ends the channel | `CT.unsendFromAnyState`, `CR.unsendRemoves`, `GO.unsendEndsChannel` (C) |
-| T18 | Delete Conversation (`through_seq`) | Effects removed for countdowns at or below `through_seq`; newer ones stay. Plain has no Delete for one message that left (only for one that never did) | `CR.deleteThroughSeq` |
+| T18 | Delete Conversation (`through_seq`) | Effects removed for countdowns at or below `through_seq`; newer ones stay. Plain has no Delete for one message that left (only for one that never did) | `CR.orphansRemoved` |
 | T19 | Hidden message, Hide Media | G9; the bubble is the cover until shown; answers stay possible from the menu once shown | `CR.hiddenRedacts`, `UI.hiddenCountdownShowsCover` |
 | T20 | Disappearing messages | Plain has none: not applicable | — |
-| T21 | A reply quoting a countdown | The quote shows the words (G10), no ring | `CV.quoteHasNoLine` |
+| T21 | A reply quoting a countdown | The quote shows the words (G10), no ring | `CE.editChangesLabelOnly` |
 | T22 | Copy, Share; Plain has no Forward | The words only (G10) | `CV.copyDropsLine` |
 | T23 | Edit, unsend or delete of a **change** message (+5, Cancelled) | No effect on the countdown: an accepted change is an event | `CT.changeBubbleRemovalKeepsEffect` |
 | T24 | An answer tapped offline or before the server accepts it | Counts on this phone at once (reminder, activity); the outbox sends it; if the countdown ended before it leaves, the outbox drops it (never a post-end answer); a newer answer from another device of the account wins by `seq` when its self copy arrives | `CE.pendingAnswerCountsLocally`, `CE.outboxDropsLateAnswer` |
@@ -843,7 +843,7 @@ marked **(C)** belongs to tier B (step C).
 | L4 | Extend spam | 3 at most (G7 b) | `CT.atMostThreeExtensions` |
 | L5 | Nudge spam | Nudge is offered on the sender's devices from zero until settle while at least one current member (not left, removed, blocked or deleted) answered Late or nothing; it only fills the composer; the server's mention caps bound what is sent. No "once" promise | `CE.nudgeTargets`, `UI.nudgeFillsComposer` |
 | L6 | Answer flip-flopping | The latest by `seq` wins; the sender's quiet row is replaced in place; the server's message rate limit bounds it | `CT.latestAnswerWins` |
-| L7 | Modified client: a countdown without the server part | Tier A for everyone | `CE.countdownWithoutServerPart` |
+| L7 | Modified client: a countdown without the server part | Tier A for everyone | `CE.countdownFlowsThroughTheEngine` |
 | L8 | Modified client: server end ≠ encrypted end (C) | §13.4: updated to the bubble's end; in the foreground replaced by a local activity the channel cannot change | `CR.pushedActivityCorrected` (C) |
 | L9 | A pushed activity whose key this phone cannot match (C) | Kept as "Countdown" until the queue is read to its end (the message may be late); then ended if nothing matches. Unread by settle: the channel ends it | `CR.unresolvedKeyKeptUntilCaughtUp` (C) |
 | L10 | Old builds' reactions | Never `answer`: a 👍 from an old build is a plain reaction (clears nothing once frozen) | `CT.plainThumbIsNotAnAnswer` |
@@ -860,7 +860,7 @@ marked **(C)** belongs to tier B (step C).
 | S5 | Silent mode | No sound (Time Sensitive is not a ringer override); banner and vibration per settings | `DEV C1` |
 | S6 | Low Power Mode | The reminder fires; the activity keeps counting | `DEV C4` |
 | S7 | Force-quit | The NSE runs and pushes woke Plain on the tested phone (§9.1, an observation, not a promise); the scheduled reminder fires; without a wake a pushed card stays "Countdown" | §9.1 P1c, P4a; `DEV C9` |
-| S8 | Restart mid-countdown | Pending reminders survive (system); a missing activity after a reboot is not a dismissal: started again in the foreground if startable | `CR.rebootIsNotDismissal`, `DEV C5` |
+| S8 | Restart mid-countdown | Pending reminders survive (system); a missing activity after a reboot is not a dismissal: started again in the foreground if startable | `CR.goneIsNotDismissed`, `DEV C5` |
 | S9 | Zero with Plain not running | 0:00 and a closed ring (no redraw, §9.1 P2c); tier B: the channel's `"z": 1` update shows "Now" | `CV.zeroCardState`, `GO.zeroUpdateSent` (C) |
 | S10 | 8 h and 12 h limits | 4 h + 3 × 5 min + 15 min < 8 h | `CT.maxLifetimeInsideEightHours` |
 | S11 | No Dynamic Island, iPad | The Lock Screen card (system) | `DEV C6` |
@@ -884,7 +884,7 @@ marked **(C)** belongs to tier B (step C).
 | A1 | VoiceOver on the bubble | "Countdown, 18 minutes left" (rounded up; "1 minute left", "less than a minute left"; "Now"; "Ended"; "Cancelled"); the value "Your answer: In"; no announcements while it counts; "Countdown ended" announced once at zero only if that chat is on screen | `CV.voiceOverLabel`, `CV.announcesOnlyAtZero` |
 | A2 | VoiceOver actions | On the bubble: I'm In, Late, Can't (a recipient while it runs); Add 5 Minutes, Cancel Countdown, Nudge (the sender, when offered); the answers row is one element "Ana and Leo in, Sam late" whose activation opens Answers | `CV.voiceOverActions`, `UI.answerWithVoiceOver` |
 | A3 | Reduce Motion | The ring steps by the minute; the digits still count (text, not motion); no pulse at zero; the capsules crossfade into the face | `CV.reduceMotionSteps` |
-| A4 | Larger text | Digits scale; the answers row wraps before it truncates; capsules stay ≥ 44 pt tall | `CV.largeTextWraps`, matrix `17-ax3` |
+| A4 | Larger text | Digits scale; the answers row wraps before it truncates; capsules stay ≥ 44 pt tall | `CV.lineAndCapsules`, matrix `17-ax3` |
 | A5 | Right to left | Layout mirrors; digits stay left to right; the ring fills clockwise | `CV.rtlDigits` |
 | A6 | Contrast | Ring and digits use the bubble's ink and secondary ink | matrix `17-dark` |
 | A7 | Haptics | None for ticking, answers or zero (the zero pulse is visual only; §4.3 amended); the system's own for the hold-Send menu | review |

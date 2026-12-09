@@ -159,8 +159,8 @@ final class PassportDeleteAccountTests: XCTestCase {
     func testSlowNetworkNeverLeavesADeadScreen() {
         let app = launch("delete-slow")
         confirmDelete(app)
-        // Every call takes 3 s: Cancel at the code once it comes.
-        let alert = codeAlert(app, timeout: 15)
+        // Every call takes 5 s: Cancel at the code once it comes.
+        let alert = codeAlert(app, timeout: 25)
         XCTAssertTrue(cancel(alert), "Cancel did not close the code alert")
         XCTAssertTrue(app.buttons["passportDelete"].isEnabled)
         // Again, and close the Passport while the code is on its way.

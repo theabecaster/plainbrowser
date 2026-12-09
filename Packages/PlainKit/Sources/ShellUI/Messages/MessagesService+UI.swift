@@ -30,6 +30,9 @@ final class MessagesServiceModel: MessagesUIModel {
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
+    /// Countdowns this account sent in the last day (the sender's cap, chat-timer-plan §14.8 R20),
+    /// read when a conversation opens and after each one sent.
+    private var countdownsToday = 0
     private(set) var failure: ChatFailure?
 
     /// Where pins lived before they belonged to the account: moved to the account once.
@@ -158,6 +161,7 @@ final class MessagesServiceModel: MessagesUIModel {
         if visible {
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
+            Task { self.countdownsToday = await self.service.ownCountdownsToday() }
         }
     }
 
@@ -337,6 +341,7 @@ final class MessagesServiceModel: MessagesUIModel {
             countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
         )
         let id = service.send(outgoing, in: Self.string(conversation))
+        countdownsToday += 1
         return UUID(uuidString: id) ?? UUID()
     }
 
@@ -345,7 +350,7 @@ final class MessagesServiceModel: MessagesUIModel {
     func canStartCountdown(in conversation: UUID) -> Bool {
         let hourAgo = Date().addingTimeInterval(-3600)
         let recent = messages(in: conversation).filter { $0.isOwn && $0.countdown != nil && $0.date > hourAgo }.count
-        return recent < MessagesRules.countdownsPerHour
+        return recent < MessagesRules.countdownsPerHour && countdownsToday < FixedChoices.messagesCountdownsPerDay
     }
 
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {

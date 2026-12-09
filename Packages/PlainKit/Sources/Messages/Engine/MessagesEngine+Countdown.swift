@@ -437,6 +437,19 @@ extension MessagesEngine {
         return (people, members)
     }
 
+    /// How many countdowns this account sent in the last 24 hours, across chats (the sender's
+    /// own daily cap, §14.8 R20).
+    func ownCountdownsToday() async -> Int {
+        guard let store, let own else { return 0 }
+        let since = Int64(nowMs) - Int64(MessagesRules.dayMs)
+        return (try? await store.read { db in
+            try db.int(
+                "SELECT count(*) FROM countdown d JOIN message m ON m.id = d.message_id WHERE d.sender_account = ? AND m.sent_at > ?",
+                [own.account.uuidString, since]
+            ) ?? 0
+        }).map(Int.init) ?? 0
+    }
+
     /// A Live Activity this phone started or saw go (§13.4): its id, or a seen dismissal (R8).
     func noteCountdownActivity(key: String, activityID: String?, dismissed: Bool) async {
         guard let store else { return }

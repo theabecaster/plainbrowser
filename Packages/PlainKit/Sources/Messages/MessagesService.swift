@@ -435,6 +435,8 @@ public final class MessagesService {
         await backend.noteCountdownReminders(armed: armed, cleared: cleared, consumed: consumed, suppressed: suppressed)
     }
 
+    public func ownCountdownsToday() async -> Int { await backend.ownCountdownsToday() }
+
     public func countdownNudgeHandles(key: String, conversationID: String) async -> [String] {
         await backend.countdownNudgeHandles(key: key, conversationID: conversationID)
     }

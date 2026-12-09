@@ -1024,10 +1024,9 @@ its reminder says the card's title (#8); the list preview drops the line (#9); t
 counts the line, and the hold menu is not offered with attachments (#10); the ring and time take
 taps (#11); VoiceOver does not hear the countdown's actions twice (#12b); capsule rows wrap from
 where they start and the time line is clamped (#13); install skips under test isolation and a ban
-ends the cards (#17). Left: an emoji reaction on a running countdown clears the answer by design
+ends the cards (#17); the ticker stops while Messages sits under a web tab (#15). Left: an emoji reaction on a running countdown clears the answer by design
 (L10, #12a); a card-only countdown from a modified client with no words shows no ring (#8b; Plain
-always sends words); the ticker keeps its one-second timer while Messages sits under a web tab
-(#15); the cell sets its spoken label each tick (#16); the request preview strip and the card's tap
+always sends words); the cell sets its spoken label each tick (#16); the request preview strip and the card's tap
 target (#18); a delivered sender reminder keeps its first "Ana, Leo in" (#5b).
 
 ### 14.10 Code review of step C (2026-12-09)

@@ -344,6 +344,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard isSurfaceShown != oldValue else { return }
             updateVisibility()
             if isSurfaceShown { reloadDraft() } else { saveDraftNow() }
+            updateCountdownTicker()
         }
     }
 

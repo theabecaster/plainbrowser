@@ -137,7 +137,8 @@ extension ConversationViewController {
     /// (ui-motion §5.6: loops only on screen).
     func updateCountdownTicker() {
         let now = Date()
-        let counting = view.window != nil && shownMessages().contains { m in
+        // Under a web tab nothing is seen: no ticks (Neon review B #15).
+        let counting = view.window != nil && isSurfaceShown && shownMessages().contains { m in
             guard let c = m.countdown else { return false }
             return c.isRunning(at: now) || c.isNow(at: now)
         }

@@ -14323,6 +14323,14 @@ thing", and "research how to do this properly and fix it properly"
   - **No completion writes state or draws a face.** `setSidePane` no longer sets the button
     after the fact; the divider's close and the edge swipe's slide back are covered by the same
     newest-run rule.
+- **What follows from one state at the edges.** The switcher does not open from under the
+  full-screen Messages (`presentGallery` refuses, as Messages refuses under the switcher): its
+  Done or the Messages button goes back to the page first. A fold with Messages in the pane
+  while the switcher or a sheet has the screen closes Messages rather than covering them. The
+  pane always shows the section the state names, so Messages opened on the folded phone is what
+  the pane shows unfolded. After a card's zoom, where Messages shows is checked again
+  (`messagesFollowLayout`, safe to call at any time). Leaving the app mid-way puts the surface
+  where the state says.
 - **The Duo's vertical bar keeps one glyph.** With the state right, real double taps on the
   Duo's outer screen still ended open: every second tap of a fast run did nothing. Measured by
   leaving out one change at a time: the system bar rebuilds an item's button when its `image`

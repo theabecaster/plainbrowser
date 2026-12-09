@@ -107,6 +107,33 @@ import Testing
         #expect(try await values.wait(timeout: 10) { $0.count >= 2 } == [1, 2])
     }
 
+    /// In memory, a commit queued between the loop's wake-up and its fetch is in that fetch's
+    /// value and wakes no second fetch: the generation is read in the fetch's own turn of the
+    /// queue. Before, the loop read it before queuing the read, and the same count came twice
+    /// (`syncOutboxChangesSendsEveryChangeButNeverAnEmptyOutbox` failed under load). A pool may
+    /// still repeat a value, so this holds for one connection only.
+    @Test func inMemoryACommitQueuedBeforeTheFetchGivesNoSecondValue() async throws {
+        let database = try make(.memory)
+        let hops = ((database.writer as? InMemoryDatabase)!.base as! NativeInMemoryDatabase).hops
+        let values = countStream(database, tracking: ["syncOutbox"], removeDuplicates: false)
+        try await values.wait { $0 == [0] }
+        // One operation: a commit wakes the loop; the second commit waits until the loop's fetch
+        // is queued (one more hop), so that fetch runs after both.
+        let queued = try await database.writer.writeWithoutTransaction { db -> Bool in
+            let before = hops.value.load(ordering: .relaxed)
+            try db.execute(sql: "INSERT INTO syncOutbox VALUES ('a', 'x')")
+            let deadline = ContinuousClock.now + .seconds(10)
+            while hops.value.load(ordering: .relaxed) == before, ContinuousClock.now < deadline { usleep(100) }
+            let queued = hops.value.load(ordering: .relaxed) != before
+            try db.execute(sql: "INSERT INTO syncOutbox VALUES ('b', 'x')")
+            return queued
+        }
+        #expect(queued, "the loop's fetch was never queued")
+        try await values.wait { $0.last == 2 }
+        try await database.writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('c', 'x')") }
+        #expect(try await values.wait { $0.last == 3 } == [0, 2, 3])
+    }
+
     // MARK: Changes a failed statement committed
 
     /// The writer connection of either kind.

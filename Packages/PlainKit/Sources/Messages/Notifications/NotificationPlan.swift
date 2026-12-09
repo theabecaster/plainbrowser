@@ -34,6 +34,16 @@ public enum NotificationChoices {
         if let name = ShownName.given(name) { return "\(name) wants to add you" }
         return "@\(handle) wants to add you"
     }
+    /// The one moderation push (docs/messages-api.md §12b): a plain alert with exactly these
+    /// words, no category and no `p`, collapse id `plain.account`. No rule, site or handle on the
+    /// lock screen; a tap opens Notices.
+    public static let accountUpdateBody = "An update about your account"
+    public static let accountUpdateCollapseID = "plain.account"
+    /// A push that is not a message's or a request's (no `p`, no category): the account update.
+    /// Anything else of Plain's carries `p` and a category.
+    public static func isAccountUpdate(category: String, userInfo: [AnyHashable: Any]) -> Bool {
+        category.isEmpty && userInfo["p"] == nil
+    }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.
     public static let requesterKey = "plain.a"

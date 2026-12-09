@@ -89,6 +89,9 @@ public final class PassportHost {
     /// Messages' privacy rows (blocked people, who can add me, read receipts), read each time
     /// the Passport opens.
     public var entries: () -> [PassportEntry] = { [] }
+    /// The account's Notices (mod-notices), when the app has them: the Passport's row, the
+    /// screen and the banned Passport's appeal.
+    public var notices: NoticesCenter?
 
     private var service: (any PassportService)?
     /// Makes People Nearby's drop-down for a presented Passport; nil leaves the row out.
@@ -159,6 +162,7 @@ public final class PassportHost {
         // the browser (the page sheet, Messages, a link).
         let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: nil, entries: entries())
         coordinator.nearby = nearby?(service)
+        coordinator.notices = notices
         if let emailDraft { coordinator.flow.restore(emailDraft) }
         emailDraft = nil
         if let link { coordinator.receive(link) }
@@ -341,6 +345,11 @@ public final class PassportHost {
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
+        // `-PlainNotices <scenario>`: the account's Notices on the made-up server, read as at an open.
+        if let fixture = NoticesCenter.fixture() {
+            notices = fixture
+            Task { await fixture.becameActive() }
+        }
         // Add Friends' scenes show People Nearby as a first-time person meets it (Turn On), the
         // live scene with people around.
         if name.hasPrefix("nearby-") || name.hasPrefix("add") || name.hasPrefix("find") {

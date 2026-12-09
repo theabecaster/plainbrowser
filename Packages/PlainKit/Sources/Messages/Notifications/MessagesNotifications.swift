@@ -31,6 +31,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let keepAlive: @MainActor () -> (@MainActor () -> Void)
     private let open: @MainActor (_ conversationID: String) -> Void
     private let openRequests: @MainActor () -> Void
+    /// Shows Notices (a tap on the account update, docs/messages-api.md §12b).
+    private let openNotices: @MainActor () -> Void
     private var center: UNUserNotificationCenter { .current() }
     /// The badge and the delivered rows (`NotificationBadge`); a fake in the tests.
     private let badgeCenter: any BadgeCenter
@@ -58,6 +60,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///   - keepAlive: begins a background task for an inline reply's send and returns its end.
     ///   - open: shows a conversation (a tap on its notification).
     ///   - openRequests: shows the friend requests, in Add Friends (a tap on a request's row).
+    ///   - openNotices: shows Notices (a tap on the account update).
     @discardableResult
     public static func install(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
@@ -65,11 +68,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
         open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}
+        openRequests: @escaping @MainActor () -> Void = {},
+        openNotices: @escaping @MainActor () -> Void = {}
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
-            keepAlive: keepAlive, open: open, openRequests: openRequests
+            keepAlive: keepAlive, open: open, openRequests: openRequests, openNotices: openNotices
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
@@ -95,8 +99,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
         keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void,
-        openRequests: @escaping @MainActor () -> Void = {}, badgeCenter: any BadgeCenter = SystemBadgeCenter()
+        openRequests: @escaping @MainActor () -> Void = {}, openNotices: @escaping @MainActor () -> Void = {},
+        badgeCenter: any BadgeCenter = SystemBadgeCenter()
     ) {
+        self.openNotices = openNotices
         self.badgeCenter = badgeCenter
         self.service = service
         self.secrets = secrets
@@ -430,9 +436,22 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
+        /// The moderation push: no category and no `p` (api §12b).
+        let isAccountUpdate: Bool
+
+        /// For the delegate tests.
+        init(category: String, userInfo: [AnyHashable: Any] = [:], thread: String = "", action: String, text: String? = nil) {
+            self.category = category
+            conversation = userInfo[NotificationChoices.conversationKey] as? String
+            self.thread = thread
+            self.action = action
+            self.text = text
+            isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo)
+        }
 
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
+            isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
             category = content.categoryIdentifier
             conversation = content.userInfo[NotificationChoices.conversationKey] as? String
             thread = content.threadIdentifier
@@ -443,6 +462,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// Acts on a response; the caller then tells the system it is done.
     func respond(to response: ReceivedResponse) async {
+        if response.isAccountUpdate {
+            // The account update: Notices, where the change is (design §4).
+            guard response.action == UNNotificationDefaultActionIdentifier else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            openNotices()
+            return
+        }
         if response.category == NotificationChoices.requestCategory {
             // A friend request's row: Add Friends, where the requests are answered.
             guard response.action == UNNotificationDefaultActionIdentifier else { return }

@@ -1,0 +1,268 @@
+import BrowserCore
+import Foundation
+
+/// The four Notices routes of docs/messages-api.md §12b, answered in memory as the server does:
+/// revisions, acknowledgments that start the appeal window, one appeal per decision, the 409s,
+/// the rate limit and a server without Notices (`404`). The app's tests drive the client through
+/// it, and `-PlainNotices <scenario>` puts it behind a fixtures run (captures, UI tests).
+///
+/// It mirrors the contract, not the Go code: the server lane's own tests hold that.
+public actor NoticesFixtureServer: NoticesTransport {
+    /// What a scripted route answers instead of its usual answer.
+    public enum Failure: Sendable, Equatable {
+        case offline, server, limited(seconds: Int)
+    }
+
+    struct Entry: Sendable {
+        var notice: ModerationNotice
+        var seenRev = 0
+        var shownAt: Date?
+        var toastRev = 0
+        var silent = false
+        var retracted = false
+    }
+
+    public nonisolated let apiBaseURL = URL(string: "https://api.fixtures.plainbrowser.invalid")!
+    public nonisolated let clientHeader = "ios/0/1"
+
+    private var entries: [Entry] = []
+    private let now: @Sendable () -> Date
+    /// The routes answer `404 not_found` (an old server, or `PLAIN_MOD_NOTICES=off`).
+    public var routesOff = false
+    /// Answers queued per route ("list", "seen", "appeal", "one"), used once each, in order.
+    private var failures: [String: [Failure]] = [:]
+    /// Each call waits this long first (a slow network, for the sending state's captures).
+    public var delay: Duration = .zero
+    /// The operator answers an appeal at the next read of the list after it: upheld with this
+    /// note, or reversed (a comment restored).
+    private var answerNext: (reverse: Bool, note: String?)?
+    /// The operator removes the hidden comment under the next appeal, so it meets `409 changed`.
+    private var removeOnAppeal: Int?
+    /// Requests seen, by route, for the tests.
+    public private(set) var calls: [String] = []
+    /// Every acknowledgment, as sent.
+    public private(set) var acknowledged: [ModerationNotice.Key] = []
+
+    public init(now: @escaping @Sendable () -> Date = { Date() }) {
+        self.now = now
+    }
+
+    // MARK: Setting it up
+
+    /// Adds an entry as the server holds it. `seen` marks it acknowledged at its revision (and
+    /// shown, so its window runs); `toast` that this revision deserves a toast.
+    public func add(_ notice: ModerationNotice, seen: Bool = false, toast: Bool = false, silent: Bool = false) {
+        var entry = Entry(notice: notice)
+        entry.seenRev = seen ? notice.rev : 0
+        entry.shownAt = seen ? notice.changedAt : nil
+        entry.toastRev = toast ? notice.rev : 0
+        entry.silent = silent
+        entries.append(entry)
+    }
+
+    public func fail(_ route: String, with failure: Failure) {
+        failures[route, default: []].append(failure)
+    }
+
+    public func setRoutesOff(_ off: Bool) { routesOff = off }
+    public func setDelay(_ value: Duration) { delay = value }
+
+    /// The operator answers the next appeal at the next read of the list.
+    public func answerNextAppeal(reverse: Bool = false, note: String? = nil) {
+        answerNext = (reverse, note)
+    }
+
+    /// The next appeal finds its hidden comment removed under `rule` (a draft written against a hold).
+    public func removeOnNextAppeal(rule: Int) { removeOnAppeal = rule }
+
+    /// The operator acts on an entry: its new state, with a new revision (and a toast when
+    /// `toast`). A new decision (a hold becoming a removal) clears its shown time.
+    public func operatorChanges(_ id: String, toast: Bool = true, _ change: @Sendable (inout ModerationNotice) -> Void) {
+        guard let index = entries.firstIndex(where: { $0.notice.id == id }) else { return }
+        let phase = entries[index].notice.phase
+        change(&entries[index].notice)
+        entries[index].notice.rev += 1
+        entries[index].notice.changedAt = now()
+        if entries[index].notice.phase != phase {
+            entries[index].shownAt = nil
+            entries[index].notice.appeal = nil
+        }
+        if toast { entries[index].toastRev = entries[index].notice.rev }
+    }
+
+    /// `--mistake`: the entry is retracted, never listed again.
+    public func retract(_ id: String) {
+        guard let index = entries.firstIndex(where: { $0.notice.id == id }) else { return }
+        entries[index].retracted = true
+    }
+
+    public func entry(_ id: String) -> ModerationNotice? {
+        entries.first { $0.notice.id == id }.map(present)
+    }
+
+    // MARK: NoticesTransport
+
+    public func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if delay > .zero { try? await Task.sleep(for: delay) }
+        let path = request.url?.path ?? ""
+        let route: String
+        if path.hasSuffix("/notices") { route = "list" } else if path.hasSuffix("/notices/seen") { route = "seen" } else if path.hasSuffix("/appeal") {
+            route = "appeal"
+        } else {
+            route = "one"
+        }
+        calls.append(route)
+        if routesOff { return answer(404, ["error": "not_found", "message": "Notices are off"], request) }
+        if var queue = failures[route], !queue.isEmpty {
+            let failure = queue.removeFirst()
+            failures[route] = queue
+            switch failure {
+            case .offline: throw URLError(.notConnectedToInternet)
+            case .server: return answer(500, ["error": "internal", "message": "fixture"], request)
+            case .limited(let seconds):
+                return answer(429, ["error": "rate_limited", "message": "fixture", "retry_after_s": seconds], request)
+            }
+        }
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        switch route {
+        case "list": return list(request)
+        case "seen": return seen(body, request)
+        case "appeal": return appeal(path, body, request)
+        default: return one(path, request)
+        }
+    }
+
+    // MARK: Routes
+
+    private func list(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+        if let pending = answerNext, let index = entries.firstIndex(where: { $0.notice.appeal?.state == .waiting }) {
+            answerNext = nil
+            let at = now()
+            if pending.reverse {
+                operatorChanges(entries[index].notice.id) {
+                    $0.state = .reversed
+                    $0.restored = true
+                    $0.appeal = nil
+                }
+            } else {
+                operatorChanges(entries[index].notice.id) {
+                    $0.appeal?.state = .upheld
+                    $0.appeal?.answeredAt = at
+                    $0.appeal?.answer = .kept
+                    $0.appeal?.note = pending.note
+                }
+            }
+        }
+        let shown = entries.filter { !$0.silent && !$0.retracted }.map(present)
+        // The contract's order: the standing ban, waiting appeals, unseen, the rest; newest first.
+        func group(_ n: ModerationNotice) -> Int {
+            if n.kind == .ban, n.state == .active { return 0 }
+            if n.appeal?.state == .waiting { return 1 }
+            if !n.seen { return 2 }
+            return 3
+        }
+        let ordered = shown.sorted { group($0) != group($1) ? group($0) < group($1) : $0.changedAt > $1.changedAt }
+        let start = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name == "before" }?.value.flatMap(Int.init) ?? 0
+        let page = Array(ordered.dropFirst(start).prefix(50))
+        let next = start + page.count < ordered.count ? String(start + page.count) : nil
+        var body: [String: Any] = ["notices": page.map(json), "unseen": shown.count(where: { !$0.seen })]
+        body["next"] = next ?? NSNull()
+        return answer(200, body, request)
+    }
+
+    private func one(_ path: String, _ request: URLRequest) -> (Data, HTTPURLResponse) {
+        let id = (path as NSString).lastPathComponent
+        guard let entry = entries.first(where: { $0.notice.id == id && !$0.silent && !$0.retracted }) else {
+            return answer(404, ["error": "not_found", "message": "fixture"], request)
+        }
+        return answer(200, ["notice": json(present(entry))], request)
+    }
+
+    private func seen(_ body: [String: Any], _ request: URLRequest) -> (Data, HTTPURLResponse) {
+        let items = (body["seen"] as? [[String: Any]]) ?? []
+        guard (1...FixedChoices.noticesSeenBatch).contains(items.count) else {
+            return answer(400, ["error": "bad_request", "message": "1 to 50"], request)
+        }
+        let keys = items.compactMap { item -> ModerationNotice.Key? in
+            guard let id = item["id"] as? String, let rev = item["rev"] as? Int else { return nil }
+            return ModerationNotice.Key(id: id, rev: rev)
+        }
+        // A revision above the entry's refuses the whole call.
+        for key in keys {
+            if let entry = entries.first(where: { $0.notice.id == key.id }), key.rev > entry.notice.rev {
+                return answer(400, ["error": "bad_request", "message": "future revision"], request)
+            }
+        }
+        var out: [[String: Any]] = []
+        for key in keys {
+            acknowledged.append(key)
+            guard let index = entries.firstIndex(where: { $0.notice.id == key.id && !$0.silent && !$0.retracted }) else { continue }
+            if key.rev == entries[index].notice.rev {
+                entries[index].seenRev = max(entries[index].seenRev, key.rev)
+                if entries[index].shownAt == nil { entries[index].shownAt = now() }
+            }
+            out.append(json(present(entries[index])))
+        }
+        return answer(200, ["notices": out], request)
+    }
+
+    private func appeal(_ path: String, _ body: [String: Any], _ request: URLRequest) -> (Data, HTTPURLResponse) {
+        let id = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        guard let index = entries.firstIndex(where: { $0.notice.id == id && !$0.silent && !$0.retracted }) else {
+            return answer(404, ["error": "not_found", "message": "fixture"], request)
+        }
+        guard let text = body["text"] as? String, let phase = body["phase"] as? String, let rev = body["rev"] as? Int,
+              NoticeRules.appealFit(text) == .fits
+        else {
+            return answer(400, ["error": "bad_request", "message": "text"], request)
+        }
+        if let rule = removeOnAppeal, entries[index].notice.phase == .hidden {
+            removeOnAppeal = nil
+            operatorChanges(entries[index].notice.id) {
+                $0.phase = .removed
+                $0.rule = rule
+                $0.auto = false
+            }
+        }
+        let current = present(entries[index])
+        if phase != current.appealPhase || rev != current.rev {
+            return answer(409, ["error": "changed", "message": "fixture", "notice": json(current)], request)
+        }
+        if current.appeal != nil {
+            return answer(409, ["error": "appeal_exists", "message": "fixture", "notice": json(current)], request)
+        }
+        guard current.canAppeal else {
+            return answer(409, ["error": "appeal_closed", "message": "fixture", "notice": json(current)], request)
+        }
+        entries[index].notice.appeal = ModerationNotice.Appeal(state: .waiting, at: now())
+        return answer(200, ["notice": json(present(entries[index]))], request)
+    }
+
+    // MARK: Pieces
+
+    /// The entry as the server presents it: seen, toast, the window and whether it can be appealed.
+    private func present(_ entry: Entry) -> ModerationNotice {
+        var notice = entry.notice
+        notice.seen = entry.seenRev >= notice.rev
+        notice.toast = entry.toastRev == notice.rev && entry.seenRev < notice.rev
+        notice.appealUntil = entry.shownAt.map { $0.addingTimeInterval(90 * 86_400) }
+        let open = notice.appealUntil.map { now() < $0 } ?? false
+        notice.canAppeal = notice.state == .active && notice.kind != .report && notice.appeal == nil && open
+        if notice.phase != .hidden || notice.state != .active { notice.auto = false }
+        return notice
+    }
+
+    private func json(_ notice: ModerationNotice) -> [String: Any] {
+        let data = (try? JSONEncoder().encode(NoticesWire.wire(notice))) ?? Data()
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    private func answer(_ status: Int, _ body: [String: Any], _ request: URLRequest) -> (Data, HTTPURLResponse) {
+        let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+        var headers = ["Content-Type": "application/json", "Cache-Control": "no-store"]
+        if status == 429, let seconds = body["retry_after_s"] as? Int { headers["Retry-After"] = String(seconds) }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/2", headerFields: headers)!
+        return (data, response)
+    }
+}

@@ -161,6 +161,9 @@ public enum PassportRoute: Sendable, Equatable {
     /// Add Friends with a username typed and looked up ("Add @leo" in a comment's menu, New
     /// Message's last row).
     case find(String)
+    /// Notices (docs/research/mod-notices-design.md §4), over the Passport's first screen: the
+    /// toast's Show and the account push. A banned account opens it over its ban notice.
+    case notices
 }
 
 /// The Passport as one object: the sign-up flow, the signed-in screen, the sheets over it and
@@ -168,7 +171,7 @@ public enum PassportRoute: Sendable, Equatable {
 @MainActor
 @Observable
 public final class PassportCoordinator {
-    enum Route: Hashable { case addFriends, profile }
+    enum Route: Hashable { case addFriends, profile, notices }
     /// The sheet's first screen: the Passport's home, or Add Friends when a Messages control
     /// opened it (its Done closes the sheet).
     enum Root: Equatable { case home, addFriends }
@@ -194,6 +197,8 @@ public final class PassportCoordinator {
     /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
     /// radio for it.
     public var nearby: PassportNearby?
+    /// The account's Notices; nil where the host has none (no Messages, or a build without them).
+    public var notices: NoticesCenter?
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
@@ -237,6 +242,14 @@ public final class PassportCoordinator {
     /// Opens Add Friends as the sheet's first screen (review M27). Signed out, the sign-up comes
     /// first and Add Friends after it; while this phone sets up, Add Friends says so itself.
     public func open(_ route: PassportRoute) {
+        if route == .notices {
+            // Any session of the account, banned too; signed out there is nothing to show.
+            guard service.account.account != nil || service.account == .banned else { return }
+            Signposts.signposter.emitEvent(Signposts.passportLink, "notices")
+            root = .home
+            path = [.notices]
+            return
+        }
         guard service.account.account?.handle != nil else {
             pendingRoute = route
             return
@@ -260,7 +273,8 @@ public final class PassportCoordinator {
     /// The account was banned while the Passport was up: everything over its first screen goes,
     /// so the notice and its Sign Out and Delete Account are what shows (review M16).
     func showBanNotice() {
-        path = []
+        // Notices stays: a banned account can read them and appeal (api §12b).
+        path = path.filter { $0 == .notices }
         root = .home
         found = nil
         showsScanner = false

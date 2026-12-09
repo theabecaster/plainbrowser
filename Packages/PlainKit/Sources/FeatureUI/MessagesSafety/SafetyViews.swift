@@ -192,6 +192,11 @@ public struct BannedNoticeView: View {
     let line: String?
     let onSignOut: () -> Void
     let onDeleteAccount: () -> Void
+    /// The account's Notices (mod-notices): with them the review link opens the appeal in place,
+    /// and the account's other entries are one row away. Nil keeps the support link, as before.
+    var notices: NoticesCenter?
+    var environment: PassportEnvironment = .current()
+    var onOpenNotices: (() -> Void)?
 
     /// - Parameter supportURL: the build's own server's support page
     ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
@@ -205,6 +210,17 @@ public struct BannedNoticeView: View {
         self.line = line
         self.onSignOut = onSignOut
         self.onDeleteAccount = onDeleteAccount
+    }
+
+    /// The Passport's own, with Notices.
+    init(
+        rule: Int?, supportURL: URL, leaving: Leaving?, line: String?, notices: NoticesCenter?, environment: PassportEnvironment,
+        onOpenNotices: @escaping () -> Void, onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
+    ) {
+        self.init(rule: rule, supportURL: supportURL, leaving: leaving, line: line, onSignOut: onSignOut, onDeleteAccount: onDeleteAccount)
+        self.notices = notices
+        self.environment = environment
+        self.onOpenNotices = onOpenNotices
     }
 
     public var body: some View {
@@ -223,15 +239,13 @@ public struct BannedNoticeView: View {
                     Text(reason).font(.body).foregroundStyle(Style.inkSecondary)
                 }
                 .accessibilityElement(children: .combine)
-                Link(destination: supportURL) {
-                    Text(String(localized: "Think it's a mistake? Ask for a Review"))
-                        .font(.subheadline)
-                        .foregroundStyle(Style.accent)
-                        .padding(.vertical, Spacing.s)
-                        .contentShape(Rectangle())
+                if let notices {
+                    BannedAppealSection(
+                        notices: notices, environment: environment, supportURL: supportURL, onOpenNotices: onOpenNotices
+                    )
+                } else {
+                    supportLink
                 }
-                .tint(Style.accent)
-                .accessibilityIdentifier("banned.support")
                 VStack(spacing: Spacing.s) {
                     Button(action: onSignOut) {
                         HStack(spacing: Spacing.s) {
@@ -273,6 +287,19 @@ public struct BannedNoticeView: View {
         .paperSheet()
         .onAppear { Signposts.signposter.emitEvent(Signposts.messagesBanNotice) }
         .accessibilityIdentifier("bannedNotice")
+    }
+
+    /// "Think it's a mistake? Ask for a Review" to the support page: a server without Notices.
+    private var supportLink: some View {
+        Link(destination: supportURL) {
+            Text(String(localized: "Think it's a mistake? Ask for a Review"))
+                .font(.subheadline)
+                .foregroundStyle(Style.accent)
+                .padding(.vertical, Spacing.s)
+                .contentShape(Rectangle())
+        }
+        .tint(Style.accent)
+        .accessibilityIdentifier("banned.support")
     }
 
     /// The rule by its name, never its number: a number means nothing to the person reading it.

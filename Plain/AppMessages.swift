@@ -2,6 +2,7 @@ import BackgroundTasks
 import BrowserCore
 import FeatureUI
 import Messages
+import Observation
 import ShellUI
 import UIKit
 
@@ -28,8 +29,15 @@ extension AppServices {
         MessagesPushWiring.install(
             service: service,
             open: { [weak self] conversation in self?.openFromNotification(conversation, service: service) },
-            openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) }
+            openRequests: { [weak self] in self?.openRequestsFromNotification(service: service) },
+            openNotices: { [weak self] in self?.openNoticesFromNotification(service: service) }
         )
+        // Moderation notices (docs/research/mod-notices-design.md §4): read when Plain becomes
+        // active with a session, never at launch; the Passport shows them.
+        let notices = NoticesCenter.live(messages: service)
+        self.notices = notices
+        PassportHost.shared.notices = notices
+        watchNoticesAccount(service: service, notices: notices)
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
         // iOS's notification answer, read now and on each return to Plain: the Turn On card after
         // a sign-up and the conversation's line decide from it.
@@ -48,8 +56,11 @@ extension AppServices {
         PassportHost.shared.onOpenConversation = { [weak self] id in self?.frontBrowser?.openMessages(conversationID: id) }
         // The event stream is held only while Plain is in front (docs/messages-api.md §6).
         let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { service.setActive(true) }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                service.setActive(true)
+                self?.checkNotices(service: service)
+            }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -59,7 +70,10 @@ extension AppServices {
                 if service.account.account != nil { MessagesBackgroundRefresh.schedule() }
             }
         }
-        if UIApplication.shared.applicationState != .background { service.setActive(true) }
+        if UIApplication.shared.applicationState != .background {
+            service.setActive(true)
+            checkNotices(service: service)
+        }
         for browser in browsers.allObjects { connectMessages(to: browser) }
         return service
     }
@@ -142,6 +156,80 @@ extension AppServices {
         }
     }
 
+    // MARK: Notices
+
+    /// Plain became active (or the account settled): read Notices with any session of the
+    /// account, banned too, and offer the one toast of this open. Signed out, they go.
+    private func checkNotices(service: MessagesService) {
+        guard let notices else { return }
+        #if DEBUG
+        // `-PlainNotices`: the made-up server's account, whatever Messages' own state.
+        if NoticesFixtures.requested != nil {
+            Task { @MainActor [weak self] in
+                await notices.becameActive()
+                self?.frontBrowser?.offerNoticeToast(notices)
+            }
+            return
+        }
+        #endif
+        switch service.account {
+        case .needsHandle, .settingUp, .ready, .banned:
+            Task { @MainActor [weak self] in
+                await notices.becameActive()
+                self?.frontBrowser?.offerNoticeToast(notices)
+            }
+        case .signedOut, .signInAgain:
+            notices.reset()
+        case .loading, .updateRequired:
+            break
+        }
+    }
+
+    /// The account's state as it changes: a sign-in, a ban met on a call, a sign-out. Notices
+    /// follow it (another account never sees this one's entries).
+    private func watchNoticesAccount(service: MessagesService, notices: NoticesCenter) {
+        noticesWatch = NoticesAccountWatch(service: service) { [weak self] before, now in
+            // Only a change of whose account it is, or of banned, reads again.
+            let other = now.account?.id != before?.account?.id
+            guard other || (now == .banned) != (before == .banned) || now == .signedOut else { return }
+            if other, before?.account != nil, !Self.noticesFixtures { notices.reset() }
+            self?.checkNotices(service: service)
+        }
+    }
+
+    /// A fixtures run's Notices (`-PlainNotices`) never follow Messages' own account.
+    private static var noticesFixtures: Bool {
+        #if DEBUG
+        NoticesFixtures.requested != nil
+        #else
+        false
+        #endif
+    }
+
+    /// The account update's tap (docs/messages-api.md §12b): Notices on the Passport, once the
+    /// window and the account are ready. Without Notices on this server, the Passport alone.
+    private func openNoticesFromNotification(service: MessagesService) {
+        notificationOpen?.cancel()
+        notificationOpen = Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
+            @MainActor func waiting() -> Bool {
+                guard let browser = self?.frontBrowser, browser.canOpenMessages, PassportHost.shared.isInstalled else { return true }
+                return service.account == .loading
+            }
+            while waiting(), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
+            guard self?.frontBrowser != nil else { return }
+            await self?.notices?.refresh(force: true)
+            if self?.notices?.availability == .available {
+                PassportHost.shared.present(route: .notices)
+            } else {
+                PassportHost.shared.present()
+            }
+        }
+    }
+
     /// The window the user is in: where a notification's conversation and a finished sign-in show.
     private var frontBrowser: BrowserViewController? {
         let all = browsers.allObjects
@@ -186,5 +274,35 @@ extension SceneDelegate {
     /// which signs in and up in place on the step. Started when the step first comes.
     var messagesEngine: IntroMessagesEngine {
         { AppServices.shared.startMessages() }
+    }
+}
+
+/// Calls back when Messages' account state changes (Observation), with the state before.
+@MainActor
+final class NoticesAccountWatch {
+    private let service: MessagesService
+    private let changed: @MainActor (_ before: MessagesAccountState?, _ now: MessagesAccountState) -> Void
+    private var last: MessagesAccountState?
+
+    init(service: MessagesService, changed: @escaping @MainActor (MessagesAccountState?, MessagesAccountState) -> Void) {
+        self.service = service
+        self.changed = changed
+        last = service.account
+        observe()
+    }
+
+    private func observe() {
+        withObservationTracking {
+            _ = service.account
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.fire() }
+        }
+    }
+
+    private func fire() {
+        let now = service.account
+        if now != last { changed(last, now) }
+        last = now
+        observe()
     }
 }

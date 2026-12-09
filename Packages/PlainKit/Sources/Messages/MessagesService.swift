@@ -158,6 +158,13 @@ public final class MessagesService {
         try await backend.authorizedData(for: request)
     }
 
+    /// Sends `request` with any session's token, bound or not and banned too (the account's own
+    /// Notices, docs/messages-api.md §12b). Throws `.notSignedIn` with no session and `.offline`
+    /// on a transport failure; a 401 ends the session as for Messages' own calls.
+    public nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await backend.accountData(for: request)
+    }
+
     // MARK: Account
 
     /// The nonce for `ASAuthorizationAppleIDRequest.nonce` (docs/messages-auth.md §4.2). Hash it
@@ -691,3 +698,7 @@ public final class MessagesThread {
         return true
     }
 }
+
+/// Notices' live transport (docs/messages-api.md §12b): Messages' session, any of the
+/// account's. In this file: a `Sendable` conformance must sit beside the class.
+extension MessagesService: NoticesTransport {}

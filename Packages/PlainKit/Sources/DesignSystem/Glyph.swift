@@ -154,6 +154,14 @@ public enum Glyph: String, CaseIterable, Sendable {
     case card = "creditcard"
     /// Read a card with the camera.
     case scanCard = "creditcard.viewfinder"
+
+    // MARK: Notices (moderation notices and appeals)
+
+    /// The Passport's Notices row: a letter from Plain, opened. Not `bell` (notifications) and
+    /// not a warning sign: most entries are answers, reversals or a report's outcome.
+    case notices = "envelope.open"
+    /// A decision reversed: the comment or the account is back.
+    case reversed = "checkmark.circle"
 }
 
 /// How big a glyph is drawn, by where it sits (docs/ui-motion.md, "Sizes and weights"). A glyph

@@ -1,0 +1,457 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Messages
+import PerfSignposts
+import SwiftUI
+
+/// Notices (docs/research/mod-notices-design.md §4; docs/ui-reference.md, "Notices"): one calm
+/// list of what Plain did on this account, newest change first after the standing ban and waiting
+/// appeals. Each entry says what, when, the rule by its name, the person's own words where they
+/// apply, its state, and at most one action: Appeal, when the server allows it. Pushed in the
+/// Passport's sheet; reached from the Passport's row, the toast's Show and the account push.
+///
+/// An entry is drawn once the server agreed it was shown (`NoticesCenter.acknowledge`): those
+/// already seen show at once, a new one arrives in place a moment later (`Motion.content`).
+struct NoticesView: View {
+    @Bindable var center: NoticesCenter
+    let environment: PassportEnvironment
+    /// Leaves Notices when there is nothing to show (a server that turned them off).
+    var onEmpty: () -> Void = {}
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsWait = false
+
+    var body: some View {
+        List {
+            if let line = center.line {
+                Section {
+                    HStack(spacing: Spacing.s) {
+                        Text(line == .offline ? NoticeWording.offline : NoticeWording.couldNotLoad)
+                            .foregroundStyle(Style.ink)
+                        Spacer()
+                        Button(NoticeWording.tryAgain) { Task { await reload() } }
+                            .foregroundStyle(Style.accent)
+                            .accessibilityIdentifier("notices.tryAgain")
+                    }
+                    .accessibilityIdentifier("notices.line")
+                }
+                .paperRows()
+                .transition(.opacity)
+            }
+            ForEach(center.shown) { notice in
+                Section {
+                    NoticeEntryView(notice: notice, center: center, environment: environment)
+                }
+                .paperRows()
+                .transition(arrival)
+            }
+            if center.next != nil {
+                Section {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .task { await center.loadMore() }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+        }
+        .overlay {
+            // Nothing for a moment, then the wait (Site Comments' rule): most answers come first.
+            if center.shown.isEmpty, center.line == nil, showsWait {
+                ProgressView().transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.content, value: center.shown.map(\.key))
+        .animation(Motion.quick, value: center.line)
+        .paperSheet()
+        .sheetTitle(NoticeWording.title)
+        .navigationTitle(NoticeWording.title)
+        .accessibilityIdentifier("notices")
+        .task {
+            let interval = Signposts.signposter.beginInterval(Signposts.noticesOpen)
+            let wait = Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                if !Task.isCancelled { showsWait = true }
+            }
+            await center.refresh()
+            await center.acknowledgeAll()
+            wait.cancel()
+            showsWait = false
+            Signposts.signposter.endInterval(Signposts.noticesOpen, interval)
+            if center.availability == .unavailable || (center.notices.isEmpty && center.line == nil) { onEmpty() }
+        }
+    }
+
+    /// An entry that arrives once acknowledged comes in where it belongs; under Reduce Motion it
+    /// only fades.
+    private var arrival: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.rowRise))
+    }
+
+    private func reload() async {
+        await center.refresh(force: true)
+        await center.acknowledgeAll()
+    }
+}
+
+/// One entry: the title and its date, the site, the person's own words, the rule, who decided,
+/// and where it stands (`NoticeRules.standing`).
+struct NoticeEntryView: View {
+    let notice: ModerationNotice
+    @Bindable var center: NoticesCenter
+    let environment: PassportEnvironment
+
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                HStack(spacing: Spacing.xs) {
+                    Text(NoticeWording.entryTitle(notice))
+                        .font(.headline)
+                        .foregroundStyle(Style.ink)
+                    if notice.state == .reversed {
+                        Image(glyph: .reversed).font(.subheadline).foregroundStyle(Style.accent).accessibilityHidden(true)
+                    }
+                }
+                Spacer(minLength: Spacing.s)
+                Text(NoticeWording.date(NoticeWording.day(of: notice)))
+                    .font(.subheadline)
+                    .foregroundStyle(Style.inkSecondary)
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            if notice.isUnderstood {
+                details
+            }
+            NoticeStandingView(notice: notice, center: center, environment: environment)
+        }
+        .padding(.vertical, Spacing.xs)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("notice.\(notice.id)")
+    }
+
+    @ViewBuilder private var details: some View {
+        if let host = notice.host {
+            Text(host)
+                .font(.subheadline)
+                .foregroundStyle(Style.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        if let text = notice.text, !text.isEmpty {
+            // Their own words, clipped to six lines; a tap shows them whole.
+            Text("“\(text)”")
+                .font(.body)
+                .foregroundStyle(Style.ink)
+                .lineLimit(expanded ? nil : FixedChoices.noticesTextLines)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentShape(Rectangle())
+                .onTapGesture { expanded.toggle() }
+                .accessibilityLabel(text)
+                .accessibilityIdentifier("notice.text")
+        }
+        if notice.kind == .ban, notice.state == .active {
+            Text(NoticeWording.banStops).font(.subheadline).foregroundStyle(Style.ink)
+            if let basis = NoticeWording.basis(notice.basis) {
+                Text(basis).font(.subheadline).foregroundStyle(Style.inkSecondary)
+            }
+        }
+        if let rule = NoticeWording.rule(notice.rule), notice.state == .active {
+            RuleLine(rule: rule, terms: environment.termsURL)
+        }
+        if let decided = NoticeWording.decided(notice) {
+            Text(decided).font(.footnote).foregroundStyle(Style.inkSecondary)
+        }
+    }
+}
+
+/// "Spam and scams · Rules", with Rules opening the terms.
+struct RuleLine: View {
+    let rule: String
+    let terms: URL
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            Text(rule).foregroundStyle(Style.ink)
+            Text("·").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
+            Link(NoticeWording.rules, destination: terms)
+                .foregroundStyle(Style.accent)
+                .accessibilityIdentifier("notice.rules")
+        }
+        .font(.subheadline)
+    }
+}
+
+/// Where an entry stands, and its one action. Every active entry offers Appeal, shows an appeal
+/// waiting with its date, or shows its answer and the support line: no entry is a dead end.
+struct NoticeStandingView: View {
+    let notice: ModerationNotice
+    @Bindable var center: NoticesCenter
+    let environment: PassportEnvironment
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            switch NoticeRules.standing(notice) {
+            case .canAppeal(let until):
+                NoticeAppealArea(notice: notice, center: center, until: until, opener: NoticeWording.appeal)
+            case .waiting(let since):
+                WaitingLine(since: since, justSent: center.justSent.contains(notice.id)) { center.settledSent(notice.id) }
+            case .answered(let appeal):
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(NoticeWording.kept).font(.subheadline).foregroundStyle(Style.ink)
+                    if let line = NoticeWording.answer(appeal.answer) {
+                        Text(line).font(.subheadline).foregroundStyle(Style.ink)
+                    }
+                    if let note = appeal.note, !note.isEmpty {
+                        Text("“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
+                            .accessibilityIdentifier("notice.note")
+                    }
+                    SupportLink(url: environment.supportURL)
+                }
+                .accessibilityIdentifier("notice.answered")
+            case .reversed(let restored):
+                if notice.kind == .ban {
+                    Text(NoticeWording.accountOpen).font(.subheadline).foregroundStyle(Style.ink)
+                } else if restored {
+                    Text(NoticeWording.commentBack).font(.subheadline).foregroundStyle(Style.ink)
+                        .accessibilityIdentifier("notice.back")
+                }
+            case .reviewed:
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    if let outcome = NoticeWording.outcome(notice.outcome) {
+                        Text(outcome).font(.subheadline).foregroundStyle(Style.ink)
+                    }
+                    SupportLink(url: environment.supportURL)
+                }
+            case .support:
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    if notice.state == .closed, notice.kind == .comment {
+                        Text(NoticeWording.deletedByYou).font(.subheadline).foregroundStyle(Style.inkSecondary)
+                    }
+                    SupportLink(url: environment.supportURL)
+                }
+            }
+        }
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.reveal, value: NoticeRules.standing(notice))
+    }
+}
+
+/// "Questions: plainbrowser.com/support".
+struct SupportLink: View {
+    let url: URL
+
+    var body: some View {
+        Link(NoticeWording.support(url), destination: url)
+            .font(.footnote)
+            .foregroundStyle(Style.accent)
+            .accessibilityIdentifier("notice.support")
+    }
+}
+
+/// "◷ Appeal sent Dec 9". Right after a send, the clock lands once (the step the person waited
+/// for is done) with the `success` haptic.
+struct WaitingLine: View {
+    let since: Date
+    let justSent: Bool
+    var settled: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounce = 0
+
+    var body: some View {
+        Label {
+            Text(NoticeWording.appealSent(since)).foregroundStyle(Style.ink)
+        } icon: {
+            Image(glyph: .waiting)
+                .foregroundStyle(Style.inkSecondary)
+                .symbolEffect(.bounce, value: bounce)
+        }
+        .font(.subheadline)
+        .accessibilityIdentifier("notice.waiting")
+        .onAppear {
+            guard justSent else { return }
+            Haptic.success.play()
+            if !reduceMotion { bounce += 1 }
+            UIAccessibility.post(notification: .announcement, argument: NoticeWording.appealSent(since))
+            settled()
+        }
+    }
+}
+
+/// The Appeal button and, once tapped, the field in its place (design §4: no second screen, no
+/// confirmation). The button turns into Cancel where it stood, so nothing moves under the thumb.
+struct NoticeAppealArea: View {
+    let notice: ModerationNotice
+    @Bindable var center: NoticesCenter
+    let until: Date?
+    /// "Appeal" on an entry; the banned Passport's "Think it's a mistake? Ask for a Review".
+    let opener: String
+    var centered = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focused: Bool
+
+    private var state: NoticesCenter.AppealState? { center.appeals[notice.id] }
+    private var isOpen: Bool { state != nil }
+
+    var body: some View {
+        VStack(alignment: centered ? .center : .leading, spacing: Spacing.s) {
+            if isOpen {
+                NoticeAppealField(notice: notice, center: center, focused: $focused)
+                    .transition(reveal)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+                if !centered, let until, !isOpen {
+                    Text(NoticeWording.appealBy(until))
+                        .font(.footnote)
+                        .foregroundStyle(Style.inkSecondary)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("notice.appealBy")
+                }
+                if !centered { Spacer(minLength: 0) }
+                Button {
+                    if isOpen {
+                        focused = false
+                        center.cancelAppeal(notice.id)
+                    } else {
+                        center.startAppeal(notice.id)
+                        focused = true
+                    }
+                } label: {
+                    Text(isOpen ? NoticeWording.cancel : opener)
+                        .contentTransition(.opacity)
+                }
+                .font(centered ? .subheadline : .subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
+                .foregroundStyle(Style.accent)
+                .frame(minHeight: Metrics.tapTarget)
+                .disabled(state == .sending)
+                .accessibilityIdentifier(isOpen ? "notice.cancel" : "notice.appeal")
+            }
+            if centered, let until, !isOpen {
+                Text(NoticeWording.appealBy(until)).font(.footnote).foregroundStyle(Style.inkSecondary)
+            }
+        }
+        .animation(reduceMotion ? Motion.crossfadeAnimation : Motion.reveal, value: isOpen)
+    }
+
+    /// The field opens in place: height and opacity (`Motion.reveal`); a fade under Reduce Motion.
+    private var reveal: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top))
+    }
+}
+
+/// The appeal's field: "What did Plain get wrong?", the send arrow inside its trailing end, the
+/// counter only near the limit, and one line when it could not go.
+struct NoticeAppealField: View {
+    let notice: ModerationNotice
+    @Bindable var center: NoticesCenter
+    var focused: FocusState<Bool>.Binding
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var state: NoticesCenter.AppealState? { center.appeals[notice.id] }
+    private var sending: Bool { state == .sending }
+    private var draft: Binding<String> {
+        Binding { center.drafts[notice.id] ?? "" } set: { center.drafts[notice.id] = $0 }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(alignment: .bottom, spacing: Spacing.s) {
+                TextField(
+                    text: draft, prompt: Text(NoticeWording.field).foregroundStyle(Style.inkSecondary), axis: .vertical
+                ) { Text(NoticeWording.field) }
+                    .lineLimit(1...6)
+                    .multilineTextAlignment(.leading)
+                    .font(.body)
+                    .foregroundStyle(Style.ink)
+                    .focused(focused)
+                    .disabled(sending)
+                    .onChange(of: center.drafts[notice.id]) { center.edited(notice.id) }
+                    .padding(.horizontal, Spacing.m)
+                    .padding(.vertical, Spacing.s)
+                    .frame(minHeight: Self.height)
+                    .accessibilityIdentifier("notice.field")
+                send
+                    .padding(.trailing, Spacing.xs)
+                    .padding(.bottom, (Self.height - Self.plate) / 2)
+            }
+            .background(Style.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
+            HStack(alignment: .firstTextBaseline) {
+                if let line {
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(Style.ink)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("notice.failure")
+                }
+                Spacer(minLength: 0)
+                if let left = NoticeRules.appealCounter(center.drafts[notice.id] ?? "") {
+                    Text("\(left)")
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(left < 0 ? Style.destructive : Style.inkSecondary)
+                        .contentTransition(.numericText(value: Double(left)))
+                        .accessibilityLabel(NoticeWording.counter(left))
+                        .accessibilityIdentifier("notice.counter")
+                }
+            }
+            .animation(Motion.quick, value: line)
+        }
+        .onChange(of: line) { _, new in
+            if let new {
+                Haptic.failed.play()
+                UIAccessibility.post(notification: .announcement, argument: new)
+            }
+        }
+    }
+
+    /// The arrow on its accent plate, a spinner in its place while sending.
+    private var send: some View {
+        let can = center.canSend(notice.id)
+        return Button {
+            focused.wrappedValue = false
+            Task { await center.sendAppeal(notice.id) }
+        } label: {
+            ZStack {
+                Circle().fill(Style.accent).frame(width: Self.plate, height: Self.plate)
+                if sending {
+                    ProgressView().controlSize(.small).tint(.white)
+                } else {
+                    Image(glyph: .send)
+                        .font(.system(size: Self.plate * 0.45, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+            // 44 pt to touch around a 28 pt plate.
+            .contentShape(Rectangle().inset(by: -(Metrics.tapTarget - Self.plate) / 2))
+        }
+        .buttonStyle(.plain)
+        .opacity(can || sending ? 1 : 0.35)
+        .disabled(!can)
+        .animation(Motion.quick, value: sending)
+        .accessibilityLabel(sending ? NoticeWording.sending : NoticeWording.send)
+        .accessibilityIdentifier("notice.send")
+    }
+
+    private var line: String? {
+        guard case .failed(let failure)? = state else { return nil }
+        switch failure {
+        case .offline: return NoticeWording.offline
+        case .couldNotSend: return NoticeWording.couldNotSend
+        case .limited(let until): return NoticeWording.limited(until: until)
+        }
+    }
+
+    /// The search field's 36 pt for one line; the plate fills most of it.
+    static let height: CGFloat = 36
+    static let plate: CGFloat = 28
+}
+#endif

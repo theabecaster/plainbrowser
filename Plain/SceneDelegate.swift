@@ -61,6 +61,10 @@ final class AppServices {
     var messages: MessagesService?
     /// A notification's tap waiting for the window and the account (`openFromNotification`).
     var notificationOpen: Task<Void, Never>?
+    /// The account's moderation notices (`startMessages`, AppMessages.swift): nil until Messages.
+    var notices: NoticesCenter?
+    /// Keeps Notices following the account (`watchNoticesAccount`).
+    var noticesWatch: NoticesAccountWatch?
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)

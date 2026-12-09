@@ -1,0 +1,36 @@
+#if os(iOS)
+import Foundation
+import Messages
+
+extension NoticesCenter {
+    /// The app's one center, over Messages' session. Debug builds with `-PlainNotices <scenario>`
+    /// read the made-up server instead (`NoticesFixtures`), for captures and UI tests.
+    public static func live(messages: MessagesService) -> NoticesCenter {
+        #if DEBUG
+        if let fixture = fixture() { return fixture }
+        #endif
+        return NoticesCenter(client: NoticesClient(transport: messages), isOnline: { PassportReachability.shared.isOnline })
+    }
+
+    #if DEBUG
+    private static var fixtureCenter: NoticesCenter?
+
+    /// One center per process for `-PlainNotices <scenario>`: the shell and a scripted Passport
+    /// (`-PlainPassport`) share it, and so the made-up server's state.
+    static func fixture() -> NoticesCenter? {
+        if let fixtureCenter { return fixtureCenter }
+        guard let scenario = NoticesFixtures.requested else { return nil }
+        let center = NoticesCenter(client: NoticesClient(transport: NoticesFixtureTransport(scenario: scenario)))
+        fixtureCenter = center
+        return center
+    }
+    #endif
+}
+
+extension NoticesCenter.Toast {
+    /// The toast's words (design §3): "Plain removed your comment on example.com".
+    public var message: String { NoticeWording.toast(kind, host: host) }
+    /// Its one button: Show, which opens Notices.
+    public static var button: String { NoticeWording.show }
+}
+#endif

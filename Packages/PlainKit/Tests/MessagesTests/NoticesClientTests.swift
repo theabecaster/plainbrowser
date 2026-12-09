@@ -1,0 +1,240 @@
+import BrowserCore
+import Foundation
+@testable import Messages
+import Testing
+
+/// The Notices routes of docs/messages-api.md §12b through `NoticesClient`, against the fixture
+/// server (`NoticesFixtureServer`), which keeps the contract's rules: revisions, the window that
+/// starts at the acknowledgment, one appeal per decision, the 409s and a server without Notices.
+@Suite struct NoticesClientTests {
+    private static let now = Date(timeIntervalSince1970: 1_796_342_400)
+
+    private static func removed(id: String = "r1", rev: Int = 1, at: Date = now) -> ModerationNotice {
+        ModerationNotice(id: id, rev: rev, kind: .comment, phase: .removed, rule: 6, at: at, host: "example.com", text: "Buy now")
+    }
+
+    private static func server() -> (NoticesFixtureServer, NoticesClient) {
+        let server = NoticesFixtureServer(now: { now })
+        return (server, NoticesClient(transport: server, now: { now }))
+    }
+
+    // MARK: The wire
+
+    @Test func decodesTheContractsNoticeWithEveryMember() throws {
+        let json = """
+        {"id":"0193A000-0000-7000-8000-000000000001","rev":3,"kind":"comment","phase":"removed","rule":6,"auto":false,
+         "basis":null,"at":1796342400000,"changed_at":1796346000000,"host":"example.com","text":"the comment",
+         "state":"active","restored":null,"outcome":null,
+         "appeal":{"state":"upheld","at":1796342500000,"answered_at":1796342600000,"answer":"context","note":"A note."},
+         "can_appeal":false,"appeal_until":1804118400000,"seen":true,"toast":false,"future_member":1}
+        """
+        let wire = try JSONDecoder().decode(NoticesWire.Notice.self, from: Data(json.utf8))
+        let notice = NoticesWire.value(wire)
+        #expect(notice.id == "0193a000-0000-7000-8000-000000000001")
+        #expect(notice.rev == 3 && notice.kind == .comment && notice.phase == .removed && notice.rule == 6)
+        #expect(notice.changedAt == Date(timeIntervalSince1970: 1_796_346_000))
+        #expect(notice.appeal == .init(
+            state: .upheld, at: Date(timeIntervalSince1970: 1_796_342_500), answeredAt: Date(timeIntervalSince1970: 1_796_342_600),
+            answer: .context, note: "A note."
+        ))
+        #expect(notice.appealUntil == Date(timeIntervalSince1970: 1_804_118_400))
+        #expect(notice.seen && !notice.toast && !notice.canAppeal)
+        #expect(notice.isUnderstood)
+        #expect(notice.appealPhase == "removed")
+    }
+
+    @Test func unknownValuesAreKeptAndMarkTheEntryNotUnderstood() throws {
+        for (member, value) in [("kind", "strike"), ("phase", "muted"), ("state", "frozen")] {
+            var object: [String: Any] = ["id": "x", "rev": 1, "kind": "comment", "phase": "removed", "at": 0, "state": "active"]
+            object[member] = value
+            let wire = try JSONDecoder().decode(NoticesWire.Notice.self, from: JSONSerialization.data(withJSONObject: object))
+            #expect(!NoticesWire.value(wire).isUnderstood, "\(member)=\(value)")
+        }
+        let answer = ModerationNotice(
+            id: "x", rev: 1, kind: .comment, phase: .removed, at: Self.now, appeal: .init(state: .upheld, at: Self.now, answer: .unknown("new"))
+        )
+        #expect(!answer.isUnderstood)
+        let report = ModerationNotice(id: "x", rev: 1, kind: .report, at: Self.now, state: .closed, outcome: .unknown("partly"))
+        #expect(!report.isUnderstood)
+        // A wire value goes back out as it came.
+        #expect(NoticesWire.wire(report).outcome == "partly")
+    }
+
+    // MARK: The list
+
+    @Test func aServerWithoutNoticesIsUnavailable() async {
+        let (server, client) = Self.server()
+        await server.setRoutesOff(true)
+        await #expect(throws: NoticesError.unavailable) { try await client.list() }
+        await #expect(throws: NoticesError.unavailable) { try await client.seen([.init(id: "a", rev: 1)]) }
+        await #expect(throws: NoticesError.notFound) { try await client.one("a") }
+        await #expect(throws: NoticesError.notFound) { try await client.appeal("a", text: "0123456789", phase: "removed", rev: 1) }
+    }
+
+    @Test func theListComesInTheContractsOrderAndNeverHoldsSilentOrRetractedEntries() async throws {
+        let (server, client) = Self.server()
+        await server.add(Self.removed(id: "old", at: Self.now.addingTimeInterval(-900)), seen: true)
+        await server.add(Self.removed(id: "new", at: Self.now.addingTimeInterval(-100)), seen: true)
+        await server.add(Self.removed(id: "unseen", at: Self.now.addingTimeInterval(-800)))
+        var waiting = Self.removed(id: "waiting", at: Self.now.addingTimeInterval(-1000))
+        waiting.appeal = .init(state: .waiting, at: Self.now)
+        await server.add(waiting, seen: true)
+        await server.add(ModerationNotice(id: "ban", rev: 1, kind: .ban, rule: 3, at: Self.now.addingTimeInterval(-2000)), seen: true)
+        await server.add(Self.removed(id: "spam"), silent: true)
+        await server.add(Self.removed(id: "slip"))
+        await server.retract("slip")
+        let page = try await client.list()
+        #expect(page.notices.map(\.id) == ["ban", "waiting", "unseen", "new", "old"])
+        #expect(page.unseen == 1)
+        #expect(page.next == nil)
+        await #expect(throws: NoticesError.notFound) { try await client.one("spam") }
+    }
+
+    @Test func aLongListPagesWithoutRepeats() async throws {
+        let (server, client) = Self.server()
+        for index in 0..<60 {
+            await server.add(Self.removed(id: "n\(index)", at: Self.now.addingTimeInterval(-Double(index))), seen: true)
+        }
+        let first = try await client.list()
+        #expect(first.notices.count == 50)
+        let cursor = try #require(first.next)
+        let second = try await client.list(before: cursor)
+        #expect(second.notices.count == 10 && second.next == nil)
+        #expect(Set(first.notices.map(\.id)).isDisjoint(with: second.notices.map(\.id)))
+    }
+
+    // MARK: Acknowledging
+
+    @Test func theCurrentRevisionMarksSeenAndStartsTheWindow() async throws {
+        let (server, client) = Self.server()
+        await server.add(Self.removed(), toast: true)
+        let before = try await client.list().notices[0]
+        #expect(!before.seen && before.toast && !before.canAppeal && before.appealUntil == nil)
+        let after = try await client.seen([before.key])
+        #expect(after.count == 1)
+        #expect(after[0].seen && !after[0].toast && after[0].canAppeal)
+        #expect(after[0].appealUntil == Self.now.addingTimeInterval(90 * 86_400))
+    }
+
+    @Test func anOlderRevisionChangesNothingAndAnswersTheNewerOne() async throws {
+        let (server, client) = Self.server()
+        await server.add(Self.removed(rev: 2))
+        let answer = try await client.seen([.init(id: "r1", rev: 1)])
+        #expect(answer[0].rev == 2 && !answer[0].seen && !answer[0].canAppeal)
+    }
+
+    @Test func aFutureRevisionRefusesTheWholeCall() async {
+        let (server, client) = Self.server()
+        await server.add(Self.removed())
+        await #expect(throws: NoticesError.server) { try await client.seen([.init(id: "r1", rev: 5)]) }
+        let entry = await server.entry("r1")
+        #expect(entry?.seen == false)
+    }
+
+    @Test func aRetractedEntryIsLeftOutOfTheAnswer() async throws {
+        let (server, client) = Self.server()
+        await server.add(Self.removed())
+        await server.retract("r1")
+        #expect(try await client.seen([.init(id: "r1", rev: 1)]).isEmpty)
+    }
+
+    // MARK: Appeals
+
+    @Test func anAppealWaitsAndASecondIsRefusedWithTheEntry() async throws {
+        let (server, client) = Self.server()
+        await server.add(Self.removed(), seen: true)
+        let sent = try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
+        #expect(sent.appeal?.state == .waiting && !sent.canAppeal)
+        do {
+            _ = try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
+            Issue.record("a second appeal went through")
+        } catch {
+            guard case .appealExists(let entry) = error else {
+                Issue.record("wrong error \(error)")
+                return
+            }
+            #expect(entry.appeal?.state == .waiting)
+        }
+    }
+
+    @Test func anAppealBeforeTheEntryWasShownIsClosed() async throws {
+        let (server, client) = Self.server()
+        await server.add(Self.removed())
+        do {
+            _ = try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
+            Issue.record("an appeal before the window went through")
+        } catch {
+            guard case .appealClosed(let entry) = error else {
+                Issue.record("wrong error \(error)")
+                return
+            }
+            #expect(entry.id == "r1")
+        }
+    }
+
+    @Test func aDraftWrittenAgainstAHoldMeetsTheRemovalAsChanged() async throws {
+        let (server, client) = Self.server()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await server.removeOnNextAppeal(rule: 6)
+        do {
+            _ = try await client.appeal("h1", text: "This was a fair point.", phase: "hidden", rev: 1)
+            Issue.record("an appeal on a moved decision went through")
+        } catch {
+            guard case .changed(let entry) = error else {
+                Issue.record("wrong error \(error)")
+                return
+            }
+            #expect(entry.phase == .removed && entry.rev == 2 && entry.rule == 6)
+            // A new decision: not shown yet, so not appealable until acknowledged.
+            #expect(!entry.auto && !entry.canAppeal && entry.appealUntil == nil)
+        }
+    }
+
+    @Test func theRateLimitSaysWhenItLifts() async throws {
+        let (server, client) = Self.server()
+        await server.add(Self.removed(), seen: true)
+        await server.fail("appeal", with: .limited(seconds: 7200))
+        await #expect(throws: NoticesError.limited(until: Self.now.addingTimeInterval(7200))) {
+            try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
+        }
+        // A refused appeal counted nothing: the next one goes.
+        let sent = try await client.appeal("r1", text: "It was my own shop.", phase: "removed", rev: 1)
+        #expect(sent.appeal?.state == .waiting)
+    }
+
+    @Test func noConnectionIsOfflineAndAServerFailureIsServer() async {
+        let (server, client) = Self.server()
+        await server.add(Self.removed(), seen: true)
+        await server.fail("appeal", with: .offline)
+        await server.fail("appeal", with: .server)
+        await #expect(throws: NoticesError.offline) { try await client.appeal("r1", text: "0123456789", phase: "removed", rev: 1) }
+        await #expect(throws: NoticesError.server) { try await client.appeal("r1", text: "0123456789", phase: "removed", rev: 1) }
+    }
+
+    @Test func textOutsideTheServersBoundsIsRefused() async {
+        let (server, client) = Self.server()
+        await server.add(Self.removed(), seen: true)
+        await #expect(throws: NoticesError.server) { try await client.appeal("r1", text: " short\n ", phase: "removed", rev: 1) }
+    }
+
+    @Test func aBannedSessionsTransportCarriesAnySessionsToken() async throws {
+        // The live transport is Messages' `accountData`, which a banned or unbound session may use;
+        // the client adds the client header and no cookies.
+        final class Capture: NoticesTransport, @unchecked Sendable {
+            let apiBaseURL = URL(string: "https://api.example")!
+            let clientHeader = "ios/1/1"
+            var seen: URLRequest?
+            func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                seen = request
+                let body = Data(#"{"notices":[],"unseen":0,"next":null}"#.utf8)
+                return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let capture = Capture()
+        let page = try await NoticesClient(transport: capture).list(before: "abc")
+        #expect(page.notices.isEmpty)
+        #expect(capture.seen?.url?.absoluteString == "https://api.example/v1/account/notices?before=abc")
+        #expect(capture.seen?.value(forHTTPHeaderField: "Plain-Client") == "ios/1/1")
+        #expect(capture.seen?.httpShouldHandleCookies == false)
+    }
+}

@@ -1,0 +1,28 @@
+import Foundation
+
+// Moderation notices and appeals (docs/research/mod-notices-design.md §7, docs/messages-api.md
+// §12b). Every number is the server's; the app only mirrors it, so a person is never told
+// something the server would refuse.
+extension FixedChoices {
+    /// An appeal says, after trimming, at least 10 characters: enough for "Not spam, my own site".
+    /// The server refuses fewer (`400 bad_request`); the send arrow stays off below it.
+    public static let moderationAppealMinCharacters = 10
+    /// At most 1,000 characters (Unicode scalars, after the server's cleaning): long enough to
+    /// make a case, short enough for one person to read whole.
+    public static let moderationAppealMaxCharacters = 1000
+    /// And at most 4,000 UTF-8 bytes, the server's second bound.
+    public static let moderationAppealMaxBytes = 4000
+    /// The counter shows only in the last 100 characters: a number nobody needs earlier is noise
+    /// (owner, 2026-12-04: every string earns its place).
+    public static let moderationAppealCounterFrom = 900
+    /// The list is read again at most this often while Plain keeps becoming active: each read
+    /// costs one of the account's 120 an hour, and a decision is never minutes-urgent.
+    public static let noticesRefreshInterval: TimeInterval = 30
+    /// The acknowledgment names at most 50 entries a call (the server's bound).
+    public static let noticesSeenBatch = 50
+    /// An acknowledgment can answer a newer revision of the same entry, which is acknowledged in
+    /// turn; this many rounds at most, so a server that keeps moving never holds the screen.
+    public static let noticesSeenRounds = 3
+    /// The person's own comment shows this many lines on an entry; a tap shows it whole.
+    public static let noticesTextLines = 6
+}

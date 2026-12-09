@@ -1,0 +1,299 @@
+import BrowserCore
+import Foundation
+import Messages
+import Testing
+@testable import FeatureUI
+
+/// Notices in the app (design §4, api §12b) against the fixture server: what may be drawn, the
+/// toast's one chance per open, every appeal state and transition the app can see, and a server
+/// without Notices.
+@MainActor
+@Suite struct NoticesCenterTests {
+    private nonisolated static let now = Date(timeIntervalSince1970: 1_796_342_400)
+
+    private static func removed(id: String = "r1", rev: Int = 1) -> ModerationNotice {
+        ModerationNotice(id: id, rev: rev, kind: .comment, phase: .removed, rule: 6, at: now, host: "example.com", text: "Buy now")
+    }
+
+    private static func make(online: Bool = true) -> (NoticesFixtureServer, NoticesCenter) {
+        let server = NoticesFixtureServer(now: { now })
+        let center = NoticesCenter(client: NoticesClient(transport: server, now: { now }), isOnline: { online }, now: { now })
+        return (server, center)
+    }
+
+    // MARK: Showing
+
+    @Test func aServerWithoutNoticesShowsNothing() async {
+        let (server, center) = Self.make()
+        await server.setRoutesOff(true)
+        await center.becameActive()
+        #expect(center.availability == .unavailable)
+        #expect(!center.showsRow && center.notices.isEmpty && center.line == nil)
+        #expect(await center.claimToast() == nil)
+    }
+
+    @Test func anAccountWithNoEntryHasNoRow() async {
+        let (_, center) = Self.make()
+        await center.becameActive()
+        #expect(center.availability == .available && !center.showsRow)
+    }
+
+    @Test func anEntryIsDrawnOnlyOnceTheServerAgreedItWasShown() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(id: "seen"), seen: true)
+        await server.add(Self.removed(id: "new"))
+        await center.becameActive()
+        #expect(center.showsRow)
+        #expect(center.shown.map(\.id) == ["seen"])
+        #expect(center.unacknowledged.map(\.id) == ["new"])
+        #expect(await center.acknowledgeAll())
+        #expect(Set(center.shown.map(\.id)) == ["seen", "new"])
+        #expect(await server.acknowledged == [.init(id: "new", rev: 1)])
+        // The window started at the acknowledgment.
+        #expect(center.notice("new")?.canAppeal == true)
+    }
+
+    @Test func aNewerRevisionIsAcknowledgedInTurn() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed())
+        await center.becameActive()
+        await server.operatorChanges("r1") { $0.state = .reversed; $0.restored = true }
+        #expect(await center.acknowledge(center.notices))
+        #expect(await server.acknowledged.map(\.rev) == [1, 2])
+        #expect(center.notice("r1")?.state == .reversed && center.shown.count == 1)
+    }
+
+    @Test func anEntryRetractedBeforeItsAcknowledgmentGoes() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed())
+        await center.becameActive()
+        await server.retract("r1")
+        await center.acknowledgeAll()
+        #expect(center.notices.isEmpty && !center.showsRow)
+    }
+
+    @Test func aFailedAcknowledgmentDrawsNothingAndSaysWhy() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed())
+        await center.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await !center.acknowledgeAll())
+        #expect(center.shown.isEmpty && center.line == .offline)
+        // Try Again.
+        #expect(await center.acknowledgeAll())
+        #expect(center.shown.count == 1 && center.line == nil)
+    }
+
+    @Test func theListIsReadAtMostEveryThirtySecondsUnlessForced() async {
+        let (server, center) = Self.make()
+        await center.becameActive()
+        await center.becameActive()
+        #expect(await server.calls.filter { $0 == "list" }.count == 1)
+        await center.refresh(force: true)
+        #expect(await server.calls.filter { $0 == "list" }.count == 2)
+    }
+
+    @Test func signingOutForgetsEverything() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), seen: true)
+        await center.becameActive()
+        center.drafts["r1"] = "A draft of an appeal"
+        center.reset()
+        #expect(center.availability == .unknown && center.notices.isEmpty && center.drafts.isEmpty)
+    }
+
+    @Test func moreEntriesLoadAsTheListScrolls() async {
+        let (server, center) = Self.make()
+        for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
+        await center.becameActive()
+        #expect(center.notices.count == 50 && center.next != nil)
+        await center.loadMore()
+        #expect(center.notices.count == 60 && center.next == nil)
+    }
+
+    // MARK: The toast
+
+    @Test func theToastShowsOnceTheServerAgreesAndNeverAgain() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        let toast = await center.claimToast()
+        #expect(toast == .init(id: "r1", kind: .removed, host: "example.com"))
+        // One per open.
+        #expect(await center.claimToast() == nil)
+        // Seen: never repeated at a later open.
+        await center.refresh(force: true)
+        await center.becameActive()
+        #expect(await center.claimToast() == nil)
+        #expect(await server.entry("r1")?.seen == true)
+    }
+
+    @Test func aHoldIsListedQuietly() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"))
+        await center.becameActive()
+        #expect(center.showsRow)
+        #expect(await center.claimToast() == nil)
+        #expect(await server.acknowledged.isEmpty)
+    }
+
+    @Test func noToastForAnEntryRetractedJustBefore() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        await server.retract("r1")
+        #expect(await center.claimToast() == nil)
+        #expect(center.notices.isEmpty)
+    }
+
+    @Test func aBanOutranksARemovalAndTheRemovalWaitsForTheNextOpen() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await center.becameActive()
+        #expect(await center.claimToast()?.kind == .closed)
+        await center.refresh(force: true)
+        await center.becameActive()
+        #expect(await center.claimToast()?.kind == .removed)
+    }
+
+    @Test func noToastWhenTheServerIsUnreachable() async {
+        let (server, center) = Self.make()
+        await server.add(Self.removed(), toast: true)
+        await center.becameActive()
+        await server.fail("seen", with: .offline)
+        #expect(await center.claimToast() == nil)
+        // The next open tries again: nothing was acknowledged.
+        await center.becameActive()
+        #expect(await center.claimToast()?.kind == .removed)
+    }
+
+    // MARK: Appeals
+
+    private static func ready(_ server: NoticesFixtureServer, _ center: NoticesCenter, online: Bool = true) async {
+        await server.add(Self.removed(), seen: true)
+        await center.becameActive()
+        center.startAppeal("r1")
+        center.drafts["r1"] = "It was my own shop, not spam."
+    }
+
+    @Test func anAppealIsSentAndTheEntryWaits() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        #expect(center.canSend("r1"))
+        await center.sendAppeal("r1")
+        #expect(center.notice("r1")?.appeal?.state == .waiting)
+        #expect(center.appeals["r1"] == nil && center.drafts["r1"] == nil)
+        #expect(center.justSent.contains("r1"))
+        #expect(NoticeRules.standing(center.notice("r1")!) == .waiting(since: Self.now))
+    }
+
+    @Test func theArrowStaysOffUnderTenCharactersAndWithTheFieldClosed() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        center.drafts["r1"] = " too short "
+        #expect(!center.canSend("r1"))
+        center.drafts["r1"] = "Long enough now."
+        center.cancelAppeal("r1")
+        #expect(!center.canSend("r1"))
+        // Cancel keeps the words for next time.
+        #expect(center.drafts["r1"] == "Long enough now.")
+    }
+
+    @Test func aFailedSendKeepsTheTextAndATryAgainSends() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.fail("appeal", with: .server)
+        await center.sendAppeal("r1")
+        #expect(center.appeals["r1"] == .failed(.couldNotSend))
+        #expect(center.drafts["r1"] == "It was my own shop, not spam.")
+        await center.sendAppeal("r1")
+        #expect(center.notice("r1")?.appeal?.state == .waiting)
+    }
+
+    @Test func offlineTheDraftStaysAndNothingIsSent() async {
+        let (server, center) = Self.make(online: false)
+        await Self.ready(server, center)
+        await center.sendAppeal("r1")
+        #expect(center.appeals["r1"] == .failed(.offline))
+        #expect(!center.canSend("r1"))
+        #expect(await !server.calls.contains("appeal"))
+        // Editing clears the line and turns the arrow back on.
+        center.edited("r1")
+        #expect(center.appeals["r1"] == .editing)
+    }
+
+    @Test func theRateLimitSaysWhenItLifts() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.fail("appeal", with: .limited(seconds: 3600))
+        await center.sendAppeal("r1")
+        #expect(center.appeals["r1"] == .failed(.limited(until: Self.now.addingTimeInterval(3600))))
+        #expect(center.drafts["r1"] != nil)
+    }
+
+    @Test func aDecisionThatMovedOnShowsTheNewOneAndKeepsTheDraft() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
+        await server.removeOnNextAppeal(rule: 6)
+        await center.becameActive()
+        center.startAppeal("h1")
+        center.drafts["h1"] = "This was a fair point."
+        await center.sendAppeal("h1")
+        let moved = center.notice("h1")
+        #expect(moved?.phase == .removed && moved?.rule == 6)
+        // Acknowledged at once, so it is drawn and the removal can be appealed in turn.
+        #expect(center.shown.contains { $0.id == "h1" } && moved?.canAppeal == true)
+        #expect(center.drafts["h1"] == "This was a fair point." && center.appeals["h1"] == .editing)
+        await center.sendAppeal("h1")
+        #expect(center.notice("h1")?.appeal?.state == .waiting)
+    }
+
+    @Test func aLostAnswerShowsTheAppealThatIsIn() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        // The first send went through but its answer was lost: the server holds the appeal.
+        _ = try? await NoticesClient(transport: server, now: { Self.now }).appeal("r1", text: "First words here.", phase: "removed", rev: 1)
+        await center.sendAppeal("r1")
+        #expect(center.notice("r1")?.appeal?.state == .waiting)
+        #expect(center.drafts["r1"] == nil && center.appeals["r1"] == nil)
+    }
+
+    @Test func aDecisionThatEndedClosesTheField() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.operatorChanges("r1", toast: false) { $0.state = .closed }
+        await center.sendAppeal("r1")
+        #expect(center.appeals["r1"] == nil)
+        #expect(NoticeRules.standing(center.notice("r1")!) == .support)
+    }
+
+    @Test func anAnswerArrivesAtTheNextOpenWithItsToast() async {
+        let (server, center) = Self.make()
+        await Self.ready(server, center)
+        await server.answerNextAppeal(note: "The link went to a shop.")
+        await center.sendAppeal("r1")
+        await center.refresh(force: true)
+        await center.becameActive()
+        #expect(await center.claimToast()?.kind == .answered)
+        let appeal = center.notice("r1")?.appeal
+        #expect(appeal?.state == .upheld && appeal?.note == "The link went to a shop.")
+    }
+
+    // MARK: A banned account
+
+    @Test func theBanShowsOnceAcknowledgedAndItsAppealOpens() async {
+        let (server, center) = Self.make()
+        await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
+        await server.add(Self.removed(), seen: true)
+        await center.becameActive()
+        #expect(center.ban == nil)
+        #expect(center.others.map(\.id) == ["r1"])
+        await center.acknowledge(center.notices.filter { $0.kind == .ban })
+        #expect(center.ban?.canAppeal == true)
+        center.startAppeal("b1")
+        center.drafts["b1"] = "I never sent those messages."
+        await center.sendAppeal("b1")
+        #expect(center.ban?.appeal?.state == .waiting)
+    }
+}

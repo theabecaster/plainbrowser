@@ -37,6 +37,9 @@ nonisolated public enum MessagesRule {
         case 7: String(localized: "Illegal goods and services")
         case 8: String(localized: "Pretending to be someone else")
         case 9: String(localized: "Getting around Plain's limits or a ban")
+        // Site Comments' own two (docs/messages-moderation.md: public comments only).
+        case 10: String(localized: "Others' work")
+        case 11: String(localized: "Explicit content in public")
         default: nil
         }
     }

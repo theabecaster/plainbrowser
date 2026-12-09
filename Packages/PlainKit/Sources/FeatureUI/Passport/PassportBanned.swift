@@ -19,7 +19,8 @@ struct PassportBannedView: View {
     var body: some View {
         BannedNoticeView(
             rule: coordinator.service.bannedRule, supportURL: coordinator.environment.supportURL,
-            leaving: leaving, line: home.leaveLine,
+            leaving: leaving, line: home.leaveLine, notices: coordinator.notices, environment: coordinator.environment,
+            onOpenNotices: { coordinator.path = [.notices] },
             onSignOut: { confirmsSignOut = true },
             onDeleteAccount: { confirmsDelete = true }
         )

@@ -83,6 +83,12 @@ public struct PassportView: View {
                 switch route {
                 case .addFriends: AddFriendsView(coordinator: coordinator)
                 case .profile: ProfileEditView(coordinator: coordinator)
+                case .notices:
+                    if let notices = coordinator.notices {
+                        NoticesView(center: notices, environment: coordinator.environment) {
+                            coordinator.path.removeAll { $0 == .notices }
+                        }
+                    }
                 }
             }
         }
@@ -254,6 +260,19 @@ struct PassportHomeView: View {
                 .paperRows()
             }
 
+            // Notices: only while the account has an entry (design §4); no row, no empty state,
+            // for everyone else. No count or dot: the toast told what was new.
+            if let notices = coordinator.notices, notices.showsRow {
+                Section {
+                    NavigationLink(value: PassportCoordinator.Route.notices) {
+                        row(NoticeWording.title, Glyph.notices.rawValue)
+                    }
+                    .accessibilityIdentifier("passportNotices")
+                }
+                .paperRows()
+                .transition(.opacity)
+            }
+
             if !coordinator.entries.isEmpty || notificationsValue != nil {
                 Section {
                     ForEach(coordinator.entries) { entry in
@@ -372,6 +391,9 @@ struct PassportHomeView: View {
         // On showing and on coming back from the Settings app. The app's own notification: a
         // presented sheet in a hosting controller does not get a dependable `scenePhase`.
         .task { await coordinator.refreshNotifications() }
+        // Notices read again on showing (at most every 30 s), so the row is current.
+        .task { await coordinator.notices?.refresh() }
+        .animation(Motion.quick, value: coordinator.notices?.showsRow)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await coordinator.refreshNotifications() }
         }

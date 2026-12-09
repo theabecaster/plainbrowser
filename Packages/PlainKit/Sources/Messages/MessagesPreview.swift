@@ -256,6 +256,11 @@ actor PreviewBackend: MessagesBackend {
         throw MessagesError.offline
     }
 
+    func accountData(for request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        guard account.isReady || account == .banned else { throw MessagesError.notSignedIn }
+        throw MessagesError.offline
+    }
+
     func setActive(_ active: Bool) {}
 
     func appleNonce(purpose: AuthPurpose) throws -> String { Base64URL.encode(Crypto.random32()) }

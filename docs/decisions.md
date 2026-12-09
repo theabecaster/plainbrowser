@@ -2172,9 +2172,10 @@ history next to the page. Research: `docs/research/duo-pane-windows.md`.
   screen. The pane takes the second pane's place (that pane keeps its page out of sight, with no
   relayout), the first pane is focused and is the page it serves; Swap, Close Pane and Open in
   Other Pane wait until it closes. The sidebar stays a rail while the pane is open.
-- **With the status row:** the pane runs from the top edge like the page; its header sits under
-  the status items where they are over the column (the Duo's top-trailing clock and battery), and
-  on the top bar's row where nothing is in the way.
+- **With the status row:** the pane runs from the top edge like the page; its header sits on the
+  top bar's row where nothing is in the way, and beside the status items where they are over the
+  column (the Duo's top-trailing clock and battery), ending before them (2026-12-09: "The side
+  pane's header on the status line"; it sat under them until then).
 - **Sections:** Reader (the focused page's article in a reader web view from the pool, the same
   renderer as Show Reader; a link opens in the page), Find (a list of matches with the words
   around them; a tap scrolls the page to the match and marks it; Return goes to the next) and
@@ -14283,3 +14284,51 @@ before and after contact sheets, counts.md).
   `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
   `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
   label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.
+
+## The side pane's header on the status line (2026-12-09, side-pane-top lane)
+
+Owner, on the Duo's inner screen in landscape with the pane open at Half: "the side pane top bar
+wastes too much space; it should be on the same line as the address bar on top and have the
+phone status icons work with our design". The header (picker, Full Width, ×) sat under the status
+items wherever they were over the pane's column (decision "Duo inner screen: the side pane",
+"With the status row"), so the pane gave a whole row (48 pt) to paper beside the clock, level
+with the page's tab strip, and its content started at 126 pt instead of 78.
+
+- **Cause.** `sidePaneHeaderTop` put the header at `max(rowBottom, corner.maxY) + 4` whenever the
+  status corner (`StatusCorner`, read from the status items' own occlusion region: x 807–951 of
+  951 in landscape, 525–669 of 669 upright, y 0–82) overlapped the column. The corner is not a
+  safe-area band across the width: the system keeps it to the top-trailing 124 pt (the items at
+  x 831–924, y 27–69), and the top bar already shares that row with it.
+- **The rule** (`SidePaneHeaderPlacement`, plain values, `SidePaneHeaderPlacementTests`):
+  1. Nothing over the column (iPad, a right-to-left pane at the left edge): the bar's row, as before.
+  2. The status items over the column's trailing end and room beside them for the picker's four
+     glyphs at full size plus Full Width and × (`SidePaneController.headerRoom`, about 274 pt with
+     the margin): the whole header on the bar's row, ending `statusItemsGap` (8 pt) before the
+     items, as the bar's own buttons do. Landscape Half (476 pt) and wider beside the page.
+  3. Room for the two buttons only (landscape Narrow, 285 pt; upright, 250 pt): Full Width and ×
+     on the status line just before the items, the picker on the row under them across the
+     header's whole width (it shows its selected word at Narrow now).
+  4. Not even that: under the items, as before. 5. The bar over the column (the whole width, a
+     drag past the page's minimum): under the bar's row, as before.
+- **Why expand and × stay at the trailing end, just before the items,** rather than moving to the
+  pane's leading side: they keep the place they have at every width and on every screen (iPad,
+  upright, Narrow), the seam's handle and its menu stay alone at the leading edge (the handle's
+  menu has the same Full Width and Hide Side Pane, so two sets there would read as one control),
+  and the picker keeps starting on the pane's margin. Rejected: hiding the status items while the
+  pane is open (the time and battery matter more than 48 pt), and a pull-down for the sections at
+  Narrow (one tap more to a place, against "the pane's places, one tap apart").
+- **The status items' ground** is the pane's paper (the pane runs from the top edge): nothing new
+  is drawn behind them. Their style now follows that paper wherever they sit over the open pane
+  (`SidePaneUIState.holdsStatusItems`): over a private start screen the window asked for light
+  items, which vanished on Paper in light mode.
+- **Motion.** Opening, closing and rotating decide the arrangement for the resting column, so the
+  header never changes rows while the pane slides. While the divider moves (a drag, a settle from
+  the menu, a double tap or a key) the arrangement follows the column frame by frame, and a
+  change glides on `Motion.quick` (the content holds its top, as before); Reduce Motion: the
+  settle is a crossfade and the change happens inside it.
+- **Simulator vs device.** Device Hub's Duo simulator reports the same status region and draws the
+  items at the same place as the owner's screenshot (calibrated in "Duo inner screen: the bar in
+  the status row"), so the captures place the header as the device will. What a simulator can't
+  show: the real time's width (a wider "12:00" stays inside the 20 pt padding) and the battery
+  ring's colors. Device check: the inner screen in landscape with the pane at Half on Messages,
+  then Narrow, then upright.

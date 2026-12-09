@@ -14,14 +14,14 @@ its own answers gains nothing from hiding.
 
 | Item | Where | Moves? | Why |
 |---|---|---|---|
-| Blocked-word list: 249 entries (2,496 bytes), embedded with `go:embed` | `server/internal/comments/blocked-words.txt`; `service.go:72` | **Yes** | The whole list in one file lets a spammer avoid every entry at once. Without it he must probe word by word, against the posting limits, with an account that can be banned |
-| Blocked-host list: 12 URL shorteners, embedded | `comments/blocked-hosts.txt`; `service.go:75` | **Mechanism only** (optional variable) | Today's entries are generic. Later entries (spam domains) are tuning. The same loader covers both, so the cost is small |
+| Blocked-word list: 249 entries (2,496 bytes), embedded with `go:embed` | `server/internal/comments/blocked-words.txt`; `service.go:72` | **Yes** | The whole list in one file lets a spammer avoid every entry at once. Without it he must probe word by word. Today probing is free (the check runs before the posting limits), so section 2 adds a limit on refusals |
+| Blocked-host list: 12 URL shorteners, embedded | `comments/blocked-hosts.txt`; `service.go:75` | Stays for now | Today's entries are generic. A private host list needs its own validation; deferred until there are spam domains to list |
 | Matching rules: NFKD, lowercase, accents dropped, whole words, plurals, joined letters | `comments/wordfilter.go:11-172` | Stays | It is code. The rules are generic and a spammer learns them from refusals. Tests need them |
 | Automatic hold or hide threshold, reporter eligibility, reporter weight | none | Nothing to move | **They do not exist.** "A report never hides anything by itself" (`comments/write.go:481`). The owner holds by hand (`comments/owner.go:69`). The only reporter rule is one report per comment per reporter (`write.go:532`) |
 | Rate limits per route: about 45 rules | `auth/limits.go:16-32`, `auth/email.go:52-59`, `auth/profile.go:27-28`, `auth/review.go:43`, `comments/write.go:203-217,421,556`, `comments/service.go:43-48`, `devices/bundles.go:27-29`, `devices/delivery.go:217-241`, `devices/requests.go:146-150`, `devices/handlers.go:27`, `devices/history_log.go:58-61`, `nearby/nearby.go:47-53`, `aireports/aireports.go:44-45`, `web/web.go:425` | Stay | Each refusal is a 429 with `Retry-After` set to the window's end (`httpx/errors.go:58`), so a client reads the window and counts to the limit. Hiding them buys nothing |
 | Comment rules: 500 characters, 2 links, no links for 7 days, same text within 24 hours, new-account tiers | `comments/service.go:29-48`, `write.go:110` | Stay | The error text states each one ("no links in an account's first 7 days"), and the app shows them |
 | Sign-up and invite limits: 5 accounts a day per address, 50 a day in all, 200 accounts, invite rules | `auth/limits.go:21-25`, `devices/invites.go:18-21`, migration `0002_auth.sql:17` | Stay | Shown by `signups_paused`, `invite_limit` and the public `/readyz` codes |
-| Silent values: DM requests dropped after 3 deletes; 10 request pushes a day; pings past 3 a minute lose their sound | `devices/requests.go:25`, `devices/request_push.go:27`, `devices/bundles.go:29` | Stay | They protect the receiver. A sender who knows the number gains nothing: he cannot see the drop either way and needs a new account in both cases. They are part of the protocol's documented behaviour |
+| Silent values: DM requests dropped after 3 deletes; 10 request pushes a day; pings past 3 a minute lose their sound | `devices/requests.go:25`, `devices/request_push.go:27`, `devices/bundles.go:29` | Stay | Documented protocol rules that protect the receiver. Knowing them helps a sender a little (pacing under a cap); too little to justify private configuration |
 | Owner alert caps: report push every 10 minutes, reminder after 20 hours, 80 % and 90 % health codes | `devices/reports.go:34-35`, `auth/create.go:159`, `auth/email.go:158`, `auth/invites.go:305` | Stay | They page the owner. They refuse nobody |
 | Budgets with a variable already | `config/config.go:114-128` | Stay | Cost caps, not abuse tuning |
 | Review sign-in on the server: fixed code path, `review setup\|status\|unlock`, 10 wrong codes a day | `auth/review.go`, `ops/review.go`, `config/config.go:437-502` | Stays | It is a sign-in path. Users must be able to audit it. The codes and addresses were never in the repository (Keychain and Railway) |
@@ -36,65 +36,75 @@ entry and 13 innocent sentences against the real list), `docs/app-review-guide.m
 `docs/decisions.md:10386-10420`. The limits are restated in about 12 documents and in the app
 (`FixedChoices+SiteComments.swift`, `MessagesRules.swift`). They stay, so none of that changes.
 
-**Result: one thing moves to Railway, the word list. No threshold moves, because the one that
+**Result: one thing moves to Railway, the word list, and one limit is added (refusals). No threshold moves, because the one that
 would matter (an automatic hold) does not exist.** Rule from now on: a new automatic action
 (auto-hold, auto-restrict, reporter weight) is added as a private variable with a public default.
 
 ## 2. Mechanism
 
-Two variables, read by `config.Load`. That is the first step of a start and of
-`plain-server check-config`, before the database is opened.
+One variable, `PLAIN_BLOCKED_WORDS`, read by `config.Load`: the first step of a start and of
+`plain-server check-config`, before the database is opened or migrated.
 
-| Variable | Value | Unset |
-|---|---|---|
-| `PLAIN_BLOCKED_WORDS` | base64 of the gzip of the list (UTF-8, one entry a line, `#` comments), or the word `builtin` | dev: the built-in list. **prod: refuses to start** |
-| `PLAIN_BLOCKED_HOSTS` | the same form, one host a line | the built-in shorteners, in every environment |
+| Value | Meaning |
+|---|---|
+| base64 of the gzip of the list (UTF-8, one entry a line, `#` comments) | this list **replaces** the built-in one |
+| `builtin` | the built-in list, as a stated choice (a self-hoster) |
+| unset | dev: the built-in list. **prod: refuses to start**, and the error names `builtin` |
 
-- **Size.** Today's list is 1,673 characters encoded. Railway's documentation states no
-  per-variable limit; multi-line variables and `.p8` keys of similar size already work. Linux
-  allows 128 KiB for one variable. The loader refuses more than 64 KiB encoded, 256 KiB
-  decoded, 10,000 entries, or an entry over 100 bytes.
-- **Why encoded.** One entry has an accent, and a pasted multi-line value can lose line breaks
-  (the `.p8` incident of 12-06). The gzip checksum catches a cut paste. The dashboard does not
-  show the words at a glance.
-- **Malformed** (not base64, not gzip, bad checksum, not UTF-8, no entry, an entry with no letter
-  or digit, over a limit): `config.Load` fails in every environment. The message names the
-  variable and the reason, never the value. On Railway the new deployment stops before the
-  migrations and the old build keeps serving (`docs/messages-prod-deploy.md` §9, "What a deploy
-  does"). It never falls back.
-- **Unset in prod: refuse.** This follows `requireProd` (`config.go:413`): a missing setting must
-  not start a service that looks healthy with a weaker feature. After step (c) below the
-  built-in list is small, so a silent fallback would be a real loss. Refusing costs no downtime:
-  the deploy fails before migrating and the old build serves on. The one way to an outage is to
-  delete the variable with `--skip-deploys` and then have the container restart. The same is
-  true of every required variable today. A self-hoster who wants the generic list sets
-  `PLAIN_BLOCKED_WORDS=builtin`: a stated choice, never a silent one.
-  Rejected: start on the built-in list and turn `/readyz` red. It keeps the service up in that
-  one case, but the filter would be weak until someone reads the alert.
-- **Built-in list** (stays in the public repository after step c): about 25 entries, the
-  unambiguous strong profanity and slurs, English and Spanish, a subset of today's file. So
-  `NOTICE.txt` (CC-BY-4.0) stays true, and dev, tests, CI and a self-hoster have a working
-  filter. The lead picks the entries.
-- **What says which list runs.** The start log, one line:
-  `word list: source=env entries=249 sha256=<first 12 hex>` (`source` is `env`, `builtin` or
-  `default`), and the same for hosts. `plain-server check-config` prints the same two lines after
-  `config ok`. The hash covers the entries joined by line feeds. Never a word. Not on `/readyz`:
-  it is public, and a hash there would let anyone confirm a guessed list.
-- **Operator tool, in the public server:** `plain-server words encode < list.txt` prints the
-  variable's value on stdout and the count and hash on stderr. It refuses a list that fails the
-  loader's checks or the lint: an entry that repeats once folded, or the list refusing one of
-  the 13 innocent sentences (today's `TestBlockedWordsPassInnocentText`, moved into the command).
-  No database. It prints no word: a failure names the entry's line number.
-- **Wiring.** `config.Config` gains `BlockedWords`, `BlockedHosts` and their sources.
-  `app.go:486` passes them to `comments.New`. Nothing reloads at run time: a new list is a
-  variable change and a deploy, which Railway does without downtime.
-- **Tests.** `wordfilter_test.go` already uses made-up tokens for the matching rules. The tests
-  that read the real file run against the built-in list, with no pinned count. New config tests
-  use made-up lists: each malformed case; unset in dev and in prod; `builtin`; errors and logs
-  hold no entry. A flow test posts a made-up word from a variable-supplied list and expects
-  `blocked_text`.
-- **The private list's home:** the operator repository (section 4), as `tuning/blocked-words.txt`,
-  with a script that pipes `words encode` into `railway variable set --stdin`.
+`PLAIN_BLOCKED_HOSTS` is **deferred** (both reviewers): hosts need their own rules (bare host,
+no scheme, path or port; replace or merge), and today's 12 shorteners are generic.
+
+- **A leaf package, `internal/wordlist`** (no database, no HTTP): the embedded file, the folding
+  (`splitWords`, `filterWords`, moved from `comments`), the filter, the parser, the validation and
+  the hash. `config.Load` and `comments` both use it, so validation uses the matcher's own
+  folding and still runs before any database work.
+- **Parsing.** Trim white space around the value (a paste or `--stdin` adds a line feed). Accept
+  the base64 forms `config.decodeBase64` accepts. Read the gzip through a 256 KiB limit and check
+  its close (checksum; no decompression bomb). Strip a leading byte-order mark. Limits: 64 KiB
+  encoded, 256 KiB decoded, 10,000 entries, 100 bytes an entry.
+- **Malformed is refused in every environment**, before migrations: not base64, not gzip, bad
+  checksum, over a limit, not UTF-8, no entry, or **any entry that folds to nothing**
+  (`len(filterWords(e)) == 0`; a Hangul filler is a letter and still folds to nothing). The error
+  names the variable and the reason, and for an entry its line number. Never the value. On
+  Railway the new deployment stops and the old one keeps serving. It never falls back.
+- **Unset in prod: refuse.** As `requireProd` (`config.go:413`): a missing setting must not start
+  a service that looks healthy with a weaker feature. A normal promotion costs no downtime: the
+  deploy fails before migrating and the old deployment serves on. It is not free in one case: a
+  container that restarts after the variable was deleted with `--skip-deploys` cannot start, as
+  with every required variable today. The runbook says how to restore the last value (below).
+  Rejected: start on the built-in list and turn `/readyz` red; the filter would be weak until
+  someone reads the alert.
+- **No fallback after `Load`.** `Config.BlockedWords` is always filled by `Load`. `comments.New`
+  takes the list as an argument and embeds nothing; an empty list is a start error, raised in
+  `app.Start` before the database is opened. Test fixtures that build a `Config` by hand
+  (`flowtest`) set `BlockedWords` themselves.
+- **What says which list runs.** `comments.New` logs one line from the list it compiled:
+  `word list: source=env entries=250 sha256=<first 12 hex>` (`env`, `builtin`, or `default` for
+  unset in dev). `check-config` prints the same line after `config ok`. The hash covers the
+  entries joined by line feeds. Never a word. Not on `/readyz`: it is public.
+- **Operator command: `plain-server words encode < list.txt`.** Dispatched in `run()` before
+  `command()`, so it reads no configuration and opens no database. It prints the value on stdout
+  and the count and hash on stderr. It refuses a list that fails the loader or the lint (two
+  entries equal once folded; one of the 13 innocent sentences refused). A failure names a line
+  number, never a word. The 13 sentences live in `wordlist`, shared with the unit test, which
+  still runs them against the built-in list.
+- **Probing costs something (new, small).** Today the word check runs before every posting limit
+  (`comments/write.go:179`, limits from `:203`), so a refused post costs nothing and anyone can
+  test a dictionary at full speed. A private list is worth little while that holds. So: each
+  `blocked_text` refusal counts in `comment_blocked`, per account, committed outside the post's
+  transaction (as `auth`'s failure counters). Past 10 in a day, posting answers the usual 429
+  until the next day. The number stays public: a 429 shows it. A person rarely trips the filter
+  10 times a day; the app already handles this 429.
+- **Built-in list** (public, after step c): about 25 entries, a subset of today's file, so
+  `NOTICE.txt` stays true and dev, tests, CI and a self-hoster have a working filter.
+- **Documents:** `docs/messages-prod-deploy.md` §2 and `server/.env.example` gain the variable and
+  `builtin`.
+- **The private list's home:** the operator repository (section 4), `tuning/blocked-words.txt`.
+  Its history is the record of every value. `scripts/set-words.sh` first encodes into a shell
+  variable and stops on any error or an empty result; only then it runs
+  `railway variable set PLAIN_BLOCKED_WORDS --stdin --skip-deploys -s plain-server -e production`.
+  A pipe from the encoder straight into Railway is never used: a failed encoder would set an
+  empty value. Back out: check out the previous commit of the list and run the script again.
 
 ## 3. Rollout
 
@@ -103,91 +113,110 @@ happens.
 
 | Step | Action | Proof | Back out |
 |---|---|---|---|
-| a | Set `PLAIN_BLOCKED_WORDS` on production to **today's list**: `words encode < server/internal/comments/blocked-words.txt`, piped to `railway variable set --stdin --skip-deploys`. The running build ignores it | `railway run … check-config` from the new branch prints `source=env entries=249` and the hash that `words encode` printed | Delete the variable |
-| b | Promote the build that reads the variable. It still embeds the full list, and prod requires the variable | The start log line: `source=env entries=249`, the same hash. The lead posts one listed word on production (refused, `blocked_text`) and one clean comment (accepted) | A deploy that fails at config: fix the variable, redeploy. The old build never stopped. After a good deploy: fix forward (§9). This change adds no migration |
-| c | Only after b is proven: a commit swaps the embedded file for the small built-in list and updates the tests and documents. Promote it | The same log line, unchanged: production never read the embedded file | Revert the commit |
-| d | Change the private list (below) | A new hash in the log; one new entry refused live | Set the old value again |
+| 0 | `git diff origin/server-prod origin/dev -- server/internal/comments/blocked-words.txt` is empty. Commit that file to `plain-ops/tuning/`, **plus one canary entry**: a made-up token no list holds | Count 250 | — |
+| a | `set-words.sh` sets the variable on production, without a deploy. The running build ignores it | `railway run -e production -s plain-server -- go run ./cmd/plain-server check-config` from the new branch: `source=env entries=250` and the hash `words encode` printed | Delete the variable, with `--skip-deploys` |
+| b | Promote the build that reads the variable. It still embeds the full 249 | The start log: `source=env entries=250`, the same hash. Live, by the lead: the **canary** is refused (`blocked_text`): only the variable holds it, so this proves the variable is enforced. One listed word is refused. One clean comment is accepted, then deleted | A deploy that fails at config: fix the variable, redeploy; the old deployment never stopped. After a good deploy: fix forward (§9). This change adds no migration |
+| c | After b is proven: a commit swaps the embedded file for the small built-in list. Promote | The same log line. Live: the canary and one word that is in the private list and **not** in the built-in list are both refused | Revert the commit |
+| d | Change the private list: remove the canary, add entries (below) | A new hash in the log; one new entry refused live | The previous commit of the list, `set-words.sh` |
 
-**Stated plainly:** git history and every existing fork keep today's 249 entries forever. Step c
-hides nothing that is already out. The value is in what changes after it. So step d matters:
-soon after c, extend the private list (entries the public file never had: current spam phrases,
-variants seen in reports), and keep adding from reports. Rewriting history is not worth it: it
-would break every clone and lane, and the forks keep the list anyway.
+**Stated plainly:** git history and every fork keep today's 249 entries forever. Step c hides
+nothing that is already out; it only stops the tip from carrying the list. The value is in what
+changes afterwards, so step d matters: soon after, add entries the public file never had
+(spam phrases, variants seen in reports), and keep adding from reports. Rewriting history is not
+worth it: it breaks every clone and lane, and the forks keep the list anyway.
 
 ## 4. Review bot and review tooling: a private repository
 
-**One new private repository, `plain-ops`**, apart from `plain-mod`. `plain-mod` is a Rust app
-with its own release and install line; scripts, a Go overlay and runbooks do not belong in that
-release. `plain-ops` holds:
+**One new private repository, `plain-ops`**, apart from `plain-mod` (a Rust app with its own
+release and install line). It holds:
 
-- `review/`: `review.go`, `review_e2e_test.go`, the review flag and the `team` voice (the overlay
-  below);
-- `scripts/`: `review-account.sh`, `review-bot-status.sh`, `launchagent.sh` (review only; the
-  same label `com.plainbrowser.plain-review-friend`, binary path, log and state as today),
-  `build-bot.sh`, `test.sh`, `set-words.sh`;
-- `docs/`: the four runbook sections of `app-review-guide.md`;
-- `tuning/blocked-words.txt`: the private list.
+- `review/`: the review-mode Go files and their tests (the overlay below);
+- `scripts/`: `review-account.sh`, `review-bot-status.sh`, `launchagent.sh`, `build-bot.sh`,
+  `test.sh`, `set-words.sh`;
+- `docs/`: the operator runbook;
+- `tuning/blocked-words.txt`.
 
-No GitHub Actions. `scripts/test.sh` runs the bot's tests on a test Mac. License: the owner's own
-code, unpublished, as `plain-mod`.
+No GitHub Actions; `scripts/test.sh` runs on a test Mac. License: the owner's own code,
+unpublished, as `plain-mod`.
 
-**The split of `tools/plain-friends`.** The engine (protocol client, stream, state) must stay
-public: `TestE2E` and the dev friends use it. Review mode is about 400 lines on top. Three ways:
+**The split of `tools/plain-friends`.** The engine (protocol client, stream, state) stays
+public: `TestE2E` and the dev friends use it. Review mode is about 400 lines on top. Options:
+a full **copy** in `plain-ops` (every protocol fix made twice; the `messages` lane changes it
+often); a **library** (renames the public package, moves its command, exports about 15 methods
+for one user); or an **overlay**, recommended:
 
-1. **Overlay (recommended).** Public `plain-friends` replaces its `cfg.Review != nil` branches
-   with a small set of unexported hooks, nil for the test friends: sign-in, "answer only this
-   account", "never accept requests", a tick, plain answers only. `plain-ops/review/*.go` are
-   `package main` files that set the hooks and add the `-review` flag in `init`.
-   `build-bot.sh` exports `tools/plain-friends` from the public repository at a pinned commit
-   (`git archive`, the commit in `PUBLIC_SHA`), copies the overlay files in, and runs
-   `go vet`, `go test` and `go build`. One source for the protocol; a bot fix made in public
-   arrives by moving `PUBLIC_SHA`; nothing in public names App Review.
-2. **A copy.** `plain-ops` holds a full copy of the tool. Simplest today, but the `messages` lane
-   changes the protocol often, and every fix would be made twice.
-3. **A library.** The engine becomes an importable package with exported hooks. Standard Go, but
-   it renames the public package, moves its command, and exports about 15 methods for one user.
+- Public `plain-friends` gets a `Hooks` struct on `Config` (zero for the test friends) in place
+  of every `cfg.Review != nil` branch: sign-in; "is this sender answered"; "accept requests";
+  "plain answers only" (`brain.go:68,102,113,178`, `receive.go:62`); a tick (`stream.go:168`).
+  `Friend` gets one `mode any` field for a mode's own state, per friend, never a global. `main.go`
+  gets two registration lists: extra flags, and a step after `flag.Parse` that may set the
+  server, state directory, names and hooks and lift the production guard (`main.go:99-110`).
+  `talk.go`'s voices become a map a mode can add to.
+- `plain-ops/review/*.go` are `package main` files. Their `init` only registers the `-review`
+  flag and the after-parse step. Hooks are set on that run's `Config`, so tests stay isolated.
+- `State` keeps `Welcomed` and `CommentsSeeded` under the same JSON names, so a rebuilt bot does
+  not greet or seed twice.
+- **A public test keeps the hooks alive:** it drives every hook with fakes and round-trips a
+  state file with both fields. Without it a public refactor could break the private build
+  unseen.
+- `build-bot.sh` and `test.sh` export, at the commit in `PUBLIC_SHA` and with the same layout,
+  `tools/plain-friends`, `docs/messages-fixtures` (`proto/conformance_test.go:22` reads it) and
+  `server/` (for the local server), copy the overlay in, and run `go vet ./...`,
+  `go test ./...` and `go build`.
+- **Private tests:** the flag sets the production server, the state directory and the one
+  friend, and an explicit `-server` wins; `TestReviewE2E` against a local server with made-up
+  codes, where the stranger check is required, not optional, the DM is `accepted`, a request is
+  never accepted, and the seeded reply is counted; a restart with the saved state greets and
+  seeds nothing.
 
-The bot's state file keeps the fields `Welcomed` and `CommentsSeeded` under the same JSON names
-in the public `State` (as a generic `Extra` would lose them), so a rebuilt bot does not greet or
-seed twice.
+**Scripts in `plain-ops`.** `review-bot-status.sh` streams `plain-ops/scripts/launchagent.sh`.
+That script keeps today's interface, **including `--review` and the `-review` argument in the
+plist and in `new-device`**: the installed binary and a rolled-back one need it, and without it
+the agent would start the dev friends. Host aliases (`mac2`) resolve through the public
+repository's `scripts/lib/plain-remote.zsh`, found by `PLAIN_REPO` (default `~/plainbrowser`); an
+alias that does not resolve is an error, never a silent `ssh mac2`. `install` keeps the replaced
+binary under a dated name (the last 3; nothing to keep on a first install); `rollback` stops the
+agent, restores a named one and starts it.
 
-**What stays public and why.** `auth/review.go`, `ops/review.go` and the `PLAIN_REVIEW_*`
-settings: they are a sign-in path in the server, and the claim "check the code" must cover it.
-The handles `@plain.review` and `@plain.team` are visible in the app. The App Review checklist
-of `app-review-guide.md` (guidelines, risks, gaps, sources) stays; it gets a short paragraph on
-how the review sign-in works on the server and one line saying the operator runbook is kept
-privately. Sensitive, and moving: production's state, where the bot runs, the Keychain item
-names, the rotation and lockout steps.
+**What stays public and why.** `auth/review.go`, `ops/review.go`, the `PLAIN_REVIEW_*` settings
+and their tests: a sign-in path, which "check the code" must cover. The handles are visible in
+the app. `app-review-guide.md` keeps its checklist, how the review sign-in works on the server,
+and the notes on the server's own tests (`TestReview…`, `TestReviewSignIns`). What moves is the
+operator's part: production's current state, where the bot runs, the Keychain item names, the
+rotation and lockout steps. The same facts elsewhere move too: `docs/app-store-submission.md`
+states production's state (`:98-105`, "no moderator"); the lead decides whether that whole
+document moves. After P2 this design's section 4 moves to `plain-ops` as well.
 
-**The running bot keeps working.** The binary on test Mac 2 is installed in `~/.local/bin` and
-its LaunchAgent names only that path. Moving source touches neither. **Do not reinstall it
-while the app is in App Review.** `plain-ops/docs` carries the new commands: install
-(`scripts/build-bot.sh`, then `scripts/launchagent.sh install`), and rollback (the install keeps
-the replaced binary as `plain-review-friend.prev`; `launchagent.sh rollback` puts it back; the
-last public commit with review mode is recorded in the README, to rebuild from it).
+**The running bot keeps working.** Its binary and LaunchAgent on the test Mac do not depend on
+the source. **Do not reinstall it while the app is in App Review.**
 
-**Order.** P1, public: the hooks, with review mode still in the tree and using them; tests pass
-unchanged. Then `plain-ops` is prepared from P1 and its `test.sh` passes, including
-`TestReviewE2E` against a local server. Only then P2, public: remove `review.go`, its test, the
-scripts, the `--review` branch and the runbook sections, and fix every reference:
-`docs/app-store-submission.md:231-232,510,536-538,583-584`, `docs/messages-prod-deploy.md:70`,
-`server/.env.example:80-81`, `server/internal/ops/review.go:13,28,238`,
-`tools/plain-friends/fatal.go:92`, `main.go:147,154`, `stream.go:552,560`, `identity.go:20`.
-Old entries of `docs/decisions.md` stay as written; a new entry records the move.
+**Order.** P1, public: the hooks, with review mode still in the tree and using them; the hook
+test; all tests pass. Then `plain-ops` is prepared from P1 and its `test.sh` passes; status and
+`bot-keychain` routing are smoke-tested from `plain-ops` (read-only `health`). Only then P2,
+public: remove review mode, the two scripts, the `--review` branch and the runbook sections, and
+fix every reference: `docs/app-store-submission.md:231-232,510,536-541,583-584`,
+`docs/messages-prod-deploy.md:70`, `server/.env.example:80-81`,
+`server/internal/ops/review.go:13,28,238`, `tools/plain-friends/state.go:97-98`,
+`identity.go:20`, `main.go:109`. The friends' recovery messages (`main.go:147,154`,
+`fatal.go:92`, `stream.go:552,560`) point at `tools/plain-friends/launchagent.sh`, which the dev
+friends still use. Old entries of `docs/decisions.md` stay as written; a new entry records the
+move.
 
 ## 5. What breaks if this is done wrong, and the test for each
 
 | Failure | Test |
 |---|---|
-| The filter fails open: an empty or unparsed list starts | Config tests: every malformed value is an error; a list with no entry is an error. `comments.New` with an empty filter in prod is a start error |
-| The deploy refuses to start | The order a, then b. `check-config` against production's variables before the promote (deploy checklist step 5, required for this promotion). A config failure stops before migrating; the old build serves |
-| Production silently runs the small list | prod requires the variable; the start log names the source; step b's live refusal |
-| A word leaks into a log, an error or the CLI | Tests capture the log and every error for made-up entries and assert none appears |
-| The test friends lose a dependency | Public `tools/plain-friends`: `go vet ./... && go test ./...` after P1 and after P2; `TestE2E` against `with-local-server.sh`; `plain-server testers` flow tests |
-| The review bot stops building | `plain-ops/scripts/test.sh` at the pinned commit: build, unit tests, `TestReviewE2E` |
-| The bot greets or seeds twice after a rebuild | A state test: a state file written by today's binary loads with `Welcomed` and `CommentsSeeded` set |
-| Documents or scripts point at moved files | After P2: `git grep -nE 'review-account|review-bot-status|launchagent.sh --review|plain-friends -review|blocked-words.txt'` over `scripts/`, `docs/`, `.github/`, `server/`, `tools/` shows only `docs/decisions.md` history and this file. `.github/` has no reference today; `scripts/testflight.sh` and the release scripts have none; `build/lane-rules.md` has none |
-| CI | `ci.yml`'s server job runs `go vet` and `server/scripts/test.sh`: it must pass with no variable set (dev, built-in list) |
+| The filter fails open | `wordlist` tests: each malformed value is an error (bad base64, bad gzip, cut gzip, a bomb under 64 KiB that expands past 256 KiB, bad UTF-8, a byte-order mark, no entry, a list with one valid and one Hangul-filler entry, each limit). An empty list given to `app.Start` is an error and the database is never opened |
+| The variable is parsed but not enforced | A flow test through `config.Load` and the app: a made-up word only in the variable is refused; a built-in word absent from the variable is accepted (replace, not merge). Rollout: the canary |
+| The deploy refuses to start | Config tests: unset in dev, unset in prod (the error names `builtin`), `builtin` in prod. The order 0, a, b. `check-config` against production before the promote, required for this promotion |
+| A word leaks | Tests capture the log, every error, `check-config` and `words encode` output for made-up entries: none appears |
+| `words encode` | Round trip with `config.Load`; runs with no environment and no database; refuses folded duplicates and an innocent-sentence hit; exit codes |
+| `set-words.sh` sets an empty value | A test with a stub `railway` on `PATH`: a failing encoder never calls it |
+| Probing limit | Flow test: 10 refusals, then 429 for a clean post too; a refused post's counter survives its rolled-back transaction; clean posts never count |
+| The test friends lose a dependency | Public `tools/plain-friends`: `go vet ./... && go test ./...` after P1 and after P2; the hook test; `TestE2E` against `with-local-server.sh` |
+| The review bot stops building or misbehaves | `plain-ops/scripts/test.sh` (section 4, "Private tests") |
+| Documents or scripts point at moved things | After P2, `git grep -nE 'review-account|review-bot-status|-review\b|review mode|plain-review-|Keeping Plain Team up|The review accounts'` over `scripts/`, `docs/`, `.github/`, `server/`, `tools/` shows only `docs/decisions.md` history, the server's own review sign-in, and this file. Separately, a search for the moved facts ("no moderator", the bot's host). `.github/`, `scripts/testflight.sh`, the release scripts and `build/lane-rules.md` have no reference today |
+| CI | The server job (`go vet`, `server/scripts/test.sh`) passes with no variable set |
 
 ## 6. Privacy policy and terms
 
@@ -197,13 +226,24 @@ list. `privacy.md` does not mention the list, the bot or the review accounts.
 
 ## 7. Decisions for the lead and the owner
 
-1. **No threshold moves** (recommended): none exists that hiding would protect. Confirm, or
-   name a value to move anyway.
-2. **prod requires `PLAIN_BLOCKED_WORDS`** (recommended), against "start on the built-in list
-   and alert".
-3. **`PLAIN_BLOCKED_HOSTS`** as an optional variable now (recommended), or later.
-4. **The built-in list's entries** (about 25): the lead picks.
+1. **No threshold moves** (recommended): none exists that hiding would protect.
+2. **prod requires `PLAIN_BLOCKED_WORDS`** (recommended; both reviewers agree), against "start
+   on the built-in list and alert".
+3. **The probing limit**, 10 `blocked_text` refusals a day (recommended): without it the private
+   list can be read out with a dictionary in minutes.
+4. **Step c**: shrink the public list to about 25 entries (the owner's decision as given), or keep
+   the 249 as a frozen public default (Codex): equal secrecy, since history keeps them, and dev
+   and self-hosters keep today's filter. If c: the lead picks the entries.
 5. **`plain-ops`** as a new private repository (recommended), against reusing `plain-mod`.
 6. **Overlay** for the bot (recommended), against a copy or a library.
-7. **Extend the private list soon after step c** (recommended): without it the move protects
-   nothing.
+7. **Step d soon after** (recommended): without new private entries the move protects nothing.
+8. **`docs/app-store-submission.md`**: move its production-state parts, or the whole document.
+
+## 8. Reviews
+
+Round 1 (2026-12-09), Codex and Neon, 9 blocking findings each, mostly the same. All taken:
+validation by the matcher's own folding in a leaf package; no check after migrations; hosts
+deferred; the canary for the equality proof; no pipe into Railway; fixtures and `server/` in the
+export; scripts rewired; hooks per `Config` with a public test; `words` dispatched without
+configuration; limits on the gzip; free probing (Codex), answered by the probing limit. Not
+taken as given: Codex's "keep the 249 public" is decision 4.

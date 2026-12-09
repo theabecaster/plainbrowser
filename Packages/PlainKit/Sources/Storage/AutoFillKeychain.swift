@@ -15,15 +15,19 @@ protocol AutoFillKeychain: Sendable {
 }
 
 /// What a moved copy carries in `kSecAttrGeneric` (which iCloud Keychain syncs and earlier builds
-/// never touch): a hash of the data it was given, and the old copy's creation date. A copy whose
-/// data still hashes to its mark was never edited since the move; one that doesn't was. The date
-/// keeps the list's order (the Keychain's own dates are in whole seconds and restart at the move).
+/// never touch): a hash of the data it was given, the old copy's last change, and the item's
+/// first-saved date. A copy whose data still hashes to its mark was never edited since the move,
+/// and its edit time is the old copy's, not the move's. A save in this build drops the hash and
+/// the edit time and keeps the date, which keeps the list's order (the Keychain's own dates are
+/// whole seconds and restart at the move).
 struct AutoFillMoveMark: Codable, Sendable, Equatable {
-    var hash: Data
+    var hash: Data?
+    var modified: Double?
     var created: Double
 
-    init(data: Data, created: Date) {
+    init(data: Data, modified: Date, created: Date) {
         hash = Data(SHA256.hash(data: data))
+        self.modified = modified.timeIntervalSince1970
         self.created = created.timeIntervalSince1970
     }
 
@@ -34,7 +38,18 @@ struct AutoFillMoveMark: Codable, Sendable, Equatable {
 
     var encoded: Data { (try? JSONEncoder().encode(self)) ?? Data() }
 
-    func matches(_ data: Data?) -> Bool { data.map { Data(SHA256.hash(data: $0)) == hash } ?? false }
+    /// The mark after a save in this build: the first-saved date only.
+    var edited: AutoFillMoveMark {
+        var mark = self
+        mark.hash = nil
+        mark.modified = nil
+        return mark
+    }
+
+    func matches(_ data: Data?) -> Bool {
+        guard let hash, let data else { return false }
+        return Data(SHA256.hash(data: data)) == hash
+    }
 }
 
 /// One AutoFill item as the Keychain lists it: which group it is in, and (for items without an
@@ -79,16 +94,21 @@ struct AutoFillKeychainRow: Sendable, Equatable {
     /// against the others:
     /// - Among the others, the one changed last.
     /// - Same data: the app's copy.
-    /// - The app's copy is a moved copy nobody edited since (its data matches its mark): the other
-    ///   one. Its data differs, so it changed after the move or reached this phone after it (an
-    ///   earlier build on another device edited it); the move's own date says nothing about edits.
-    /// - Both were edited: the one changed last; a tie goes to the app's copy.
+    /// - Otherwise the one changed last. A moved copy nobody edited since (its data matches its
+    ///   mark) counts as changed when its source was, not at the move: an edit an earlier build
+    ///   made before the move that reaches this phone after it still wins, and an older copy
+    ///   left behind never does. Dates are whole seconds; a tie with a moved copy goes to the
+    ///   other copy (an edit in the same second as the copy that was moved), any other tie to
+    ///   the app's copy.
     /// Copies with no data (cards, listed by attributes) leave the app's copy in place.
     static func winner(mine: AutoFillKeychainRow?, others: [AutoFillKeychainRow]) -> AutoFillKeychainRow? {
         let other = others.max { $0.modified < $1.modified }
         guard let mine else { return other }
         guard let other, let theirs = other.data, let ours = mine.data, theirs != ours else { return mine }
-        if mine.mark?.matches(ours) == true { return other }
+        if let mark = mine.mark, mark.matches(ours) {
+            let moved = mark.modified.map { Date(timeIntervalSince1970: $0) } ?? .distantPast
+            return other.modified >= moved ? other : mine
+        }
         return other.modified > mine.modified ? other : mine
     }
 

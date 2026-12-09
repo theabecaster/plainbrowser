@@ -210,6 +210,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         var failed = 0
         /// A pass is waiting on the queue.
         var scheduled = false
+        /// Passes this launch that found the phone locked.
+        var lockedWaits = 0
     }
 
     enum MoveResult { case done, locked, failed }
@@ -287,7 +289,10 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     /// since launch) starts a move right after this call.
     private func all(_ item: AutoFillKeychainItem) throws -> [(account: String, data: Data)] {
         let rows = try rows(item, data: true)
-        if let appGroup, rows.contains(where: { $0.group != appGroup && inScope($0.account) }) { moveSoon() }
+        if let appGroup, moves.withLock({ $0.done }),
+           rows.contains(where: { $0.group != nil && $0.group != appGroup && inScope($0.account) }) {
+            moveSoon()
+        }
         return AutoFillKeychainRow.current(rows, appGroup: appGroup).compactMap { row in
             row.data.map { (row.account, $0) }
         }
@@ -308,18 +313,37 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             } else {
                 _ = keychain.delete(item.query(account: account))
             }
-        } else {
-            attributes[kSecAttrAccessible] = item.accessible
-            let status = keychain.update(item.query(account: account, group: appGroup), attributes)
-            if status != errSecItemNotFound {
-                try Self.check(status)
-                dropOtherCopies(item, account: account)
-                return
+            let add = item.query(account: account, group: appGroup).merging(attributes) { _, new in new }
+            try Self.check(keychain.add(add))
+            dropOtherCopies(item, account: account)
+            return
+        }
+        attributes[kSecAttrAccessible] = item.accessible
+        // The copies outside the app's group as they are now: each goes after the write only if
+        // it still holds this, so an edit iCloud Keychain brings meanwhile is compared, not lost.
+        var outside: [AutoFillKeychainRow] = []
+        if let appGroup {
+            do {
+                let copies = try rows(item, account: account, data: true)
+                outside = copies.filter { $0.group != nil && $0.group != appGroup }
+                // A save here is an edit: the move mark keeps only the first-saved date.
+                if let mark = copies.first(where: { $0.group == appGroup })?.mark { attributes[kSecAttrGeneric] = mark.edited.encoded }
+            } catch {
+                moveSoon()
             }
         }
-        let add = item.query(account: account, group: appGroup).merging(attributes) { _, new in new }
-        try Self.check(keychain.add(add))
-        dropOtherCopies(item, account: account)
+        var status = keychain.update(item.query(account: account, group: appGroup), attributes)
+        if status == errSecItemNotFound {
+            attributes.removeValue(forKey: kSecAttrGeneric)
+            status = keychain.add(item.query(account: account, group: appGroup).merging(attributes) { _, new in new })
+        }
+        try Self.check(status)
+        for old in outside {
+            let deleted = deleteIfUnchanged(item, old)
+            guard deleted != errSecSuccess, deleted != errSecItemNotFound else { continue }
+            if deleted != errSecDuplicateItem { Self.note("autofill.dropOldCopy", deleted) }
+            moveSoon()
+        }
     }
 
     static func userPresence(_ item: AutoFillKeychainItem) throws -> SecAccessControl {
@@ -330,9 +354,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         return control
     }
 
-    /// Deletes the copies of an account outside the app's own group, after a write put the current
-    /// one there (by attributes: never asks). A copy that stays is never shown over the one just
-    /// written (that one is edited and newer) and goes at the next move.
+    /// Deletes a card's copies outside the app's own group, after the app's group got one (by
+    /// attributes: never asks). Cards never sync, so nothing can change them meanwhile.
     private func dropOtherCopies(_ item: AutoFillKeychainItem, account: String) {
         guard let appGroup else { return }
         let copies: [AutoFillKeychainRow]
@@ -425,7 +448,7 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             let account = id.uuidString
             // Which groups hold it, from its attributes alone (no ask): the app's own copy is read
             // if there is one, so the user is asked once, for the copy that stays.
-            let groups = appGroup == nil ? [] : ((try? rows(.card, account: account, data: false)) ?? []).compactMap(\.group)
+            let groups = appGroup == nil ? [] : try rows(.card, account: account, data: false).compactMap(\.group)
             let context = LAContext()
             context.localizedReason = reason
             context.interactionNotAllowed = !asks
@@ -474,17 +497,20 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             return !state.scheduled
         }) else { return }
         let seconds = Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
-        queue.asyncAfter(deadline: .now() + seconds) { [self] in
-            moves.withLock { $0.scheduled = false }
-            moveIfNeeded()
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.moves.withLock { $0.scheduled = false }
+            self?.moveIfNeeded()
         }
     }
 
     /// A copy was seen outside the app's group, or a write could not remove one: move again right
     /// after the current call.
     private func moveSoon() {
-        moves.withLock { $0.done = false }
-        moveLater(after: .zero)
+        let tries = moves.withLock { state in
+            state.done = false
+            return state.failed
+        }
+        if tries < FixedChoices.autoFillMoveTries { moveLater(after: .zero) }
     }
 
     /// On the store's queue, before an AutoFill call and when one is scheduled, until a pass
@@ -495,9 +521,16 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         let interval = Signposts.signposter.beginInterval(Signposts.autoFillStore, "move")
         defer { Signposts.signposter.endInterval(Signposts.autoFillStore, interval) }
         switch moveItems() {
-        case .done: moves.withLock { $0.done = true }
+        case .done: moves.withLock { $0.done = true; $0.lockedWaits = 0 }
         case .failed: moves.withLock { $0.failed += 1 }
-        case .locked: moveLater(after: FixedChoices.autoFillMoveDelay)
+        case .locked:
+            // Waits twice as long each time (10 s, 20 s, … up to about 10 minutes); an AutoFill
+            // call tries at once anyway.
+            let waits = moves.withLock { state in
+                defer { state.lockedWaits += 1 }
+                return state.lockedWaits
+            }
+            moveLater(after: FixedChoices.autoFillMoveDelay * (1 << min(waits, 6)))
         }
     }
 
@@ -592,9 +625,14 @@ public final class KeychainAutoFillStore: AutoFillStoring {
     ) -> OSStatus {
         guard let appGroup else { return errSecSuccess }
         let accessible = winner.accessible ?? item.accessible as String
-        let mark = AutoFillMoveMark(data: data, created: firstSaved).encoded
+        let mark = AutoFillMoveMark(data: data, modified: winner.modified, created: firstSaved).encoded
         if let mine {
-            let now = (try? rows(item, account: mine.account, group: appGroup, data: true))?.first
+            let now: AutoFillKeychainRow?
+            do {
+                now = try rows(item, account: mine.account, group: appGroup, data: true).first
+            } catch {
+                return Self.status(error)
+            }
             guard now?.data == mine.data else { return errSecDuplicateItem }
             return keychain.update(
                 item.query(account: mine.account, group: appGroup),
@@ -640,7 +678,10 @@ public final class KeychainAutoFillStore: AutoFillStoring {
             return
         }
         let deleted = keychain.delete(AutoFillKeychainItem.card.query(account: account, group: group))
-        if deleted != errSecSuccess, deleted != errSecItemNotFound { Self.note("autofill.move.delete", deleted) }
+        if deleted != errSecSuccess, deleted != errSecItemNotFound {
+            Self.note("autofill.move.delete", deleted)
+            moveSoon()
+        }
     }
 
     #if DEBUG

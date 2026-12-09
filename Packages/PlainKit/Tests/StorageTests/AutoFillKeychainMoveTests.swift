@@ -36,7 +36,7 @@ final class FakeKeychain: Sendable {
         /// Seconds each write moves the clock: 0 for writes within one second (the Keychain's
         /// dates are in whole seconds).
         var tick: TimeInterval = 1
-        /// A locked phone: `WhenUnlocked` items can't be read or written.
+        /// A locked phone: items can be listed by attributes, not read or written.
         var locked = false
         /// Runs before each call, by name ("copy", "add", "update", "delete"): what iCloud
         /// Keychain does meanwhile.
@@ -74,10 +74,11 @@ final class FakeKeychain: Sendable {
             keychain.state.withLock { state in
                 state.calls.append("copy")
                 state.meanwhile?("copy", &state)
-                if state.locked { return (errSecInteractionNotAllowed, nil) }
                 let found = state.items.filter { matches($0, query) }
                 guard !found.isEmpty else { return (errSecItemNotFound, nil) }
                 let wantsData = query[kSecReturnData] as? Bool == true
+                // Locked (after the first unlock): attributes still list, data does not.
+                if state.locked, wantsData { return (errSecInteractionNotAllowed, nil) }
                 let all = (query[kSecMatchLimit] as? String) == (kSecMatchLimitAll as String)
                 let picked = all ? found : [found[0]]
                 if wantsData, picked.contains(where: \.guarded) {
@@ -167,8 +168,11 @@ final class FakeKeychain: Sendable {
 struct AutoFillKeychainMoveTests {
     static let shared = "TEAM123456.com.example.plain.shared"
     static let app = "TEAM123456.com.example.plain"
-    /// The app: `keychain-access-groups` first (so the shared group is the default), then its id.
-    static let appGroups = [shared, app]
+    /// An App Group, which iOS also counts as a Keychain group of the app and its extensions.
+    static let container = "group.com.example.plain"
+    /// The app: `keychain-access-groups` first (so the shared group is the default), then its id,
+    /// then its App Group.
+    static let appGroups = [shared, app, container]
     /// The Share and notification extensions: the shared group and their own ids.
     static let shareGroups = [shared, "TEAM123456.com.example.plain.share"]
 
@@ -422,7 +426,8 @@ struct AutoFillKeychainMoveTests {
         // old version, and the move is cut short before the old copy goes. Then the edit arrives,
         // dated before the move.
         try await oldBuild.save(address)
-        let editedAt = try #require(keychain.items.first).modified + 0.5
+        // Whole seconds, as the Keychain keeps them: the same second as the copy that moved.
+        let editedAt = try #require(keychain.items.first).modified
         keychain.set { $0.failDelete = errSecIO }
         let store = store()
         await store.move()
@@ -553,6 +558,104 @@ struct AutoFillKeychainMoveTests {
         _ = try await store.addresses()
         #expect(keychain.items.first { $0.account == address.id.uuidString }?.group == Self.app)
         #expect(keychain.items.first { $0.account == other.id.uuidString }?.group == Self.shared)
+    }
+
+    @Test func anOlderCopyLeftBehindNeverReplacesTheNewerMovedOne() async throws {
+        // Two copies outside: the newer one moved, the older one's delete didn't go through.
+        var older = address
+        older.city = "Older"
+        try await oldBuild.save(address)
+        let newer = try #require(keychain.items.first)
+        keychain.set { state in
+            let at = state.items.firstIndex { $0.account == newer.account }!
+            state.items[at].group = Self.container
+        }
+        let store = store()
+        await store.move()
+        #expect(groups(.address) == [Self.app])
+        let encoded = try JSONEncoder().encode(older)
+        keychain.set { state in
+            var stale = newer
+            stale.group = Self.shared
+            stale.data = encoded
+            stale.modified = newer.modified - 10
+            state.items.append(stale)
+        }
+        #expect(try await store.addresses() == [address])
+        await store.move()
+        #expect(groups(.address) == [Self.app])
+        #expect(try await store.addresses() == [address])
+    }
+
+    @Test func anEditSavedBackToTheMovedDataStillBeatsAnOlderCopy() async throws {
+        try await oldBuild.save(address)
+        let store = store()
+        await store.move()
+        var edited = address
+        edited.city = "London"
+        try await store.save(edited)
+        try await store.save(address)
+        // An older copy turns up outside (an earlier build on another device, offline).
+        var stale = address
+        stale.city = "Stale"
+        let encoded = try JSONEncoder().encode(stale)
+        keychain.set { state in
+            var old = state.items.first { $0.group == Self.app }!
+            old.group = Self.shared
+            old.data = encoded
+            old.modified = old.modified - 10
+            old.generic = nil
+            state.items.append(old)
+        }
+        await store.move()
+        #expect(try await store.addresses() == [address])
+        #expect(groups(.address) == [Self.app])
+    }
+
+    @Test func aSaveNeverDeletesAnEditThatArrivesDuringIt() async throws {
+        try await oldBuild.save(address)
+        let store = store()
+        await store.move()
+        // A copy left outside (a delete that didn't go through), found after the pass finished.
+        keychain.set { state in
+            var left = state.items.first { $0.group == Self.app }!
+            left.group = Self.shared
+            left.generic = nil
+            state.items.append(left)
+        }
+        var mine = address
+        mine.city = "Mine"
+        var theirs = address
+        theirs.city = "Theirs"
+        let encoded = try JSONEncoder().encode(theirs)
+        // While this phone saves, iCloud Keychain brings a later edit into the old copy.
+        keychain.set { state in
+            state.meanwhile = { name, state in
+                guard name == "update", let at = state.items.firstIndex(where: { $0.group == Self.shared && $0.data != encoded }) else { return }
+                state.items[at].data = encoded
+                state.items[at].modified = state.clock + 5
+            }
+        }
+        try await store.save(mine)
+        keychain.set { $0.meanwhile = nil }
+        #expect(keychain.items.contains { $0.data == encoded })
+        // The next pass compares: the later edit wins.
+        await store.move()
+        #expect(groups(.address) == [Self.app])
+        #expect(try await store.addresses() == [theirs])
+    }
+
+    @Test func aCardWhoseOldCopyCouldNotGoIsCleanedUpAtTheNextCall() async throws {
+        try await oldBuild.save(card)
+        let store = store()
+        await store.move()
+        keychain.set { $0.failDelete = errSecIO }
+        #expect(try await store.card(card.id, reason: "Fill") == card)
+        keychain.set { $0.failDelete = nil }
+        #expect(groups(.card) == [Self.app, Self.shared])
+        _ = try await store.cards()
+        #expect(groups(.card) == [Self.app])
+        #expect(keychain.asks == 1)
     }
 
     @Test func withoutATeamItemsGoWhereTheyAlwaysWent() async throws {

@@ -21,10 +21,43 @@ const (
 )
 
 // smallTalkOrder and smallTalkExtraWords are help-eval.py's SMALLTALK_ORDER
-// and SMALLTALK_EXTRA_WORDS.
+// and SMALLTALK_EXTRA_WORDS; helpStop and smallTalkFiller its STOP and
+// SMALLTALK_FILLER (copied by hand; local_test.go checks them against the
+// script).
 var smallTalkOrder = []string{"person", "who", "rough", "thanks", "hello"}
 
 const smallTalkExtraWords = 3
+
+// helpStop is help-eval.py's STOP (STOP_WORDS en | es), folded words.
+var helpStop = setOf(
+	"a", "al", "algo", "all", "also", "am", "an", "and", "any", "anymore", "are", "as", "at", "be",
+	"been", "but", "by", "can", "cant", "como", "con", "could", "cuando", "de", "del", "did", "didnt",
+	"do", "doe", "doesnt", "donde", "dont", "el", "en", "es", "esa", "ese", "esta", "este", "esto",
+	"for", "from", "get", "got", "ha", "had", "hago", "have", "hay", "he", "her", "here", "hi", "how",
+	"i", "id", "if", "im", "in", "into", "is", "isnt", "it", "itself", "ive", "just", "know", "la",
+	"las", "le", "like", "lo", "make", "mas", "me", "mi", "mine", "mis", "muy", "my", "need", "no",
+	"not", "now", "o", "of", "on", "one", "only", "or", "otra", "otro", "our", "para", "pero",
+	"plain", "please", "pls", "plz", "por", "porque", "puedo", "que", "quiero", "really", "se", "she",
+	"should", "si", "sin", "so", "some", "son", "still", "su", "sus", "take", "te", "tell", "tengo",
+	"than", "that", "the", "them", "then", "there", "these", "they", "thi", "thing", "those", "to",
+	"too", "tu", "tus", "u", "un", "una", "unas", "uno", "up", "very", "want", "was", "way", "we",
+	"were", "what", "whats", "when", "where", "which", "who", "why", "will", "with", "wont", "would",
+	"y", "ya", "you", "your",
+)
+
+// smallTalkFiller is help-eval.py's SMALLTALK_FILLER.
+var smallTalkFiller = setOf(
+	"again", "anyway", "app", "bro", "bueno", "cool", "great", "guy", "lot", "man", "much", "mucha",
+	"mucho", "ok", "okay", "otra", "there", "vale", "vez",
+)
+
+func setOf(words ...string) map[string]bool {
+	m := make(map[string]bool, len(words))
+	for _, w := range words {
+		m[w] = true
+	}
+	return m
+}
 
 // phraseFold is help-eval.py's fold(): lower case, accents off, apostrophes
 // dropped, every other non-letter-or-digit a space, and a trailing "s" off
@@ -81,7 +114,8 @@ var defaultPhrases = map[string][]string{
 	"who":    {"who are you", "what are you", "who is this", "quien eres", "que eres"},
 	"person": {"are you a real person", "are you real", "are you human", "are you a human", "are you a bot", "is this a bot",
 		"eres una persona", "eres una persona real", "eres real", "eres humano"},
-	"rough": {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
+	"rough":   {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
+	"problem": {"broken", "broke", "crash", "crashes", "not working", "doesnt work", "won't load", "blank", "bug", "no funciona", "no carga", "se cierra"},
 }
 
 // phrases returns a group's phrases in every language, folded.
@@ -122,6 +156,15 @@ func (h *Help) Classify(text string) string {
 			return LocalPassOn
 		}
 	}
+	// Small talk, as help-eval.py decide() step 3: never with a problem
+	// phrase; a group fires when one of its phrases is in the message, at
+	// most smallTalkExtraWords words lie outside its phrases, and none of
+	// those is a help word (not a stop word, not filler, and in some article).
+	for _, p := range h.phrases("problem") {
+		if len(phraseAt(words, p)) > 0 {
+			return ""
+		}
+	}
 	for _, group := range smallTalkOrder {
 		inside := make([]bool, len(words))
 		found := false
@@ -136,17 +179,52 @@ func (h *Help) Classify(text string) string {
 		if !found {
 			continue
 		}
-		outside := 0
-		for _, in := range inside {
-			if !in {
-				outside++
+		var outside []string
+		substantive := false
+		for i, in := range inside {
+			if in {
+				continue
+			}
+			w := words[i]
+			outside = append(outside, w)
+			if !helpStop[w] && !smallTalkFiller[w] && h.knowsWord(w) {
+				substantive = true
 			}
 		}
-		if outside <= smallTalkExtraWords {
+		if len(outside) <= smallTalkExtraWords && !substantive {
 			return group
 		}
 	}
 	return ""
+}
+
+// knowsWord is help-eval.py's Index.knows: the folded word is a search word
+// of some article (title, keys of every language, body.en, answer.es).
+func (h *Help) knowsWord(w string) bool {
+	if h == nil {
+		return false
+	}
+	h.vocabOnce.Do(func() {
+		h.vocab = map[string]bool{}
+		add := func(text string) {
+			for _, w := range phraseFold(text) {
+				if !helpStop[w] {
+					h.vocab[w] = true
+				}
+			}
+		}
+		for _, a := range h.Articles {
+			add(a.Title)
+			for _, keys := range a.Keys {
+				for _, k := range keys {
+					add(k)
+				}
+			}
+			add(a.Body["en"])
+			add(a.Answer["es"])
+		}
+	})
+	return h.vocab[w]
 }
 
 // matchesPhrase reports whether text holds one of a group's phrases, in any

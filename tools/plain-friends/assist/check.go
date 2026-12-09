@@ -55,6 +55,17 @@ func Check(r Reply, req Request, h *Help) Checked {
 			return Checked{Reason: "no fixed line for " + r.Kind}
 		}
 		return Checked{Send: true, Kind: r.Kind, Text: line}
+	case KindIdentity:
+		// Who it is is never left to the model: the fixed lines say it.
+		name := "who"
+		if len(req.Turns) > 0 && asksIfPerson(req.Turns[len(req.Turns)-1].Text) {
+			name = "person"
+		}
+		line := h.Line(name, req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for " + name}
+		}
+		return Checked{Send: true, Kind: KindIdentity, Text: line}
 	}
 	if !validKind(r.Kind) {
 		return Checked{Reason: "unknown kind " + r.Kind}
@@ -73,6 +84,18 @@ func Check(r Reply, req Request, h *Help) Checked {
 }
 
 func validKind(k string) bool { return contains(Kinds, k) }
+
+// asksIfPerson reports whether a question is about being a person or a bot
+// (the "person" line) rather than who this is (the "who" line).
+func asksIfPerson(q string) bool {
+	for _, w := range phraseFold(q) {
+		switch w {
+		case "person", "human", "real", "bot", "robot", "ai", "persona", "humano", "humana", "maquina":
+			return true
+		}
+	}
+	return false
+}
 
 func contains(list []string, s string) bool {
 	for _, x := range list {
@@ -93,7 +116,13 @@ var (
 
 	// Claims to be Abe or a person. A Spanish match preceded by "no " is a
 	// denial ("no soy una persona") and passes.
-	rePerson = regexp.MustCompile(`(?i)\b(i'?m|i am|this is|it'?s)\s+(abe|abraham)\b|\b(i'?m|i am)\s+(a\s+)?(real\s+)?(person|human)\b|\b(soy)\s+(abe|abraham|una\s+persona|humano|humana|una\s+persona\s+real)\b|\bhere,? (abe|abraham)\b`)
+	rePerson = regexp.MustCompile(`(?i)` +
+		`\b(i'?m|i am|this is|it'?s|here'?s|my name is|my name'?s|call me|i'?m called)\s+(abe|abraham)\b` +
+		`|\b(abe|abraham)\s+(here|speaking|writing)\b|(^|[.!?]\s*)(-|–|—)?\s*(abe|abraham)\s*[.!]?\s*$|\bsigned,?\s+(abe|abraham)\b` +
+		`|\b(i'?m|i am)\s+(a\s+)?(real\s+)?(person|human|the developer|the owner|plain'?s (developer|owner|maker|creator))\b` +
+		`|\bi\s+(made|built|created|wrote|own|develop|designed)\s+(plain|this app)\b` +
+		`|\b(soy|me llamo|aquí|aqui|habla|te escribe)\s+(abe|abraham)\b|\bsoy\s+(una\s+persona(\s+real)?|humano|humana|el\s+(desarrollador|creador|dueño))\b` +
+		`|\b(yo\s+)?(hice|creé|cree|construí)\s+plain\b`)
 	// Promises of a fix or a date.
 	rePromise = regexp.MustCompile(`(?i)\b(will be fixed|we'?ll fix|i'?ll fix|abe will fix|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(with)?in (the next|a few) (few )?(days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)\b`)
 	// A control path: steps joined by ›, or by what a model may write instead.
@@ -158,7 +187,107 @@ func TextProblem(text string, h *Help) string {
 	if name := UnknownControl(t, h); name != "" {
 		return "names a control not in the build: " + name
 	}
+	if name := UnknownNavigation(t, h); name != "" {
+		return "names a place not in the build: " + name
+	}
 	return ""
+}
+
+// navVerbs lead into a place ("Open the Secret Panel", "toca Delete
+// Account"); folded, the two-word ones joined by a space.
+var navVerbs = setOf("open", "go to", "tap", "touch", "choose", "pick", "select", "press", "turn on", "turn off",
+	"switch to", "head to", "navigate to", "find", "use", "visit", "abre", "abrir", "toca", "tocar", "ve a", "elige",
+	"selecciona", "pulsa", "activa", "desactiva", "busca", "usa")
+
+// determiners may sit between the verb and the place.
+var determiners = setOf("the", "your", "a", "an", "its", "this", "that", "el", "la", "los", "las", "tu", "tus", "un", "una", "su")
+
+// UnknownNavigation returns the first place a sentence tells the person to
+// open, tap or go to that is not a name the build has, or "". It covers what
+// a › path does not: "Open the Secret Panel in Settings." The place is the
+// run of capitalised words right after the verb (and any "the" or "your");
+// a lower-case word there ("tap the moon") is not a name and is not checked.
+func UnknownNavigation(text string, h *Help) string {
+	if h == nil {
+		return ""
+	}
+	words := strings.Fields(text)
+	for i := 0; i < len(words); i++ {
+		w := strings.ToLower(strings.Trim(words[i], namePunct))
+		n := 1
+		if i+1 < len(words) {
+			two := w + " " + strings.ToLower(strings.Trim(words[i+1], namePunct))
+			if navVerbs[two] && !strings.ContainsAny(words[i][len(words[i])-1:], namePunct) {
+				n = 2
+			}
+		}
+		if n == 1 && !navVerbs[w] {
+			continue
+		}
+		if strings.ContainsAny(words[i+n-1][len(words[i+n-1])-1:], namePunct) {
+			continue // the verb ends the clause
+		}
+		j := i + n
+		for j < len(words) && determiners[strings.ToLower(strings.Trim(words[j], namePunct))] {
+			if strings.ContainsAny(words[j][len(words[j])-1:], namePunct) {
+				break
+			}
+			j++
+		}
+		run := placeRun(words[j:])
+		if len(run) == 0 {
+			continue
+		}
+		if !h.placeKnown(run) {
+			return strings.Join(run, " ")
+		}
+	}
+	return ""
+}
+
+// placeRun is the run of capitalised words (connectors between them) at the
+// start of words, stopping at punctuation.
+func placeRun(words []string) []string {
+	var run []string
+	for k, w := range words {
+		bare := strings.Trim(w, namePunct)
+		if bare == "" {
+			break
+		}
+		if capital(bare) || (len(run) > 0 && connectors[strings.ToLower(bare)] && k+1 < len(words) && capital(strings.Trim(words[k+1], namePunct))) {
+			run = append(run, bare)
+		} else {
+			break
+		}
+		if strings.ContainsAny(w[len(w)-1:], namePunct) {
+			break
+		}
+	}
+	return run
+}
+
+// placeKnown accepts a run that is a name, or whose parts between connectors
+// are all names ("Settings and Search Engine").
+func (h *Help) placeKnown(run []string) bool {
+	if h.hasName(strings.Join(run, " ")) {
+		return true
+	}
+	var part []string
+	parts := 0
+	for _, w := range append(run, "and") {
+		if connectors[strings.ToLower(w)] {
+			if len(part) > 0 {
+				if !h.hasName(strings.Join(part, " ")) {
+					return false
+				}
+				parts++
+			}
+			part = nil
+			continue
+		}
+		part = append(part, w)
+	}
+	return parts > 1
 }
 
 // connectors may sit inside a control name ("Import from Another Browser").

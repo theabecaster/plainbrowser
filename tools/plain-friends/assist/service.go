@@ -175,8 +175,12 @@ type Service struct {
 	ans   Answerer
 	price Price
 
-	mu       sync.Mutex // serialises reservations and settles (one process, §8.1)
-	slots    chan struct{}
+	mu    sync.Mutex // serialises reservations and settles (one process, §8.1)
+	slots chan struct{}
+
+	calls    sync.Mutex
+	running  map[string]map[int]context.CancelFunc // account → in-flight provider calls
+	nextRun  int
 	dropped  map[string]int // day → over-cap drops, in memory, for Status
 	droppedM sync.Mutex
 }
@@ -191,7 +195,8 @@ func New(db *sql.DB, cfg Config, now func() time.Time) (*Service, error) {
 		now = time.Now
 	}
 	cfg.fill()
-	s := &Service{db: db, cfg: cfg, now: now, slots: make(chan struct{}, cfg.MaxConcurrent), dropped: map[string]int{}}
+	s := &Service{db: db, cfg: cfg, now: now, slots: make(chan struct{}, cfg.MaxConcurrent), dropped: map[string]int{},
+		running: map[string]map[int]context.CancelFunc{}}
 	if err := s.migrate(context.Background()); err != nil {
 		return nil, err
 	}
@@ -346,7 +351,12 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 	if !now.Before(deadline) {
 		return Outcome{}, nil
 	}
-	callID, perAttempt, err := s.reserve(ctx, q.Account, req, now)
+	// Consent is checked again right before dispatch, in the reservation's
+	// own transaction, and the call can be cancelled by a revocation or a
+	// deletion while it runs.
+	cctx, done := s.track(dctx, q.Account)
+	defer done()
+	callID, perAttempt, err := s.reserve(ctx, q, req, now)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -354,7 +364,7 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		s.drop(now)
 		return Outcome{}, nil
 	}
-	reply, callErr := s.ans.Answer(dctx, req)
+	reply, callErr := s.ans.Answer(cctx, req)
 	// Settle what the attempts used; an attempt that reported nothing keeps
 	// its worst case, and a call nothing is known about keeps all of it.
 	actual := perAttempt * MaxAttempts
@@ -376,8 +386,9 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		s.cfg.Logf("assist: reply refused by the checks: %s", category(c.Reason))
 		return Outcome{}, nil
 	}
-	if err := s.remember(ctx, q.Account, q.Epoch, q.Text, c.Text, start); err != nil {
-		return Outcome{}, err
+	stored, err := s.remember(ctx, q.Account, q.Provider, q.Epoch, q.Text, c.Text, start)
+	if err != nil || !stored {
+		return Outcome{}, err // consent withdrawn or account forgotten during the call
 	}
 	return Outcome{Send: true, Kind: c.Kind, Text: c.Text, Place: c.Place, Offer: c.Offer, Deadline: deadline}, nil
 }
@@ -409,6 +420,38 @@ func category(reason string) string {
 	return reason
 }
 
+// track registers an in-flight call for account, so cancelCalls can stop it.
+func (s *Service) track(ctx context.Context, account string) (context.Context, func()) {
+	cctx, cancel := context.WithCancel(ctx)
+	s.calls.Lock()
+	s.nextRun++
+	id := s.nextRun
+	if s.running[account] == nil {
+		s.running[account] = map[int]context.CancelFunc{}
+	}
+	s.running[account][id] = cancel
+	s.calls.Unlock()
+	return cctx, func() {
+		s.calls.Lock()
+		delete(s.running[account], id)
+		if len(s.running[account]) == 0 {
+			delete(s.running, account)
+		}
+		s.calls.Unlock()
+		cancel()
+	}
+}
+
+// cancelCalls stops account's in-flight provider calls (a revocation or a
+// deletion).
+func (s *Service) cancelCalls(account string) {
+	s.calls.Lock()
+	defer s.calls.Unlock()
+	for _, cancel := range s.running[account] {
+		cancel()
+	}
+}
+
 func (s *Service) drop(now time.Time) {
 	s.droppedM.Lock()
 	defer s.droppedM.Unlock()
@@ -422,16 +465,7 @@ func (s *Service) drop(now time.Time) {
 }
 
 func (s *Service) consented(ctx context.Context, account, provider string, epoch int64) (bool, error) {
-	var p, state string
-	var e int64
-	err := s.db.QueryRowContext(ctx, `SELECT provider, state, epoch FROM assist_consent WHERE account = ?`, account).Scan(&p, &state, &e)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return state == ConsentYes && p == provider && e == epoch, nil
+	return ConsentCurrent(ctx, s.db, account, provider, epoch)
 }
 
 // SetConsent records a team_consent body. The newest epoch wins; an older one
@@ -446,7 +480,8 @@ func (s *Service) SetConsent(ctx context.Context, account string, c Consent) err
 	default:
 		return fmt.Errorf("assist: bad consent state %q", c.State)
 	}
-	return s.writeTx(ctx, func(tx *sql.Conn) error {
+	changed := false
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		var curProvider, curState string
 		var curEpoch int64
 		err := tx.QueryRowContext(ctx, `SELECT provider, state, epoch FROM assist_consent WHERE account = ?`, account).Scan(&curProvider, &curState, &curEpoch)
@@ -459,6 +494,7 @@ func (s *Service) SetConsent(ctx context.Context, account string, c Consent) err
 		}
 		keep := err == nil && c.State == ConsentYes && curState == ConsentYes && curProvider == c.Provider && curEpoch == c.Epoch
 		if !keep {
+			changed = true
 			if _, err := tx.ExecContext(ctx, `DELETE FROM assist_turns WHERE account = ?`, account); err != nil {
 				return err
 			}
@@ -470,13 +506,17 @@ func (s *Service) SetConsent(ctx context.Context, account string, c Consent) err
 		}
 		return nil
 	})
+	if err == nil && changed {
+		s.cancelCalls(account) // a call made under the old consent stops
+	}
+	return err
 }
 
 // ForgetAccount erases what layer 2 holds for an account (account_deleted,
 // §9.5): its consent and AI thread. Spend rows lose the account id but keep
 // their amounts, so the budget still holds.
 func (s *Service) ForgetAccount(ctx context.Context, account string) error {
-	return s.writeTx(ctx, func(tx *sql.Conn) error {
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		for _, q := range []string{
 			`DELETE FROM assist_turns WHERE account = ?`,
 			`DELETE FROM assist_consent WHERE account = ?`,
@@ -488,6 +528,8 @@ func (s *Service) ForgetAccount(ctx context.Context, account string) error {
 		}
 		return nil
 	})
+	s.cancelCalls(account)
+	return err
 }
 
 // thread returns the person's AI thread for the current epoch, oldest first:
@@ -526,16 +568,15 @@ func (s *Service) thread(ctx context.Context, account string, epoch int64, now t
 	return turns, nil
 }
 
-func (s *Service) remember(ctx context.Context, account string, epoch int64, question, answer string, now time.Time) error {
-	return s.writeTx(ctx, func(tx *sql.Conn) error {
-		// The consent may have changed while the provider was answering: keep
-		// nothing for a thread that has since been turned off or replaced.
-		var state string
-		var e int64
-		if err := tx.QueryRowContext(ctx, `SELECT state, epoch FROM assist_consent WHERE account = ?`, account).Scan(&state, &e); err != nil || state != ConsentYes || e != epoch {
-			if errors.Is(err, sql.ErrNoRows) || err == nil {
-				return nil
-			}
+// remember keeps the answered turn in the AI thread, only while the consent
+// that allowed the question still stands; it reports whether it did. A false
+// means the consent changed or the account was forgotten during the call, and
+// the answer must not be sent.
+func (s *Service) remember(ctx context.Context, account, provider string, epoch int64, question, answer string, now time.Time) (bool, error) {
+	stored := false
+	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+		ok, err := ConsentCurrent(ctx, tx, account, provider, epoch)
+		if err != nil || !ok {
 			return err
 		}
 		for _, t := range []Turn{{"user", question}, {"assistant", answer}} {
@@ -544,8 +585,40 @@ func (s *Service) remember(ctx context.Context, account string, epoch int64, que
 				return err
 			}
 		}
+		stored = true
 		return nil
 	})
+	return stored, err
+}
+
+// Querier is what ConsentCurrent reads through: a *sql.DB, *sql.Tx or
+// *sql.Conn.
+type Querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// ConsentCurrent reports whether account still has a yes for provider and
+// epoch: the claim a question was answered under. A forgotten (deleted)
+// account has no consent row, so it is false. The bot core calls it inside
+// the transaction that writes the answer to its outbox, after that
+// transaction's first write, so a revocation or deletion committed during
+// the call stops the answer (see StillAuthorized).
+func ConsentCurrent(ctx context.Context, q Querier, account, provider string, epoch int64) (bool, error) {
+	var p, state string
+	var e int64
+	err := q.QueryRowContext(ctx, `SELECT provider, state, epoch FROM assist_consent WHERE account = ?`, account).Scan(&p, &state, &e)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return state == ConsentYes && p == provider && e == epoch, nil
+}
+
+// StillAuthorized is ConsentCurrent for a Question.
+func (s *Service) StillAuthorized(ctx context.Context, q Querier, question Question) (bool, error) {
+	return ConsentCurrent(ctx, q, question.Account, question.Provider, question.Epoch)
 }
 
 // Maintain deletes what layer 2 must not keep: AI thread turns older than 24
@@ -594,11 +667,15 @@ func (s *Service) attemptWorst(req Request) int64 {
 // reserve checks every cap and records the worst case of every attempt (the
 // call and its one retry) in one transaction. It returns the row id, 0 when a
 // cap is reached, and the worst case of one attempt.
-func (s *Service) reserve(ctx context.Context, account string, req Request, now time.Time) (int64, int64, error) {
+func (s *Service) reserve(ctx context.Context, q Question, req Request, now time.Time) (int64, int64, error) {
+	account := q.Account
 	perAttempt := s.attemptWorst(req)
 	worst := perAttempt * MaxAttempts
 	var id int64
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
+		if ok, err := ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch); err != nil || !ok {
+			return err // withdrawn since the first check: no call
+		}
 		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 		var daySpend, monthSpend int64
 		var dayCalls, personDay, personMinute int

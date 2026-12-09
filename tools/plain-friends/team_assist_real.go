@@ -41,6 +41,10 @@ func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutc
 
 func (a assistAdapter) Maintain(ctx context.Context) error { return a.s.Maintain(ctx) }
 
+func (a assistAdapter) StillAuthorized(ctx context.Context, tx *sql.Tx, q AssistQuestion) (bool, error) {
+	return assist.ConsentCurrent(ctx, tx, q.Account, q.Provider, q.Epoch)
+}
+
 func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistConsent) error {
 	return a.s.SetConsent(ctx, account, assist.Consent{Provider: c.Provider, State: c.State, CardV: c.CardV, Epoch: c.Epoch})
 }

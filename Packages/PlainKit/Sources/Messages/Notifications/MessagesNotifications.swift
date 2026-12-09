@@ -20,7 +20,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// A token that arrived before `install`.
     private static var earlyToken: Data?
 
-    private let service: MessagesService
+    let service: MessagesService
     private let secrets: (any SecretStore)?
     private let environment: MessagesSharedEnvironment?
     private let outbox: (any HandoffOutbox)?
@@ -442,7 +442,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         // The one exception (chat-timer-plan §5.2): the reminder at zero shows while Plain is
         // active, since Plain is often open on a page.
         let reminder = notification.request.identifier.hasPrefix(CountdownNotifications.reminderPrefix)
-        Task { @MainActor in done(reminder ? [.banner, .list, .sound] : []) }
+        let chat = notification.request.content.userInfo[NotificationChoices.conversationKey] as? String
+        Task { @MainActor in
+            // Not over its own chat on screen: the bubble's "Now" says it there.
+            let onScreen = chat != nil && MessagesNotifications.current?.service.visibleConversationID == chat
+            done(reminder && !onScreen ? [.banner, .list, .sound] : [])
+        }
     }
 
     public nonisolated func userNotificationCenter(

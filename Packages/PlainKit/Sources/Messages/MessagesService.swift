@@ -473,8 +473,13 @@ public final class MessagesService {
     /// Call when a conversation comes on screen and when it leaves. While visible, what arrives
     /// is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
+        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
         Task { await backend.setVisible(visible, conversationID: conversationID) }
     }
+
+    /// The conversation on screen now, if any: a countdown's reminder is not shown over its own chat
+    /// (chat-timer-plan §5.2), where the bubble's "Now" says it.
+    @ObservationIgnored public private(set) var visibleConversationID: String?
 
     /// The composer's text changed and is not empty (true, on every change), or the field was
     /// cleared (false). Sending a message and leaving the conversation end it by themselves.

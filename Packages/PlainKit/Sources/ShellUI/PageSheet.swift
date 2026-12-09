@@ -154,15 +154,28 @@ final class PageSheetController: UIViewController {
         })
     }
 
-    /// Gives the row menu `identifier` new choices, the open menu too (Listen's Pause turning into
-    /// Play in place); its choices still close the sheet.
-    func refreshMenu(identified identifier: String, children: [UIMenuElement]) {
+    /// Gives the row menu `identifier` new choices and a new subtitle, the open menu too (Listen's
+    /// Pause turning into Play in place, the row saying Paused); its choices still close the sheet.
+    func refreshMenu(identified identifier: String, subtitle: String?, children: [UIMenuElement]) {
         guard isViewLoaded, let button = Self.button(identified: identifier, in: view), let menu = button.menu else { return }
         button.menu = dismissing(menu.replacingChildren(children))
         button.contextMenuInteraction?.updateVisibleMenu { [weak self] visible in
             guard let self else { return visible }
             return dismissing(visible.replacingChildren(children))
         }
+        guard let subtitle, String(button.configuration?.attributedSubtitle?.characters ?? []) != subtitle else { return }
+        button.configuration?.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
+            .font: UIFont.preferredFont(forTextStyle: .footnote), .foregroundColor: Palette.inkSecondary,
+        ]))
+        button.accessibilityLabel = [menu.title, subtitle].joined(separator: ", ")
+    }
+
+    /// The row menu `identifier` is gone from the shell's state (Listen ended): its open menu
+    /// closes and the sheet is built again, so it never offers dead choices.
+    func retireMenu(identified identifier: String) {
+        guard isViewLoaded, let button = Self.button(identified: identifier, in: view) else { return }
+        button.contextMenuInteraction?.dismissMenu()
+        reload()
     }
 
     private static func button(identified identifier: String, in view: UIView) -> UIButton? {

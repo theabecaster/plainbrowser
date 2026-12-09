@@ -11,6 +11,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Duo: on the simulator a keyboard shows under any menu opened on the outer and inner screens (the
   Listen glyph's, and the image menu in `web-content-fixes` proof alike) while the search field
   stays closed (`ListenUITests` checks it); see whether the device does the same.
+  - Device pass: start a page's video at the instant Listen stops; the video should keep
+    playing (a known small window, docs/decisions.md, "A page's sound takes the session").
   - Open (owner's call): on the SE at the accessibility text sizes the host's head fades while
     Listen reads (Reload has already yielded; the headphones never do, as the one way to the voice
     in the window). Making Listen yield would hide the controls mid-playback on other tabs (the

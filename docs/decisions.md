@@ -13472,6 +13472,14 @@ voices, on the phone.
   never after the user paused. Headphones pulled pause it for good, as in every audio app. A page
   that starts playing sound pauses it. Pause and resume start the sentence over (the synthesizer
   cannot resume mid-word after a session loss).
+- **A page's sound takes the session from Listen, with one known window.** When a page starts
+  playing, the shell revokes Listen's claim on the session (`SystemListenSession.revoke`): a
+  queued activate or deactivate checks its ticket on the session's queue and does nothing. A
+  deactivate already past that check when the page starts can still end the page's session. That
+  gap is inside a wider one Plain cannot close: WebKit starts the page's sound before the shell
+  hears of it. Holding the claim's lock across `setActive` would not close it (the page started
+  before the revoke) and would make the main thread wait on audio work, so it is not done. The
+  device pass checks how often a page's video stops as Listen ends (docs/feedback.md).
 - **Now Playing and remote commands.** The lock screen, Control Center and AirPods show the
   page's title and site, the estimated time, and play, pause, the paragraph skips and the speed.
   **Private tabs show "Private Page" and no site**, and a private page's place is never kept.

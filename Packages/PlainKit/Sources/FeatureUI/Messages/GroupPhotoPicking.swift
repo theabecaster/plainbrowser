@@ -33,10 +33,16 @@ struct GroupPhotoControl: View {
     private var sending: UIImage? { changes.underway[summary.id] ?? nil }
     /// A change (a photo, or its removal) is on its way: one at a time, the menu waits.
     private var busy: Bool { changes.underway[summary.id] != nil }
-    /// The last change could not be sent; the line under the picture says so until the next try.
-    @State private var failed: ChatFailure?
-    /// The last change is still on its way: the line says it shows once it is sent.
-    @State private var pending = false
+    /// How the last change ended, kept with the changes on their way: Info closed and opened
+    /// again still says it. A change that could not be sent, or one still on its way; a
+    /// local trouble before sending (the picture could not be read) is this view's own.
+    private var failed: ChatFailure? {
+        if let localFailure { return localFailure }
+        if case .failed(let why)? = changes.ended[summary.id] { return why }
+        return nil
+    }
+    private var pending: Bool { changes.ended[summary.id] == .pending && localFailure == nil }
+    @State private var localFailure: ChatFailure?
     /// The camera is off for Plain, or restricted.
     @State private var cameraNote: String?
     @State private var work: Task<Void, Never>?
@@ -178,7 +184,8 @@ struct GroupPhotoControl: View {
     /// Decodes the picked or taken photo off the main thread, then shows it in the crop circle.
     private func prepare(_ source: Source) {
         work?.cancel()
-        failed = nil
+        localFailure = nil
+        changes.ended[summary.id] = nil
         cameraNote = nil
         work = Task {
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGroupPhotoLoad)
@@ -195,7 +202,7 @@ struct GroupPhotoControl: View {
             }
             guard !Task.isCancelled else { return }
             guard let image else {
-                failed = .other
+                localFailure = .other
                 return
             }
             try? await Task.sleep(until: settled)
@@ -222,13 +229,13 @@ struct GroupPhotoControl: View {
     }
 
     private func send(_ jpeg: Data?, preview: UIImage?) {
-        failed = nil
+        localFailure = nil
+        changes.ended[summary.id] = nil
         cameraNote = nil
         guard !busy else { return }
         // A photo still being made ready gives way to this change.
         work?.cancel()
         cropping = nil
-        pending = false
         let model = model, conversation = summary.id, changes = changes
         changes.underway[conversation] = .some(preview)
         // Not the view's own task: the change goes on if the sheet closes meanwhile.
@@ -238,9 +245,8 @@ struct GroupPhotoControl: View {
             Signposts.signposter.endInterval(Signposts.messagesGroupPhotoSet, interval)
             changes.underway[conversation] = nil
             switch result {
-            case .changed: break
-            case .pending: pending = true
-            case .failed(let why): failed = why
+            case .changed: changes.ended[conversation] = nil
+            case .pending, .failed: changes.ended[conversation] = result
             }
         }
     }
@@ -256,6 +262,8 @@ private struct Preview: @unchecked Sendable { let image: UIImage? }
 final class GroupPhotoChanges {
     static let shared = GroupPhotoChanges()
     var underway: [UUID: UIImage?] = [:]
+    /// How the last change to each group's photo ended, when it did not simply land.
+    var ended: [UUID: GroupPhotoResult] = [:]
 }
 
 #if DEBUG

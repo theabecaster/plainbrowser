@@ -48,12 +48,16 @@ public enum FixturePhotos {
     /// `-PlainMessagesGroupPhoto preset…`: Run club (else the list's first group) gets a made-up photo (a group
     /// of people on a hill), so captures show a group with a photo beside ones without.
     @MainActor public static func installGroupPhotoIfRequested(in conversations: [ChatSummary]) {
-        guard GroupPhotoDebug.mode?.hasPrefix("preset") == true, let group = conversations.first(where: { $0.isGroup && $0.title == "Run club" }) ?? conversations.first(where: \.isGroup),
-              let image = landscape(), let jpeg = PassportPhoto.square(image, crop: CGRect(x: 160, y: 0, width: 640, height: 640))
+        guard GroupPhotoDebug.mode?.hasPrefix("preset") == true, let group = conversations.first(where: { $0.isGroup && $0.title == "Run club" }) ?? conversations.first(where: \.isGroup)
         else { return }
-        let url = FileManager.default.temporaryDirectory.appending(path: "plain-fixture-group-preset.jpg")
-        try? jpeg.write(to: url, options: .atomic)
-        ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: "fixture-group-preset"), for: group.id.uuidString)
+        let id = group.id.uuidString
+        // Drawn and written off the main thread, then shown.
+        Task.detached(priority: .userInitiated) {
+            guard let image = landscape(), let jpeg = PassportPhoto.square(image, crop: CGRect(x: 160, y: 0, width: 640, height: 640)) else { return }
+            let url = FileManager.default.temporaryDirectory.appending(path: "plain-fixture-group-preset.jpg")
+            guard (try? jpeg.write(to: url, options: .atomic)) != nil else { return }
+            await MainActor.run { ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: "fixture-group-preset"), for: id) }
+        }
     }
 
     /// A 320-pixel square portrait in one hue: a soft wash, a head and shoulders lighter on it.

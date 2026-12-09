@@ -1319,10 +1319,9 @@ extension MessagesEngine {
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
         groupPhotoAnswered = [:]
-        groupPhotoAnswerOwed = []
-        groupPhotoRefused = []
+        groupChangesRefused = []
+        groupChangesWaiting = []
         groupPhotoUploads = [:]
-        groupPhotoWaiting = []
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
         store?.close()
         store = nil

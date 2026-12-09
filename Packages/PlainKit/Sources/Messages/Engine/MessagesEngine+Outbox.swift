@@ -483,13 +483,9 @@ extension MessagesEngine {
                 guard await store.attempt("messages.dropRefusedControl", { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 }) != nil else { return false }
-                // A change to a group's photo that waits for its answer hears it was refused.
-                if item.kind == .control, case .groupMeta(_, let change)? = try? Body.parse(item.content.body) {
-                    switch change {
-                    case .photo(_, _, of: nil), .noPhoto(of: nil): if groupPhotoWaiting.contains(item.clientID) { groupPhotoRefused.insert(item.clientID) }
-                    default: break
-                    }
-                }
+                // A refused change to a group's photo or name: whoever waits hears, and
+                // nothing of the photo stays.
+                if item.kind == .control { groupChangeRefused(item) }
                 changed = false
             } else {
                 guard await markFailed(item, error: why) else { return false }

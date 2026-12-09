@@ -55,7 +55,8 @@ extension MessagesService {
     }
 
     /// Any member. The empty name clears it (the group then shows its members).
-    public func renameGroup(_ conversationID: String, name: String) async throws {
+    @discardableResult
+    public func renameGroup(_ conversationID: String, name: String) async throws -> Bool {
         try await backend.renameGroup(conversationID: conversationID, name: name)
     }
 

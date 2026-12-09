@@ -131,6 +131,12 @@ extension MessagesEngine {
         await sendProfileIfNeeded(conversation)
         await recheckHeldInConversation(conversation)
         await publishAll()
+        // A group's photo is fetched from Accept on, never before (or asked for, if the copy
+        // the request named is gone).
+        Task {
+            await self.fetchPendingGroupPhotos()
+            await self.askForGroupPhotos([conversation])
+        }
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 

@@ -455,7 +455,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if let jpeg {
             let id = "fixture-group-\(jpeg.count)-\(jpeg.hashValue)"
             let url = FileManager.default.temporaryDirectory.appending(path: "plain-fixture-group-\(id).jpg")
-            try? jpeg.write(to: url, options: .atomic)
+            // Written off the main thread; a picture that could not be written is not shown.
+            let written = await Task.detached { (try? jpeg.write(to: url, options: .atomic)) != nil }.value
+            guard written else { return .failed(.other) }
             ProfilePhotos.shared.put(ProfilePhotoFile(url: url, id: id), for: conversation.uuidString)
         } else {
             ProfilePhotos.shared.put(nil, for: conversation.uuidString)

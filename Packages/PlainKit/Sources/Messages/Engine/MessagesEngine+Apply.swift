@@ -23,21 +23,6 @@ extension MessagesEngine {
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
         let body = opened.body
-        // A repeat of a group's photo is taken from an admin where a member's is not
-        // (`applyGroupPhoto`): the sender's role at the version that covers the row's `seq`.
-        var senderIsAdmin = false
-        if case .groupMeta(_, let change) = body {
-            switch change {
-            case .name, .wantPhoto: break
-            case .photo, .noPhoto:
-                if case .member(isAdmin: true)? = await chain(of: fields.conversationID)?.check(
-                    version: header.membershipVersion, hash: header.membershipHash, sender: fields.senderAccount, seq: fields.seq
-                ) {
-                    senderIsAdmin = true
-                }
-            }
-        }
-        let fromAdmin = senderIsAdmin
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
@@ -540,12 +525,16 @@ extension MessagesEngine {
                 result.photoRemoved = photo == .none
                 result.changed = true
 
-            case .groupMeta(_, .name(let name)):
-                // The newest name wins, by `seq`, whatever order the queue and the history log
-                // bring them in (sync minors).
+            case .groupMeta(_, .name(let name, let of)):
+                // The newest name wins, by its order, whatever order the queue and the history
+                // log bring them in (sync minors). A name said again (`of`: to someone added,
+                // to a member's new phone) is ordered where the name it repeats was, never
+                // above its own envelope, so said late it never undoes a newer name (the
+                // photo's rule, `applyGroupPhoto`).
+                let order = min(of ?? fields.seq, fields.seq)
                 try db.execute(
                     sql: "UPDATE conversation SET title = ?, title_seq = ? WHERE id = ? AND title_seq < ?",
-                    arguments: [name.isEmpty ? nil : name, Int64(fields.seq), conversationID, Int64(fields.seq)]
+                    arguments: [name.isEmpty ? nil : name, Int64(order), conversationID, Int64(order)]
                 )
                 // A new name is also a line in the conversation, where it happened (a `system`
                 // row: never unread, never the list's preview). The same name sent again (to
@@ -553,7 +542,7 @@ extension MessagesEngine {
                 // kept, and a line shows only where it differs from the name before it, so every
                 // phone of the account ends with the same lines in whatever order the names came
                 // (sync minors). The name after this one is judged again against it.
-                if try target(fields.clientID, author: fields.senderAccount) == nil {
+                if of == nil, try target(fields.clientID, author: fields.senderAccount) == nil {
                     let around = try Self.noticeLines(conversationID, around: fields.seq, photo: false, in: db)
                     let repeated = (around.before?.value ?? "") == name
                     if let after = around.after {
@@ -565,14 +554,16 @@ extension MessagesEngine {
                     try db.execute(
                         sql: """
                             INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
-                              state, card_data)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              state, card_data, author_device)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                         arguments: [
                             conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
                             Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
                             (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                             try JSONEncoder().encode(StoredNotice(renamed: name, repeated: repeated ? true : nil)),
+                            // Whose device said it: what the history log's record of it is forgotten by.
+                            fields.senderDevice.uuidString,
                         ]
                     )
                 }
@@ -591,18 +582,22 @@ extension MessagesEngine {
                 case .photo(let ref, let hash, let said): (photo, of) = ((ref, hash), said)
                 case .noPhoto(let said): (photo, of) = (nil, said)
                 case .wantPhoto:
-                    // A member's phone has no word about the photo: whoever keeps it answers.
-                    if !fromThisDevice, history == nil { result.groupPhotoWanted = true }
+                    // A member's phone misses the photo: a few of those who hold it answer.
+                    if !fromThisDevice, history == nil { result.groupPhotoWanted = (fields.senderAccount, fields.seq) }
                     return result
                 case .name: return result
                 }
-                result.groupPhotoFetch = try Self.applyGroupPhoto(
-                    photo, conversation: conversationID, by: author, seq: fields.seq, of: of, fromAdmin: fromAdmin, now: now, in: db
-                )
+                result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: fields.seq, of: of, now: now, in: db)
                 result.groupPhotoGone = photo == nil
-                // A change whose picture can't be fetched under the ref it came with (the server's
-                // copy is gone): asked for, as a keeper's repeat may have come and gone before it.
-                if of == nil, let photo, result.groupPhotoFetch == nil, photo.ref.expiresAt <= now { result.groupPhotoAsk = true }
+                // A word whose picture can't be fetched under the ref it came with (the server's
+                // copy is gone): asked for (`askForGroupPhotos` asks only if it is still missed).
+                if let photo, result.groupPhotoFetch == nil, photo.ref.expiresAt <= now { result.groupPhotoAsk = true }
+                // Nothing of a group is fetched before this account accepted it: the word is
+                // kept, and its picture comes at Accept (`fetchPendingGroupPhotos`).
+                if (conversation["state"] as Int64) == StoredConversationState.request.rawValue {
+                    result.groupPhotoFetch = nil
+                    result.groupPhotoAsk = false
+                }
                 // And one line where it happened, for a change: a repeat (to someone added, to a
                 // new phone, before the server's copy goes) is no line. By the name's rule, the
                 // same photo set again is none either.
@@ -619,14 +614,16 @@ extension MessagesEngine {
                     try db.execute(
                         sql: """
                             INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
-                              state, card_data)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                              state, card_data, author_device)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                         arguments: [
                             conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
                             Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
                             (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                             try JSONEncoder().encode(StoredNotice(photo: word, repeated: repeated ? true : nil)),
+                            // Whose device said it: what the history log's record of it is forgotten by.
+                            fields.senderDevice.uuidString,
                         ]
                     )
                 }
@@ -672,7 +669,7 @@ extension MessagesEngine {
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
         if result.groupPhotoAsk { Task { await self.askForGroupPhotos([fields.conversationID]) } }
-        if result.groupPhotoWanted { Task { await self.answerGroupPhotoWanted(fields.conversationID) } }
+        if let ask = result.groupPhotoWanted { Task { await self.answerGroupPhotoWanted(fields.conversationID, asker: ask.asker, seq: ask.seq) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
         if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
@@ -803,8 +800,8 @@ extension MessagesEngine {
         var groupPhotoFetch: Int64?
         /// A group's photo was removed or replaced: its file may go.
         var groupPhotoGone = false
-        /// A member's phone asked for the group's photo (`want_photo`).
-        var groupPhotoWanted = false
+        /// A member's phone asked for the group's photo (`want_photo`): who, and the ask's `seq`.
+        var groupPhotoWanted: (asker: ID16, seq: UInt64)?
         /// A deleted group came back: it asks for its photo.
         var groupPhotoAsk = false
         /// This account's photo is owed to the conversation: try it again.
@@ -932,7 +929,7 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE conversation SET avatar_attachment_id = NULL, photo_pending_id = NULL, photo_hash = NULL, photo_by = NULL, photo_seq = 0, photo_repeat = 0,
-                  photo_provisional = 0, photo_asked = 0
+                  photo_asked = 0, photo_fresh_until = 0
                 WHERE id = ?
                 """,
             arguments: [id]

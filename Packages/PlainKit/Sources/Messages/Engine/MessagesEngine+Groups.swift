@@ -187,13 +187,14 @@ extension MessagesEngine {
             }
             // People just added see the group's name, not a list of handles (M25).
             if op == .add, decision == .reseal, let title, !title.isEmpty {
-                await sendGroupName(title, conversation: conversation, hash: signed.commitHash)
+                await sendGroupName(conversation: conversation, hash: signed.commitHash)
             }
             // And this account's name and photo (the commit's own row does it on the other
             // devices, `handleCommit`).
             if op == .add, decision == .reseal { await resendProfile(to: conversation) }
-            // And the group's photo, from this device's own copy when the server's is going.
-            if op == .add, decision == .reseal { await repeatGroupPhoto(conversation) }
+            // The group's photo goes to them when this add comes back in the queue (`handleCommit`).
+            // A chat left has no photo here any more: its file goes now.
+            if left { await sweepAttachmentFiles() }
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))
             wakeOutbox()
@@ -201,25 +202,38 @@ extension MessagesEngine {
         }
     }
 
-    func renameGroup(conversationID: String, name: String) async throws {
+    /// Names the group. Any member may (owner, 2026-12-09; before, admins only: a phone on a
+    /// build from before that refuses a member's `group_meta` and keeps the name it had). As
+    /// with the photo, nothing changes on this device until the name comes back from the
+    /// server at its `seq`: a name the server refuses (this account was just removed) never
+    /// shows here, and two names given at the same moment end the same on every phone. True
+    /// once it is applied here; false while it is still on its way (it stays in the outbox).
+    @discardableResult
+    func renameGroup(conversationID: String, name: String) async throws -> Bool {
         guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let cleaned = BodyEncoder.clean(name)
         guard cleaned.unicodeScalars.count <= 64 else { throw MessagesError.tooLong }
         guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
-        // Any member names the group (owner, 2026-12-09; before, admins only). A phone on a build
-        // from before that refuses a member's `group_meta` and keeps the name it had.
         guard chain.sendRefusal(for: own.account) == nil else { throw MessagesError.notAllowed }
         let now = nowMs
         let hash = chain.sendState.hash
-        try await store.write { db in
-            guard let row = try db.conversationRowID(conversation) else { return }
-            try db.execute(sql: "UPDATE conversation SET title = ? WHERE id = ?", arguments: [cleaned.isEmpty ? nil : cleaned, row])
-            let content = OutboxContent(
-                body: BodyEncoder.groupMeta(commit: hash, name: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
-            )
-            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+        let client = Identifiers.makeClientID(nowMs: now)
+        // Before the row can go out (`setGroupPhoto`).
+        groupChangesWaiting.insert(client)
+        defer {
+            groupChangesWaiting.remove(client)
+            groupChangesRefused.remove(client)
         }
-        await publishAll()
+        do {
+            try await store.write("messages.renameGroup") { db in
+                guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ? AND state = 0", [conversation.uuidString]) else { throw MessagesError.notFound }
+                let content = OutboxContent(
+                    body: BodyEncoder.groupMeta(commit: hash, name: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+                )
+                try Self.enqueue(content, kind: .control, clientID: client, conversationRow: row, messageID: nil, nowMs: now, in: db)
+            }
+        } catch { throw surfaced(error) }
         wakeOutbox()
+        return try await groupChangeLanded(client, in: conversation, store: store, settles: false)
     }
 }

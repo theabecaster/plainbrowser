@@ -118,8 +118,13 @@ enum BodyEncoder {
     }
 
     /// `commit` is the hash of the commit the name describes: the envelope's own membership hash.
-    static func groupMeta(commit: Bytes32, name: String) -> Data {
-        json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))])
+    /// `of`: the `seq` of the name this only says again (a repeat); nil for a new name.
+    static func groupMeta(commit: Bytes32, name: String, of: UInt64? = nil) -> Data {
+        var o: [String: Any] = [
+            "t": "group_meta", "commit": Base64URL.encode(commit.raw), "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64))),
+        ]
+        if let of { o["of"] = of }
+        return json(o)
     }
 
     /// The group's photo (`ref`: an attachment ref's JSON; `hash`: the SHA-256 of the picture's

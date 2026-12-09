@@ -55,17 +55,48 @@ extension MessagesEngine {
         }
     }
 
-    /// Reads and publishes every list. One read transaction; called after any change.
+    /// Reads and publishes every list; called after any change. It returns once a round that
+    /// began after the call has ended.
+    ///
+    /// Rounds run one at a time, in one task (the pump). A read suspends, and so does the work
+    /// between a read and its lists going out, so two rounds side by side could send the older
+    /// read last: a photo just fetched, or a name just changed, stayed unseen until the next
+    /// change (the cause of the profile photo tests' timeouts under load). Numbering the calls
+    /// alone does not fix that: which data a call holds depends on when its read runs.
+    ///
+    /// Each call takes a number. The pump runs rounds while a call is not covered; a round
+    /// covers every call made before it began, and its read starts after them. So the lists
+    /// sent last are never older than the last call whose round could read (a round whose read
+    /// fails sends nothing, and still ends the wait of the calls it covered: the next call
+    /// publishes). A caller waits for at most the round under way and one more, never for calls
+    /// that come after it. A call made from inside a round (a round's own work reaches back
+    /// here, through the trust snapshot) only asks for another round and returns: waiting
+    /// there would wait for itself.
     func publishAll() async {
+        publishRequested &+= 1
+        let mine = publishRequested
+        if PublishRound.inside { return }
+        if publishPump == nil { publishPump = Task { await self.pumpPublishes() } }
+        await withCheckedContinuation { publishWaiters.append((target: mine, done: $0)) }
+    }
+
+    /// The pump of `publishAll`: rounds, one after another, until every call is covered.
+    private func pumpPublishes() async {
+        while publishCovered < publishRequested {
+            let target = publishRequested
+            await PublishRound.$inside.withValue(true) { await publishOnce() }
+            publishCovered = target
+            let ended = publishWaiters.filter { $0.target <= target }
+            publishWaiters.removeAll { $0.target <= target }
+            for waiter in ended { waiter.done.resume() }
+        }
+        publishPump = nil
+    }
+
+    /// One round of `publishAll`: one read transaction, then its lists.
+    private func publishOnce() async {
         guard let store, let own else { return }
-        // Two of these overlap (this suspends between its read and its lists going out): the
-        // one that began later read the store later, so the earlier one's lists are not sent
-        // after its lists went out (a later one that failed to read sends nothing, and the
-        // earlier one's still go). Without this an older list could land last, and a photo just fetched, or a
-        // name just changed, stayed unseen until the next change (the cause of the profile
-        // photo tests' timeouts under load).
-        publishGeneration &+= 1
-        let generation = publishGeneration
+        if let hook = publishHook, await hook(.beforeRead) == false { return }
         let me = own.account.uuidString
         let attachments = attachmentsFolder()
         struct Lists: Sendable {
@@ -281,14 +312,14 @@ extension MessagesEngine {
             return out
         }
         guard let lists else { return }
+        if let hook = publishHook { _ = await hook(.afterRead) }
         // A waiting key change has its Accept row wherever it is shown (cheap: only while one waits).
         await reconcileKeyNotices(lists.keyRowMissing)
         // The extension's snapshot first: once the list says a chat hides more and its delivered
         // rows go, a push the extension starts reads that already (Codex code round 6).
         await writeTrustSnapshotIfNeeded()
         // Signed out meanwhile: nothing of that account goes out.
-        guard generation > publishedGeneration, self.store === store, self.own?.account == own.account else { return }
-        publishedGeneration = generation
+        guard self.store === store, self.own?.account == own.account else { return }
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))

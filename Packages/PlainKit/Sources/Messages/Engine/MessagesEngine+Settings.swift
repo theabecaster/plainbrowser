@@ -612,27 +612,33 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ?", arguments: [row.id])
             }
             await sendProfileIfNeeded(conversation)
-            guard row.group, let title = row.title, !title.isEmpty, let chain = await chain(of: conversation),
+            guard row.group, row.title?.isEmpty == false, let chain = await chain(of: conversation),
                   chain.sendRefusal(for: own.account) == nil, chain.sendState.isAdmin(own.account)
             else { continue }
-            await sendGroupName(title, conversation: conversation, hash: chain.sendState.hash)
+            await sendGroupName(conversation: conversation, hash: chain.sendState.hash)
         }
-        // And the photos of the groups this account keeps them for (an admin, or who set it).
-        await repeatGroupPhotos(to: account)
+        // The groups' photos are not sent here: the new phone asks for the ones it misses.
         wakeOutbox()
     }
 
-    /// Queues the group's name as a `group_meta` tied to the commit it describes (protocol §9).
-    func sendGroupName(_ name: String, conversation: ID16, hash: Bytes32) async {
+    /// Says the group's name again (to someone added, to a member's new phone), as a
+    /// `group_meta` tied to the commit it describes (protocol §9). It names the change it
+    /// repeats (`of`: the order of the name this device holds), so it never stands over a newer
+    /// name this device has not seen yet. A name this device holds no order for (its own, not
+    /// yet back from the server) is not said again: its change is still on its way to everyone.
+    func sendGroupName(conversation: ID16, hash: Bytes32) async {
         guard let store else { return }
         let now = nowMs
         // Lost, the name goes again with the next resend to that account (`resendAccountData`).
         await store.attempt("messages.sendGroupName") { db -> Void in
-            guard let row = try db.conversationRowID(conversation) else { return }
+            guard let r = try Row.fetchOne(db, sql: "SELECT id, title, title_seq FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
+                  let title: String = r["title"], !title.isEmpty, (r["title_seq"] as Int64) > 0
+            else { return }
             let content = OutboxContent(
-                body: BodyEncoder.groupMeta(commit: hash, name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+                body: BodyEncoder.groupMeta(commit: hash, name: title, of: UInt64(r["title_seq"] as Int64)), envelopeClass: EnvelopeClass.control.rawValue,
+                audience: .members
             )
-            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: r["id"], messageID: nil, nowMs: now, in: db)
         }
     }
 }

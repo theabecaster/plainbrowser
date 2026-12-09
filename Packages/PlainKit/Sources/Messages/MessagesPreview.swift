@@ -544,10 +544,11 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func renameGroup(conversationID: String, name: String) throws {
+    func renameGroup(conversationID: String, name: String) throws -> Bool {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
         byID[conversationID]?.summary.title = name.isEmpty ? "Group" : name
         publishLists()
+        return true
     }
 
     /// The fixtures' group photos, kept as files in the temporary folder (avatars read files).
@@ -561,7 +562,8 @@ actor PreviewBackend: MessagesBackend {
         } else {
             groupPhotos[conversationID.lowercased()] = nil
         }
-        emit(.photos(groupPhotos))
+        // This one photo only: the people's photos stay.
+        emit(.photo(id: conversationID, file: groupPhotos[conversationID.lowercased()]))
         return true
     }
 

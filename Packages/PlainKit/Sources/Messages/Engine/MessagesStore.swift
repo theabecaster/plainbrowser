@@ -253,22 +253,23 @@ final class MessagesStore: Sendable {
             // A group's photo (protocol §9 `group_meta`, docs/decisions.md "Messages: group
             // photos"). `avatar_attachment_id` (there since `m1`, unused until now) is the photo
             // shown, an attachment row of kind 3 as a friend's is; `photo_pending_id` the one on
-            // its way. The newest word about the photo wins by `seq` (`photo_seq`), as the name
-            // does; `photo_hash` is the picture that word named (SHA-256 of its bytes; NULL for
-            // none), `photo_by` who said it, and `photo_repeat` 1 while this device owes the
-            // group the photo again (a member added, a new phone) and could not send it yet.
-            // `photo_provisional` is 1 while the word held came from a repeat (the change itself
-            // was not seen: it takes the place at the same `seq` when it comes), and
-            // `photo_asked` counts the times this device asked the group for a photo it has no
-            // word about (`messagesGroupPhotoAsks` at most).
+            // its way. The newest word about the photo wins by its order (`photo_seq`: the `seq`
+            // of the change, which a repeat names in `of`), as the name does; `photo_hash` is
+            // the picture that word named (SHA-256 of its bytes; NULL for none), `photo_by` who
+            // changed it (NULL when only a repeat said so), and `photo_repeat` 1 while this
+            // device owes the group the photo again (it added someone) and could not send it
+            // yet. `photo_asked` counts the times this device asked the group for a photo it
+            // misses (`messagesGroupPhotoAsks` at most; 0 again when a picture lands), and
+            // `photo_fresh_until` is until when the server holds a copy someone uploaded, as
+            // far as this device heard (its own ref's expiry, or a later repeat's).
             try db.execute(sql: """
                 ALTER TABLE conversation ADD COLUMN photo_pending_id INTEGER;
                 ALTER TABLE conversation ADD COLUMN photo_seq INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN photo_hash BLOB;
                 ALTER TABLE conversation ADD COLUMN photo_by INTEGER;
                 ALTER TABLE conversation ADD COLUMN photo_repeat INTEGER NOT NULL DEFAULT 0;
-                ALTER TABLE conversation ADD COLUMN photo_provisional INTEGER NOT NULL DEFAULT 0;
                 ALTER TABLE conversation ADD COLUMN photo_asked INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN photo_fresh_until INTEGER NOT NULL DEFAULT 0;
                 """)
         }
         return m

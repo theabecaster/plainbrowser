@@ -60,12 +60,14 @@ extension MessagesEngine {
     }
 
     /// What the log keeps (§9C): messages and their effects, receipts, names, group names and
-    /// photos, and the account's own `sync`. Not `typing`, resends, `met`, or a `want_photo`.
+    /// photos (the changes, not repeats or asks), and the account's own `sync`. Not `typing`,
+    /// resends, or `met`.
     nonisolated static func isRecorded(_ body: Body, met: Bool) -> Bool {
         switch body {
         case .text, .card, .media, .file, .unknown: !met
-        // Asking a group for its photo changes nothing: not kept.
-        case .groupMeta(_, .wantPhoto): false
+        // Only a change to a group's name or photo is kept. Saying one again (`of`) and asking
+        // for the photo change nothing, and a restored phone replays the changes themselves.
+        case .groupMeta(_, .wantPhoto), .groupMeta(_, .photo(_, _, of: .some)), .groupMeta(_, .noPhoto(of: .some)), .groupMeta(_, .name(_, of: .some)): false
         case .reaction, .editText, .editCard, .unsend, .receipt, .profile, .groupMeta, .sync: true
         case .resendRequest, .resend, .typing: false
         }
@@ -500,6 +502,9 @@ extension MessagesEngine {
         // is counted either way.
         if await readHistoryPages(keys, store: store, touched: &touched) { await rescanDeletions(keys, touched: &touched) }
         await recountRestored(touched)
+        // A phone set up from the log holds the groups' photo changes, but maybe not a copy the
+        // server still has (and a repeat is not in the log at all): it asks for what it misses.
+        await askForMissingGroupPhotos()
     }
 
     /// The parked records first, then the log from the cursor to its head. False when it stopped

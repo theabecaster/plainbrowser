@@ -337,9 +337,9 @@ extension MessagesEngine {
             // A friend's new device learns this account's name and its groups' names (M25).
             let after = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
-            // This account's own new phone gets the photos of the groups this account keeps them
-            // for (its history may name a copy the server no longer has).
-            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await repeatGroupPhotos(to: own.account) }
+            // This account's own new phone gets its groups' photos from this one (its history
+            // may name a copy the server no longer has). A friend's new phone asks for them.
+            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await repeatGroupPhotosToOwnPhones() }
             return nil
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
@@ -396,6 +396,17 @@ extension MessagesEngine {
                 return forget
             }
             if !forget.isEmpty { Task { await self.flushHistory() } }
+            if state == .deleted {
+                // Deleted on another phone: its photo's file goes here now, not at some later sweep.
+                await sweepAttachmentFiles()
+            } else if state == .active {
+                // Accepted on another phone, or back from deleted: its photo is fetched, or asked for.
+                let conversation = r.conversationID
+                Task {
+                    await self.fetchPendingGroupPhotos()
+                    await self.askForGroupPhotos([conversation])
+                }
+            }
             return r.conversationID
         case .requestAccepted(let r):
             try await takeAcceptRow(r, nowMs: now)
@@ -587,9 +598,17 @@ extension MessagesEngine {
             // sent while the server keeps it.
             if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account), commit.commit.actorDevice != own.device {
                 await resendProfile(to: conversation)
-                // Whoever set the group's photo sends it to the people added (the one who added
-                // them does too, `changeGroup`; a phone on a build before group photos does not).
-                if await setGroupPhotoHere(conversation) { await repeatGroupPhoto(conversation) }
+            }
+            // The people added get the group's photo from the phone that added them, and from
+            // whoever changed it last (a phone on a build before group photos sends none). Here,
+            // where the add comes back in the queue, and not when it was made: every change
+            // made before the add has been applied by now, so the photo sent is never one that
+            // was replaced before the people came (final review, Neon 1). If its picture is
+            // still coming, the send is owed and goes when it lands.
+            if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account) {
+                let added = commit.commit.actorDevice == own.device
+                let changedIt = commit.commit.actorAccount != own.account ? await setGroupPhotoHere(conversation) : false
+                if added || changedIt { await repeatGroupPhoto(conversation) }
             }
             return conversation
         }

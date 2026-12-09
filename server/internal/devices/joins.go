@@ -154,9 +154,16 @@ func (s *Service) HandleJoinStart(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		// Lock 3, exclusive: enrollment and Start Fresh publish under it, so
-		// a join is never registered for a session that just enrolled or was
-		// ended, and two registrations of one session never interleave.
+		// Auth's account lock first (sign-out and Start Fresh end sessions
+		// under it), then lock 3, exclusive (enrollment publishes under it):
+		// a join is never registered for a session that just signed out,
+		// enrolled or was ended, and two registrations of one session never
+		// interleave. The same order as Start Fresh's.
+		if ok, err := auth.LockAccount(ctx, tx, sess.Account); err != nil {
+			return err
+		} else if !ok {
+			return httpx.ErrSessionInvalid
+		}
 		id, err := lockIdentity(ctx, tx, sess.Account, true)
 		if err != nil {
 			return err

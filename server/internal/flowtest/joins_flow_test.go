@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"sync"
 	"testing"
 	"time"
 
@@ -363,5 +364,40 @@ func TestStartFreshReplayEmailsOnce(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM retired_account_keys WHERE account_id = $1`, ana.account); n != 1 {
 		t.Fatalf("the replay counted %d replacements", n)
+	}
+}
+
+// Registrations at once for one sign-in, and one racing its enrollment:
+// never more than two live joins, and none outlives the enrollment.
+func TestJoinRegistrationsAtOnce(t *testing.T) {
+	e := newDeviceEnv(t)
+	ana, _ := e.emailPerson("ana@example.com", "ana")
+	tok := e.freshSignIn("ana@example.com")
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(16)), "kind": 1, "commit": b64u(rnd(32))})
+		}()
+	}
+	wg.Wait()
+	if n := e.count(`SELECT count(*) FROM device_joins`); n > 2 {
+		t.Fatalf("%d live joins for one sign-in", n)
+	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 4; i++ {
+			e.call("POST", "/v1/account/joins", tok, map[string]any{"join_id": b64u(rnd(16)), "kind": 1, "commit": b64u(rnd(32))})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		ana.enrollWith(tok, true)
+	}()
+	wg.Wait()
+	if n := e.count(`SELECT count(*) FROM device_joins WHERE session_id IN (SELECT id FROM sessions WHERE device_id IS NOT NULL)`); n != 0 {
+		t.Fatalf("%d joins outlived their enrollment", n)
 	}
 }

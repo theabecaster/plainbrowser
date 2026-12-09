@@ -118,6 +118,17 @@ extension AppDatabase {
         }
     }
 
+    /// Every commit so far on disk for good: the WAL synced and checkpointed into the database
+    /// (`wal_checkpoint(FULL)`). The database runs `synchronous=NORMAL`, so an ordinary commit
+    /// can still be lost to a power cut; a caller that deletes its only other copy of the data
+    /// (`ShareSaveImport`) waits for this first. Throws (SQLITE_BUSY) while a reader holds an old
+    /// snapshot: try again later. Runs on the writer, never the main thread.
+    public func makeDurable() async throws {
+        try await writer.writeWithoutTransaction { db in
+            try db.checkpoint(.full)
+        }
+    }
+
     /// The `notes` (oldest first) that `excerpt` does not hold yet, joined to it as paragraphs:
     /// after it when `newer`, else before it.
     static func merged(_ excerpt: String?, _ notes: [String], newer: Bool) -> String? {

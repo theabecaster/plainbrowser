@@ -13463,8 +13463,13 @@ code ever read: the share was lost after 7 days. It could not keep a page at all
   means, and a question in the sheet would be a setting nobody wants. Following "the window the
   user was in last" (as the widgets do) raced at launch and on a switch: a save could land in
   whichever profile happened to be open (Codex round 1). A fixed destination is predictable.
-- **A replay changes nothing.** A record is deleted only after the write, so a crash in between
-  imports it again. A reading list item added at or after the save's time is that save (or a
+- **A record goes only once the save is on disk for good.** The database commits with
+  `synchronous=NORMAL`, which a power cut can undo, so after a pass stores records the import
+  runs `wal_checkpoint(FULL)` (`AppDatabase.makeDurable`, on the writer) and deletes them only
+  when it succeeds. Until then the files stay and this process's later passes only retry the
+  checkpoint, never the store, so a page removed meanwhile does not come back. Chosen over
+  "delete on a later pass": a later pass proves nothing about the disk under `NORMAL`.
+- **A replay changes nothing.** A crash or power cut before the delete imports a record again. A reading list item added at or after the save's time is that save (or a
   later one) and is left alone, read or not; an older item is saved again and moves to the top as
   unread, as Read Later does in the app. An existing favorite stays as it was.
 - **Old Save for Later records are picked up.** `Messages/Handoff/saved-*/record.json` from shipped

@@ -45,7 +45,10 @@ import Testing
         for lang in ["en", "es"] {
             for line in HelpLine.allCases { #expect(bundle.lines[lang]?[line.rawValue] != nil, "\(lang) \(line)") }
             for group in ["safety", "passOn", "offTopic", "problem", "person", "who", "rough", "thanks", "hello"] {
-                #expect(!(bundle.phrases[lang]?[group] ?? []).isEmpty, "\(lang) \(group)")
+                // A plain count: `#expect(!(x ?? []).isEmpty)` trips Swift Testing's expansion of
+                // the negated `??` (it reported a failure for every non-empty list).
+                let count = bundle.phrases[lang]?[group]?.count ?? 0
+                #expect(count > 0, "\(lang) \(group)")
             }
         }
         #expect(bundle.line(.welcome, lang: "en")

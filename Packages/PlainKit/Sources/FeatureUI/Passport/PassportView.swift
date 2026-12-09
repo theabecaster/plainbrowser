@@ -320,13 +320,31 @@ struct PassportHomeView: View {
                     }
                     Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
                 } message: {
-                    Text(home.emailCodePurpose == .delete ? "To delete your account, confirm it's you." : "To set up Messages on this \(deviceName), confirm it's you.")
+                    Text(home.emailCodePurpose == .delete ? "To delete your account, confirm it's you." : "To start fresh on this \(deviceName), confirm it's you.")
                 }
             } footer: {
                 if let line = home.leaveLine { Text(line).foregroundStyle(Style.inkSecondary) }
             }
             .paperRows()
             .disabled(home.leaving != nil)
+        }
+        // Start Fresh's question lives on the screen, not on a row that comes and goes: asked
+        // from here or from outside (the Messages list), answered once.
+        .task(id: home.wantsStartFresh) {
+            guard home.wantsStartFresh else { return }
+            // The sheet's own arrival first.
+            try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
+            guard !Task.isCancelled else { return }
+            home.showStartFreshIfWanted()
+        }
+        .onChange(of: home.setup) { _, setup in if setup != .keyMissing { home.startFreshSettled() } }
+        .confirmationDialog(
+            MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
+        ) {
+            Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(MessagesWording.startFreshWarning(isPad: isPad))
         }
         .tint(Style.ink)
         .onGeometryChange(for: CGFloat.self) { PassportCardMetrics.width(in: $0.size.width) } action: { cardWidth = $0 }
@@ -390,32 +408,18 @@ struct PassportHomeView: View {
     @ViewBuilder private func setupRows(_ setup: ChatSetup) -> some View {
         PassportSetupStatus(setup: setup)
             .accessibilityIdentifier(Self.setupIdentifier(setup))
+            .listRowSeparator(setup == .keyMissing ? .hidden : .automatic, edges: .bottom)
         switch setup {
         case .publishing, .waitingForKey:
             EmptyView()
         case .keyMissing:
-            Button { home.asksStartFresh = true } label: {
+            Button { home.startFreshTapped() } label: {
                 PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
             }
             .passportMainButton()
             .accessibilityIdentifier("passportStartFresh")
             .disabled(home.isSettingUpAgain)
-            .listRowSeparator(.hidden)
-            .task(id: home.wantsStartFresh) {
-                guard home.wantsStartFresh else { return }
-                // The sheet's own arrival first.
-                try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
-                guard !Task.isCancelled else { return }
-                home.showStartFreshIfWanted()
-            }
-            .confirmationDialog(
-                MessagesWording.startFreshTitle(isPad: isPad), isPresented: Bindable(home).asksStartFresh, titleVisibility: .visible
-            ) {
-                Button(MessagesWording.startFresh, role: .destructive) { Task { await home.setUpAgain() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(MessagesWording.startFreshWarning(isPad: isPad))
-            }
+            .listRowSeparator(.hidden, edges: .all)
         case .tooManyDevices:
             Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }
                 .accessibilityIdentifier("passportSetupTryAgain")

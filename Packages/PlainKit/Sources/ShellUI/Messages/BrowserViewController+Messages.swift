@@ -903,7 +903,7 @@ extension BrowserViewController {
         if !PassportHost.shared.isInstalled { installPassport(messages: service) }
         let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
         if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
-        if MessagesEntry.startFresh == nil { MessagesEntry.startFresh = { _ in PassportHost.shared.present()?.home.askStartFresh() } }
+        if MessagesEntry.startFresh == nil { MessagesEntry.startFresh = { _ in PassportHost.shared.present()?.askStartFresh() } }
         // Each row opens the screen it names, not the Passport's home (review M27).
         if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriends) } }
         if MessagesEntry.find == nil { MessagesEntry.find = { _, handle in _ = PassportHost.shared.present(route: .find(handle)) } }

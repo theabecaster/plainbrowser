@@ -50,6 +50,8 @@ nonisolated enum MessagesWording {
             : String(localized: "This iPhone won't get your earlier messages. Your other devices are signed out of Messages. Friends see that your key changed.")
     }
     static let startFreshFailed = String(localized: "Couldn't set up Messages. Try again.")
+    /// The intro's Start Fresh met a sign-in too old to prove itself there.
+    static let startFreshLater = String(localized: "Continue, then tap Start Fresh in Messages.")
     static let tryAgain = String(localized: "Try Again")
     static let addFriend = String(localized: "Add Friends")
     static let passport = String(localized: "Passport")

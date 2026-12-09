@@ -41,17 +41,30 @@ struct PassportSetupTests {
         #expect(flow.setup == nil)
     }
 
-    /// Start Fresh in the intro behind a stale sign-in: the line says to try again; the choice
-    /// stays.
-    @Test func theIntrosStartFreshSaysWhenItFailed() async throws {
+    /// Start Fresh in the intro behind a stale sign-in, an emailed-code account: the code is the
+    /// Passport's to ask for, so the line sends the person on; the choice stays.
+    @Test func theIntrosStartFreshSendsAnEmailAccountOn() async throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
-        service.show(.settingUp(account), setup: .keyMissing)
+        service.show(.settingUp(account), setup: .keyMissing, method: .email)
         service.script.setUpNeedsReauth = true
         let flow = flow(service)
         await flow.startFresh()
-        #expect(flow.startFreshFailed)
+        #expect(flow.startFreshFailed && flow.startFreshNeedsPassport)
         #expect(flow.setup == .keyMissing)
+    }
+
+    /// The same with Sign in with Apple: Apple's sheet proves it there, and Start Fresh goes on.
+    @Test func theIntrosStartFreshReauthenticatesWithApple() async throws {
+        let service = PassportFixtureService.signedIn()
+        let account = try #require(service.account.account)
+        service.show(.settingUp(account), setup: .keyMissing, method: .apple)
+        service.script.setUpNeedsReauth = true
+        let flow = flow(service)
+        await flow.startFresh()
+        #expect(service.calls.contains("reauthApple"))
+        #expect(!flow.startFreshFailed)
+        #expect(flow.setup == nil)
     }
 
     /// Start Fresh from outside the Passport (the Messages list, Site Comments) puts the

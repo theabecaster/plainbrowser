@@ -380,6 +380,9 @@ public final class PassportFlow {
     /// Start Fresh is running, and whether its last run failed (the intro's Messages step).
     public private(set) var isStartingFresh = false
     public private(set) var startFreshFailed = false
+    /// The failure was a sign-in too old for an emailed-code account: the Passport's Start Fresh
+    /// asks for the code, so the line sends the person on instead of to the same button.
+    public private(set) var startFreshNeedsPassport = false
 
     /// Start Fresh, confirmed, from the intro's Messages step: a new account key. The sign-in
     /// that led here is its fresh proof; when it is not (the step sat open), the line says to
@@ -388,9 +391,20 @@ public final class PassportFlow {
         guard !isStartingFresh else { return }
         isStartingFresh = true
         startFreshFailed = false
+        startFreshNeedsPassport = false
         let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "startFresh")
-        do { try await service.replaceAccountKey() } catch {
+        do {
+            do { try await service.replaceAccountKey() } catch MessagesError.reauthRequired {
+                // The step sat open past the sign-in's five minutes. Apple's sheet proves it
+                // again here; an emailed code is the Passport's to ask for.
+                guard service.signInMethod == .apple || service.signInMethod == .passkey else { throw MessagesError.reauthRequired }
+                let nonce = try await service.appleNonce(.reauth)
+                try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+                try await service.replaceAccountKey()
+            }
+        } catch {
             startFreshFailed = true
+            startFreshNeedsPassport = (error as? MessagesError) == .reauthRequired
             Haptic.failed.play()
         }
         Signposts.signposter.endInterval(Signposts.passportSetUp, interval)

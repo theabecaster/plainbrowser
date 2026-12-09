@@ -200,7 +200,7 @@ struct PassportSignInForm: View {
                                 Text(MessagesWording.startFreshWarning(isPad: isPad))
                             }
                             if flow.startFreshFailed {
-                                Text(MessagesWording.startFreshFailed)
+                                Text(flow.startFreshNeedsPassport ? MessagesWording.startFreshLater : MessagesWording.startFreshFailed)
                                     .font(.footnote)
                                     .foregroundStyle(Style.inkSecondary)
                                     .multilineTextAlignment(.center)

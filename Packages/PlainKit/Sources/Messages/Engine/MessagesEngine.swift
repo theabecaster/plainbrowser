@@ -621,21 +621,25 @@ actor MessagesEngine: MessagesBackend {
 
     /// Setup that the network stopped (no answer, a 5xx, a rate limit) tries again by itself
     /// after a rest, for as long as Plain is in front: "Setting up Messages" never sits on a
-    /// request that failed once (docs/research/new-device-keys.md §4.3). A refusal is not retried.
+    /// request that failed once (docs/research/new-device-keys.md §4.3). A conflict (another
+    /// device published meanwhile) is tried again too; any other refusal is not.
     private func scheduleEnrollRetry(after error: any Error) {
         guard enrollRetry == nil, let delay = config.enrollRetryDelay, let error = error as? APIError,
-              error.isUnknownOutcome || error.status == 429
+              error.isUnknownOutcome || error.status == 429 || error.status == 409
         else { return }
         let epoch = sessionEpoch, sleep = config.sleep
         enrollRetry = Task { [weak self] in
             await sleep(delay)
+            guard !Task.isCancelled else { return }
             await self?.retryEnrollment(epoch: epoch)
         }
     }
 
     private func retryEnrollment(epoch: Int) async {
+        // Another session's retry: it ends, and leaves the current one's alone.
+        guard sessionEpoch == epoch else { return }
         enrollRetry = nil
-        guard active, sessionEpoch == epoch, let session, !session.enrolled || store == nil else { return }
+        guard active, let session, !session.enrolled || store == nil else { return }
         await resume()
     }
 

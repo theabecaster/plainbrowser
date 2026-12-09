@@ -327,6 +327,19 @@ public final class PassportHomeModel {
         wantsStartFresh = true
     }
 
+    /// Start Fresh tapped on the Passport itself.
+    public func startFreshTapped() {
+        wantsStartFresh = false
+        asksStartFresh = true
+    }
+
+    /// The choice is gone (the key came, setup finished, the Passport closed): nothing is asked
+    /// later on its behalf.
+    public func startFreshSettled() {
+        wantsStartFresh = false
+        asksStartFresh = false
+    }
+
     /// The Passport's home is on screen and settled: the confirmation that was asked for, if
     /// the choice is still there to make.
     public func showStartFreshIfWanted() {
@@ -411,6 +424,7 @@ public final class PassportHomeModel {
     /// The Passport is closing: a code alert still waiting is answered with Cancel.
     public func closing() {
         isClosed = true
+        startFreshSettled()
         answerEmailCode(nil)
     }
 

@@ -216,6 +216,7 @@ extension MessagesEngine {
         try? config.secrets.delete(.endedSession)
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
+        endSetupWatches()
         endNotice = nil
         setSetupStep(.publishing)
         token = signedIn.session_token
@@ -329,6 +330,9 @@ extension MessagesEngine {
     /// way instead of starting another beside it, which would make two device keys and leave the
     /// store matching neither (account minors).
     func runEnrollment(replaceKey: Bool) async throws {
+        // The session this was asked under: a sign-out or another sign-in while it waits its
+        // turn ends it, so a Start Fresh chosen for one session never runs under the next.
+        let epoch = sessionEpoch, asking = token
         // A reinstall's old session signs out first, so its entry reads as signed out and this
         // enrollment removes it instead of counting it (review, account minors).
         if !pendingSignOutIDs().isEmpty { await retryPendingSignOut() }
@@ -339,7 +343,14 @@ extension MessagesEngine {
         // Ready, by this call's own earlier run or by the enrollment it waited for (the key came
         // while the person was deciding): a ready device never enrolls again, and never replaces.
         if session?.enrolled == true, store != nil { return }
-        let task = Task { try await self.enroll(replaceKey: replaceKey) }
+        guard sessionEpoch == epoch, token == asking else { throw MessagesError.notSignedIn }
+        let task = Task {
+            do { try await self.enroll(replaceKey: replaceKey) } catch {
+                // Before the next enrollment in line starts: the ask is on screen again.
+                self.restoreAsk(epoch: epoch)
+                throw error
+            }
+        }
         enrollTask = task
         defer { if enrollTask == task { enrollTask = nil } }
         try await task.value
@@ -416,6 +427,8 @@ extension MessagesEngine {
                 accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, asked: asked, epoch: epoch, token: token)
             }
             if let accountKey, accountKey.publicKey == serverHead.list.accountKey {
+                // The key is here: the ask, if it was up, gives way to the work.
+                setSetupStep(.publishing)
                 let list = try enrollmentList(
                     serverHead: serverHead, devices: current.devices ?? [], newDevice: (deviceID, key.publicKey),
                     previousDevice: previousDevice, nowMs: now
@@ -643,6 +656,28 @@ extension MessagesEngine {
         }
     }
 
+    /// A failed enrollment of a phone that was asked (Start Fresh without the network, a refused
+    /// request): the ask is back, with its action, and the phone looks for the key again unless
+    /// it is already here (then the failure was not for lack of it, and the retry or the next
+    /// return to Plain tries again; a watch would ask the server every two seconds).
+    func restoreAsk(epoch: Int) {
+        guard sessionEpoch == epoch, let session, session.keyAsked == true, !session.enrolled, !session.invalid, !session.banned else { return }
+        if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+        guard setupStep == .keyMissing, let wanted = keyWanted else { return }
+        if let key = try? config.secrets.accountKey(wanted.account), key.publicKey == wanted.key { return }
+        watchForAccountKey()
+    }
+
+    /// A sign-in, a sign-out, an erase: what watched or waited for the session before ends, so
+    /// it can neither act on the next one nor stand in the way of its own watch.
+    func endSetupWatches() {
+        keyWatch?.cancel()
+        keyWatch = nil
+        enrollRetry?.cancel()
+        enrollRetry = nil
+        keyWanted = nil
+    }
+
     /// While the ask is on screen and Plain is in front, the phone keeps looking for the key the
     /// server's list is signed by, and enrolls by itself the moment iCloud Keychain brings it
     /// (docs/research/new-device-keys.md §3.1). One watch at a time; it ends with the ask.
@@ -652,15 +687,17 @@ extension MessagesEngine {
         keyWatch = Task { [weak self] in
             while true {
                 await sleep(poll)
-                guard let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
+                guard !Task.isCancelled, let self, await self.accountKeyWatchGoesOn(account: wanted.account, key: wanted.key, epoch: epoch) else { return }
             }
         }
     }
 
     /// One look of the watch. False when it is over: the ask is gone, or the key came.
     private func accountKeyWatchGoesOn(account: ID16, key wanted: Bytes32, epoch: Int) async -> Bool {
-        guard active, sessionEpoch == epoch, setupStep == .keyMissing, let session, !session.enrolled,
-              keyWanted?.account == account, keyWanted?.key == wanted
+        // Another session's watch: it ends, and leaves the current one's alone.
+        guard sessionEpoch == epoch else { return false }
+        guard active, !updateRequired, token != nil, setupStep == .keyMissing, let session, !session.enrolled, !session.invalid,
+              !session.banned, keyWanted?.account == account, keyWanted?.key == wanted
         else {
             keyWatch = nil
             return false
@@ -949,12 +986,16 @@ extension MessagesEngine {
         guard let session, token != nil, !session.invalid, !session.banned, session.handle != nil else { throw MessagesError.notSignedIn }
         // Only while setting up: a ready device never replaces (it would enroll a second device).
         guard !session.enrolled || store == nil else { return }
-        let used = token
+        let used = token, epoch = sessionEpoch
         do { try await runEnrollment(replaceKey: true) } catch {
-            // The choice stays on screen after a failure (offline, a fresh sign-in needed).
-            if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
-            if setupStep == .keyMissing { watchForAccountKey() }
-            throw surfaced(error, token: used)
+            // The choice stays on screen after a failure (offline, a fresh sign-in needed), for
+            // the session that chose it only.
+            let surfacedError = surfaced(error, token: used)
+            if sessionEpoch == epoch, token == used, self.session?.invalid == false, self.session?.banned == false {
+                if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+                restoreAsk(epoch: epoch)
+            }
+            throw surfacedError
         }
         startLoops()
     }
@@ -1366,6 +1407,7 @@ extension MessagesEngine {
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
+        endSetupWatches()
         groupChangesRefused = []
         groupChangesWaiting = []
         groupPhotoUploads = [:]

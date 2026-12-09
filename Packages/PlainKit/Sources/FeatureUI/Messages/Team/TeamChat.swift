@@ -580,7 +580,8 @@ public final class TeamChat {
         let delays: [Double] = [0.5, 1, 2, 4, 8] + Array(repeating: 15, count: 38)
         for delay in delays {
             try? await Task.sleep(for: .seconds(delay))
-            if isClosed || (await settleReports()) { return }
+            if isClosed { return }
+            if await settleReports() { return }
         }
     }
 

@@ -123,7 +123,8 @@ final class SidePaneTopCaptureTests: XCTestCase {
         if ProcessInfo.processInfo.environment["PLAIN_MATRIX_ORIENTATION"] == "landscape" {
             XCUIDevice.shared.orientation = .landscapeLeft
         }
-        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        // A relaunch may come back with the page and the pane (the scene keeps them).
+        XCTAssertTrue(app.waitForFirstScreen())
         return app
     }
 

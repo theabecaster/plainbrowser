@@ -14858,4 +14858,3 @@ in the root list; history, bookmarks and downloads are never in Settings.
 - **Feel.** `settings.show` (new interval): from the page sheet's Settings until the sheet has
   settled; `settings.passport` (event) for the row's tap, before the Passport's own
   `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
-||||||| 6a2e19925

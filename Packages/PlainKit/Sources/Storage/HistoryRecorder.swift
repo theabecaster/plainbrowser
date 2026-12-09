@@ -21,6 +21,8 @@ public actor HistoryRecorder {
     private let batchSize: Int
     private var pending: [HistoryChange] = []
     private var scheduledFlush: Task<Void, Never>?
+    /// A failed batch waits in `carry`; it goes again after a rest even if nothing new comes.
+    private var retryScheduled = false
     /// The newest write; each write waits for the one before it, so they land in order.
     private var lastWrite: Task<Void, Never>?
     /// The last batch write error, kept so a failure is visible in debugging instead of lost.
@@ -187,9 +189,25 @@ public actor HistoryRecorder {
                 self.lastError = error
                 WriteFailures.note("history.batch", error)
                 self.keepFailed(batch, from: started)
+                self.retryLater()
             }
             self.landed(number)
         }
+    }
+
+    /// A failed batch goes again after `storeWriteRetryDelay`, with whatever came meanwhile.
+    private func retryLater() {
+        guard !retryScheduled else { return }
+        retryScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.storeWriteRetryDelay)
+            await self?.retryCarry()
+        }
+    }
+
+    private func retryCarry() {
+        retryScheduled = false
+        if !carry.isEmpty { startBatchWrite() }
     }
 
     /// A batch that did not commit (it rolled back whole) is kept, so a visit is not lost to a

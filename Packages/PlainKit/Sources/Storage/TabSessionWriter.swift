@@ -65,9 +65,9 @@ public final class TabSessionWriter: TabPersistence {
         }
     }
 
-    private func schedule(_ state: inout State) {
+    private func schedule(_ state: inout State, after wait: Duration? = nil) {
         guard state.scheduled == nil else { return }
-        let delay = delay
+        let delay = wait ?? self.delay
         state.scheduled = Task.detached(priority: .utility) { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -152,9 +152,13 @@ public final class TabSessionWriter: TabPersistence {
             }
         }
         // Every try rolled back: the batch is kept and goes first in the next write (a batch
-        // already waiting behind this one, the next change, or `flush()`), so an archive or a
-        // session is not lost to a full disk, and nothing newer is undone by it.
-        state.withLock { $0.carry = batch + $0.carry }
+        // already waiting behind this one, the next change, `flush()`, or a retry after
+        // `storeWriteRetryDelay`), so an archive or a session is not lost to a full disk, and
+        // nothing newer is undone by it.
+        state.withLock { state in
+            state.carry = batch + state.carry
+            schedule(&state, after: FixedChoices.storeWriteRetryDelay)
+        }
     }
 
     struct WriteResult {

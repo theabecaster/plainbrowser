@@ -99,6 +99,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private let footStack = UIStackView()
     /// The note's field, with Send inside it.
     let noteRow = UIView()
+    /// How many are picked, on Send's plate from two picks on: who it goes to stays countable
+    /// when a search or a scroll hides some of the picked faces (Telegram's count on Send).
+    let pickCount = UILabel()
     let status = StatusView()
     /// What the last Send could not do, above the link, while the sheet stays open for the rest.
     let notice = NoticeView()
@@ -302,7 +305,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         status.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(status)
         // As tall as its content (`fitBody`), until the card meets the room's top.
-        bodyHeight = grid.heightAnchor.constraint(equalToConstant: ShareChoices.bodyAtOpen).withPriority(.defaultHigh)
+        // Under the foot's buttons' compression resistance (750): when the room runs out the body
+        // gives way and scrolls, never Try Again or Send (an SE at AX3 squeezed them to nothing).
+        bodyHeight = grid.heightAnchor.constraint(equalToConstant: ShareChoices.bodyAtOpen).withPriority(.defaultHigh - 50)
         NSLayoutConstraint.activate([
             grid.topAnchor.constraint(equalTo: header.bottomAnchor),
             grid.leadingAnchor.constraint(equalTo: card.leadingAnchor),
@@ -334,9 +339,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             chip.titleLineBreakMode = .byWordWrapping
             chip.titleAlignment = .center
             chip.contentInsets = .init(top: Spacing.s, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m)
-            chip.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            // The row's own traits (capped below), which the app-wide text size would ignore.
+            chip.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak button] attributes in
                 var attributes = attributes
-                attributes.font = UIFont.preferredFont(forTextStyle: .subheadline)
+                attributes.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: button?.traitCollection)
                 return attributes
             }
             chip.imageColorTransformer = UIConfigurationColorTransformer { _ in Palette.accentOnPaper }
@@ -360,9 +366,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// Side by side at every size (their words are capped).
+    /// Side by side; one under the other at the accessibility sizes, where "Add to Favorites"
+    /// would break inside a word (their words stop at the largest standard size either way).
     private func layoutSaves() {
-        savesRow.axis = .horizontal
+        savesRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
     }
 
     /// The card's foot, pinned above the keyboard: Read Later and Add to Favorites while nobody
@@ -411,6 +418,20 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
         noteRow.addSubview(sendButton)
+        pickCount.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .bold)
+        pickCount.adjustsFontForContentSizeCategory = false
+        pickCount.textColor = .white
+        pickCount.textAlignment = .center
+        pickCount.backgroundColor = Palette.accentFill
+        pickCount.layer.borderColor = UIColor.white.cgColor
+        pickCount.layer.borderWidth = ShareChoices.countRing
+        pickCount.layer.cornerRadius = ShareChoices.countSide / 2
+        pickCount.layer.masksToBounds = true
+        pickCount.isHidden = true
+        pickCount.isAccessibilityElement = false
+        pickCount.accessibilityIdentifier = "share.count"
+        pickCount.translatesAutoresizingMaskIntoConstraints = false
+        noteRow.addSubview(pickCount)
         let inset = (Metrics.tapTarget - ShareChoices.plate) / 2
         // Just under required: a hidden row is held at no height by its stack.
         noteHeight = noteRow.heightAnchor.constraint(equalToConstant: Metrics.tapTarget).withPriority(.required - 1)
@@ -426,6 +447,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             plateSide,
             sendButton.topAnchor.constraint(greaterThanOrEqualTo: noteRow.topAnchor, constant: inset).withPriority(.required - 1),
             noteHeight,
+            pickCount.centerXAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: Spacing.xs),
+            pickCount.centerYAnchor.constraint(equalTo: sendButton.topAnchor, constant: Spacing.xs),
+            pickCount.heightAnchor.constraint(equalToConstant: ShareChoices.countSide),
+            pickCount.widthAnchor.constraint(greaterThanOrEqualToConstant: ShareChoices.countSide),
         ])
         footRows.append(noteHeight)
         sizeFootRows()
@@ -445,13 +470,17 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // The longest title, "Send Later from Plain", wraps at large text sizes; it is never cut.
         retry.titleLineBreakMode = .byWordWrapping
         retry.titleAlignment = .center
-        retry.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        retry.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak owner = retryButton] attributes in
             var attributes = attributes
-            attributes.font = UIFont.preferredFont(forTextStyle: .headline)
+            attributes.font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: owner?.traitCollection)
             return attributes
         }
         retryButton.configuration = retry
         retryButton.accessibilityIdentifier = "share.retry"
+        // A medium capsule, a finger's height at the least (the medium size alone is 34 pt).
+        let retryHeight = retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).withPriority(.required - 1)
+        retryHeight.isActive = true
+        footRows.append(retryHeight)
         retryButton.isHidden = true
         retryButton.addAction(UIAction { [weak self] _ in self?.primaryAction() }, for: .primaryActionTriggered)
         laterButton.configuration?.title = Self.sendLaterTitle
@@ -696,6 +725,13 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
+    /// The outcome shows: Cancel has nothing left to cancel and steps back (its place stays, so
+    /// the header does not move).
+    private func endHeader() {
+        cancelButton.isEnabled = false
+        UIView.animate(withDuration: view.window == nil ? 0 : Motion.crossfadeDuration) { self.cancelButton.alpha = 0 }
+    }
+
     /// Nothing under way: Cancel, the dim and the swipe can close the card.
     private var canDismiss: Bool { !sending && !closing && phase != .done }
     /// Cancel or an outcome has begun to close the card: nothing starts again, and nothing
@@ -816,6 +852,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // The wait keeps the plate's fill (a grey one would read as "can't"); it takes no taps.
         sendButton.isEnabled = !picked.isEmpty
         sendButton.isUserInteractionEnabled = !sending
+        // Two picks or more: their count on the plate (the faces may be scrolled or searched away).
+        pickCount.text = picked.count > 1 ? " \(picked.count) " : nil
+        pickCount.isHidden = picked.count < 2 || sending
         // The full names: the faces show who, the label says it.
         sendButton.accessibilityLabel = sending && !saving ? "Sending" : ShareTargets.sendLabel(picked.map(\.title)) ?? "Send"
         LargeContent.show(sendButton, title: "Send", image: UIImage(glyph: .send))
@@ -986,7 +1025,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
         notSent = nil
         notice.show(nil)
-        cancelButton.isEnabled = false
+        endHeader()
         grid.allowsSelection = false
         note.isEnabled = false
         // Still the accent fill, no longer a button.
@@ -1086,7 +1125,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private func saved(_ place: ShareSave.Place) {
         phase = .done
         notice.show(nil)
-        cancelButton.isEnabled = false
+        endHeader()
         grid.allowsSelection = false
         let (button, other) = place == .readingList ? (readLaterButton, favoriteButton) : (favoriteButton, readLaterButton)
         var done = button.configuration
@@ -1125,7 +1164,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         view.endEditing(true)
         grid.isHidden = true
         setFootShown(false)
-        cancelButton.isEnabled = false
+        endHeader()
         notice.show(nil)
         status.show(.init(symbol: symbol, text: text, action: nil), tinted: tinted)
         // The card takes the line's height (in place under Reduce Motion).
@@ -1445,6 +1484,10 @@ enum ShareChoices {
     /// Layout passes that may follow a new body height in one layout: the grid measures the faces
     /// a taller body shows, which can change its content's height once more.
     static let fitPasses = 3
+    /// The pick count's badge on Send's plate: a caption-size number on the accent, a white ring
+    /// to part it from the plate.
+    static let countSide: CGFloat = 18
+    static let countRing: CGFloat = 1.5
 }
 
 private extension NSLayoutConstraint {

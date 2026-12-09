@@ -9,7 +9,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   Messages should be the top priority". Built on branch `share-sheet-design`, pushed, not merged.
   "Plain" in another app's share sheet is now a paper card at the screen's foot over the dimmed
   app, as tall as what it holds: the link as one compact line, the people filling the card (56 pt
-  faces, four or five to a row), search only past three rows of them; Read Later and Add to
+  faces, four to a phone's row), search only past three rows of them; Read Later and Add to
   Favorites are two quiet capsules at the card's foot, and that place becomes the note with Send
   inside it once someone is picked. Outcomes show in place by symbol and motion. Every feature
   kept. docs/decisions.md, "Share sheet: a card sized to its content".

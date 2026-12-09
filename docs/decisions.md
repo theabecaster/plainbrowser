@@ -14331,8 +14331,9 @@ button rising over the grid; signed out, the tiles and a sentence over an empty 
     Plain's own share sheet (`ShareExtensionLiveTests`).
 - **Hierarchy: sending first.** The link is one compact line (its symbol on a small plate, the
   title in two lines at most, the site), no card. The people fill the card: 56 pt faces (the
-  system's people row is about 60) with the name in two lines, four to a row up to the iPhone 17,
-  five on the Pro Max and the Duo's outer screen (`ShareGrid.Card`). Send in Plain keeps its
+  system's people row is about 60) with the name in two lines, four to a row on every phone (five
+  squeezed the names on the Pro Max: design review), five on the Duo's outer screen
+  (`ShareGrid.Card`). Send in Plain keeps its
   larger grid (64 pt, three to a row): it is Plain's own sheet at 72% of the screen, not a card
   inside another app (an owner's call if he wants them the same).
 - **Read Later and Add to Favorites move to the card's foot**, two quiet capsules side by side
@@ -14345,7 +14346,9 @@ button rising over the grid; signed out, the tiles and a sentence over an empty 
   layout instead of a dimmed tile.
 - **Send is the accent plate inside the note's field** (Plain's chat composer's arrow on its
   plate), not a full-width button with the recipients in its title: who is picked shows on the
-  faces, VoiceOver hears "Send separately to Ana Morales and Leo". The wait is the system's
+  faces, with their count on the plate's corner from two picks on (a search or a scroll can hide
+  picked faces: design review; Telegram counts on its Send), and VoiceOver hears "Send separately
+  to Ana Morales and Leo". The wait is the system's
   indicator on the plate, the outcome the arrow turning into a check with one bounce. Try Again
   and Send Later from Plain stay full buttons in the foot after a send that did not go (a rare
   state that needs words).
@@ -14367,11 +14370,11 @@ button rising over the grid; signed out, the tiles and a sentence over an empty 
 - **Identifiers.** Kept: `share.send` (now the plate), `share.note`, `share.search`, `share.grid`,
   `share.composer` (now the card's foot), `share.later`, `share.readLater`, `share.favorite`,
   `share.hint`, `share.noteCut`. New: `share.retry` (Try Again, or Send Later from Plain as the
-  main button, which `share.send` was), `share.card`, `share.dim`, `share.link`.
+  main button, which `share.send` was), `share.card`, `share.dim`, `share.link`, `share.count`.
 
 Fixed values (`ShareChoices`): `cardRadius` 20, `cardTopGap` 12, `grabber` 36 x 5,
 `headerHeight` 48, `linkPlate` 36, `titleLines` 2, `plate` 34, `rowsBeforeSearch` 3,
-`dragCommit` 0.28, `dragFlick` 500 pt/s, `bodyMinimum` 96; `ShareGrid.Card` (56 pt, 80 pt
-columns, 14 pt rows, two-line names, 20 pt check). Signpost `messages.share.dismiss`. Tests:
+`dragCommit` 0.28, `dragFlick` 500 pt/s, `bodyMinimum` 96; `ShareGrid.Card` (56 pt, 85 pt
+columns, 14 pt rows, two-line names, 20 pt check), `countSide` 18. Signpost `messages.share.dismiss`. Tests:
 `ShareSheetTests` (the card's height, the foot's swap in place, the tap outside, the search
 threshold, every earlier outcome), `ShareExtensionLiveTests` (the real extension, on request).

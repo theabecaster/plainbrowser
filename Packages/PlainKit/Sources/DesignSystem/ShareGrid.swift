@@ -46,9 +46,10 @@ public enum ShareGrid {
         /// A picture's side: the system share sheet's people row is about 60 pt; 56 leaves the
         /// picked ring's 5.5 pt inside a four-to-a-row column on an SE.
         public static let avatarSide: CGFloat = 56
-        /// The narrowest a column gets: four to a row on every phone up to the 17 (343 to 370 pt
-        /// inside the margins), five on the Pro Max and the Duo's outer screen (408, 434).
-        public static let minColumnWidth: CGFloat = 80
+        /// The narrowest a column gets: four to a row on every phone (343 to 408 pt inside the
+        /// margins; at 80 the Pro Max took five and squeezed the names: design review), five on
+        /// the Duo's outer screen (434).
+        public static let minColumnWidth: CGFloat = 85
         /// The gap between two rows: the names take two lines, so less air than the larger grid.
         public static let rowSpacing: CGFloat = 14
         /// A name takes up to two lines, as the system's people row does: a first name and a

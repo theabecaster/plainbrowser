@@ -684,7 +684,7 @@ final class ShareSheetTests: XCTestCase {
         let (se, _) = try await sheet(.ready(Self.crowd), size: CGSize(width: 375, height: 667))
         XCTAssertEqual(columns(se), 4)
         let (widest, _) = try await sheet(.ready(Self.crowd), size: CGSize(width: 440, height: 956))
-        XCTAssertEqual(columns(widest), 5)
+        XCTAssertEqual(columns(widest), 4, "the Pro Max: four, the names whole")
         let (large, _) = try await sheet(.ready(Self.crowd), category: .accessibilityExtraExtraExtraLarge)
         XCTAssertEqual(columns(large), 2)
         let (wide, _) = try await sheet(.ready(Self.crowd), size: CGSize(width: 700, height: 668))
@@ -700,6 +700,7 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send to Ana Morales", "a pick the search hides still counts")
         sheet.pick(0) // Hana Sato
         XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send separately to Ana Morales and Hana Sato")
+        XCTAssertEqual(sheet.pickCount.isHidden ? nil : sheet.pickCount.text?.trimmingCharacters(in: .whitespaces), "2", "a pick the search hides still counts, on the plate")
         sheet.searchBar(sheet.search, textDidChange: "lucia")
         XCTAssertEqual(sheet.grid.numberOfItems(inSection: ShareViewController.targetsSection), 2, "Lucía, and the group she is in, without the accent")
         sheet.searchBar(sheet.search, textDidChange: "zzz")
@@ -820,7 +821,7 @@ final class ShareSheetTests: XCTestCase {
     /// Plain are on screen, under the card's body, never pushed off its foot.
     func testTryAgainIsOnScreenAtLargeText() async throws {
         let (sheet, source) = try await sheet(
-            .ready(Self.targets), size: CGSize(width: 375, height: 667), category: .accessibilityExtraLarge
+            .ready(Self.crowd), size: CGSize(width: 375, height: 667), category: .accessibilityExtraLarge
         )
         source.failing = ["Ana Morales": .offline]
         sheet.pick(0)
@@ -830,6 +831,8 @@ final class ShareSheetTests: XCTestCase {
         let bounds = sheet.view.bounds
         for button in [sheet.retryButton, sheet.laterButton, sheet.cancelButton] {
             let frame = button.convert(button.bounds, to: sheet.view)
+            // Whole: never squeezed by the body (an SE at AX3 once had Try Again 0 pt tall).
+            if button !== sheet.cancelButton { XCTAssertGreaterThanOrEqual(frame.height, 43.5, button.accessibilityIdentifier ?? "") }
             XCTAssertTrue(bounds.contains(frame) && !frame.isEmpty, "\(button.accessibilityIdentifier ?? "") at \(frame), card \(sheet.card.frame), grid \(sheet.grid.frame), foot \(sheet.composer.frame)")
         }
         XCTAssertGreaterThanOrEqual(sheet.card.frame.minY, 0)

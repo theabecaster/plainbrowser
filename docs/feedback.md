@@ -37,6 +37,31 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   custom engine's "%s" line, Import's Safari step and destination, About's license. The AutoFill
   editors keep each field's name above a filled field. The rule is in
   docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
+- **Post View for links from outside Plain may come back (2026-12-09):** for 1.0 a post's link
+  that another app (or a widget, Shortcuts, Spotlight, Handoff) hands to Plain loads its real
+  page. Owner: "Real page for outside links." Apple's rule for a default browser asks for the
+  destination itself, and the entitlement is not worth a test. If Apple turns out to be fine
+  with it (ask App Review, or see another default browser do it), Post View for outside links
+  can return: `PostViewRules.Navigation.isFromOutside` is the one switch. Nothing on such a page
+  offers Post View today (there is no "Show Post"); an offer in the pill, like Reader's, would
+  be the calm way back. docs/decisions.md, "Post View: a link from outside loads its page".
+- **Delete Account on the Passport: a more elegant style (2026-12-09):** built on branch
+  `delete-account-style` (on top of `delete-account-fix`), for the next TestFlight once merged.
+  Sign Out keeps its card; Delete Account is now quiet red words under it, no fill or card, the
+  last thing on the screen and set apart so it is never hit by mistake. Its confirmation is
+  unchanged. docs/decisions.md, "Delete Account as quiet red words".
+- **Delete Account stuck at the code (2026-12-09, release blocker, App Review account):** fixed
+  on branch `delete-account-fix`, for the next TestFlight once merged. The code alert came up
+  with its field and buttons disabled on every email account. Now the code, Delete Account and
+  Cancel always work, a wrong code is asked again, and closing the Passport stops it at any
+  step. docs/decisions.md, "Delete Account: the code step could not be answered".
+- **The side pane's top wastes a row on the Duo's inner screen (owner, 2026-12-09):** built on
+  branch `side-pane-top`, for the next TestFlight once merged. In landscape with the pane at Half
+  or wider its header (picker, Full Width, ×) is on the address bar's row, ending 16 pt before
+  the clock and battery, and its content starts 48 pt higher. At Narrow (30%) and upright the
+  whole header does not fit beside them and stays under them, as before. Device check: inner
+  screen, pane at Half on Messages, then Narrow, then upright. docs/decisions.md, "The side
+  pane's header on the status line".
 - **A group should show who has read a message, the way Instagram does (2026-12-09):** built on
   branch `group-seen`, for the next TestFlight once merged. Each member's face stands under the
   last message they read and glides down as they read on; four faces, then "+N"; tap them for
@@ -157,7 +182,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   batch again before the 15 s rest.
 - **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
   on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
-  gets implemented properly then". Gates the 1.0.0 build. The checklist (what to switch on, which
+  gets implemented properly then". It no longer gates 1.0 (owner, 2026-12-09: "I think we can
+  release now and quickly release hotfixes after"): 1.0 goes to App Review without it, and it
+  ships in the first update after Apple grants it. The checklist (what to switch on, which
   paths change, what to test): docs/research/messages-notifications.md §13, "When the filtering
   entitlement arrives (N86APMPNY9): checklist".
 - **Reactions quote the message like iMessage (2026-12-07):** partly done. Owner: "make

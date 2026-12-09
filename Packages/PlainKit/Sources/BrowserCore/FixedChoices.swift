@@ -1784,6 +1784,13 @@ public enum FixedChoices {
     /// From the side pane's edges to its header, its search fields, Clear… and its cards (pt): one
     /// margin, the lists' own. They were 12, 12, 12 and the list's 16–20, so nothing lined up.
     public static let sidePaneMargin: Double = 16
+    /// Between the side pane's header (its close button's 44 pt target) and the status items
+    /// where the header shares their row on the Duo's inner screen (pt). Twice the top bar's
+    /// `statusItemsGap`: the bar's More sits at the end of a row of the bar's own buttons, while
+    /// the pane's × right beside the clock read as one of the system's items (design review,
+    /// 2026-12-09). The close symbol then sits about 30 pt from the time. At Half in landscape
+    /// the column still has 335 pt beside the items, 61 more than the header needs (274).
+    public static let sidePaneStatusItemsGap: Double = 16
     /// From the pane's trailing edge to the close button's 44 pt target (pt): its symbol, centered
     /// in the target, then ends on `sidePaneMargin`.
     public static let sidePaneHeaderTrailing: Double = 1

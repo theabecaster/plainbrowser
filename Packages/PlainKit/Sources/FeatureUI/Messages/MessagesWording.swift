@@ -342,7 +342,7 @@ nonisolated enum MessagesWording {
         count == 1 ? String(localized: "1 new message") : String(localized: "\(count) new messages")
     }
     static func leaveConfirm(_ name: String) -> String {
-        String(localized: "You'll stop getting messages from \(name). Its messages stay on this iPhone until you delete the conversation.")
+        String(localized: "You'll stop getting messages from \(name). Its messages stay on this device until you delete the conversation.")
     }
     static func deleteConfirm(_ name: String) -> String {
         String(localized: "The conversation with \(name) is deleted from your devices. Others keep their copies.")

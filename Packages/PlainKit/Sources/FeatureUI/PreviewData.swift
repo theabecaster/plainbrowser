@@ -6,7 +6,7 @@ import Storage
 
 /// Sample stores for SwiftUI previews and screenshot harnesses. Debug builds only.
 public enum PreviewData {
-    public static let about = AboutInfo(name: "Plain", version: "0.1.0", build: "1", documents: [])
+    public static let about = AboutInfo(name: "Plain", version: "1.0", build: "1", documents: [])
 
     public static func settingsModel() -> SettingsModel {
         SettingsModel(store: try! AppDatabase.inMemory(), clearer: NoOpClearer(), about: about)

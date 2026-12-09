@@ -213,6 +213,8 @@ extension WebViewPool {
         leavePostFrame(in: tab)
         // A navigation Plain starts is a new one: no earlier post's answer carries over.
         slot(for: tab)?.postView.pending = nil
+        // And it is the user's own: a link from outside no longer speaks for the tab.
+        tab.arrivedFromOutside = false
         tab.navigationCount &+= 1
         slot(for: tab)?.appLinks.promptGate.userNavigated()
         endAppLinkWait(of: tab)
@@ -320,6 +322,8 @@ extension WebViewPool {
         } else {
             load(url, in: tab)
         }
+        // A held link is always one from another app: its page, not Post View.
+        tab.arrivedFromOutside = true
         return .loaded
     }
 

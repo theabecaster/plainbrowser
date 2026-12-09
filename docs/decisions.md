@@ -2174,9 +2174,10 @@ history next to the page. Research: `docs/research/duo-pane-windows.md`.
   screen. The pane takes the second pane's place (that pane keeps its page out of sight, with no
   relayout), the first pane is focused and is the page it serves; Swap, Close Pane and Open in
   Other Pane wait until it closes. The sidebar stays a rail while the pane is open.
-- **With the status row:** the pane runs from the top edge like the page; its header sits under
-  the status items where they are over the column (the Duo's top-trailing clock and battery), and
-  on the top bar's row where nothing is in the way.
+- **With the status row:** the pane runs from the top edge like the page; its header sits on the
+  top bar's row where nothing is in the way, and beside the status items where they are over the
+  column (the Duo's top-trailing clock and battery), ending before them (2026-12-09: "The side
+  pane's header on the status line"; it sat under them until then).
 - **Sections:** Reader (the focused page's article in a reader web view from the pool, the same
   renderer as Show Reader; a link opens in the page), Find (a list of matches with the words
   around them; a tap scrolls the page to the match and marks it; Return goes to the next) and
@@ -14362,6 +14363,295 @@ dimmed and must say why); the custom engine's "%s" line (needed to fill the fiel
 "Save it in Files, then choose it below." (a step); Import's destination line when the pages go
 somewhere other than this window's list ("Into Work."); About's license line.
 
+## Post View: a link from outside loads its page (2026-12-09, store-1-0 lane)
+
+Owner, 2026-12-09: "Real page for outside links." Apple's page "Preparing your app to be the
+default web browser" (read 2026-12-09) says a default browser "must navigate directly to the
+specified destination and render the expected web content. Apps that redirect to unexpected
+locations or render content not specified in the destination's source code don't meet the
+requirements". Post View shows the platform's embed in the page's place, so for a link Plain
+gets as the default browser that is a risk to the entitlement. No rejection for it was found;
+the owner chose not to be the test.
+
+- **Outside:** a link that reaches Plain through `open(externalURL:)`: another app's link with
+  Plain as the default browser, Plain's own link scheme (widgets), Shortcuts and Siri,
+  Spotlight, Handoff. The tab made for it is marked (`Tab.markArrivedFromOutside`, set in
+  `showArrival` and when a link held for an app check loads), and Post View's rule skips every
+  navigation Plain or a redirect starts in it (`PostViewRules.Navigation.isFromOutside`), so a
+  share link's hop to the post is covered too. All eight platforms.
+- **Inside, unchanged:** a link in a chat or a comment, a card, a link tapped on a page, a typed
+  or pasted address, a link dragged into the tab strip or sidebar (the person puts it there by
+  hand, as a paste). A link the user really taps on the page an outside link opened is inside
+  again (a touch on the page within the tap window: a script's `click()` does not count); so is
+  anything after the user navigates in that tab (an address, Back, Forward). A certificate
+  question's retry keeps the mark.
+- **Errs toward the page:** what the outside page does by itself (a script's redirect or
+  click, a button whose script sets the address) stays "outside", and so does a
+  `plainbrowser://open` link met on a page or in a chat, which takes the outside path. Each
+  shows the real page where Post View might have shown: the safe side of the rule.
+- **Not covered by a test:** the mark's travel through the held-for-app path, a redirecting
+  share link, a private window and a cold launch are read from the code (Codex round 3), not
+  exercised; the UI test covers a warm arrival through Plain's link scheme.
+- **Nothing is lost that was offered:** no page offers Post View by hand (there is no "Show
+  Post"), so the post's page is simply the page. An offer in the pill, as Reader's, is the way
+  to bring it back for outside links (docs/feedback.md, Open).
+- **Rejected:** keeping Post View and explaining it in the review notes (the owner's call:
+  the notes now say only that links open their destination); a setting.
+- Tests: `PostViewRulesTests.aLinkFromOutsidePlainLoadsItsPage` (one post per platform, outside
+  and inside), `PostViewTests.testALinkFromOutsideLoadsThePostsPage` (a link opened through the
+  system loads the post's page; the same post tapped on a page still opens Post View).
+
+## Delete Account: the code step could not be answered (2026-12-09, release blocker)
+
+Owner, on TestFlight, signed in to App Review's account: "Delete Account is stuck in the passcode
+screen: I can't cancel or submit any code; the Delete Account button is greyed out and Cancel does
+nothing."
+
+- **Cause:** the email-code alert hung on the Delete Account row, inside a section that is
+  `.disabled` while Delete Account runs. An alert takes the enabled state of the view it hangs on,
+  so it came up with its field, Delete Account and Cancel all disabled. Every email account had it
+  since the Passport shipped (2026-12-05); App Review's is one. The server was never the problem:
+  the review address takes its fixed code for the reauth and deletes
+  (`server/internal/flowtest/review_flow_test.go`, `TestReviewSignIn`).
+- **Fix:** the alert sits on the screen (`PassportEmailCodeAlert`), outside anything disabled, and
+  the banned Passport uses the same one. It also shows when the row it used to hang on is
+  scrolled away (Set Up on This iPhone asks from the top of the screen).
+- **Every step has a way out.** Cancel in the alert, Cancel on Apple's sheet, and closing the
+  Passport stop Delete Account at whatever step it waits on: the code being sent, the alert, the
+  code being checked (`PassportHomeModel.cancelDelete`). Nothing is asked of the server once the
+  Passport has closed. The deletion itself, once asked, runs to the server's answer even if the
+  person leaves, so the phone never keeps an account the server deleted; it is only asked after
+  the confirmation and a fresh sign-in. Set Up on This iPhone and Delete Account never run their
+  fresh sign-ins at once (they share the alert).
+- **A code that does not work is asked again**, with the reason as the alert's message ("That
+  code didn't match. Try again.", "Enter the 6-digit code."), after the last alert has gone
+  (`FixedChoices.passportCodeAskAgainAfter`). The alert's Delete Account is never disabled: it
+  checks the code when tapped, so no state can leave it greyed out. After the server stops taking
+  tries (5 wrong codes) the line under Delete Account says the code expired. Offline or a server
+  that did not answer: the short line, and Delete Account works again at once.
+- **Left as it was (engine, older than this fix):** a deletion still in flight when the person
+  signs out and into another account within its 20-second request time would erase local data
+  under the new session on its late success. Narrow; a follow-up binds it to the session epoch.
+- **Tests:** model tests for each step (wrong code, short code, cancel at the code, cancel while
+  it is sent, closing while it is checked or about to be asked again, closed before it began,
+  Set Up and Delete together, offline, too many tries, the review code) and UI tests on the
+  `-PlainPassport delete-*` scenes: an email account, App Review's (no email, its fixed code),
+  Sign in with Apple, a slow network, offline (`PassportDeleteAccountTests`).
+
+
+## Two flaky tests: a flush that returned early, an observation that fetched twice (2026-12-09, flaky-two lane)
+
+- **`aPhoneAwayDuringTheDeleteFollowsAndCannotBringItBack`: the engine returned too early.**
+  `flushHistory()` (and `readHistory()`) returned at once when a pass was already running: it only
+  asked that pass to go round once more. The test reads the log right after its flush; when a
+  background pass (a scheduled upload, a reconnect's sync) was running, what it had just seeded
+  was still on its way. A call now asks for one more pass and waits for that pass to end (never
+  for passes asked after it); a call from a pass's own work only asks, so it never waits on
+  itself. `aFlushAskedDuringAnotherReturnsOnlyOnceItsOwnPassSent` holds the first pass on the
+  server and reads what waits the moment the second call returns: it failed on every run before
+  the fix. The test also closes the away phone (`closeForTest`, which now waits for a running
+  flush too) instead of only `setActive(false)`, which left a read it had begun running.
+- **Who could have seen it:** nobody. The only caller that awaited the flush for real is Sign
+  Out, and what it found still waiting it kept as leftovers and sent later with the pending
+  sign-out; the server keeps one copy of each record.
+- **Sign Out's 3-second bound is real now.** The task group it used waited for the flush whatever
+  the deadline (a group waits for every child, and awaiting a task's value ignores
+  cancellation); only the early return above kept it short. It now ends at the first of the flush
+  and the deadline, and the flush goes on alone (`aSignOutNeverHangsOnARunningHistoryUpload`). A
+  flush pass is bound to the session it began under (its store, keys and `sessionEpoch`), so one
+  that outlives Sign Out stops instead of writing into the next account's store or log.
+- **Open (review round 3):** a Sign Out that ends at the deadline before the pass seeded
+  `history_seed` (after a migration or a restored server) does not carry those messages in its
+  leftovers, which hold only `history_out` and `history_forget`. The same was already true on dev
+  when a pass was running at Sign Out. Fix: seal the waiting seeds into the leftovers too.
+- **`syncOutboxChangesSendsEveryChangeButNeverAnEmptyOutbox`: PlainSQLite fetched twice for one
+  commit.** The in-memory observation read its generation before it queued the fetch. A commit
+  queued in between was already in the value and still woke the loop again, so the same count
+  came twice: at the start (the favorite's add) or after the delete, which the next mark follows
+  at once. On one connection the generation is now read in the fetch's own turn of the queue: one
+  value per commit (`inMemoryACommitQueuedBeforeTheFetchGivesNoSecondValue` forces that order). A
+  pool may still repeat a value; it never loses a commit (`docs/research/own-sqlite-design.md`
+  §4). Users: none; the only consumer schedules a sync push, and a repeat asks for the same push.
+
+## Plain Team listens on the event stream (2026-12-09, bot-stream)
+
+The review bot (`tools/plain-friends -review`, Plain Team) polled `GET /v1/queue` every 1.5 s,
+day and night: 54,146 requests in 24 h on production, all from it. Phones never poll; the bot now
+receives the way the app does (`docs/messages-api.md` §6, client rules), in `stream.go`:
+
+- **Page, then hold the stream.** On start, after a new sign-in and after `resync` it reads the
+  queue to its head, then holds one `GET /v1/events` from its last processed row. A `row` event is
+  processed like a queue row; a repeated `q` is skipped. Rows waiting together share one
+  acknowledgement, saved before it is sent, as before. A lost acknowledgement goes again with
+  the next batch and before the next connect.
+- **Reconnects** follow client rule 6: 0.5, 1, 2, 5, 15, 30 s (then 30 s), ±20 % jitter, reset
+  after a stream stayed up 60 s; a 503's `Retry-After` is honoured; 60 s without a byte ends a
+  stream. `rollover` reconnects at once. A `rollover` or `resync` within 10 s of a connect backs
+  off instead, so a server loop can't become a request loop. A row that fails for now (network,
+  5xx) drops the stream and reconnects from the last processed row, which brings it again.
+- **The safety poll** (one queue read every 5 minutes) runs only while no stream is up. It keeps
+  messages arriving, late, if the stream route breaks.
+- **`replaced` stops that friend; a process whose friends were all replaced exits 0**, with a
+  log line saying another instance took over (Plain Team is one friend, so it exits). With two
+  instances of the three dev friends, each keeps the friends it still holds. The LaunchAgent now
+  restarts the bot after every other exit (`KeepAlive` `SuccessfulExit` false, 30 s throttle);
+  a signal exits 1, so a stray `kill` does not leave it down. With plain `KeepAlive`, two
+  instances would take turns closing each other's stream every 10 s.
+- **Never acknowledged past the saved cursor.** A failed state save ends the process (exit 1;
+  the LaunchAgent restarts it from the disk, every 30 s while the disk stays broken, each time
+  with a `FATAL` log line; `health` shows the start count): what it did is ahead of its saved
+  replay records, and only a restart from the disk can't answer a message twice. The stop is
+  process-wide (`fatal.go`): every friend stops taking rows and sends its replies already due,
+  5 s for all of them, then the process exits. A reply scheduled but not yet due at that moment
+  is lost; that was already so whenever the process stopped. A catch-up reads at most 5
+  pages before jobs run; the heartbeat is written between pages and rows.
+- **`revoked` and 401** never reopen the stream with that session. The bot is not a person who
+  can be asked to sign in, so, as before, a queue answer of 401 makes it sign in again as a new
+  device (with its 1 s to 5 min backoff). If the queue still answers, the stream is tried again
+  after 5 minutes and the safety poll covers the gap.
+- **A database restore is an operator step**, not handled by the bot (lead, 2026-12-09). A
+  cursor above the server's queue (`ack_ahead` on a connect or an acknowledgement) stops the
+  friend, since a later acknowledgement could delete renumbered rows unread. The halt is saved
+  in the state file (`Halted`): a restart makes no request at all, not even a sign-in, and exits
+  2, so `health` says NOT OK; the LaunchAgent's 30 s restarts stay local; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
+  the next start enrolls a new device, whose queue starts at row 1.
+- **Observable:** `<state>/<name>.heartbeat.json`, rewritten every minute: state, connected
+  since, last row, last error, requests in the last hour; no content or secrets.
+  `launchagent.sh health` (and `scripts/review-bot-status.sh` from this Mac) checks the agent, the
+  process, the heartbeat's age, the stream and that the Mac never sleeps. How the lead uses it:
+  `docs/app-review-guide.md`, "Keeping Plain Team up".
+- **Volume after:** about 4 stream connects an hour (the 14-minute rollover), plus one
+  acknowledgement per batch of messages. The review mode's own lookups are unchanged and now
+  the larger part: the `@plain.review` handle every 2 minutes (30 an hour), and while that account
+  has no keys its devices every 15 s (240 an hour), so the hello comes within 15 s of the
+  reviewer's sign-in. Left as it was; a follow-up could greet on the reviewer's first
+  `device_list` row, if the server queues one to a friend, instead of asking.
+- **Tests:** `tools/plain-friends/stream_test.go`, a fake server: paging on start, rows and a
+  repeated `q`, `resync`, a dropped and a silent stream, `rollover` (at once, and backed off when
+  it loops), `replaced`, `revoked`, the fallback poll's pace, the heartbeat. `TestE2E` passed
+  against a local server (`server/scripts/with-local-server.sh`) with the three friends on the
+  stream.
+
+## Delete Account as quiet red words (2026-12-09, delete-account-style lane)
+
+Owner, 2026-12-09, on the Passport: "see if there's a more elegant way, maybe Delete Account
+becomes a text-only button… the text can be red to keep the same overall idea portrayed in a
+better style; don't change the rest of the buttons."
+
+- **Was:** a second row in Sign Out's card, red text in a white row with a hairline between them,
+  so the two read as one pair and sat a row's height apart.
+- **Now:** Sign Out keeps its card, alone. Delete Account is red words in the body's regular
+  weight under it, with no fill, border or card (`QuietDestructiveButtonStyle`), the last thing
+  on the screen. A rule for the rest of the app: docs/ui-reference.md, "Quiet destructive actions".
+- **Centered, not leading.** Leading words under the last card sit where a section's footer sits
+  and read as a note, not a button; centered they read as the screen's closing action. The
+  screen's own objects (the card, the scan row) are centered, and the banned Passport's Delete
+  Account is already centered red words.
+- **Apart, so it is never hit by mistake:** 48 pt under Sign Out's card, in that section's footer
+  (at least 24 pt between Sign Out's row and the target, checked by `PassportDeleteAccountTests`),
+  and a target of the words plus 16 pt each side, at least 44 pt tall, never the full width, so a
+  tap beside it does nothing. Not a row of its own: a List row's button takes taps across the
+  whole row (the first try measured a 343 pt target on the SE), a footer's only its own frame. A press dims the words on `Motion.quick`, as the sheet header's
+  controls do.
+- **Still findable:** never in a menu or behind a disclosure; App Store 5.1.1(v) asks for account
+  deletion in the app. It is one scroll below Sign Out wherever Sign Out is.
+- **Unchanged:** the confirmation ("Your Passport, username and messages are deleted. Friends keep
+  their copies." with Delete Account), the code alert and fresh sign-in ("Delete Account: the code
+  step could not be answered", above), the identifier
+  `passportDelete`, the progress (now beside the words, so they never move) and the failure line
+  (now under the words, centered). Sign Out and every other control are as they were. The banned
+  Passport's buttons are untouched.
+
+## The side pane's header on the status line (2026-12-09, side-pane-top lane)
+
+Owner, on the Duo's inner screen in landscape with the pane open at Half: "the side pane top bar
+wastes too much space; it should be on the same line as the address bar on top and have the
+phone status icons work with our design". The header (picker, Full Width, ×) sat under the status
+items wherever they were over the pane's column (decision "Duo inner screen: the side pane",
+"With the status row"), so the pane gave a whole row (48 pt) to paper beside the clock, level
+with the page's tab strip, and its content started at 126 pt instead of 78.
+
+- **Cause.** `sidePaneHeaderTop` put the header at `max(rowBottom, corner.maxY) + 4` whenever the
+  status corner (`StatusCorner`, read from the status items' own occlusion region: x 807–951 of
+  951 in landscape, 525–669 of 669 upright, y 0–82) overlapped the column. The corner is not a
+  safe-area band across the width: the system keeps it to the top-trailing 124 pt (the items at
+  x 831–924, y 27–69), and the top bar already shares that row with it.
+- **The rule** (`SidePaneHeaderPlacement`, plain values, `SidePaneHeaderPlacementTests`):
+  1. Nothing over the column (iPad, a right-to-left pane at the left edge): the bar's row, as before.
+  2. The status items over the column's trailing end and room beside them for the whole header,
+     the picker's four glyphs at full size plus Full Width and × (`SidePaneController.headerRoom`,
+     274 pt with the margin): the header on the bar's row, ending
+     `FixedChoices.sidePaneStatusItemsGap` (16 pt) before the items. Landscape Half (476 pt,
+     335 pt beside the items) and wider beside the page.
+  3. Otherwise the whole header under the items, as before: landscape Narrow (285 pt) and
+     upright (250 pt). 4. The bar over the column (the whole width, a drag past the page's
+     minimum): under the bar's row, as before.
+- **One row, never split.** A first build put Full Width and × alone beside the clock at Narrow
+  and upright with the picker on the row under them. The design review (Codex, 2026-12-09)
+  called it broken: no height came back, the two buttons read as part of the system's cluster
+  and lost the picker they belong with. The header moves as one piece or not at all.
+- **16 pt from the clock, not the bar's 8:** the bar's More ends a row of the bar's own buttons;
+  the pane's × right beside the time read as one of the system's items. The close symbol sits
+  about 30 pt from the time.
+- **Why expand and × stay at the trailing end** rather than moving to the pane's leading side:
+  they keep the place they have at every width and on every screen (iPad, upright, Narrow), the
+  seam's handle and its menu stay alone at the leading edge (the handle's menu has the same Full
+  Width and Hide Side Pane, so two sets there would read as one control), and the picker keeps
+  starting on the pane's margin. Rejected: hiding the status items while the pane is open (the
+  time and battery matter more than 48 pt), and a pull-down for the sections at Narrow (one tap
+  more to a place, against "the pane's places, one tap apart").
+- **Cost:** at Half the header is 320 pt instead of 459, so "Messages", the longest word, no
+  longer fits beside the other glyphs and its segment shows the glyph alone, selected (the
+  picker's rule: a word shows whole or not at all). Reader, Find and History keep their word.
+  Narrow and upright are as before: the cost of a row there is the price of a whole header.
+- **The status items' ground** is the pane's paper (the pane runs from the top edge, over the
+  bar's band): nothing new is drawn behind them. Their style now follows that paper wherever the
+  open pane covers their corner, the whole width and a moving divider included
+  (`SidePaneUIState.holdsStatusItems`): over a private start screen the window asked for light
+  items, which vanished on Paper in light mode. Left as they were (Codex round 3, not fixed in
+  this lane): during the pane's closing slide and an interactive edge-swipe open the style
+  follows the pane's resting state, so for those 0.3 s a private start screen's light items can
+  sit on the sliding paper; and an iPad's full-width status bar over a pane with the whole width
+  is unchanged (no corner is read there).
+- **Motion.** Opening, closing and rotating decide the row for the resting column, so the header
+  never changes rows while the pane slides. While the divider moves (a drag, a settle from the
+  menu, a double tap or a key) a header on the status line leaves it the moment it no longer
+  fits (gliding on `Motion.quick`), and a header under the items stays there until the pane
+  rests, then rises with the rest's own layout (`Motion.sidePaneArm`): one move per drag, never
+  back and forth at the line. The content holds its top while the divider moves, as before.
+  Reduce Motion: the settle is a crossfade and the change happens inside it.
+- **Simulator vs device.** Device Hub's Duo simulator reports the same status region and draws the
+  items at the same place as the owner's screenshot (calibrated in "Duo inner screen: the bar in
+  the status row"), so the captures place the header as the device will. What a simulator can't
+  show: the real time's width (a wider "12:00" stays inside the 20 pt padding), the silent-mode
+  bell above the time (the owner's screenshot has one; it sits over the time, not to its left)
+  and the battery ring's colors. Device check: the inner screen in landscape with the pane at
+  Half on Messages (header on the address bar's row, × clear of the time), then Narrow and
+  upright (header under the items, as before).
+- **Left as it was:** at the accessibility text sizes Full Width's arrows and × nearly touch
+  (their targets overlap by `sidePaneHeaderButtonOverlap`, the symbols grow to XXXL); the same
+  before this change.
+
+## Sign-up caps for the App Store launch: 500 a day, 5,000 in total (2026-12-09, signup-caps)
+
+Owner decision, 2026-12-09. Two numbers rise for launch.
+
+- **Per day:** the service-wide accounts with a handle a day go from 50 to 500 (`limCreatedAll` in
+  `server/internal/auth/limits.go`). `accounts_day` on `/readyz` follows it (80 % = 400). No other
+  code reads the number.
+- **In total:** `max_accounts` goes from 200 to 5,000. It is a database setting (`settings`
+  row, schema default 200 in migration 0002), not code, so this branch does not change it: the lead
+  runs `railway ssh -- ./plain-server accounts cap 5000` on production (new operator command; no
+  number shows the cap and the active count; below the active count is refused; logged in `ops_log`). `accounts_cap` (90 %) follows it.
+- **Unchanged:** 5 accounts a day per address; the mail budget of 90 sign-in emails a day
+  (`PLAIN_MAIL_DAILY_BUDGET`, Resend's free tier). Email sign-ups stay bounded by those 90 emails a
+  day; passkey and Apple sign-ups are not.
+- **Budgets sized for 200 that may need to rise (not changed here):** the 8 GiB server history cap
+  is 1.6 MiB an account at 5,000 (worst case 64 MiB each); the Postgres volume
+  (`PLAIN_DB_VOLUME_BYTES`, `disk` at 85 %); report storage worst case 10 x 2 MiB x 5,000 = 100 GiB
+  a day (was 4 GiB), which the `disk` check and bans cover. The 50 GiB attachment budget is about
+  10 MiB an account and holds.
+
 ## Settings, simplified: the person first, rows in cards (2026-12-09, settings-clean)
 
 Owner, 2026-12-09: "there should be a way in Settings to view Passport, it only makes sense.
@@ -14410,3 +14700,4 @@ in the root list; history, bookmarks and downloads are never in Settings.
 - **Feel.** `settings.show` (new interval): from the page sheet's Settings until the sheet has
   settled; `settings.passport` (event) for the row's tap, before the Passport's own
   `passport.open`. `PerfTests/testSettingsOpen` measures it, outside the Perf plan (no budget).
+||||||| 6a2e19925

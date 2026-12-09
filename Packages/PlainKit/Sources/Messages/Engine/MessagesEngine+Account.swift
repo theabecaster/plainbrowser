@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
+import Synchronization
 
 // Sign-in, the handle step, device enrollment and prekeys, sign-out and Delete Account
 // (docs/messages-auth.md; docs/messages-api.md §4; docs/messages-protocol.md §5 to §7).
@@ -1006,18 +1007,28 @@ extension MessagesEngine {
 
     /// Sends what the account lacks, for at most `messagesSignOutFlushWait`: the sign-out goes on
     /// either way, and what is left is kept (`accountDataLeftovers`).
+    ///
+    /// The first of the flush and the deadline ends the wait. A task group could not end it: it
+    /// waits for every child, and awaiting a task's value ignores cancellation, so a flush that
+    /// waited on the network (or on a pass already running, `flushHistory`) held Sign Out with it.
+    /// Past the deadline the flush goes on alone; what it sends after is in the leftovers too,
+    /// and the server keeps one copy of each.
     private func flushBeforeSignOut() async {
         let flush = Task {
             if !(await self.pendingSettings()).isEmpty { await self.syncSettings() }
             await self.flushHistory()
             if await self.session?.profilePending == .saved { await self.syncProfile(force: true) }
         }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await flush.value }
-            group.addTask { try? await Task.sleep(for: .seconds(FixedChoices.messagesSignOutFlushWait)) }
-            await group.next()
-            group.cancelAll()
+        var deadline: Task<Void, Never>?
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let first = FirstToEnd(done)
+            Task { await flush.value; first.end() }
+            deadline = Task {
+                try? await Task.sleep(for: .seconds(FixedChoices.messagesSignOutFlushWait))
+                first.end()
+            }
         }
+        deadline?.cancel()
     }
 
     // MARK: A sign-out's leftovers (sync minors)
@@ -1401,5 +1412,20 @@ extension MessagesEngine {
         } catch {
             handleSessionError(error, token: token)
         }
+    }
+}
+
+/// Resumes one waiter once, for whichever of several tasks ends first.
+private final class FirstToEnd: Sendable {
+    private let waiter: Mutex<CheckedContinuation<Void, Never>?>
+
+    init(_ waiter: CheckedContinuation<Void, Never>) { self.waiter = Mutex(waiter) }
+
+    func end() {
+        let waiting = waiter.withLock { waiter -> CheckedContinuation<Void, Never>? in
+            defer { waiter = nil }
+            return waiter
+        }
+        waiting?.resume()
     }
 }

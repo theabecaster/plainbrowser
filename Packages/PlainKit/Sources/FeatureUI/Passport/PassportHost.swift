@@ -288,7 +288,10 @@ public final class PassportHost {
     /// `motion-return`, `motion-out`, `motion-ended`),
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
     /// installed by the shell), and People Nearby's states on a scripted radio: `nearby-ask`,
-    /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`.
+    /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`, and
+    /// Delete Account's fresh sign-in: `delete-email` (code 123456), `delete-review` (an App
+    /// Review account: no email, its fixed code 731942), `delete-apple`, `delete-slow` (every call
+    /// takes 5 s), `delete-offline` (the code can't be sent).
     public static let debugArgument = "-PlainPassport"
 
     public static var debugScenario: String? {
@@ -324,6 +327,16 @@ public final class PassportHost {
         case "again-email", "switch": service.show(.signInAgain, method: .email)
         case "deleted": service.show(.signedOut, end: .accountDeleted)
         default: break
+        }
+        // Delete Account's fresh sign-in, by the account's kind.
+        if name.hasPrefix("delete-") {
+            if name != "delete-apple" { service.show(service.account, method: .email) }
+            switch name {
+            case "delete-review": service.script.emailCode = "731942"
+            case "delete-slow": service.script.delay = .seconds(5)
+            case "delete-offline": service.script.failOn["emailReauthStart"] = .offline
+            default: break
+            }
         }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false

@@ -5,6 +5,11 @@ import Foundation
 extension FixedChoices {
     // MARK: The code
 
+    /// A fresh sign-in's code alert asked again (a code that didn't match) waits this long after
+    /// the last one: the system alert's dismissal takes about 0.3 s, and an alert asked for while
+    /// the last is still leaving is not shown.
+    public static let passportCodeAskAgainAfter: Duration = .milliseconds(450)
+
     /// How long a card's one-time number stays live, from the moment it was drawn: long enough
     /// for a slow check, short enough that a posted screenshot soon does nothing.
     public static let metCodeLife: TimeInterval = 600
@@ -105,10 +110,19 @@ extension FixedChoices {
     public static let profilePhotoCoverSettle: TimeInterval = 0.45
     /// A profile name's longest, in characters: a full name fits, a paragraph does not.
     public static let profileNameMax = 40
-    /// Update Plain, under "Update Plain to use Messages." (review §4): TestFlight, where every
-    /// build of Plain comes from until the App Store release, which changes this to the App
-    /// Store page. Where TestFlight is not installed, its App Store page, so the button always
-    /// leads somewhere.
-    public static let passportUpdateURL = URL(string: "itms-beta://")!
-    public static let passportUpdateFallbackURL = URL(string: "https://apps.apple.com/app/testflight/id899247664")!
+    /// Update Plain, under "Update Plain to use Messages." (review §4): where this install gets
+    /// its updates. An App Store install opens Plain's page in the App Store app, else on the
+    /// web. A TestFlight install opens TestFlight, else TestFlight's App Store page. The button
+    /// always leads somewhere, and an App Store install never meets TestFlight (store-1-0,
+    /// 2026-12-09: it was TestFlight for everyone until the App Store release).
+    public static func passportUpdateURLs(testFlight: Bool) -> (first: URL, fallback: URL) {
+        testFlight
+            ? (URL(string: "itms-beta://")!, URL(string: "https://apps.apple.com/app/testflight/id899247664")!)
+            : (URL(string: "itms-apps://apps.apple.com/app/id\(appStoreID)")!, URL(string: "https://apps.apple.com/app/id\(appStoreID)")!)
+    }
+    /// Plain's App Store id (App Store Connect, public: it is in the app's store address).
+    public static let appStoreID = "6839659861"
+    /// The name iOS gives the receipt of a TestFlight install (an App Store install's is
+    /// `receipt`): the one public sign of where an install came from.
+    public static let testFlightReceiptName = "sandboxReceipt"
 }

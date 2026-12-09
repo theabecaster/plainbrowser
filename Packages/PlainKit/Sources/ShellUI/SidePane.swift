@@ -63,8 +63,16 @@ final class SidePaneController: UIViewController {
     private let content = UIView()
     private let separator = UIView()
     private var sections: [SidePaneSection: UIViewController & SidePaneContent] = [:]
-    /// The header's top: under the status corner and the top bar's row (set by the browser).
+    /// The header's top: on the top bar's row, or under it or the status items (set by the
+    /// browser, `setHeaderPlacement`).
     private var headerTop: NSLayoutConstraint!
+    /// Where the header sits against the status items now (`SidePaneHeaderPlacement`).
+    private(set) var headerArrangement = SidePaneHeaderPlacement.Arrangement.barRow
+    /// The header's trailing inset from the column's edge: `SidePaneMetrics.headerTrailing`, or
+    /// clear of the status items where the header shares their row.
+    private var headerTrailingInset = SidePaneMetrics.headerTrailing
+    /// The pane's width in view while the divider moves (`setVisibleWidthWhileMoving`).
+    private var movingWidth: CGFloat?
     /// The content's trailing edge, swapped for a fixed width while the divider moves
     /// (`freezeContent`), so Reader, Find and History lay out once per settle, not per frame.
     private var contentTrailing: NSLayoutConstraint!
@@ -217,7 +225,8 @@ final class SidePaneController: UIViewController {
     /// narrowed). Only the header's three controls lay out per frame; the content stays frozen.
     func setVisibleWidthWhileMoving(_ width: CGFloat) {
         guard isViewLoaded, headerWidth.isActive else { return }
-        let header = max(SidePaneMetrics.minimumHeaderWidth, width - headerLeading.constant - SidePaneMetrics.headerTrailing)
+        movingWidth = width
+        let header = max(SidePaneMetrics.minimumHeaderWidth, width - headerLeading.constant - headerTrailingInset)
         if headerWidth.constant != header { headerWidth.constant = header }
     }
 
@@ -240,6 +249,7 @@ final class SidePaneController: UIViewController {
         contentTrailing.isActive = true
         contentUnderHeader.isActive = true
         headerTrailing.isActive = true
+        movingWidth = nil
     }
 
     /// The content's width now (frozen or not).
@@ -267,11 +277,38 @@ final class SidePaneController: UIViewController {
         LargeContent.set(expandButton, title: expandButton.accessibilityLabel, image: UIImage(systemName: symbol))
     }
 
-    /// The header sits this far from the column's top: clear of the status items and level with
-    /// the page's first line under the top bar.
-    func setHeaderTop(_ top: CGFloat) {
+    /// The header's width from the column's leading edge with the picker's glyphs at full size
+    /// and both buttons: what it needs beside the status items to share their row
+    /// (`SidePaneHeaderPlacement.make`). Both buttons count even while expand is hidden (partly
+    /// folded), so the arrangement never hangs on the order the two are set. Partly folded, the
+    /// paper's run across the fold (`leadingInset`) lies before the column, not in it.
+    var headerRoom: CGFloat {
         loadViewIfNeeded()
-        if headerTop.constant != top { headerTop.constant = top }
+        let buttons = 2 * Metrics.tapTarget - SidePaneMetrics.buttonOverlap
+        return SidePaneMetrics.margin
+            + max(SidePaneMetrics.minimumHeaderWidth, picker.glyphsWidth - SidePaneMetrics.pickerIntoButton + buttons)
+    }
+
+    /// Places the header: its top, and on the status items' row its end clear of them.
+    /// `animated` (the divider moving): a change of row glides on `Motion.quick` instead of
+    /// stepping in one frame; otherwise it follows the layout it is part of.
+    func setHeaderPlacement(_ placement: SidePaneHeaderPlacement, animated: Bool = false) {
+        loadViewIfNeeded()
+        let changed = placement.arrangement != headerArrangement
+        headerArrangement = placement.arrangement
+        let trailingInset = placement.arrangement == .statusLine
+            ? max(SidePaneMetrics.headerTrailing, placement.trailingClearance)
+            : SidePaneMetrics.headerTrailing
+        if headerTop.constant != placement.top { headerTop.constant = placement.top }
+        if headerTrailingInset != trailingInset {
+            headerTrailingInset = trailingInset
+            headerTrailing.constant = -trailingInset
+            // While the divider moves the header's width is its own: it takes the new inset now,
+            // so the change lays out (and glides) to the header's real end.
+            if let movingWidth { setVisibleWidthWhileMoving(movingWidth) }
+        }
+        guard changed, animated, view.window != nil, !Motion.prefersCrossfade else { return }
+        UIView.animate(Motion.quick) { self.view.layoutIfNeeded() }
     }
 
     /// The hairline at the leading edge shows only where the pane meets the page; across the

@@ -281,8 +281,14 @@ actor MessagesEngine: MessagesBackend {
     var settingsAgain = false
     var historyFlushing = false
     var historyFlushAgain = false
+    /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
+    var historyFlushPasses: UInt64 = 0
+    var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
     var historyReading = false
     var historyReadAgain = false
+    /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
+    var historyReadPasses: UInt64 = 0
+    var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
     /// Senders whose device lists one history pass already fetched again (review N7).

@@ -360,9 +360,10 @@ for every case.
 ## 13. When the filtering entitlement arrives (N86APMPNY9): checklist
 
 Apple request **N86APMPNY9** for `com.apple.developer.usernotifications.filtering` on the
-notification extension `dev.abrahamgonzalez.plainbrowser.notifications`. **It gates the 1.0.0
-App Store build** (owner; `docs/app-store-submission.md` item 0). Until then nothing below is
-switched on, and every device registers `filtering: false`. This section is the one list; other
+notification extension `dev.abrahamgonzalez.plainbrowser.notifications`. **It does not gate the
+App Store 1.0** (owner, 2026-12-09; it did until then): 1.0 ships without it, and it goes into
+the first update after Apple grants it (`docs/app-store-submission.md` item 0). Until then nothing
+below is switched on, and every device registers `filtering: false`. This section is the one list; other
 docs point here (`docs/messages-followups.md` §1, `docs/app-review-guide.md` "Notifications",
 `docs/feedback.md`).
 
@@ -399,7 +400,7 @@ docs point here (`docs/messages-followups.md` §1, `docs/app-review-guide.md` "N
 | Friend request answered elsewhere | Row stays until Plain opens | A retract (an `x`-style push for kind `r`) could remove it; not built, needs a server job (`docs/decisions.md`, "Friend-request notifications") | `NotificationRows.requestAnswered` |
 | Muted chat, push already on its way | Shown passive and silent | May return empty content | `NotificationComposer.plan` (`muted`) |
 
-**Test before the 1.0.0 build** (device, TestFlight build, two accounts; proofs of §11):
+**Test before the update that turns it on** (device, TestFlight build, two accounts; proofs of §11):
 
 - P6: a clear push removes rows and shows nothing; the badge applies.
 - P7: read on the iPad with the phone locked: covered rows go, newer rows stay. Then a device that

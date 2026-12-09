@@ -317,6 +317,28 @@ struct SheetHeaderButtonStyle: ButtonStyle {
     }
 }
 
+/// A rare destructive action on an account screen (the Passport's Delete Account): red text in
+/// the body's regular weight, no fill, border or card, last on the screen and set apart from the
+/// rows (docs/ui-reference.md, "Quiet destructive actions"). The target is the words plus a
+/// margin, at least 44 pt, never the screen's width, so a tap beside it does nothing; a press
+/// dims the words, as UIKit's plain buttons do. Disabled, the red fades.
+struct QuietDestructiveButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body)
+            .foregroundStyle(Style.destructive)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, Spacing.l)
+            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.35 : (isEnabled ? 1 : 0.45))
+            // The press, as the sheet header's and a comment's actions dim (docs/ui-motion.md).
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
 /// A list's search field as its first row, under the pinned header: it scrolls away with the
 /// rows, as in Safari's history (docs/decisions.md, "Search field"). Put it first in the `List`.
 struct SheetSearchRow: View {

@@ -105,7 +105,7 @@ public nonisolated struct AboutInfo: Sendable {
         [Document(title: "Intro Music", source: .introMusic)]
     }
 
-    /// "Version 0.1.0 (1)".
+    /// "Version 1.0 (1)".
     public var versionLine: String { "Version \(version) (\(build))" }
 
     /// Reads a document's text off the main thread. Nil when it can't be read.

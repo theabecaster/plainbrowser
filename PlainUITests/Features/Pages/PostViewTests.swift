@@ -127,6 +127,30 @@ final class PostViewTests: XCTestCase {
         XCTAssertEqual(rows(list, titled: "Instagram post"), 1, "one visit for one post typed")
     }
 
+    /// A post's link that arrives from outside Plain (a widget's link here; another app with
+    /// Plain as the default browser takes the same path, `open(externalURL:)`): the post's own
+    /// page, never Post View (owner, 2026-12-09: "Real page for outside links"; Apple's rule for a
+    /// default browser). The same post tapped on a page inside Plain still opens Post View.
+    func testALinkFromOutsideLoadsThePostsPage() throws {
+        let app = try launch()
+        guard let scheme = Bundle(for: PostViewTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
+              scheme.hasPrefix("plainbrowser") else { return XCTFail("PlainUITests/Info.plist has no PlainLinkScheme") }
+        var link = URLComponents(string: "\(scheme)://open")!
+        link.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address("/post/www.instagram.com/p/ABC123/"))]
+        XCUIDevice.shared.system.open(link.url!)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if confirm.waitFor(timeout: 3) { confirm.tap() }
+        XCTAssertTrue(app.webViews.staticTexts["Post Website ABC123"].waitFor(timeout: 15), "the post's own page loads")
+        XCTAssertFalse(postView(app).exists, "no Post View for a link from outside")
+        shot("outside-link")
+
+        // Inside Plain, the same post on a page: Post View, as before.
+        go(app, to: "/post-links")
+        XCTAssertTrue(app.webViews.staticTexts["Post Links"].waitFor(timeout: 10))
+        app.webViews.links["Shared post"].tap()
+        XCTAssertTrue(postView(app).waitFor(timeout: 10), "a link tapped inside Plain still opens Post View")
+    }
+
     /// A post that falls back to its page is one visit too: the page's.
     func testFallbackRecordsOneVisit() throws {
         let app = try launch()

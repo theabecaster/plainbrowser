@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -70,6 +71,15 @@ type Friend struct {
 	reviewID                    proto.ID
 	reviewLooked, devicesLooked time.Time
 	seedTried                   time.Time
+	// Receiving (stream.go): the stream's state, its clock, and the
+	// heartbeat file.
+	rx            receiver
+	tm            timing
+	heartbeatPath string
+	beatAt        time.Time
+	beatCounts    []beatCount
+	// seenRow, when set, sees every processed queue row (tests).
+	seenRow func(api.Row)
 }
 
 func (f *Friend) logf(format string, args ...any) { f.log.Printf(format, args...) }
@@ -81,6 +91,7 @@ func main() {
 	names := flag.String("names", "ana,robin,kai", "friend names (handles are plain.<name>)")
 	host := flag.String("host", "ana", "the friend who starts the group")
 	review := flag.Bool("review", false, "review mode: Plain Team for App Review, on the production server by default (review.go)")
+	newDevice := flag.Bool("new-device", false, "forget each friend's session, so the next start signs in as a new device (after a server database restore), then exit")
 	flag.Parse()
 	set := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -100,18 +111,71 @@ func main() {
 	if err := os.MkdirAll(*stateDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
+	if *newDevice {
+		if err := forgetSessions(*stateDir, cfg.Names); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	fatal.friends = len(cfg.Names)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var wg sync.WaitGroup
+	var replaced, halted atomic.Int64
 	for i, n := range cfg.Names {
 		f, err := newFriend(cfg, *stateDir, n, i)
 		if err != nil {
 			log.Fatalf("%s: %v", n, err)
 		}
 		wg.Add(1)
-		go func() { defer wg.Done(); f.run(ctx) }()
+		go func() {
+			defer wg.Done()
+			// A replaced friend stops alone: with two instances, each keeps
+			// the friends it still holds, and only one that holds none exits.
+			switch err := f.run(ctx); {
+			case errors.Is(err, errReplaced):
+				replaced.Add(1)
+			case errors.Is(err, errHalted):
+				halted.Add(1)
+			}
+		}()
 	}
 	wg.Wait()
+	if halted.Load() > 0 {
+		// Exit 2: health says NOT OK. The LaunchAgent starts it again every
+		// 30 s, and a halted start makes no request at all.
+		log.Print("stopped: halted after a database restore; run launchagent.sh new-device (docs/app-review-guide.md)")
+		os.Exit(2)
+	}
+	if replaced.Load() == int64(len(cfg.Names)) {
+		// Exit 0, the only clean exit: the LaunchAgent restarts every other
+		// one (launchagent.sh), so two instances never take turns.
+		log.Print("stopped: another instance of this bot opened the event stream with the same state; " +
+			"stop the other one, then restart this one (docs/app-review-guide.md)")
+		os.Exit(0)
+	}
+	// A signal: exit 1, so the LaunchAgent starts the bot again unless it
+	// was unloaded (launchctl bootout, launchagent.sh install or uninstall).
+	log.Print("stopped by a signal")
+	os.Exit(1)
+}
+
+// forgetSessions is -new-device: each friend's session and halt go, the
+// keys stay. The next start signs in and enrolls a new device, whose queue
+// starts at row 1.
+func forgetSessions(dir string, names []string) error {
+	for _, n := range names {
+		st, err := loadState(dir, n)
+		if err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		st.Session, st.Bound, st.Halted = "", false, ""
+		if err := st.save(); err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		log.Printf("%s: the next start signs in as a new device", n)
+	}
+	return nil
 }
 
 func newFriend(cfg *Config, dir, name string, index int) (*Friend, error) {
@@ -121,66 +185,71 @@ func newFriend(cfg *Config, dir, name string, index int) (*Friend, error) {
 	}
 	return &Friend{cfg: cfg, st: st, index: index, handles: map[string]proto.ID{}, friends: map[proto.ID]bool{},
 		c:   &api.Client{Base: cfg.Server, Token: st.Session, HTTP: &http.Client{Timeout: 40 * time.Second}},
-		log: log.New(os.Stderr, fmt.Sprintf("[%s] ", name), log.LstdFlags)}, nil
+		log: log.New(os.Stderr, fmt.Sprintf("[%s] ", name), log.LstdFlags), tm: defaultTiming,
+		heartbeatPath: heartbeatPathFor(st.path), beatCounts: []beatCount{{at: time.Now()}}}, nil
 }
 
-// run is the friend's loop: get ready, then poll the queue, process and
-// acknowledge rows, and run due jobs. A dead session signs in again and
-// enrolls a new device.
-func (f *Friend) run(ctx context.Context) {
+// run is the friend's loop: get ready, then receive (serve: the queue
+// and the event stream) and run due jobs. A dead session signs in again
+// and enrolls a new device. It returns errReplaced when another instance
+// took over this device's stream, else nil when ctx ends.
+func (f *Friend) run(ctx context.Context) error {
 	backoff := time.Second
-	ready, waited := false, false
-	var lastTopUp, lastPoll time.Time
+	waited := false
 	for ctx.Err() == nil {
-		if !ready {
-			err := f.ready(ctx)
-			switch {
-			case err == nil:
-				ready, backoff = true, time.Second
-				lastTopUp = time.Now()
-				f.learnFriends(ctx)
-				f.logf("ready as @%s", f.handleOr())
-			case errors.Is(err, errWaitHandle):
-				if !waited {
-					f.logf("%v", err)
-					waited = true
-				}
-				sleep(ctx, 30*time.Second)
-			default:
-				f.logf("not ready: %v", err)
-				f.dropDeadSession(err)
-				sleep(ctx, backoff)
-				backoff = min(backoff*2, 5*time.Minute)
+		if fatal.isStopping() {
+			return f.park(ctx)
+		}
+		if f.st.Halted != "" {
+			// No request at all: not even a sign-in.
+			f.rx.state, f.rx.lastErr = "halted: restore, run new-device", f.st.Halted
+			f.beat(true)
+			f.logf("%v (%s)", errHalted, f.st.Halted)
+			return errHalted
+		}
+		f.rx.state = "signing in"
+		f.beat(true)
+		err := f.ready(ctx)
+		switch {
+		case err == nil:
+			backoff = time.Second
+			f.learnFriends(ctx)
+			f.logf("ready as @%s", f.handleOr())
+		case errors.Is(err, errWaitHandle):
+			if !waited {
+				f.logf("%v", err)
+				waited = true
 			}
+			f.rx.state = "waiting for a handle"
+			f.nap(ctx, 30*time.Second)
+			continue
+		default:
+			f.logf("not ready: %v", err)
+			f.failed("sign in", err)
+			f.dropDeadSession(err)
+			f.nap(ctx, backoff)
+			backoff = min(backoff*2, 5*time.Minute)
 			continue
 		}
-		if time.Since(lastPoll) >= 1500*time.Millisecond {
-			lastPoll = time.Now()
-			if err := f.poll(ctx); err != nil {
-				f.logf("queue: %v", err)
-				if f.dropDeadSession(err) {
-					ready = false
-					continue
-				}
-				sleep(ctx, backoff)
-				backoff = min(backoff*2, time.Minute)
-				continue
-			}
-			backoff = time.Second
+		err = f.serve(ctx)
+		if errors.Is(err, errStopping) {
+			return err
 		}
-		f.runJobs(ctx)
-		if f.cfg.Review != nil && f.observe == nil {
-			f.reviewTick(ctx)
+		if errors.Is(err, errHalted) {
+			continue // the check above stops it
 		}
-		if time.Since(lastTopUp) > 6*time.Hour {
-			lastTopUp = time.Now()
-			if err := f.topUp(ctx); err != nil {
-				f.logf("%v", err)
-			}
-			f.pruneReplay()
+		if errors.Is(err, errReplaced) {
+			f.rx.state = "stopped: replaced by another instance"
+			f.beat(true)
+			return err
 		}
-		sleep(ctx, 250*time.Millisecond)
+		if err != nil && ctx.Err() == nil && !f.dropDeadSession(err) {
+			f.logf("%v", err)
+		}
 	}
+	f.rx.state = "stopped"
+	f.beat(true)
+	return nil
 }
 
 func (f *Friend) handleOr() string {
@@ -207,43 +276,6 @@ func (f *Friend) learnFriends(ctx context.Context) {
 			f.friends[id] = true
 		}
 	}
-}
-
-// poll reads one page of the queue, processes it and acknowledges.
-func (f *Friend) poll(ctx context.Context) error {
-	page, err := f.c.Queue(ctx, f.st.LastQ)
-	if err != nil {
-		return err
-	}
-	if page.ExpiredThrough > f.st.LastQ {
-		f.st.LastQ = page.ExpiredThrough
-	}
-	done := f.st.LastQ
-	for _, r := range page.Rows {
-		if r.Q <= done {
-			continue
-		}
-		if err := f.process(ctx, r); err != nil {
-			if api.Transient(err) || errors.Is(err, context.Canceled) || api.Code(err) == "session_invalid" {
-				break
-			}
-			var s errSkip
-			if !errors.As(err, &s) {
-				f.logf("row %d (%s): %v", r.Q, r.Kind, err)
-			} else {
-				f.logf("row %d: %s", r.Q, s.why)
-			}
-		}
-		done = r.Q
-	}
-	if done == f.st.LastQ {
-		return nil
-	}
-	f.st.LastQ = done
-	if err := f.st.save(); err != nil {
-		return err
-	}
-	return f.c.Ack(ctx, done)
 }
 
 func sleep(ctx context.Context, d time.Duration) {

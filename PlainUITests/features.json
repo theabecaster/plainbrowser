@@ -366,6 +366,26 @@
         "HapticsTests/testSmallDownloadSucceedsOnceWithItsToast"
       ]
     },
+    "web-content": {
+      "about": "What pages hand to iOS: tappable phone numbers and addresses, the image menu, calendar, contact and AR files, link tracking parameters.",
+      "paths": [
+        "Packages/PlainKit/Sources/WebEngine/EngineChoices+DataDetectors.swift",
+        "Packages/PlainKit/Sources/WebEngine/SystemFiles.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SystemFiles.swift",
+        "Packages/PlainKit/Sources/BrowserCore/CalendarFile.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+SystemFiles.swift",
+        "Packages/PlainKit/Sources/BrowserCore/LinkTracking.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+LinkTracking.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkTracking+Signposts.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenu.swift",
+        "Packages/PlainKit/Sources/WebEngine/LinkMenuRules.swift",
+        "PlainUITests/Support/SystemTestFiles.swift"
+      ],
+      "classes": [
+        "WebContentTests",
+        "IframeLinkMenuTests"
+      ]
+    },
     "blocking": {
       "about": "Content blocking, the blocked page, cookie banners and the privacy report.",
       "paths": [

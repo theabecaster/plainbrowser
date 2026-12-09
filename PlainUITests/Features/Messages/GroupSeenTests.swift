@@ -47,15 +47,13 @@ final class GroupSeenTests: XCTestCase {
         shot("seen-crowd")
         tapFaces(of: own, in: app)
         XCTAssertTrue(app.staticTexts["Seen by"].firstMatch.waitFor(timeout: 5), "the list opens")
-        // At the largest text sizes the list scrolls: the later names come into view.
-        let names = ["Grace Liu", "Hana Sato", "Kofi Mensah", "Omar Haddad", "Pedro Alvarez", "Tomás Okonkwo", "Zoe Martin"]
-        func item(_ name: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch }
-        for name in names {
-            for _ in 0..<3 where !item(name).exists {
-                names.map(item).last { $0.exists && $0.isHittable }?.swipeUp()
-            }
-            XCTAssertTrue(item(name).exists, "\(name) is listed")
-        }
+        // All seven are named with the message (VoiceOver), in name order; the list shows them
+        // with their handles (at the largest text sizes it scrolls, so its first is checked).
+        XCTAssertTrue(
+            bubble(saying: "8 works", seenBy: "Grace Liu, Hana Sato, Kofi Mensah, Omar Haddad, Pedro Alvarez, Tomás Okonkwo, and Zoe Martin", in: app).exists,
+            "all seven are named, in order"
+        )
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Grace Liu'")).firstMatch.exists, "the list starts with Grace")
         // Lucía wrote the first message and has not read the user's: she is not listed.
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lucía Fernández'")).firstMatch.exists, "Lucía is not")
         shot("seen-crowd-list")

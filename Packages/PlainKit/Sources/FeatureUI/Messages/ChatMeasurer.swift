@@ -639,8 +639,9 @@ nonisolated enum ChatMeasurer {
         // everything else, at the trailing edge whoever wrote it (Instagram's and Messenger's
         // place, docs/research/group-seen.md).
         if !message.seenBy.isEmpty {
-            let side = CGFloat(FixedChoices.messagesSeenFaceSide)
-            let step = side - CGFloat(FixedChoices.messagesSeenFaceOverlap)
+            // Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
+            let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
+            let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
             let shown = min(message.seenBy.count, FixedChoices.messagesSeenFaces)
             let extra = message.seenBy.count - shown
             let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil

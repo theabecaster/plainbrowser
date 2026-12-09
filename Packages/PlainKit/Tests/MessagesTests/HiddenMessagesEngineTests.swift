@@ -177,4 +177,16 @@ import Testing
         }
         #expect(service.conversations.first { $0.id == c }?.hiddenMessageIDs.contains(target.id) == true)
     }
+
+    /// Merge review (write-errors-core): with no store a Hide or Hide Media is not reported as
+    /// kept, so the service keeps a Hide covered and ends an Unhide at once.
+    @Test func aChangeWithNoStoreIsNotKept() async throws {
+        // A phone that never signed in: no store.
+        let d = await TestDevice.make(transport: FakeServer(), baseURL: URL(string: "https://fake.invalid")!, secret: "x")
+        let c = ID16.random().uuidString
+        #expect(await d.engine.setHidesMedia(true, conversationID: c) == false)
+        #expect(await d.engine.setHidden(true, messageID: ID16.random().uuidString, conversationID: c) == false)
+        #expect(await d.engine.noteSettings([.pin(c, true)]) == false)
+        #expect(await d.engine.noteSettings([]) == true)
+    }
 }

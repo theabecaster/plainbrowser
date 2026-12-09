@@ -132,7 +132,9 @@ extension MessagesEngine {
     /// ahead (`MessagesService.settle`), an Unhide that failed ends there at once.
     @discardableResult
     func noteSettings(_ ops: [SettingsOp]) async -> Bool {
-        guard let store, !ops.isEmpty else { return true }
+        guard !ops.isEmpty else { return true }
+        // No store (signed out, or not open yet): nothing was kept, so nothing reports success.
+        guard let store else { return false }
         guard await store.attempt("messages.noteSettings", { db -> Void in try Self.keepSettings(ops, in: db) }) != nil else { return false }
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }

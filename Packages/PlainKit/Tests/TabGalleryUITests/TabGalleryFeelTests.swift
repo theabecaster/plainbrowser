@@ -138,9 +138,15 @@ final class TabGalleryFeelTests: XCTestCase {
         let tracked = rows.filter { $0[2] == 0 && $0[3] > 0 }
         XCTAssertGreaterThan(tracked.count, 30, "the drag's frames were traced")
         // Columns: 8-11 the page as asked, 12-15 as shown, 16-19 the card under it.
+        // "As shown" is the presentation layer, read as each frame starts: with nothing animating
+        // it is the page as set when the last frame was drawn, which is this row's "as asked" or
+        // the row before's (the finger's update can fall on either side of the read).
         var behind = 0.0, apart = 0.0
-        for row in tracked {
-            behind = max(behind, abs(row[12] - row[8]), abs(row[13] - row[9]), abs(row[14] - row[10]), abs(row[15] - row[11]))
+        for (index, row) in rows.enumerated() where index > 0 && row[2] == 0 && row[3] > 0 {
+            func gap(_ asked: [Double]) -> Double {
+                max(abs(row[12] - asked[8]), abs(row[13] - asked[9]), abs(row[14] - asked[10]), abs(row[15] - asked[11]))
+            }
+            behind = max(behind, min(gap(row), gap(rows[index - 1])))
             apart = max(apart, abs(row[12] - row[16]), abs(row[14] - row[18]))
         }
         XCTAssertLessThan(behind, 0.01, "the page showed \(behind) pt from where the finger put it")
@@ -173,6 +179,55 @@ final class TabGalleryFeelTests: XCTestCase {
         XCTAssertEqual(progress.last, 1, "the chrome's progress ends at the end")
         XCTAssertGreaterThan(progress.count, 3, "and was told every frame on the way")
         XCTAssertEqual(gallery.scrollView.transform, .identity)
+    }
+
+    /// A turn-around mid-flight (a tap on the moving page) starts from the page as it is set
+    /// for the frame being drawn: the turn itself moves nothing, the next frame does. Started
+    /// from the clock's "now" instead, it moved the page on by part of a frame twice.
+    func testATurnAroundMovesNothingItself() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        var ended: TabGalleryTransition.End?
+        let page = UIView(frame: gallery.view.bounds)
+        let transition = TabGalleryTransition(
+            tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: page,
+            pageFrame: gallery.view.bounds, contentTop: 60, from: .page, crossfades: false
+        ) { ended = $0 }
+        transition.track(translation: CGPoint(x: 0, y: -220))
+        XCTAssertTrue(transition.followsFinger)
+        XCTAssertEqual(transition.release(velocity: CGPoint(x: 0, y: -700)), .gallery)
+        let moving = try XCTUnwrap(page.superview)
+        try await Task.sleep(for: .milliseconds(70))
+        XCTAssertNil(ended, "still on its way")
+        let before = moving.frame
+        transition.reverse()
+        XCTAssertEqual(moving.frame, before)
+        let deadline = Date().addingTimeInterval(4)
+        while ended == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(ended, .page)
+    }
+
+    /// A touch that lifts before it moved anything is not a finger's run: nothing reports its
+    /// progress, so the shell animates the chrome itself. Nor is a run under Reduce Motion.
+    func testOnlyAFingerThatMovedThePageDrivesTheChrome() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        func transition(crossfades: Bool) -> TabGalleryTransition {
+            TabGalleryTransition(
+                tabID: data.tabs[2].id, gallery: gallery, container: gallery.view,
+                snapshot: UIView(frame: gallery.view.bounds), pageFrame: gallery.view.bounds, from: .page,
+                crossfades: crossfades
+            ) { _ in }
+        }
+        let untouched = transition(crossfades: false)
+        XCTAssertFalse(untouched.followsFinger)
+        _ = untouched.release(velocity: CGPoint(x: 0, y: -2000))
+        XCTAssertFalse(untouched.followsFinger)
+        untouched.cancel()
+        let reduced = transition(crossfades: true)
+        _ = reduced.track(translation: CGPoint(x: 0, y: -200))
+        XCTAssertFalse(reduced.followsFinger)
+        reduced.cancel()
     }
 
     /// A finger that rested before lifting hands on no pace, whatever the recognizer still

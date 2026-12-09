@@ -340,7 +340,7 @@ extension BrowserViewController: GalleryHost {
     /// back to the switcher kept the page's bar until the end and dropped it in one frame.
     private func galleryTransitionReversed(to end: TabGalleryTransition.End, staggered: Bool) {
         // A swipe's run moves the bar with the page itself (`onProgress`), the turn included.
-        if tabsUI.galleryTransition?.onProgress == nil {
+        if tabsUI.galleryTransition?.followsFinger != true {
             setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
         }
         // The system's vertical bar (Duo) follows: the page's buttons come or go with the page.

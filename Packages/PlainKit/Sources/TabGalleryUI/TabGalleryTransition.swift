@@ -108,8 +108,10 @@ public final class TabGalleryTransition {
     /// that follows the page: one value moves the page's bar, as the finger did. Set by the
     /// gesture's owner; nil leaves the chrome to its own animation.
     public var onProgress: ((CGFloat) -> Void)?
-    /// A finger moves the page (false under Reduce Motion, where nothing moves).
-    public var followsFinger: Bool { !crossfades }
+    /// A finger moved the page, so its release reports `onProgress` every frame. False under
+    /// Reduce Motion (nothing moves) and for a touch that lifted before it moved anything: those
+    /// runs report nothing, and the chrome animates itself.
+    public var followsFinger: Bool { !crossfades && wasTracked }
     /// A finger drove this run (`update`, `track`): its bars already follow the progress apart.
     private var wasTracked = false
     /// The gallery's bar is fading in on its own delayed spring (a button or a tap heading to the
@@ -424,19 +426,25 @@ public final class TabGalleryTransition {
     private func startSettle(toward end: End, pace: SwitcherSwipe.Pose?) {
         let now = CACurrentMediaTime()
         let running = settle.map { (pose: $0.pose(at: settleClock), pace: $0.velocity(at: settleClock)) }
+        // A turn-around starts at the time its pose was set for (the frame being drawn), not at
+        // `now`: from `now` the next step would move the page on by part of a frame twice.
         settle = SwitcherSettle(
-            spring: Motion.galleryZoomSpring, start: now,
+            spring: Motion.galleryZoomSpring, start: running == nil ? now : settleStep,
             from: running?.pose ?? SwitcherSwipe.Pose(progress: shownProgress, offset: offset),
             end: progress(of: end),
             velocity: pace ?? running?.pace ?? SwitcherSwipe.Pose(progress: 0, offset: .zero)
         )
-        settleClock = now
+        if running == nil { settleStep = now }
+        settleClock = settleStep
         lastStep = nil
         startWatch()
         // The display link already ran in this turn (before the touch that let go): the frame
         // being drawn shows the springs' first step, not the finger's last place once more.
-        if frameTime > now { stepSettle(to: frameTime) }
+        if frameTime > settleStep { stepSettle(to: frameTime) }
     }
+
+    /// The time the springs' last step was set for, on the display's clock.
+    private var settleStep: CFTimeInterval = 0
 
     /// The springs' time at their last step: where a turn-around reads the pose and its pace.
     private var settleClock: CFTimeInterval = 0
@@ -445,6 +453,7 @@ public final class TabGalleryTransition {
     /// in every layer. Ends the run when the page is visibly at rest (`Signposts.visualSettle`).
     private func stepSettle(to time: CFTimeInterval) {
         guard let settle, !isFinished else { return }
+        settleStep = time
         var at = time
         #if DEBUG
         // Frame strips (`-PlainAnimationSpeed`): the springs run at that share of their speed.
@@ -549,18 +558,20 @@ public final class TabGalleryTransition {
     /// One frame of the running spring: ends the interval once the page on screen is at rest.
     fileprivate func settleTick(_ link: CADisplayLink) {
         frameTime = link.targetTimestamp
+        // Before this frame's step: what the last frame showed, read from the presentation layers
+        // (an animation on any of them would show here as a page behind what was set).
+        if TransitionTrace.isOn {
+            TransitionTrace.frame(
+                link: link, settling: isSettling || settle != nil, progress: shownProgress, model: wrapper.frame,
+                shown: wrapper.layer.presentation()?.frame ?? wrapper.frame, under: cardShown()
+            )
+        }
         if settle != nil {
             stepSettle(to: link.targetTimestamp)
             guard !isFinished else { return }
         }
         // A finger's run animates nothing: what shows is what was set, with no layer to copy.
         guard let shown = wasTracked ? wrapper.frame : wrapper.layer.presentation()?.frame else { return }
-        if TransitionTrace.isOn {
-            TransitionTrace.frame(
-                link: link, settling: isSettling || settle != nil, progress: shownProgress, model: wrapper.frame, shown: shown,
-                under: cardShown()
-            )
-        }
         if firstFrameState != nil, let startShown, Self.distance(shown, startShown) >= Self.firstMove {
             endFirstFrame()
         }
@@ -578,9 +589,8 @@ public final class TabGalleryTransition {
 
     /// The card's picture under the page as it shows now, in the container (`TransitionTrace`).
     private func cardShown() -> CGRect {
-        // A finger's run animates nothing: the cards show what was set.
         guard let cards = gallery.transitionContent.first, let parent = cards.superview,
-              let shown = wasTracked ? cards.transform : cards.layer.presentation()?.affineTransform()
+              let shown = cards.layer.presentation()?.affineTransform()
         else { return .null }
         let center = parent.convert(cards.center, to: container)
         return CGRect(

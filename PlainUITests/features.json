@@ -67,7 +67,8 @@
         "PillReloadTests",
         "PillFitCaptureTests",
         "UrlFitCaptureTests",
-        "PillCommentsCaptureTests"
+        "PillCommentsCaptureTests",
+        "LargeContentViewerTests"
       ]
     },
     "search-sheet": {
@@ -109,7 +110,8 @@
         "HapticsTests",
         "WindowControlsTests",
         "TopBarOrderTests",
-        "StickyHeaderTests"
+        "StickyHeaderTests",
+        "LargeContentViewerTests"
       ]
     },
     "tabs": {
@@ -465,7 +467,8 @@
         "PageFeatureTests",
         "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
-        "SummaryTests/testForeignArticleOffersTranslateNotSummarize"
+        "SummaryTests/testForeignArticleOffersTranslateNotSummarize",
+        "HomeScreenTests"
       ]
     },
     "hide-items": {

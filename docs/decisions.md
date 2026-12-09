@@ -13494,6 +13494,102 @@ Fixed values: `FixedChoices.shareSaveTempLife` (1 hour), `FixedChoices.shareSave
 (round trip, duplicates and re-import, pruning, old records, sync outbox, a save written while
 Plain runs) and `ShareSheetTests`.
 
+## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit's row 7 (a default zoom for every site, as Safari and Chrome on
+  Android have). Owner: "implement whatever is most user friendly; if it is fine how it is, leave
+  it." The proposal weighed: a site with no remembered zoom starts from the system text size when
+  the phone is at an accessibility size, with no setting; the site's own zoom still wins.
+- **Chosen: leave it.** A site starts at 100%; a zoom set from the page sheet, ⌘+ or ⌘− is
+  remembered for that site (`WebViewPool.applyRememberedZoom`, `FixedChoices.pageZoomSteps`).
+- **Why not follow the text size:**
+  - `WKWebView.pageZoom` scales the whole layout, not the text: the page lays out in a viewport
+    narrower by the same factor. The first accessibility size makes body text about 165% (17 to
+    28 pt), the largest about 310%. At 175% a 393 pt iPhone lays pages out at about 225 CSS px,
+    well under the 320 px most sites are made for: columns overflow, text runs off the side and
+    the page scrolls sideways (captured on an iPhone 17 simulator at the accessibility text size
+    Large: Wikipedia, BBC News and Hacker News at 100%, 175% and 250%; at 175% and 250% each
+    page's text runs off the right edge). A cap low enough to keep layouts (about 120%) gives a person at an
+    accessibility size almost nothing.
+  - Pages that already follow Dynamic Type would be scaled twice. WebKit sizes the
+    `-apple-system-body` family of fonts from the phone's text size (Plain's own reader does this,
+    `Reader/Resources/Reader/reader.css`), and Plain cannot tell such a page from the outside
+    before it lays out.
+  - WebKit has no public text-only zoom (Chrome on Android follows the system font size with a
+    text scale that keeps the layout's width; iOS gives a third-party browser no such call).
+  - Safari on iOS does not follow the text size either: its default zoom is a setting, which
+    Plain does not add (docs/ui-reference.md, Settings).
+- **What a person at a large text size has:** the reader, which follows Dynamic Type; the page
+  sheet's Zoom row and ⌘+ / ⌘−, remembered per site; pinch zoom (WebKit). Revisit if WebKit ships
+  a public text zoom.
+
+## Large Content Viewer: every fixed-size glyph in the chrome (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit, section 2: no bar button set `showsLargeContentViewer`
+  (it defaults to NO), so a long press at the accessibility text sizes showed nothing on Back,
+  Forward, Messages, Tabs, New Tab or More, on the phone bar and the top bar. The pill's Reload,
+  Page Appearance and Copy Link, and the close buttons of the strip, cards and side pane, had
+  none either.
+- **Chosen:** every glyph that keeps its size at every text size shows the viewer, with its name
+  and its current symbol (`DesignSystem/LargeContent.swift`, one helper for all of them): the bar's
+  six buttons and the sidebar toggle (Show Sidebar, Hide Sidebar or Tabs, as it reads); the pill's
+  Reload or Stop, Page Appearance (its moon, sun or slashed circle), Messages and Site Comments;
+  the field's Copy Link (Copied while it says so), Dictate or Stop Dictation, and Browse; the side
+  pane's Hide Side Pane and Show Page or Full Width. The bar keeps its one interaction on the row;
+  each other control carries its own. UIKit turns the viewer on only at the accessibility sizes.
+- **Apple's behavior, unchanged:** lifting on the glyph acts as a tap (More opens), sliding off
+  lets go without acting (Messages).
+- **Where a glyph also has a long-press menu (Back, Forward, Tabs, New Tab, Reload): the viewer
+  first, then the menu.** The `UILargeContentViewerInteraction` header asks for this ("so that a
+  user can read text in the large content viewer first"). UIKit already orders it so for a
+  button's menu: on the iPhone 17 simulator at the largest size, the viewer shows at once and the
+  menu opens about a second into the hold, with the viewer gone (screen captures every half
+  second, `build/shell-fixes-proof/large-content/`). Nothing in Plain changes that timing.
+  `LargeContentViewerTests` (UI) holds each one and checks the menu opens and nothing acts by
+  mistake.
+- **Page Appearance's hold is its own:** the pill's long press (the page sheet, on wide windows)
+  now skips that glyph as it skips Reload, Messages and Site Comments, so the viewer is not drawn
+  over a sheet opening under it.
+- **No viewer on a card's or the strip's close button.** A hold there belongs to the tab: its
+  context menu (Copy Link, Share, Close Tab) whose words grow with the text size. With the viewer
+  on the card's ×, a 2.5 s hold showed neither the viewer nor the menu, and lifting closed the
+  tab (captured, `card-close-before-decision/`). The tab's menu wins; `LargeContentViewerTests`
+  checks it still opens from the ×. Known weak spot (Codex design round): at the largest sizes
+  Close Tab sits below Copy Link and Share and the menu scrolls to it. The strip's × also follows
+  the text size (caption2), which the viewer is not for.
+- **Not given the viewer:** the address text (it grows to the pill's cap and a hold on the pill
+  is the page sheet's), the gallery's profile button (its name is text that grows with the
+  gallery bar, and a tap opens its menu of profiles).
+- **Not checked:** the Duo's system vertical bar (no Duo while this landed).
+
+## Add to Home Screen: the system's action in the share sheet (2026-12-09, shell-fixes)
+
+- **Asked:** the feature-gap audit, row 3: Safari, Chrome, Edge, Firefox and DuckDuckGo offer Add
+  to Home Screen in a page's share sheet; Plain's sheet had only the address.
+- **Chosen: `SFAddToHomeScreenActivityItem` beside the page's item** (SafariServices, iOS 17.4;
+  checked in the iOS 27.2 SDK header). `HomeScreenItem` gives the address, the name (the page's
+  title, else its site without "www.") and the site's icon from Plain's own store (its
+  apple-touch-icon where it has one, at the largest size Plain keeps,
+  `FixedChoices.faviconStoredPixelSize`), read only when the sheet asks for it. Without an icon
+  iOS draws a letter.
+- **Why not the tab's `WKWebView` in the sheet's items** (Apple's other way, which lets WebKit
+  read the page's manifest): it hands a pool-owned web view to a system sheet that keeps it for as
+  long as it likes, and the pool owns every web view (AGENTS.md). The manifest route
+  (`SFAddToHomeScreenInfo`) needs BrowserEngineKit.
+- **What iOS 27 does with it:** the confirmation shows the name, the address and "Open as Web
+  App", on by default. On, the icon opens the page as a web app of its own, outside Plain and
+  Safari, with its own data (seen on the iPhone 17 simulator). Off, iOS says the icon opens "from
+  your default browser": Plain where Plain is the default browser, which the TestFlight build can
+  be (it has the web-browser entitlement). Plain adds no choice of its own over the system's.
+- **Not verified:** whether a device build without that entitlement (Plain Dev) is offered the
+  action. Apple documents the item for web browsers; the simulator, which does not check
+  entitlements, offered it.
+- **Never in a private tab:** an icon on the Home Screen is a lasting trace of the private page,
+  and its tap opens the page outside the private tab. Also not offered before the first tab
+  exists, or for an address that is not http or https.
+- **Not changed:** the share sheet from a post (Post View) keeps the post's own items.
+- Proof: `build/shell-fixes-proof/home-screen/`. Tests: `HomeScreenItemTests` (unit), and
+  `HomeScreenTests` (UI, simulator only, as it changes the Home Screen).
 ## The page sheet, simplified (2026-12-09, more-menu)
 
 Owner, 2026-12-09: "I think the menu when I press the three dots is getting a bit complicated;

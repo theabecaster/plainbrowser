@@ -22,6 +22,12 @@ extension MessagesEngine {
     /// A failed write drops the cached pin, so memory never holds a pin the store does not: the
     /// next `pin(of:)` reads the stored one back, and the list or choice is offered again (a
     /// queue row that brought it waits, `trustWriteFailures`; a person's choice shows as not made).
+    ///
+    /// The pin is in the cache while its write is on its way, on purpose: a read-modify-write
+    /// that runs meanwhile (a list refresh, an Accept) builds on it instead of on the older pin,
+    /// which would undo this change. A use in that window is safe: every pin comes from a list
+    /// signed by the account key, or from the person's own Accept, so a seal or a check made with
+    /// it is one the next try makes again.
     @discardableResult
     func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async -> Bool {
         let wasChanged = trust[t.accountID]?.state == .changed
@@ -416,12 +422,15 @@ extension MessagesEngine {
     /// change follows at once: held messages are checked again at their own place in the queue,
     /// commits that waited for the actor's key are applied, and messages sent while the account was
     /// left out go to it now (review M1, M2, M3).
-    func acceptCandidate(_ account: ID16, verified: Bool) async {
-        guard var t = await pin(of: account), t.candidate != nil else { return }
+    /// False when the Accept could not be stored.
+    @discardableResult
+    func acceptCandidate(_ account: ID16, verified: Bool) async -> Bool {
+        guard var t = await pin(of: account), t.candidate != nil else { return true }
         t.accept(verified: verified)
         // Not stored: the change still waits for Accept, as the person sees it.
-        guard await saveTrust(t) else { return }
+        guard await saveTrust(t) else { return false }
         await afterAccept(account, automatic: false)
+        return true
     }
 
     /// What follows an Accept: held messages and commits, what the account was left out of, the

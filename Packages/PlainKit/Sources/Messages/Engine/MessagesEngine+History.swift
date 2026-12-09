@@ -144,11 +144,15 @@ extension MessagesEngine {
                 }
             }
             let done = rows.map(\.id)
-            // Lost, they go up again next time; the server keeps one copy per id.
-            await store.attempt("messages.historySent") { db -> Void in
-                for id in done { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
-            }
+            // Lost, they go up again later (the server keeps one copy per id); this flush stops,
+            // so the same batch is not sent again and again while writes fail.
             if !broken.isEmpty { Self.log.error("history: \(broken.count) records could not be sealed") }
+            guard await store.attempt("messages.historySent", { db -> Void in
+                for id in done { try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id]) }
+            }) != nil else {
+                retryHistoryAfterWriteFailure(flush: true)
+                return
+            }
         }
     }
 
@@ -172,9 +176,12 @@ extension MessagesEngine {
                 guard refused else { return }
                 Self.log.error("history: a forget batch was refused (\(error.code ?? "?", privacy: .public)); dropped")
             }
-            // Lost, the same ids are forgotten again next time.
-            await store.attempt("messages.historyForgotten") { db -> Void in
+            // Lost, the same ids are forgotten again later; this flush stops.
+            guard await store.attempt("messages.historyForgotten", { db -> Void in
                 for id in ids { try db.execute(sql: "DELETE FROM history_forget WHERE record_id = ?", arguments: [id]) }
+            }) != nil else {
+                retryHistoryAfterWriteFailure(flush: true)
+                return
             }
         }
     }
@@ -289,10 +296,13 @@ extension MessagesEngine {
 
     /// A log restored to an earlier point lost the deletions written after it: this phone sends
     /// up again every deletion it holds (each one id, so a copy already there costs nothing).
-    private func resendDeletions(_ keys: AccountData.Keys) async {
+    /// `then`: the mark that asked for it moves in the same transaction, so a failed write keeps
+    /// it and the next pass sends them again. False when that write failed.
+    @discardableResult
+    private func resendDeletions(_ keys: AccountData.Keys, then: @escaping @Sendable (Database) throws -> Void = { _ in }) async -> Bool {
         let now = Int64(nowMs)
-        // Lost, the mark that asked for it stays and the next pass sends them again.
-        await store?.attempt("messages.resendDeletions") { db -> Void in
+        guard let store else { return true }
+        guard await store.attempt("messages.resendDeletions", { db -> Void in
             for r in try Row.fetchAll(db, sql: "SELECT target, seq, at FROM message_deleted") {
                 let target: Data = r["target"]
                 guard target.count == 48, let c = ID16(blob: target.prefix(16)), let a = ID16(blob: target.dropFirst(16).prefix(16)),
@@ -305,8 +315,10 @@ extension MessagesEngine {
                     arguments: [keys.recordID(of: entry.record), plain, now]
                 )
             }
-        }
+            try then(db)
+        }) != nil else { return false }
         scheduleHistoryFlush()
+        return true
     }
 
     /// Once after an upgrade from a build that skipped deletion records (`m10.deleted-for-me`):
@@ -490,8 +502,10 @@ extension MessagesEngine {
         guard await drainHistoryInbox(keys, touched: &touched), await drainHistoryWait(keys, touched: &touched) else { return false }
         // After a re-enrollment (a restored server), this phone's deletions go up again.
         if ((try? await store.read { db in try db.engineValue("history.resend-deletions") }) ?? nil) != nil {
-            await resendDeletions(keys)
-            await store.attempt("messages.resendDeletionsDone") { db -> Void in try db.setEngineValue("history.resend-deletions", nil) }
+            guard await resendDeletions(keys, then: { db in try db.setEngineValue("history.resend-deletions", nil) }) else {
+                retryHistoryAfterWriteFailure(flush: false)
+                return false
+            }
         }
         for _ in 0..<10_000 {
             guard let token else { return false }
@@ -508,13 +522,15 @@ extension MessagesEngine {
             // 7.4): read it again from the start. Records already applied are skipped by id.
             if page.head < cursor {
                 Self.log.error("history log is behind this device: reading it again")
-                await resendDeletions(keys)
-                // Back to the start, and the restored log's own trim point learned again from 0:
-                // one transaction, so a stop between them never keeps the old floor.
-                // Lost, the next pass finds the log behind again and does the same.
-                await store.attempt("messages.historyRestart") { db -> Void in
+                // Back to the start, and the restored log's own trim point learned again from 0,
+                // with this phone's deletions: one transaction, so a stop between them never
+                // keeps the old floor. Lost, the next pass finds the log behind again.
+                guard await resendDeletions(keys, then: { db in
                     try db.setEngineValue("history.cursor", Data("0".utf8))
                     try db.setEngineValue("history.floor", nil)
+                }) else {
+                    retryHistoryAfterWriteFailure(flush: false)
+                    return false
                 }
                 continue
             }
@@ -525,8 +541,12 @@ extension MessagesEngine {
                 (try db.engineValue("history.floor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
             if page.floor > floor {
-                await resendDeletions(keys)
-                await store.attempt("messages.historyFloor") { db -> Void in try db.setEngineValue("history.floor", Data(String(page.floor).utf8)) }
+                // The new floor is kept only with the deletions that answer it.
+                let newFloor = Data(String(page.floor).utf8)
+                guard await resendDeletions(keys, then: { db in try db.setEngineValue("history.floor", newFloor) }) else {
+                    retryHistoryAfterWriteFailure(flush: false)
+                    return false
+                }
             }
             guard !page.records.isEmpty else { return true }
             let ids = page.records.map(\.id.data)
@@ -541,8 +561,11 @@ extension MessagesEngine {
                         do {
                             if try await applyHistory(record, id: stored.id.data) { touched.insert(record.conversation) }
                         } catch {
-                            // No answer about the sender's keys: the cursor stays before it.
-                            Self.log.error("history record waits: \(String(describing: error), privacy: .public)")
+                            // No answer about the sender's keys, or its write failed: the cursor
+                            // stays before it.
+                            let e = error as NSError
+                            Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                            if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false) }
                             await saveHistoryCursor(through)
                             await publishHistory(touched)
                             return false
@@ -554,16 +577,31 @@ extension MessagesEngine {
                 }
                 through = stored.pos
             }
-            await saveHistoryCursor(through)
+            let saved = await saveHistoryCursor(through)
             await publishHistory(touched)
+            // Not stored: this pass stops rather than reading the same page again and again.
+            guard saved else {
+                retryHistoryAfterWriteFailure(flush: false)
+                return false
+            }
             if through >= page.head { return true }
         }
         return true
     }
 
     /// Lost, the log is read again from the older place: what was applied is seen and skipped.
-    private func saveHistoryCursor(_ pos: UInt64) async {
-        await store?.attempt("messages.historyCursor") { db -> Void in try db.setEngineValue("history.cursor", Data(String(pos).utf8)) }
+    @discardableResult
+    private func saveHistoryCursor(_ pos: UInt64) async -> Bool {
+        await store?.attempt("messages.historyCursor") { db -> Void in try db.setEngineValue("history.cursor", Data(String(pos).utf8)) } != nil
+    }
+
+    /// A history write failed: the flush or read that stopped goes again after a rest
+    /// (`messagesWriteRetryDelay`), not at once, and not only at the next start.
+    private func retryHistoryAfterWriteFailure(flush: Bool) {
+        Task { [weak self, sleep = config.sleep] in
+            await sleep(FixedChoices.messagesWriteRetryDelay)
+            if flush { await self?.flushHistory() } else { await self?.readHistory() }
+        }
     }
 
     /// Only for a record that is skipped for good: lost, it is read and skipped again.

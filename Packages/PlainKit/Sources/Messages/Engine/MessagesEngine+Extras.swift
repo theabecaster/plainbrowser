@@ -155,12 +155,13 @@ extension MessagesEngine {
                 }
                 if stagedCheck.verified, t.state == .tofu {
                     t.markVerified()
-                    await saveTrust(t)
+                    // Not stored: Add fails and the check stays, for the person to try again.
+                    guard await saveTrust(t) else { throw surfaced(StoreWriteFailed()) }
                 }
             } else {
                 guard let pin = try? ContactTrust(firstContact: list, codeFingerprint: stagedCheck.verified ? stagedCheck.k : nil)
                 else { throw MessagesError.notAllowed }
-                await saveTrust(pin)
+                guard await saveTrust(pin) else { throw surfaced(StoreWriteFailed()) }
             }
         case .contact:
             // The seal is for the key that was scanned: a key or list that changed since the check
@@ -172,7 +173,7 @@ extension MessagesEngine {
                 }
                 if t.state == .tofu {
                     t.markVerified()
-                    await saveTrust(t)
+                    guard await saveTrust(t) else { throw surfaced(StoreWriteFailed()) }
                 }
             }
         case .identityChanged:
@@ -181,7 +182,7 @@ extension MessagesEngine {
                 staged[check.token] = nil
                 throw MessagesError.notAllowed
             }
-            await acceptCandidate(account, verified: stagedCheck.verified)
+            guard await acceptCandidate(account, verified: stagedCheck.verified) else { throw surfaced(StoreWriteFailed()) }
         case .devicesChanged:
             break
         case .mismatch, .notReady, .blocked:

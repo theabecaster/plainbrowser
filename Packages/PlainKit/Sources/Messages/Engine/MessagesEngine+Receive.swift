@@ -251,7 +251,8 @@ extension MessagesEngine {
                 if let conversation = try await handle(row) { touched.insert(conversation) }
             } catch {
                 handleSessionError(error, token: used)
-                Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(String(describing: error), privacy: .public)")
+                let e = error as NSError
+                Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
                 ok = false
                 break
             }

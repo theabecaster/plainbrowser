@@ -1018,18 +1018,30 @@ extension MessagesEngine {
         emit(.messagesChanged(conversationID: conversation))
         func finish(state: StoredAttachmentState, file: String? = nil, retryAt: UInt64? = nil) async {
             let stamp = nowMs
-            // Lost, the row stays loading until the next launch puts it back (`recoverTransfers`),
-            // and the file is swept.
-            let installed = await store.attempt("messages.installLoad") { db -> Bool in
-                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND state = 1 AND server_id = ?", [row, load.serverID]) != nil else { return false }
-                try db.execute(
-                    sql: """
-                        UPDATE attachment SET state = ?, file_name = ?, attempts = attempts + ?, next_attempt_at = ?, updated_at = ?,
-                          key = CASE WHEN ? = 4 THEN NULL ELSE key END WHERE id = ?
-                        """,
-                    arguments: [state.rawValue, file, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
-                )
-                return true
+            // Not stored: tried again after a rest, with the file kept; still not stored, the
+            // claim goes back so a later pass loads it again (or, failing that too, the next
+            // launch does, `recoverTransfers`), and the file goes.
+            var installed: Bool?
+            for attempt in 1 ... 3 {
+                installed = await store.attempt("messages.installLoad") { db -> Bool in
+                    guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND state = 1 AND server_id = ?", [row, load.serverID]) != nil else { return false }
+                    try db.execute(
+                        sql: """
+                            UPDATE attachment SET state = ?, file_name = ?, attempts = attempts + ?, next_attempt_at = ?, updated_at = ?,
+                              key = CASE WHEN ? = 4 THEN NULL ELSE key END WHERE id = ?
+                            """,
+                        arguments: [state.rawValue, file, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
+                    )
+                    return true
+                }
+                if installed != nil || attempt == 3 { break }
+                await config.sleep(FixedChoices.messagesWriteRetryDelay)
+            }
+            if installed == nil {
+                let released = await store.attempt("messages.releaseLoad") { db -> Void in
+                    try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
+                }
+                if released != nil { wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)) }
             }
             // Unsent or deleted while it came: the opened file is not kept a moment longer.
             if installed != true, let file { try? FileManager.default.removeItem(at: folder.appending(path: file)) }

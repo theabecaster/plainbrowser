@@ -593,13 +593,17 @@ extension MessagesEngine {
         } catch { throw SealRefusal.cannotSend(error.reason) }
     }
 
-    /// What an item seals at a membership state. A group name describes the commit its envelope
+    /// What an item seals at a membership state. A group name or photo describes the commit its envelope
     /// is sealed at (protocol §9 `group_meta`): one queued before a membership change, or resealed
     /// after a 409, names the state it is sealed at now, or every recipient refuses it.
     nonisolated static func sealedContent(_ content: OutboxContent, kind: StoredOutboxKind, at hash: Bytes32) -> OutboxContent {
-        guard kind == .control, case .groupMeta(let commit, let name, nil)? = try? Body.parse(content.body), commit != hash else { return content }
+        guard kind == .control, case .groupMeta(let commit, _)? = try? Body.parse(content.body), commit != hash,
+              // The same body with the new commit: a name, or a photo with its ref.
+              var object = (try? JSONSerialization.jsonObject(with: content.body)) as? [String: Any]
+        else { return content }
+        object["commit"] = Base64URL.encode(hash.raw)
         var rebound = content
-        rebound.body = BodyEncoder.groupMeta(commit: hash, name: name)
+        rebound.body = BodyEncoder.json(object)
         return rebound
     }
 

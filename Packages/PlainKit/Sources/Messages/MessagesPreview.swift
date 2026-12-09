@@ -31,6 +31,7 @@ actor PreviewBackend: MessagesBackend {
     private var drafts: [String: String] = [:]
     private var receipts = true
     private var groupMembers: [String: [GroupMember]] = [:]
+    private var groupPhotos: [String: ProfilePhotoFile] = [:]
     private var method: SignInMethod?
     private var profile = MessagesProfile()
     private var minted: [Invite] = []
@@ -547,6 +548,20 @@ actor PreviewBackend: MessagesBackend {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
         byID[conversationID]?.summary.title = name.isEmpty ? "Group" : name
         publishLists()
+    }
+
+    /// The fixtures' group photos, kept as files in the temporary folder (avatars read files).
+    func setGroupPhoto(conversationID: String, jpeg: Data?) throws {
+        guard byID[conversationID] != nil else { throw MessagesError.notFound }
+        if let jpeg {
+            let id = Crypto.sha256(jpeg).hex
+            let url = FileManager.default.temporaryDirectory.appending(path: "plain-preview-group-\(id).jpg")
+            try? jpeg.write(to: url, options: .atomic)
+            groupPhotos[conversationID.lowercased()] = ProfilePhotoFile(url: url, id: id)
+        } else {
+            groupPhotos[conversationID.lowercased()] = nil
+        }
+        emit(.photos(groupPhotos))
     }
 
     func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {

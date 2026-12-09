@@ -28,6 +28,17 @@ then. Read this before every Messages release; remove an entry only when its fix
 - **Card pictures past 30 days:** link card images aren't kept past the server's 30-day
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.
+- **Group photos and older builds:** a phone on a build before group photos (2026-12-09) shows no
+  group photo, and keeps the name it had when a member who is no admin renames the group. It also
+  does not send the photo to people it adds: they get it from whoever set it, or from an admin on
+  a current build at their next connect check.
+- **Group photos past 30 days with nobody around:** a phone restored after the server deleted the
+  photo's last copy shows it once an admin or whoever set it comes online (they send it again). A
+  group whose only keeper is that restored phone loses the photo. Closing it means keeping group
+  photos in the account's own sealed data.
+- **No photo at group creation:** New Group asks for people and a name; the photo is set in Info.
+- **A group photo can't be reported as a picture:** Report on the chat reports the group and the
+  messages chosen; reports carry no profile or group photos (they carry message envelopes).
 - **"Removed" vs "left":** when several membership changes apply at once, a read-only chat can say
   "removed" when you left (fix-delivery report).
 - **Second bubble for copies:** a message resent to someone after they accepted shows as a second

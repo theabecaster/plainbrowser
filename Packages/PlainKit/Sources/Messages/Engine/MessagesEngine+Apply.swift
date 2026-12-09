@@ -522,7 +522,7 @@ extension MessagesEngine {
                 result.photoRemoved = photo == .none
                 result.changed = true
 
-            case .groupMeta(_, let name, _):
+            case .groupMeta(_, .name(let name)):
                 // The newest name wins, by `seq`, whatever order the queue and the history log
                 // bring them in (sync minors).
                 try db.execute(
@@ -536,12 +536,12 @@ extension MessagesEngine {
                 // phone of the account ends with the same lines in whatever order the names came
                 // (sync minors). The name after this one is judged again against it.
                 if try target(fields.clientID, author: fields.senderAccount) == nil {
-                    let around = try Self.renameLines(conversationID, around: fields.seq, in: db)
-                    let repeated = (around.before?.name ?? "") == name
+                    let around = try Self.noticeLines(conversationID, around: fields.seq, photo: false, in: db)
+                    let repeated = (around.before?.value ?? "") == name
                     if let after = around.after {
                         try db.execute(
                             sql: "UPDATE message SET card_data = ? WHERE id = ?",
-                            arguments: [try JSONEncoder().encode(StoredNotice(renamed: after.name, repeated: after.name == name ? true : nil)), after.id]
+                            arguments: [try JSONEncoder().encode(StoredNotice(renamed: after.value, repeated: after.value == name ? true : nil)), after.id]
                         )
                     }
                     try db.execute(
@@ -555,6 +555,43 @@ extension MessagesEngine {
                             Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
                             (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                             try JSONEncoder().encode(StoredNotice(renamed: name, repeated: repeated ? true : nil)),
+                        ]
+                    )
+                }
+                result.changed = true
+
+            case .groupMeta(_, let change):
+                // The group's photo (2026-12-09): the newest word wins by `seq`, as the name does,
+                // so every member's phones end on the same picture whatever order two changes,
+                // the queue and the history log arrive in.
+                let photo: (ref: AttachmentRef, hash: Bytes32)? = if case .photo(let ref, let hash) = change { (ref, hash) } else { nil }
+                // A DM has no photo of its own (each side shows the other's).
+                guard (conversation["kind"] as Int64) == 1 else { return result }
+                result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: fields.seq, now: now, in: db)
+                result.groupPhotoGone = photo == nil
+                // And one line where it happened, by the name's rule: the same photo again (sent
+                // to someone added, to a new phone, before the server's copy goes) is no line.
+                if try target(fields.clientID, author: fields.senderAccount) == nil {
+                    let word = photo?.hash.hex ?? ""
+                    let around = try Self.noticeLines(conversationID, around: fields.seq, photo: true, in: db)
+                    let repeated = (around.before?.value ?? "") == word
+                    if let after = around.after {
+                        try db.execute(
+                            sql: "UPDATE message SET card_data = ? WHERE id = ?",
+                            arguments: [try JSONEncoder().encode(StoredNotice(photo: after.value, repeated: after.value == word ? true : nil)), after.id]
+                        )
+                    }
+                    try db.execute(
+                        sql: """
+                            INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
+                              state, card_data)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                        arguments: [
+                            conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
+                            Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
+                            (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
+                            try JSONEncoder().encode(StoredNotice(photo: word, repeated: repeated ? true : nil)),
                         ]
                     )
                 }
@@ -598,8 +635,9 @@ extension MessagesEngine {
         }
         if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
+        if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
         // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
-        if result.photoRemoved { Task { await self.sweepAttachmentFiles() } }
+        if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
@@ -724,6 +762,10 @@ extension MessagesEngine {
         var changed = false
         /// A friend's new photo to fetch (an attachment row).
         var photoFetch: Int64?
+        /// A group's new photo to fetch (an attachment row).
+        var groupPhotoFetch: Int64?
+        /// A group's photo was removed or replaced: its file may go.
+        var groupPhotoGone = false
         /// This account's photo is owed to the conversation: try it again.
         var photoOwed = false
         /// A friend's photo was removed: its file may go.
@@ -817,18 +859,27 @@ extension MessagesEngine {
         return forget
     }
 
-    /// The group's names next to `seq`, shown or not: the last one before it and the first after.
-    nonisolated static func renameLines(_ conversation: Int64, around seq: UInt64, in db: Database) throws -> (
-        before: (id: Int64, name: String)?, after: (id: Int64, name: String)?
+    /// The name lines (or, with `photo`, the photo lines) nearest a `seq` on each side, with the
+    /// name (or the photo's hash, hex; empty for none) each one says.
+    nonisolated static func noticeLines(_ conversation: Int64, around seq: UInt64, photo: Bool, in db: Database) throws -> (
+        before: (id: Int64, value: String)?, after: (id: Int64, value: String)?
     ) {
-        func line(_ sql: String) throws -> (id: Int64, name: String)? {
-            guard let row = try Row.fetchOne(db, sql: sql, arguments: [conversation, StoredMessageKind.system.rawValue, Int64(seq)]) else { return nil }
+        // A row is one or the other by the member its JSON holds.
+        let member = photo ? "photo" : "renamed"
+        func line(_ order: String) throws -> (id: Int64, value: String)? {
+            guard let row = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq \(order) LIMIT 1
+                    """,
+                arguments: [conversation, StoredMessageKind.system.rawValue, "\"\(member)\":", Int64(seq)]
+            ) else { return nil }
             let notice = (row["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }
-            return (row["id"], notice?.renamed ?? "")
+            return (row["id"], (photo ? notice?.photo : notice?.renamed) ?? "")
         }
         return (
-            try line("SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq < ? ORDER BY seq DESC LIMIT 1"),
-            try line("SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq > ? ORDER BY seq LIMIT 1")
+            try line("< ?4 AND instr(CAST(card_data AS TEXT), ?3) > 0 ORDER BY seq DESC"),
+            try line("> ?4 AND instr(CAST(card_data AS TEXT), ?3) > 0 ORDER BY seq")
         )
     }
 

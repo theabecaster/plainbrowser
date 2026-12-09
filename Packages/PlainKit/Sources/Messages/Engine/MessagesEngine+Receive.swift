@@ -337,6 +337,9 @@ extension MessagesEngine {
             // A friend's new device learns this account's name and its groups' names (M25).
             let after = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
+            // This account's own new phone gets the photos of the groups this account keeps them
+            // for (its history may name a copy the server no longer has).
+            if r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await repeatGroupPhotos(to: own.account) }
             return nil
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
@@ -584,6 +587,9 @@ extension MessagesEngine {
             // sent while the server keeps it.
             if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account), commit.commit.actorDevice != own.device {
                 await resendProfile(to: conversation)
+                // Whoever set the group's photo sends it to the people added (the one who added
+                // them does too, `changeGroup`; a phone on a build before group photos does not).
+                if await setGroupPhotoHere(conversation) { await repeatGroupPhoto(conversation) }
             }
             return conversation
         }

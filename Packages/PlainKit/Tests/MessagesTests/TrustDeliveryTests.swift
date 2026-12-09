@@ -308,9 +308,25 @@ import Testing
         let before = Bytes32(Data(repeating: 1, count: 32))!, after = Bytes32(Data(repeating: 2, count: 32))!
         let content = OutboxContent(body: BodyEncoder.groupMeta(commit: before, name: "Trip"), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
         let sealed = MessagesEngine.sealedContent(content, kind: .control, at: after)
-        guard case .groupMeta(let commit, let name, nil) = try Body.parse(sealed.body) else { Issue.record("not a name"); return }
+        guard case .groupMeta(let commit, .name(let name)) = try Body.parse(sealed.body) else { Issue.record("not a name"); return }
         #expect(commit == after)
         #expect(name == "Trip")
+        // A photo too, with its ref and hash as they were queued.
+        let hash = Crypto.sha256(Data("photo".utf8))
+        let uploaded = MessagesEngine.Uploaded(id: .random(), key: Data(count: 32), sha256: hash, sealedSize: 1040, expiresAt: 9_999_999_999_999)
+        let photo = OutboxContent(
+            body: BodyEncoder.groupPhoto(commit: before, ref: uploaded.ref(w: 320, h: 320), hash: hash), envelopeClass: EnvelopeClass.control.rawValue,
+            audience: .members
+        )
+        guard case .groupMeta(let moved, .photo(let ref, let named)) = try Body.parse(MessagesEngine.sealedContent(photo, kind: .control, at: after).body) else {
+            Issue.record("not a photo"); return
+        }
+        #expect(moved == after)
+        #expect(ref.id == uploaded.id && ref.size == 1040 && named == hash)
+        let none = OutboxContent(body: BodyEncoder.groupPhoto(commit: before, ref: nil, hash: nil), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+        guard case .groupMeta(after, .noPhoto) = try Body.parse(MessagesEngine.sealedContent(none, kind: .control, at: after).body) else {
+            Issue.record("not a removal"); return
+        }
         // Anything else is sealed as it was queued.
         let text = OutboxContent(body: BodyEncoder.text("hi"), envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone)
         #expect(MessagesEngine.sealedContent(text, kind: .message, at: after) == text)

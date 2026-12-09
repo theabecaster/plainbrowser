@@ -241,6 +241,8 @@ actor MessagesEngine: MessagesBackend {
     var photoUploading = false
     /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
+    /// Groups whose photo this device is sending again right now (`repeatGroupPhoto`).
+    var groupPhotoRepeats: Set<ID16> = []
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.

@@ -44,6 +44,7 @@ every record.
 | Verified marks, accepted key changes | One phone only | Settings record: the other phones follow |
 | Friends' names | One-time `profile` bodies | Logged, and sent again when a friend adds a device or changes key |
 | Group names | One-time `group_meta` | Logged, sent with every add and again when a member adds a device |
+| Group photos | One-time `group_meta` (the photo's ref and hash, protocol §9) | Logged; the ref's file lives 30 days on the server, so the photo is also sent again, from a member's own copy, with every add, when a member (this account too) adds a device, and before the ref expires. A new phone shows it from the log while the file lives, else once a keeper (an admin, or whoever set it) is online |
 | A request you sent | `outgoing_request` flag on one phone | Read from the server's member state at bootstrap |
 | History on a new phone | None (v1 limit, M11) | Backfilled from the log |
 

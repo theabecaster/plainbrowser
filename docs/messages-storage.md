@@ -560,7 +560,7 @@ END;
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
 | `member.role` | 0 member, 1 admin |
-| `message.kind` | 0 text, 1 media, 2 card, 3 system (a group's new name, written when its `group_meta` applies, the name in `card_data` as `{"renamed": …}`; joins and leaves are read from `membership_change` and not stored as rows; system rows are never counted, never the list's preview, never given receipts), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim), 5 a kind this build does not know (engine), 6 file (2026-12-07). A `media` or `file` row keeps its caption in `body` and its list line in `card_title` ("2 Photos", the file's name), which search indexes |
+| `message.kind` | 0 text, 1 media, 2 card, 3 system (a group's new name or photo, written when its `group_meta` applies, in `card_data` as `{"renamed": …}` or `{"photo": …}`; joins and leaves are read from `membership_change` and not stored as rows; system rows are never counted, never the list's preview, never given receipts), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim), 5 a kind this build does not know (engine), 6 file (2026-12-07). A `media` or `file` row keeps its caption in `body` and its list line in `card_title` ("2 Photos", the file's name), which search indexes |
 | `message.state` | 0 queued, 1 sent, 2 failed, 3 received, 4 unsent |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar, 4 file (2026-12-07). Engine migration `m9.media-send` adds `title` (a file's name), `thumb` (the ref's stand-in), `prepared` (0 while an outgoing photo or video is still as picked), `next_attempt_at` and `auto` (an incoming item that loads by itself: photos, and videos up to 25 MiB) |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar (a friend's profile photo: no `message_id`; the contact's `avatar_attachment_id` is the one shown, `photo_pending_id` the one on its way; engine migration `m8.profile-photos`, docs/decisions.md "Messages: profile photos") |
@@ -571,6 +571,17 @@ END;
 | `outbox.source` | 0 app, 1 Share extension handoff |
 
 ### Column notes
+
+- Group photos (engine migration `m13.group-photo`, protocol §9 `group_meta`):
+  `conversation.avatar_attachment_id` is the group's photo as shown (an attachment row of kind 3,
+  as a friend's photo; the file is `avatar-<SHA-256 hex>.jpg`), `photo_pending_id` the one on its
+  way, `photo_seq` the `seq` of the newest word about the photo (a word at or below it changes
+  nothing), `photo_hash` the picture that word named (NULL: none), `photo_by` the contact who
+  first named it, and `photo_repeat` 1 while this device owes the group the photo again and could
+  not send it. The shown row keeps the ref this device fetched or uploaded itself (id, key, hash, size,
+  expiry), for sending the photo again. A `system` message row for a photo holds `{"photo": "<hash hex>"}`
+  (empty: removed) in `card_data`, with `"repeated": true` when it is the photo of the photo line
+  before it.
 
 - Profile photos (engine migration `m8.profile-photos`): `conversation.profile_sent` is 0 owed,
   1 sent, 2 the name went and the photo is still owed (a request refused the upload);

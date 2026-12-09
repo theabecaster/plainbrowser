@@ -249,6 +249,22 @@ final class MessagesStore: Sendable {
                 ) WITHOUT ROWID;
                 """)
         }
+        m.registerMigration("m13.group-photo") { db in
+            // A group's photo (protocol §9 `group_meta`, docs/decisions.md "Messages: group
+            // photos"). `avatar_attachment_id` (there since `m1`, unused until now) is the photo
+            // shown, an attachment row of kind 3 as a friend's is; `photo_pending_id` the one on
+            // its way. The newest word about the photo wins by `seq` (`photo_seq`), as the name
+            // does; `photo_hash` is the picture that word named (SHA-256 of its bytes; NULL for
+            // none), `photo_by` who said it, and `photo_repeat` 1 while this device owes the
+            // group the photo again (a member added, a new phone) and could not send it yet.
+            try db.execute(sql: """
+                ALTER TABLE conversation ADD COLUMN photo_pending_id INTEGER;
+                ALTER TABLE conversation ADD COLUMN photo_seq INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN photo_hash BLOB;
+                ALTER TABLE conversation ADD COLUMN photo_by INTEGER;
+                ALTER TABLE conversation ADD COLUMN photo_repeat INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return m
     }
 
@@ -401,11 +417,14 @@ struct StoredCardData: Codable, Sendable, Equatable {
     var attachmentRowID: Int64?
 }
 
-/// What a `system` message row says (`message.card_data`): today only a group's new name.
+/// What a `system` message row says (`message.card_data`): a group's new name, or its new photo.
+/// A row holds one of the two.
 struct StoredNotice: Codable, Sendable, Equatable {
     /// The group's new name; empty when it was cleared.
     var renamed: String?
-    /// The same name as the line before it (sent again to someone added, to a new device): kept,
+    /// The group's new photo, by the SHA-256 of its bytes (hex); empty when it was removed.
+    var photo: String?
+    /// The same name (or photo) as the line before it (sent again to someone added, to a new device): kept,
     /// so the lines stay right whatever order the names come in, and never shown (the message
     /// window leaves out rows whose JSON holds `"repeated":true`).
     var repeated: Bool?

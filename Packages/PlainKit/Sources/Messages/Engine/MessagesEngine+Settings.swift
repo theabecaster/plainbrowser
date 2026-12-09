@@ -615,6 +615,8 @@ extension MessagesEngine {
             else { continue }
             await sendGroupName(title, conversation: conversation, hash: chain.sendState.hash)
         }
+        // And the photos of the groups this account keeps them for (an admin, or who set it).
+        await repeatGroupPhotos(to: account)
         wakeOutbox()
     }
 

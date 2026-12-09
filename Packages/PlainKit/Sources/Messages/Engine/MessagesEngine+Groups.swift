@@ -3,7 +3,8 @@ import MessagesCore
 import PlainSQLite
 
 // Groups: creation and membership changes as signed commits (docs/messages-protocol.md §10),
-// the name as a `group_meta` control message (§9).
+// the name and the photo as `group_meta` control messages (§9; the photo in
+// `MessagesEngine+GroupPhoto.swift`).
 extension MessagesEngine {
     func createGroup(name: String, memberAccountIDs: [String]) async throws -> String {
         guard let own, let deviceKey, let store else { throw MessagesError.notSignedIn }
@@ -191,6 +192,8 @@ extension MessagesEngine {
             // And this account's name and photo (the commit's own row does it on the other
             // devices, `handleCommit`).
             if op == .add, decision == .reseal { await resendProfile(to: conversation) }
+            // And the group's photo, from this device's own copy when the server's is going.
+            if op == .add, decision == .reseal { await repeatGroupPhoto(conversation) }
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))
             wakeOutbox()
@@ -203,8 +206,9 @@ extension MessagesEngine {
         let cleaned = BodyEncoder.clean(name)
         guard cleaned.unicodeScalars.count <= 64 else { throw MessagesError.tooLong }
         guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
-        // Only an admin names the group; anyone else's `group_meta` is refused by every device.
-        guard chain.sendRefusal(for: own.account) == nil, chain.sendState.isAdmin(own.account) else { throw MessagesError.notAllowed }
+        // Any member names the group (owner, 2026-12-09; before, admins only). A phone on a build
+        // from before that refuses a member's `group_meta` and keeps the name it had.
+        guard chain.sendRefusal(for: own.account) == nil else { throw MessagesError.notAllowed }
         let now = nowMs
         let hash = chain.sendState.hash
         try await store.write { db in

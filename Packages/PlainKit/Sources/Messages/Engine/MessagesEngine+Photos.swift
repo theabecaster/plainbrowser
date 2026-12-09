@@ -242,6 +242,7 @@ extension MessagesEngine {
         }
         for c in (work?.send ?? []).compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c) }
         for id in work?.fetch ?? [] { await fetchProfilePhoto(id) }
+        await checkGroupPhotos()
     }
 
     /// A message from someone else in a conversation that still owes this account's photo: the
@@ -354,15 +355,31 @@ extension MessagesEngine {
                   let px = Self.pixelSize(plain), px.w <= 4096, px.h <= 4096
             else { throw MessagesError.notAllowed }
             guard sessionEpoch == epoch, let directory = attachmentsDirectory() else { return }
-            let hex = Crypto.sha256(plain).hex
+            let plainHash = Crypto.sha256(plain)
+            let hex = plainHash.hex
+            // A group's photo is the one its `group_meta` named by hash, or it is dropped for
+            // good (`mark(3)` below): a ref never shows another picture than the one it promised.
+            let named = try await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT photo_hash FROM conversation WHERE photo_pending_id = ?", arguments: [id]).map { $0["photo_hash"] as Data? }
+            }
+            if let named, named != plainHash.raw { throw MessagesError.notAllowed }
             let file = "avatar-\(hex).jpg"
             let path = directory.appending(path: file)
             if !FileManager.default.fileExists(atPath: path.path) { try plain.write(to: path, options: .atomic) }
             copyAvatarForExtensions(plain, name: hex)
             let shown = try await store.write { db -> Bool in
-                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil,
-                      let contact = try db.int("SELECT id FROM contact WHERE photo_pending_id = ?", [id])
-                else { return false }
+                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND server_id = ?", [id, server.uuidString]) != nil else { return false }
+                // A group's photo (`MessagesEngine+GroupPhoto.swift`): the same steps on its row.
+                if let group = try Row.fetchOne(db, sql: "SELECT id, photo_hash, avatar_attachment_id FROM conversation WHERE photo_pending_id = ?", arguments: [id]) {
+                    // Another photo was named while this one came: it is not the group's.
+                    guard (group["photo_hash"] as Data?) == plainHash.raw else { return false }
+                    let old: Int64? = group["avatar_attachment_id"]
+                    try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
+                    try db.execute(sql: "UPDATE conversation SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, group["id"] as Int64])
+                    if let old, old != id { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [old]) }
+                    return true
+                }
+                guard let contact = try db.int("SELECT id FROM contact WHERE photo_pending_id = ?", [id]) else { return false }
                 let old = try db.int("SELECT avatar_attachment_id FROM contact WHERE id = ?", [contact])
                 try db.execute(sql: "UPDATE attachment SET state = 2, file_name = ?, updated_at = ? WHERE id = ?", arguments: [file, Int64(now), id])
                 try db.execute(sql: "UPDATE contact SET avatar_attachment_id = ?, photo_pending_id = NULL WHERE id = ?", arguments: [id, contact])
@@ -397,7 +414,9 @@ extension MessagesEngine {
 
     // MARK: Publishing
 
-    /// Every photo this device holds, its own included, for the interface's avatars.
+    /// Every photo this device holds, its own included, for the interface's avatars: friends by
+    /// account id, and groups' photos by conversation id (both lowercase UUIDs; `friends` holds
+    /// both).
     func publishPhotos(friends: [(account: String, file: String)]) {
         guard let own else { return }
         var files = [String: ProfilePhotoFile]()

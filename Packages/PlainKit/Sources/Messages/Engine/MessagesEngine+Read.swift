@@ -82,6 +82,16 @@ extension MessagesEngine {
                 db,
                 sql: "SELECT c.account_id, a.file_name FROM contact c JOIN attachment a ON a.id = c.avatar_attachment_id WHERE a.state = 2 AND a.file_name IS NOT NULL"
             ).map { (account: $0["account_id"], file: $0["file_name"]) }
+            // Groups' photos, by conversation id. Not a request's: a group someone added this
+            // account to shows no photo until the person accepts, as a stranger's own photo never
+            // shows in a request (docs/decisions.md "Messages: group photos").
+            out.photos += try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, a.file_name FROM conversation c JOIN attachment a ON a.id = c.avatar_attachment_id
+                    WHERE c.kind = 1 AND c.state != 1 AND a.state = 2 AND a.file_name IS NOT NULL
+                    """
+            ).map { (account: $0["server_id"], file: $0["file_name"]) }
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -394,9 +404,20 @@ extension MessagesEngine {
             items.reserveCapacity(ids.count)
             var sortKeys = [Int64]()
             sortKeys.reserveCapacity(ids.count)
+            // Someone changing the group's photo several times in a row is one line, the last:
+            // a photo line directly followed by the same person's next one is left out.
+            var coalesced = Set<Int64>()
+            var lastPhotoLine: (id: Int64, account: String)?
+            for r in window {
+                let photoLine = (r["kind"] as Int64) == StoredMessageKind.system.rawValue
+                    && (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }?.photo != nil
+                if photoLine, let last = lastPhotoLine, last.account == (r["account_id"] as String) { coalesced.insert(last.id) }
+                lastPhotoLine = photoLine ? (r["id"], r["account_id"]) : nil
+            }
             for r in window {
                 guard let client = ID16(blob: r["client_id"] as Data) else { continue }
                 let rowID: Int64 = r["id"]
+                if coalesced.contains(rowID) { continue }
                 let account: String = r["account_id"]
                 let isMe = account == me
                 let state = StoredMessageState(rawValue: r["state"]) ?? .received
@@ -414,6 +435,8 @@ extension MessagesEngine {
                         if notice?.repeated == true { continue }
                         if let renamed = notice?.renamed {
                             content = .notice(.renamed(renamed.isEmpty ? nil : renamed))
+                        } else if let photo = notice?.photo {
+                            content = .notice(.photoChanged(removed: photo.isEmpty))
                         } else {
                             content = .unsupported
                         }

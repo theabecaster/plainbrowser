@@ -185,6 +185,13 @@ extension FixedChoices {
     /// one a refusal held back) and friends' photos still to fetch: often enough that a photo
     /// is never a day late, rare enough to cost nothing on quick app switches.
     public static let messagesProfilePhotoCheck: TimeInterval = 6 * 3_600
+    /// A group's photo is any member's to set, like its name (owner, 2026-12-09: "any member
+    /// should be able to change it, along with the name"); members and admins stay the admins'.
+    /// It is stored, sent again and checked with the profile photo's own values
+    /// (`profilePhotoSide`, `messagesProfilePhotoMargin`, `messagesProfilePhotoCheck`): one
+    /// picture pipeline, one set of numbers. While a picked photo goes up, Info shows it under
+    /// this much black, so it reads as not there yet without hiding what was picked.
+    public static let messagesGroupPhotoSendingDim = 0.35
     /// Sign Out first sends what the account does not have yet (settings, history, a saved
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.

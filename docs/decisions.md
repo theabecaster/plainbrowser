@@ -13880,8 +13880,7 @@ Chrome say so and let the user open it. Owner approved the audit items, 2026-12-
 - **How Plain hears of a refusal.** A small page-world script (`PopupWatch`) wraps `window.open`:
   a call that returned null while the page had no transient activation
   (`navigator.userActivation.isActive`) was refused. With `noopener` a null comes back either way,
-  so only the missing activation counts. A script's click on a `target=_blank` link with no tap
-  behind it, not cancelled by the page, counts too. A blank window (`window.open()`) is never
+  so only the missing activation counts. A blank window (`window.open()`) is never
   reported: there is nothing to show. Only http(s) and blob addresses are kept, at most
   `FixedChoices.popupMaxURLLength`. It must run in the page's world to see the page's calls; a
   page that posts its own report can only make Plain offer a window the page could have asked the
@@ -13912,4 +13911,7 @@ Chrome say so and let the user open it. Owner approved the audit items, 2026-12-
   is. Clear History and Data empties it in the same clear as the other choices. Private tabs read
   the regular choice and keep their own for the private session (`LayeredPopupStore`).
 - **Left out:** a list of every pop-up held back (Chrome's); opening all of them; a global
-  setting; telling the user about pop-ups in a background tab.
+  setting; telling the user about pop-ups in a background tab. A script's click on a
+  `target=_blank` link with no tap is still refused silently: watching it was built and cut after
+  review round 3, because the link's address and `rel` can change around the click, so what Open
+  would replay (address, opener, referrer) could not be read reliably.

@@ -40,7 +40,8 @@ struct PopupTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/popper?n=3&link", in: tab)
 
-        try await waitUntil("held back") { harness.pool.heldPopups(in: tab) == 4 }
+        // Three by window.open; the script-clicked link is refused silently (not watched).
+        try await waitUntil("held back") { harness.pool.heldPopups(in: tab) == 3 }
         try await settle()
         #expect(harness.host.opened.isEmpty, "nothing opened without a tap")
         #expect(harness.host.popupNotices == [1], "one notice for the page load")
@@ -243,6 +244,8 @@ struct PopupTests {
 
     @Test func aPopupKeepsItsNoOpenerAndNoReferrerWhereverTheyAre() {
         #expect(HeldPopup.protections(in: "") == "")
+        #expect(HeldPopup.protections(in: "=") == "")
+        #expect(HeldPopup.protections(in: "=,noopener,==") == "noopener")
         #expect(HeldPopup.protections(in: "width=200,height=100") == "")
         #expect(HeldPopup.protections(in: "noopener") == "noopener")
         #expect(HeldPopup.protections(in: "NoReferrer") == "noopener,noreferrer")

@@ -66,7 +66,7 @@ extension PopupPresenter {
     public func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool { false }
 }
 
-/// The page-world watch over `window.open` and script clicks on `target=_blank` links.
+/// The page-world watch over `window.open`.
 enum PopupWatch {
     static let handlerName = "plainPopup"
     /// Where Plain opens a held-back pop-up: a world of its own, whose `window.open` is the
@@ -77,9 +77,11 @@ enum PopupWatch {
     static let script = WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
 
     /// Reports a window the browser refused: `window.open` that returned null although the page
-    /// had no tap to spend (`navigator.userActivation`), or a script's click on a `target=_blank`
-    /// link with no tap behind it that nothing cancelled. With `noopener` a null comes back either
-    /// way, so only the missing tap says it was refused. A blank window (`window.open()`) is never
+    /// had no tap to spend (`navigator.userActivation`). With `noopener` a null comes back either
+    /// way, so only the missing tap says it was refused. A script's click on a `target=_blank`
+    /// link is not watched: its link can change before and after the click, and the address,
+    /// opener and referrer rules a later Open would use could not be read reliably (review round
+    /// 3); such a refusal stays silent, as before. A blank window (`window.open()`) is never
     /// reported: there is nothing to show. The handler is looked up at each call; a page that
     /// posts on its own can only report a window it could have asked the user to open anyway.
     static let source = """
@@ -111,27 +113,6 @@ enum PopupWatch {
           } }.open;
           wrapped[mark] = true;
           try { Object.defineProperty(window, 'open', { value: wrapped, writable: true, configurable: true }); } catch (e) {}
-          // A script's click on a link that opens a new window: refused without a tap, unless the
-          // page cancels the click itself (checked once every listener has run).
-          window.addEventListener('click', (event) => {
-            if (event.isTrusted || tapped()) return;
-            const target = event.target;
-            const link = target && target.closest ? target.closest('a[href]') : null;
-            if (!link) return;
-            // Read once every listener has run, as the browser read the link when it refused it:
-            // a handler may change its address, target or rel, or cancel the click.
-            setTimeout(() => {
-              if (event.defaultPrevented) return;
-              if ((link.target || '').toLowerCase() !== '_blank' || link.hasAttribute('download')) return;
-              const url = resolve(link.href);
-              // As the link would have: no opener unless it asks for one (a `_blank` link's
-              // default), no referrer when it says so.
-              const rel = (link.rel || '').toLowerCase().split(/\\s+/);
-              const features = [rel.includes('opener') && !rel.includes('noopener') ? '' : 'noopener',
-                rel.includes('noreferrer') ? 'noreferrer' : ''].filter(Boolean).join(',');
-              if (url) post(url, '', features);
-            }, 0);
-          }, true);
         })();
         """
 }
@@ -154,11 +135,12 @@ struct HeldPopup {
         var opener = false, referrer = false
         let separators = CharacterSet(charactersIn: ",").union(.whitespacesAndNewlines)
         for part in features.components(separatedBy: separators) where !part.isEmpty {
-            let pair = part.split(separator: "=", maxSplits: 1).map { $0.lowercased() }
+            let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.lowercased() }
+            guard let name = pair.first else { continue }
             let value = pair.count > 1 ? pair[1] : ""
             guard !["0", "no", "false"].contains(value) else { continue }
-            if pair[0] == "noopener" { opener = true }
-            if pair[0] == "noreferrer" { referrer = true }
+            if name == "noopener" { opener = true }
+            if name == "noreferrer" { referrer = true }
         }
         // `noreferrer` implies `noopener`, as in the HTML standard.
         return [opener || referrer ? "noopener" : nil, referrer ? "noreferrer" : nil].compactMap(\.self).joined(separator: ",")

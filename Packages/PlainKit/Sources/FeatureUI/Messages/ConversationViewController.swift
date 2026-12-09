@@ -59,6 +59,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var editsShown: Set<UUID> = []
     /// The next measure's change in place glides (a stack opening, edits showing) rather than jumps.
     var animateNextLayout = false
+    /// Moves the visible countdowns' times once a second while one counts (`updateCountdownTicker`).
+    var countdownTicker: Timer?
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?
@@ -206,6 +208,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         startHiddenObservers()
 
         composer.onSend = { [weak self] text, card in self?.send(text, card: card) }
+        composer.onSendCountdown = { [weak self] text, card, seconds in self?.send(text, card: card, countdown: seconds) }
         composer.onSendAttachments = { [weak self] text, attachments in self?.send(text, attachments: attachments) }
         composer.onAttach = { [weak self] source in
             guard let self else { return }
@@ -313,6 +316,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        updateCountdownTicker()
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
@@ -326,6 +330,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        updateCountdownTicker()
         isInNavigation = false
         updateVisibility()
         saveDraftNow()
@@ -397,11 +402,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         titleButton.show(summary, animated: viewIfLoaded?.window != nil)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
+        // Countdowns only in a chat that can take them: not a request, not read-only, within the
+        // sender's own caps (chat-timer-plan §4.1, §14.8 R20).
+        let countdowns = !summary.isReadOnly && !summary.isWaitingForAccept && model.canStartCountdown(in: conversationID)
+        if composer.countdownsAllowed != countdowns { composer.countdownsAllowed = countdowns }
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         typingChanged(summary.isReadOnly ? [] : summary.typing)
         let messages = hiddenModelChanged()
+        defer { updateCountdownTicker() }
         let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
@@ -955,6 +965,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 self.showHidden(message.id)
                 return true
             }
+            cell.answersMenu = { [weak self, weak cell] in
+                guard let self, let message = cell?.message else { return [] }
+                return self.answersMenuItems(for: message)
+            }
             cell.accessibilityActionsProvider = { [weak self, weak cell] in
                 guard let self, let cell, let message = cell.message else { return [] }
                 return self.accessibilityActions(for: message, links: cell.links)
@@ -1121,7 +1135,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if !model.draft(in: conversationID).isEmpty { model.setDraft("", in: conversationID) }
     }
 
-    private func send(_ text: String, card: PostCard?) {
+    private func send(_ text: String, card: PostCard?, countdown: Int? = nil) {
         // The chat turned read-only between the tap and here: nothing goes (review N11).
         guard summary?.isReadOnly != true else { return dropDraft() }
         if let editingMessage {
@@ -1156,7 +1170,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if card != nil, let link = ChatMeasurer.links(in: text).first, link.range.length == (text as NSString).length {
             body = ""
         }
-        let sent = model.send(text: body, card: card, replyingTo: replyingTo?.id, in: conversationID)
+        let sent = if let countdown {
+            model.send(text: body, card: card, replyingTo: replyingTo?.id, countdown: countdown, in: conversationID)
+        } else {
+            model.send(text: body, card: card, replyingTo: replyingTo?.id, in: conversationID)
+        }
         sendsInFlight.insert(sent)
         hiddenVisit.sent([sent])
         replyingTo = nil
@@ -1277,7 +1295,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// the long-press menu (react, reply, copy, edit, retry, unsend, report), in the menu's order.
     private func accessibilityActions(for message: ChatMessage, links: [URL]) -> [UIAccessibilityCustomAction] {
         guard message.kind != .notice else { return [] }
-        var out: [UIAccessibilityCustomAction] = links.map { url in
+        var out: [UIAccessibilityCustomAction] = countdownAccessibilityActions(for: message) + links.map { url in
             UIAccessibilityCustomAction(name: MessagesWording.openLink(url.host() ?? url.absoluteString), image: UIImage(systemName: "safari")) { [weak self] _ in
                 guard let self else { return false }
                 self.host?.conversation(self, openLink: url)
@@ -1414,6 +1432,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         if let hide = hideAction(for: message) { actions.append(hide) }
         sections.append(UIMenu(options: .displayInline, children: actions))
+        sections += countdownMenuItems(for: message)
         if let send = sendActions(for: message) { sections.append(send) }
         if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
             sections.append(UIMenu(options: .displayInline, children: more))
@@ -1639,6 +1658,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             tappedMedia(part, of: message, cell: cell)
         case .link(let url):
             host?.conversation(self, openLink: url)
+        case .countdownAnswer(let answer):
+            answerCountdown(answer, on: message)
         case .bubble, .cover, .none:
             break
         }
@@ -1757,6 +1778,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func showTapback(for message: ChatMessage, over focus: UIView) {
         tapback?.dismiss(animated: false)
+        // A running countdown of someone else's: the double tap offers the answers instead of the
+        // reactions, so a stray emoji never wipes one (chat-timer-plan §4.1).
+        if let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
+            let answers = CountdownAnswer.allCases
+            let picker = ChatTapbackView(emojis: answers.map(\.emoji), selected: c.myAnswer?.emoji)
+            picker.onPick = { [weak self] emoji in
+                guard let self, let answer = answers.first(where: { $0.emoji == emoji }) else { return }
+                self.answerCountdown(c.myAnswer == answer ? nil : answer, on: message)
+            }
+            picker.onDismiss = { [weak self] in self?.tapback = nil }
+            tapback = picker
+            picker.show(over: focus, in: view, own: message.isOwn)
+            return
+        }
         let mine = message.reactions.first { $0.isMine }?.emoji
         let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: mine)
         picker.onPick = { [weak self] emoji in

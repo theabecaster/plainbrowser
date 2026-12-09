@@ -330,6 +330,8 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     /// A group: the people whose last read message this is, a face each under it (group-seen,
     /// docs/research/group-seen.md). Never the user, never the message's author.
     public var seenBy: [ChatPerson] = []
+    /// The countdown this message carries (docs/research/chat-timer-plan.md §4.1, §13).
+    public var countdown: ChatCountdown?
 
     public init(
         id: UUID, kind: Kind = .message, sender: ChatPerson, isOwn: Bool, text: String, card: PostCard? = nil,
@@ -352,6 +354,73 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         self.reactions = reactions
         self.isEdited = isEdited
     }
+}
+
+/// A countdown on a message, as the bubble draws it (docs/research/chat-timer-plan.md §4.1, §13):
+/// the ring and the time while it runs, "Now" from zero until settle, then the quiet record.
+nonisolated public struct ChatCountdown: Hashable, Sendable {
+    public enum Phase: Hashable, Sendable { case running, ended, cancelled, replaced }
+
+    public struct Answer: Hashable, Sendable {
+        public var person: ChatPerson
+        public var answer: CountdownAnswer
+
+        public init(person: ChatPerson, answer: CountdownAnswer) {
+            self.person = person
+            self.answer = answer
+        }
+    }
+
+    public var key: String
+    public var phase: Phase
+    /// When it started (the countdown message's time) and ends, on this phone's clock: the ring
+    /// is the share of that span gone.
+    public var start: Date
+    public var end: Date
+    public var extensions: Int
+    /// In first, then Late, then Can't.
+    public var answers: [Answer]
+    /// This account's answer (a recipient's); nil for none or for the sender.
+    public var myAnswer: CountdownAnswer?
+    public var isMine: Bool
+    /// The sender's Nudge: who it would mention (empty: no Nudge).
+    public var nudgeHandles: [String]
+
+    public init(
+        key: String, phase: Phase, start: Date, end: Date, extensions: Int = 0, answers: [Answer] = [], myAnswer: CountdownAnswer? = nil,
+        isMine: Bool, nudgeHandles: [String] = []
+    ) {
+        self.key = key
+        self.phase = phase
+        self.start = start
+        self.end = end
+        self.extensions = extensions
+        self.answers = answers
+        self.myAnswer = myAnswer
+        self.isMine = isMine
+        self.nudgeHandles = nudgeHandles
+    }
+
+    /// Still counting at `now` (the phase is read when the history was; the clock moves on).
+    public func isRunning(at now: Date) -> Bool { phase == .running && now < end }
+    /// From zero until settle: "Now".
+    public func isNow(at now: Date) -> Bool {
+        (phase == .running || phase == .ended) && now >= end && now < end.addingTimeInterval(TimeInterval(FixedChoices.messagesCountdownSettle))
+    }
+    public var canExtend: Bool { isMine && phase == .running && extensions < 3 }
+    public var canCancel: Bool { isMine && phase == .running }
+    /// The share of the span gone at `now`, 0 to 1.
+    public func progress(at now: Date) -> Double {
+        let span = end.timeIntervalSince(start)
+        guard span > 0 else { return 1 }
+        return min(1, max(0, now.timeIntervalSince(start) / span))
+    }
+}
+
+/// The sender's two changes to a countdown.
+nonisolated public enum ChatCountdownChange: Hashable, Sendable {
+    case extend
+    case cancel
 }
 
 /// Where someone's key change stands, for its row in the conversation.
@@ -473,6 +542,16 @@ public protocol MessagesUIModel: AnyObject {
     /// Sends text, a card, or both. Returns the new message's id; it shows at once as `sending`.
     @discardableResult
     func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID
+    /// A text or card message with a countdown of `countdown` seconds (chat-timer-plan §4.1);
+    /// with nothing typed, the text says it ("On in 10 min").
+    func send(text: String, card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID
+    /// Whether this account may put another countdown in this chat now (its own caps: 4 an hour
+    /// here, 12 a day, §14.8 R20). The composer offers Countdown only when it may.
+    func canStartCountdown(in conversation: UUID) -> Bool
+    /// An answer on someone's countdown (nil takes it back), §13.2.
+    func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID)
+    /// The sender's +5 Min or Cancel Countdown, §13.1.
+    func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID)
     /// Sends photos and videos (one message, the text as its caption) and documents (one message
     /// each; the text goes with the first message). Returns the new messages' ids, in order; each
     /// shows at once as `sending`, with its upload in `transfer(of:)`.
@@ -546,6 +625,12 @@ extension ChatQuote {
 
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
+    public func send(text: String, card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
+        send(text: text, card: card, replyingTo: replyingTo, in: conversation)
+    }
+    public func canStartCountdown(in conversation: UUID) -> Bool { false }
+    public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {}
+    public func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {}
     public var requested: [ChatPerson] { [] }
 
     public func summary(_ conversation: UUID) -> ChatSummary? {

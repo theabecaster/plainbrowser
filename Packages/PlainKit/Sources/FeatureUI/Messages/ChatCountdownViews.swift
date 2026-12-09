@@ -1,0 +1,133 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import MessagesCore
+import UIKit
+
+/// The countdown's ring (chat-timer-plan §4.1): a thin track and the share of the span gone. The
+/// fill is one Core Animation from where it is to full at the end, so it moves in the render
+/// server at the screen's rate with no work on the main thread; under Reduce Motion it steps once
+/// a minute (`step`). At zero it is closed.
+final class CountdownRingView: UIView {
+    private let track = CAShapeLayer()
+    private let fill = CAShapeLayer()
+    private var animatingTo: Date?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        for l in [track, fill] {
+            l.fillColor = UIColor.clear.cgColor
+            l.lineCap = .round
+            layer.addSublayer(l)
+        }
+        fill.strokeEnd = 0
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let line = max(1.5, bounds.width * CGFloat(FixedChoices.messagesCountdownRingLine))
+        let rect = bounds.insetBy(dx: line / 2, dy: line / 2)
+        // From the top, clockwise in every language (ui-motion: a clock is not text direction).
+        let path = UIBezierPath(arcCenter: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: true)
+        for l in [track, fill] {
+            l.frame = bounds
+            l.path = path.cgPath
+            l.lineWidth = line
+        }
+    }
+
+    func setColors(ink: UIColor, track trackColor: UIColor) {
+        fill.strokeColor = ink.cgColor
+        track.strokeColor = trackColor.cgColor
+    }
+
+    /// Shows the countdown at `now`: running, the fill moves to full by itself at `end`
+    /// (`reduceMotion`: held at the current minute's share, stepped by `step`); otherwise full.
+    func show(_ c: ChatCountdown, now: Date, reduceMotion: Bool) {
+        let progress = c.isRunning(at: now) ? c.progress(at: now) : 1
+        guard c.isRunning(at: now), !reduceMotion, window != nil else {
+            fill.removeAllAnimations()
+            animatingTo = nil
+            CATransaction.performWithoutAnimation { fill.strokeEnd = reduceMotion && c.isRunning(at: now) ? Self.minuteStep(c, now: now) : CGFloat(progress) }
+            return
+        }
+        // Already on its way to this end: leave the running animation alone.
+        if animatingTo == c.end, fill.animation(forKey: "fill") != nil { return }
+        animatingTo = c.end
+        CATransaction.performWithoutAnimation { fill.strokeEnd = 1 }
+        let animation = CABasicAnimation(keyPath: "strokeEnd")
+        animation.fromValue = progress
+        animation.toValue = 1
+        animation.duration = max(0.01, c.end.timeIntervalSince(now))
+        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        animation.isRemovedOnCompletion = true
+        fill.add(animation, forKey: "fill")
+    }
+
+    /// Reduce Motion: the share at the start of the current minute (§14 A3).
+    static func minuteStep(_ c: ChatCountdown, now: Date) -> CGFloat {
+        let span = c.end.timeIntervalSince(c.start)
+        guard span > 0 else { return 1 }
+        let gone = floor(now.timeIntervalSince(c.start) / 60) * 60
+        return CGFloat(min(1, max(0, gone / span)))
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Off screen: the animation goes (loops only on screen, ui-motion §5.6); back on screen,
+        // the next `show` starts it from where the time is.
+        if window == nil {
+            fill.removeAllAnimations()
+            animatingTo = nil
+        }
+    }
+}
+
+/// The answers row's capsule: In, Late, Can't. Drawn at its layout's height; it takes taps 44 pt tall.
+final class CountdownCapsule: UIButton {
+    var answer: CountdownAnswer = .going
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let extra = max(0, (44 - bounds.height) / 2)
+        return bounds.insetBy(dx: -2, dy: -extra).contains(point)
+    }
+}
+
+/// One answer face: the person's picture, a small clock for Late, dimmed for Can't.
+final class CountdownFaceView: UIView {
+    let avatar = ChatAvatarView()
+    private let badge = UIImageView(image: UIImage(systemName: "clock.fill"))
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(avatar)
+        addSubview(badge)
+        badge.tintColor = Palette.inkSecondary
+        badge.backgroundColor = Palette.paperCard
+        badge.contentMode = .scaleAspectFit
+        badge.clipsToBounds = true
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ answer: ChatCountdown.Answer, side: CGFloat) {
+        avatar.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        avatar.layer.cornerRadius = side / 2
+        avatar.layer.borderWidth = 1.5
+        avatar.layer.borderColor = Palette.paperCard.resolvedColor(with: traitCollection).cgColor
+        avatar.show(answer.person)
+        let b = round(side * 0.5)
+        badge.frame = CGRect(x: side - b + 2, y: side - b + 2, width: b, height: b)
+        badge.layer.cornerRadius = b / 2
+        badge.isHidden = answer.answer != .late
+        avatar.alpha = answer.answer == .out ? 0.4 : 1
+    }
+}
+#endif

@@ -3,6 +3,7 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
+import MessagesCore
 import Network
 import Observation
 import UniformTypeIdentifiers
@@ -320,6 +321,50 @@ final class MessagesServiceModel: MessagesUIModel {
         return UUID(uuidString: id) ?? UUID()
     }
 
+    func send(text: String, card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
+        _ = thread(conversation)
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownSend, "\(countdown / 60)")
+        let outgoing = OutgoingMessage(
+            text: text,
+            card: card.map {
+                MessageCard(
+                    url: $0.url, title: $0.title, caption: $0.caption, authorName: $0.authorName, handle: $0.handle,
+                    isVideo: $0.isVideo, durationSeconds: $0.durationSeconds, imageAspect: $0.imageAspect
+                )
+            },
+            cardImage: card?.imageData, replyTo: replyingTo.map(Self.string),
+            countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
+        )
+        let id = service.send(outgoing, in: Self.string(conversation))
+        return UUID(uuidString: id) ?? UUID()
+    }
+
+    /// The sender's caps (chat-timer-plan §14.8 R20): 4 an hour in this chat, from what this
+    /// phone shows of it.
+    func canStartCountdown(in conversation: UUID) -> Bool {
+        let hourAgo = Date().addingTimeInterval(-3600)
+        let recent = messages(in: conversation).filter { $0.isOwn && $0.countdown != nil && $0.date > hourAgo }.count
+        return recent < MessagesRules.countdownsPerHour
+    }
+
+    func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
+        guard let item = item(message, in: conversation) else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "bubble")
+        run { try await self.service.answerCountdown(answer, to: item) }
+    }
+
+    func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {
+        guard let item = item(message, in: conversation) else { return }
+        switch change {
+        case .extend:
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownExtend)
+            run { try await self.service.changeCountdown(.extend, of: item, words: CountdownWording.addedFive) }
+        case .cancel:
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownCancel)
+            run { try await self.service.changeCountdown(.cancel, of: item, words: CountdownWording.cancelled) }
+        }
+    }
+
     /// Photos and videos go as one message (the text its caption); each document as its own
     /// message, the text with the first one when there are no photos.
     @discardableResult
@@ -570,6 +615,20 @@ final class MessagesServiceModel: MessagesUIModel {
         message.seenBy = item.seenBy.map(person)
         message.editHistory = item.editHistory
         message.isHidden = item.isHidden
+        if let c = item.countdown {
+            let phase: ChatCountdown.Phase = switch c.phase {
+            case .running: .running
+            case .ended: .ended
+            case .cancelled: .cancelled
+            case .replaced: .replaced
+            }
+            let span = TimeInterval(c.durationS + c.extensions * Int(MessagesRules.countdownExtendSeconds))
+            message.countdown = ChatCountdown(
+                key: c.key, phase: phase, start: c.end.addingTimeInterval(-span), end: c.end, extensions: c.extensions,
+                answers: c.answers.map { .init(person: person($0.person), answer: $0.answer) }, myAnswer: c.myAnswer, isMine: c.isMine,
+                nudgeHandles: c.nudgeHandles
+            )
+        }
         switch item.content {
         case .text(let text):
             message.text = text

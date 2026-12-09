@@ -2,6 +2,8 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import MessagesCore
+import PerfSignposts
 import Observation
 import UIKit
 
@@ -218,6 +220,44 @@ final class ChatMessageCell: UICollectionViewCell {
     private var hasSeenView = false
     /// The faces' view when this row has made one (never makes it).
     var seenViewIfLoaded: ChatSeenFacesView? { hasSeenView ? seenView : nil }
+    /// A countdown's parts (chat-timer-plan §4.1), made the first time a row has one.
+    private lazy var countdownRing: CountdownRingView = {
+        let view = CountdownRingView()
+        body.addSubview(view)
+        return view
+    }()
+    private lazy var countdownTime: UILabel = {
+        let label = UILabel()
+        label.isAccessibilityElement = false
+        body.addSubview(label)
+        return label
+    }()
+    private var countdownCapsules: [CountdownCapsule] = []
+    private var countdownFaces: [CountdownFaceView] = []
+    /// The faces sit in one button whose menu is Answers (names by answer; a recipient changes
+    /// theirs there), as the seen faces open "Seen by".
+    private lazy var answersButton: UIButton = {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        button.menu = UIMenu(title: CountdownWording.answers, children: [
+            UIDeferredMenuElement.uncached { [weak self] done in done(self?.answersMenu?() ?? []) },
+        ])
+        button.accessibilityIdentifier = "chat.countdown.answers"
+        body.addSubview(button)
+        return button
+    }()
+    /// The Answers menu's items, from the conversation.
+    var answersMenu: (() -> [UIMenuElement])?
+    private lazy var countdownMore: UILabel = {
+        let label = UILabel()
+        label.textColor = Palette.inkSecondary
+        body.addSubview(label)
+        return label
+    }()
+    private var hasCountdownViews = false
+    /// The countdown shown, and whether its time already said "Now" (the flip plays once).
+    private(set) var countdown: ChatCountdown?
+    private var countdownSaidNow = false
     /// The cover is moving between the message's size and its own (`beginCover`, `beginReveal`):
     /// a reconfigure leaves its frame to the transition.
     private var coverHeld = false
@@ -276,6 +316,8 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
+        countdown = nil
+        countdownSaidNow = false
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
@@ -519,6 +561,7 @@ final class ChatMessageCell: UICollectionViewCell {
         } else if hasSeenView {
             seenView.clear()
         }
+        showCountdown(message, layout: layout, fonts: fonts, own: own)
         // A message that did not leave is dimmed: it is not in the conversation yet.
         let failed = bubble.status == .failed || bubble.status == .failedAgain
         // Lightly: its text keeps its contrast, and the red line under it says what happened.
@@ -559,6 +602,15 @@ final class ChatMessageCell: UICollectionViewCell {
         spoken.append(layout.time ?? "")
         if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
         if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
+        // A countdown (§14 A1): where it stands and who answered; its actions are the
+        // conversation's (`ConversationViewController.countdownActions`).
+        if let c = message.countdown {
+            let now = Date()
+            spoken.append(CountdownWording.spoken(c, at: now))
+            let answers = CountdownWording.answersSpoken(c)
+            if !answers.isEmpty { spoken.append(answers) }
+            if let mine = c.myAnswer { spoken.append(CountdownWording.yourAnswer(mine)) }
+        }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
     }
@@ -755,7 +807,7 @@ final class ChatMessageCell: UICollectionViewCell {
     // MARK: Hit testing
 
     /// What a touch at `point` (in the cell) is on.
-    enum Part { case card, bubble, quote, footer, link(URL), media(ChatMediaView.Part), cover, none }
+    enum Part { case card, bubble, quote, footer, link(URL), media(ChatMediaView.Part), cover, countdownAnswer(CountdownAnswer), none }
 
     /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
     /// what a menu about the message points at.
@@ -781,6 +833,11 @@ final class ChatMessageCell: UICollectionViewCell {
             if part != .none { return .media(part) }
         }
         if !quoteText.isHidden, quoteAuthor.frame.union(quoteText.frame).insetBy(dx: -10, dy: -6).contains(inBody) { return .quote }
+        // A capsule answers; its target is 44 pt tall whatever its drawn height.
+        for capsule in countdownCapsules where !capsule.isHidden {
+            let extra = max(0, (44 - capsule.frame.height) / 2)
+            if capsule.frame.insetBy(dx: -2, dy: -extra).contains(inBody) { return .countdownAnswer(capsule.answer) }
+        }
         if !textLabel.isHidden, textLabel.frame.insetBy(dx: -12, dy: -8).contains(inBody) {
             if let url = link(at: body.convert(inBody, to: textLabel)) { return .link(url) }
             return .bubble
@@ -865,6 +922,133 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// The caption's bubble, when a message with photos has one (a lifted message shows both).
     var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
+
+    // MARK: Countdowns (chat-timer-plan §4.1)
+
+    private func showCountdown(_ message: ChatMessage, layout: ChatRowLayout, fonts: ChatFonts, own: Bool) {
+        let c = coverShows ? nil : message.countdown
+        countdown = c
+        guard let c, let line = layout.countdownLine else {
+            if hasCountdownViews {
+                countdownRing.isHidden = true
+                countdownTime.isHidden = true
+                countdownMore.isHidden = true
+                countdownCapsules.forEach { $0.isHidden = true }
+                countdownFaces.forEach { $0.isHidden = true }
+                answersButton.isHidden = true
+            }
+            return
+        }
+        hasCountdownViews = true
+        let ink = own ? fonts.ownText : fonts.theirText
+        let now = Date()
+        if let ring = layout.countdownRing, let time = layout.countdownTime {
+            countdownRing.isHidden = false
+            countdownRing.frame = placed(ring)
+            countdownRing.setColors(ink: ink, track: ink.withAlphaComponent(0.22))
+            countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
+            countdownTime.isHidden = false
+            countdownTime.frame = placed(time)
+            countdownTime.font = ChatMeasurer.countdownFont(fonts)
+            countdownTime.textColor = ink
+            countdownTime.textAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+            countdownSaidNow = c.isNow(at: now)
+            countdownTime.text = countdownSaidNow ? CountdownWording.now : CountdownWording.clock(c.end.timeIntervalSince(now))
+        } else {
+            countdownRing.isHidden = true
+            countdownTime.isHidden = false
+            countdownTime.frame = placed(line)
+            countdownTime.font = fonts.footer
+            countdownTime.textColor = own ? ink.withAlphaComponent(0.75) : Palette.inkSecondary
+            countdownTime.numberOfLines = 0
+            countdownTime.text = layout.countdownRecord
+        }
+        // The answers row: capsules or faces.
+        while countdownCapsules.count < layout.answerCapsules.count {
+            // Drawn here, tapped through the conversation's tap (`part(at:)`): its recognizer
+            // would cancel a button's own touch.
+            let capsule = CountdownCapsule(type: .system)
+            capsule.isUserInteractionEnabled = false
+            body.addSubview(capsule)
+            countdownCapsules.append(capsule)
+        }
+        for (i, capsule) in countdownCapsules.enumerated() {
+            guard i < layout.answerCapsules.count else {
+                capsule.isHidden = true
+                continue
+            }
+            let item = layout.answerCapsules[i]
+            capsule.isHidden = false
+            capsule.answer = item.answer
+            capsule.frame = placed(item.frame)
+            var config = UIButton.Configuration.filled()
+            config.title = CountdownWording.capsule(item.answer)
+            config.baseBackgroundColor = item.answer == .going ? Palette.ink : Palette.paperCard
+            config.baseForegroundColor = item.answer == .going ? MessagesDesign.ownText : Palette.ink
+            config.background.strokeColor = Palette.paperHairline
+            config.background.strokeWidth = item.answer == .going ? 0 : 0.5
+            config.cornerStyle = .capsule
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+                var a = attrs
+                a.font = fonts.footerStrong
+                return a
+            }
+            capsule.configuration = config
+            capsule.accessibilityLabel = CountdownWording.answer(item.answer)
+            capsule.accessibilityIdentifier = "chat.countdown.answer.\(item.answer.rawValue)"
+        }
+        let row = layout.answerFaces.isEmpty ? nil : layout.answers.map(placed)
+        answersButton.isHidden = row == nil
+        if let row { answersButton.frame = row.insetBy(dx: 0, dy: -max(0, (44 - row.height) / 2)) }
+        while countdownFaces.count < layout.answerFaces.count {
+            let face = CountdownFaceView()
+            answersButton.addSubview(face)
+            countdownFaces.append(face)
+        }
+        for (i, face) in countdownFaces.enumerated() {
+            guard i < layout.answerFaces.count, i < c.answers.count else {
+                face.isHidden = true
+                continue
+            }
+            face.isHidden = false
+            let frame = body.convert(placed(layout.answerFaces[i].frame), to: answersButton)
+            face.frame = frame
+            face.show(c.answers[i], side: frame.width)
+        }
+        countdownMore.isHidden = layout.answerMore == nil
+        if let more = layout.answerMore {
+            countdownMore.frame = placed(more)
+            countdownMore.font = fonts.footerStrong
+            countdownMore.text = layout.answerMoreText
+        }
+    }
+
+    /// Once a second while on screen (the conversation's ticker): the time moves on; at zero the
+    /// digits cross-fade to "Now" and the bubble pulses once (Reduce Motion: the cross-fade alone).
+    /// Returns true when the row reached a moment that needs a new layout (settle).
+    @discardableResult
+    func tickCountdown(now: Date) -> Bool {
+        guard let c = countdown, !countdownTime.isHidden, layout?.countdownRing != nil else { return false }
+        if Motion.prefersCrossfade, c.isRunning(at: now) { countdownRing.show(c, now: now, reduceMotion: true) }
+        if c.isNow(at: now) {
+            guard !countdownSaidNow else { return false }
+            countdownSaidNow = true
+            Signposts.signposter.emitEvent(Signposts.messagesCountdownZero)
+            UIView.transition(with: countdownTime, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .beginFromCurrentState]) {
+                self.countdownTime.text = CountdownWording.now
+            }
+            countdownRing.show(c, now: now, reduceMotion: Motion.prefersCrossfade)
+            flash()
+            return false
+        }
+        if c.isRunning(at: now) {
+            countdownTime.text = CountdownWording.clock(c.end.timeIntervalSince(now))
+            return false
+        }
+        // Past settle: the record replaces the ring.
+        return true
+    }
 
     /// A short pulse on the bubble a quote jumped to.
     func flash() {

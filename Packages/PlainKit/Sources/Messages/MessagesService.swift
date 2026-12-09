@@ -331,14 +331,22 @@ public final class MessagesService {
         let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
         if let me = account.account {
             let thread = threads[conversationID]?.thread
-            thread?.insertOptimistic(
-                MessageItem(
-                    id: id, conversationID: conversationID,
-                    sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
-                    content: Self.optimisticContent(message),
-                    reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
-                )
+            var item = MessageItem(
+                id: id, conversationID: conversationID,
+                sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
+                content: Self.optimisticContent(message),
+                reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
             )
+            // The ring is there from the tap, provisional until the server answers
+            // (chat-timer-plan §14 P1): no pop when the stored copy replaces it.
+            if let c = message.countdown, message.attachments.isEmpty {
+                item.countdown = MessageCountdown(
+                    key: "", phase: .running, end: now.addingTimeInterval(TimeInterval(c.durationS)), durationS: c.durationS, extensions: 0,
+                    answers: [], myAnswer: nil, isMine: true, isProvisional: true
+                )
+                if message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { item.content = .text(c.emptyText) }
+            }
+            thread?.insertOptimistic(item)
         }
         return (id, now)
     }

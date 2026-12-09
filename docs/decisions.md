@@ -13896,6 +13896,10 @@ Chrome say so and let the user open it. Owner approved the audit items, 2026-12-
   the private lock). No haptic: nothing the user did was refused. The toast's words stop growing
   where the pill's do, at the largest size that is not an accessibility one (all toasts): past
   it, on an iPhone SE, the button took the pill's width and cut the message to its first letter.
+  A word that still can't fit beside the button is drawn a little smaller (to 80%), not cut.
+- **Review notes left open:** the toast's glass lets a page's text show faintly in dark mode (all
+  toasts, unchanged here); its exit is `Motion.quick` (all toasts). The Duo rows' Site Settings
+  captures show the simulator's stray keyboard (docs/feedback.md, Listen to Page).
 - **Open opens exactly one**: the one the notice spoke for (later ones held back silently never
   replace it under the user's finger).
   It runs `window.open` in the frame that asked, in Plain's own content world (the browser's

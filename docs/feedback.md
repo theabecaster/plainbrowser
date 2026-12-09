@@ -4,6 +4,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The three dots menu is getting complicated (owner, 2026-12-09):** built on branch
+  `more-menu`, for the next TestFlight once merged. More keeps every feature but shows fewer,
+  calmer blocks in one fixed order: the address row, the four tiles, one row of the page's chips
+  (Favorite, Read Later, Send, Comments), Site Settings (now with Zoom and Hide Distracting
+  Items, everything Plain remembers for the site), and the places (New Tab on a phone, History,
+  Reading List, Favorites, Settings). New Private Tab, Reopen Closed Tab and Archived Tabs moved
+  to the tabs they act on (the tabs button's long press, the switcher, the start screen).
+  docs/decisions.md, "The page sheet, simplified".
 - **Sharing to Plain signed out lost the page; it could not keep pages (2026-12-09):** built on
   branch `share-saves`, for the next TestFlight once merged. From the feature gap audit: signed
   out, "Plain" in another app's share sheet offered Save for Later, which nothing ever read. Now

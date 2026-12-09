@@ -16,29 +16,34 @@ extension DownloadCoordinator: DownloadListSource {}
 // MARK: - Page features: zoom, PDF, downloads
 
 extension BrowserViewController {
-    /// Zoom as one row of the page sheet: − (Zoom Out), the percentage (back to 100%), + (Zoom
-    /// In) (docs/ui-reference.md, page menu). Remembered per site by the engine. The sheet stays
-    /// up and shows the new percentage after each step: a tick per step, a light tap at 100% (the
-    /// detent, as a slider's), in the action that redraws it.
+    /// Zoom, the first row of the page sheet's Site Settings: − (Zoom Out), the percentage (back
+    /// to 100%), + (Zoom In), side by side (docs/ui-reference.md, page sheet). Remembered per site
+    /// by the engine. Each step keeps the menu open and the sheet redraws it with the new
+    /// percentage (`PageSheetController`): a tick per step, a light tap at 100% (the detent, as a
+    /// slider's).
     func zoomActions(for tab: Tab) -> [UIAction] {
         let zoomOut = UIAction(
             // The magnifier says zoom without a word beside it (clarity audit 21).
-            title: "Zoom Out", image: UIImage(systemName: "minus.magnifyingglass"), attributes: tab.canZoomOut ? [] : [.disabled]
+            title: "Zoom Out", image: UIImage(systemName: "minus.magnifyingglass"),
+            attributes: tab.canZoomOut ? [.keepsMenuPresented] : [.disabled, .keepsMenuPresented]
         ) { [weak tab] _ in
             tab?.zoomOut()
             Self.playZoomStep(tab)
         }
         zoomOut.accessibilityIdentifier = "menu.zoomOut"
+        // Never dimmed: the percent always reads in ink. At 100% it has nothing to reset.
         let percent = UIAction(
-            title: "\(tab.zoomPercent)%", attributes: tab.zoomPercent == 100 ? [.disabled] : []
+            title: "\(tab.zoomPercent)%", image: UIImage(systemName: "textformat.size"), attributes: [.keepsMenuPresented]
         ) { [weak tab] _ in
-            tab?.resetZoom()
+            guard let tab, tab.zoomPercent != 100 else { return }
+            tab.resetZoom()
             Self.playZoomStep(tab)
         }
         percent.accessibilityIdentifier = "menu.zoomReset"
         percent.accessibilityLabel = tab.zoomPercent == 100 ? "Zoom, 100%" : "Zoom, \(tab.zoomPercent)%, Actual Size"
         let zoomIn = UIAction(
-            title: "Zoom In", image: UIImage(systemName: "plus.magnifyingglass"), attributes: tab.canZoomIn ? [] : [.disabled]
+            title: "Zoom In", image: UIImage(systemName: "plus.magnifyingglass"),
+            attributes: tab.canZoomIn ? [.keepsMenuPresented] : [.disabled, .keepsMenuPresented]
         ) { [weak tab] _ in
             tab?.zoomIn()
             Self.playZoomStep(tab)

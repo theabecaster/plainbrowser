@@ -1,3 +1,4 @@
+import PerfSignposts
 import XCTest
 
 /// The More menu (the page sheet) in every state that changes it, for the device matrix's contact
@@ -26,6 +27,19 @@ final class MoreMenuCaptureTests: XCTestCase {
         app.go(to: server.address("/long"), heading: "Long Read")
         pause(1.5)
         capture(app, "mm02-page")
+        // Site Settings open, after one zoom step where Zoom is in it.
+        openSheet(app)
+        let site = app.buttons["menu.siteSettings"].firstMatch
+        if site.waitFor(timeout: 2) {
+            site.tap()
+            pause(1)
+            if app.buttons["menu.zoomIn"].exists { app.buttons["menu.zoomIn"].tap() }
+            pause(1)
+            attachEveryScreen("mm02b-site-settings")
+            app.tapOutsideOverlay()
+            pause(0.8)
+        }
+        closeSheet(app)
 
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         // Reader's check and Summarize's model answer after the load.
@@ -115,6 +129,14 @@ final class MoreMenuCaptureTests: XCTestCase {
         capture(app, "mm13-signed-in")
     }
 
+    /// Right to left (Arabic layout direction, English words): the sheet mirrors, chevrons turn.
+    func testCaptureMoreMenu5RightToLeft() throws {
+        let app = launch(["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES", "-PlainTestSummaries"])
+        app.go(to: server.address("/article"), heading: "The Quiet Page")
+        pause(2.5)
+        capture(app, "mm16-rtl")
+    }
+
     /// The Duo's inner screen and other wide windows: a split, and the side pane open.
     func testCaptureMoreMenu4Wide() throws {
         try skipUnlessAWideWindowIsPossible()
@@ -128,6 +150,29 @@ final class MoreMenuCaptureTests: XCTestCase {
         let side = launch(["-PlainOpen", server.address("/article"), "-PlainSidePane", "history"])
         pause(6)
         capture(side, "mm15-side-pane")
+    }
+
+    /// More's open, ten times on an ordinary page: `pageSheet.show` (the tap to the sheet at rest)
+    /// and the clock, for the before/after numbers of the redesign. Run alone, on one simulator,
+    /// for the base and the branch in turn.
+    func testMeasureMoreMenuOpen() throws {
+        let app = launch(["-PlainSeedArchive"])
+        app.go(to: server.address("/long"), heading: "Long Read")
+        pause(1.5)
+        let show = XCTOSSignpostMetric(
+            subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.pageSheetShow)
+        )
+        let options = XCTMeasureOptions()
+        options.iterationCount = 10
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        measure(metrics: [show, XCTClockMetric()], options: options) {
+            let more = app.buttons["more"].firstMatch
+            startMeasuring()
+            more.tap()
+            _ = app.buttons["menu.settings"].waitFor(timeout: 3)
+            stopMeasuring()
+            closeSheet(app)
+        }
     }
 
     // MARK: Helpers

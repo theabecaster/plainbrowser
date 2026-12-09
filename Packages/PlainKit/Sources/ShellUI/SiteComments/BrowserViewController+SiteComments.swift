@@ -166,21 +166,19 @@ extension BrowserViewController {
         showSiteComments(host: host)
     }
 
-    /// The page sheet's row, right after Zoom: "Site Comments" over the host, the one tap that
-    /// opens the thread (section 8, "Entry"). `ControlRules.siteComments` decides.
-    func siteCommentsRow(for tab: WebEngine.Tab, rules: ControlRules) -> PageSheetModel.Row? {
+    /// The page sheet's chip ("Comments", after Send): the one tap that opens the thread
+    /// (section 8, "Entry"), as the pill's glyph does. `ControlRules.siteComments` decides.
+    func siteCommentsMenuItem(for tab: WebEngine.Tab, rules: ControlRules) -> UIAction? {
         var isWired = siteCommentsUI.hooks.messages != nil
         #if DEBUG
         isWired = isWired || SiteCommentsFixtures.requested != nil
         #endif
         guard isWired, let host = siteCommentsHost(for: tab), rules.siteComments(hostKey: host) else { return nil }
-        let action = UIAction(
-            title: String(localized: "Site Comments"), subtitle: host, image: UIImage(systemName: "text.bubble")
-        ) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Site Comments"), image: UIImage(systemName: "text.bubble")) { [weak self] _ in
             self?.showSiteComments(host: host)
         }
         action.accessibilityIdentifier = "menu.siteComments"
-        return .action(action)
+        return action
     }
 
     // MARK: The sheet

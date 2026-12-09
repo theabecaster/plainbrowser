@@ -26,16 +26,11 @@ struct PageSheetModel {
         case action(UIAction, stays: Bool = false)
         /// A row that opens a menu (Site Settings).
         case menu(UIMenu)
-        /// Small captioned buttons in one card (the tabs' places, the app's places).
+        /// Small captioned buttons in one card (the page's chips, the window's, the places).
         case chips([UIMenuElement])
-        /// Zoom: − percentage +, acting in place.
-        case stepper([UIAction])
     }
 
     var address: Address?
-    /// Chips that open a menu and show in the accent, as a kept favorite does (Hidden Items),
-    /// by their accessibility identifier.
-    var onChips: Set<String> = []
     /// Actions that start as the sheet starts to go rather than after (their bar takes its
     /// place: Hide Distracting Items), by accessibility identifier.
     var handsOver: Set<String> = []
@@ -73,8 +68,9 @@ final class PageSheetController: UIViewController {
     /// nothing again.
     private var checkedSize: CGSize?
     private var copyToken = 0
-    /// The current model's chips shown in the accent (`PageSheetModel.onChips`).
-    private var onChips: Set<String> = []
+    /// The buttons whose menu is on screen, by the menu's accessibility identifier: a choice
+    /// that keeps its menu open (Zoom's steps) redraws that menu from a new model.
+    private var menuButtons: [String: UIButton] = [:]
     /// The current model's hand-overs (`PageSheetModel.handsOver`).
     private var handsOver: Set<String> = []
 
@@ -135,11 +131,24 @@ final class PageSheetController: UIViewController {
     }
 
     /// `menu` with every choice closing the sheet first: a toggle's title was captured when the
-    /// sheet opened, so choosing it twice from one open sheet would repeat it.
+    /// sheet opened, so choosing it twice from one open sheet would repeat it. A choice that keeps
+    /// its menu open (Zoom's steps) keeps the sheet too, and the menu shows its new value.
     private func dismissing(_ menu: UIMenu) -> UIMenu {
         menu.replacingChildren(menu.children.map { element in
             if let submenu = element as? UIMenu { return dismissing(submenu) }
             guard let action = element as? UIAction else { return element }
+            if action.attributes.contains(.keepsMenuPresented) {
+                let stays = UIAction(
+                    title: action.title, subtitle: action.subtitle, image: action.image,
+                    attributes: action.attributes, state: action.state
+                ) { [weak self] _ in
+                    action.performWithSender(nil, target: nil)
+                    self?.refreshMenus()
+                }
+                stays.accessibilityIdentifier = action.accessibilityIdentifier
+                stays.accessibilityLabel = action.accessibilityLabel
+                return stays
+            }
             let wrapped = UIAction(
                 title: action.title, subtitle: action.subtitle, image: action.image,
                 attributes: action.attributes, state: action.state
@@ -151,6 +160,30 @@ final class PageSheetController: UIViewController {
             wrapped.accessibilityLabel = action.accessibilityLabel
             return wrapped
         })
+    }
+
+    /// Every menu on screen again from a new model, the open one too, after a choice that kept
+    /// it open: Zoom's percentage and its ends' dimming are the answer.
+    private func refreshMenus() {
+        let model = build()
+        var menus: [String: UIMenu] = [:]
+        for row in model.rows {
+            switch row {
+            case .menu(let menu): if let id = menu.accessibilityIdentifier { menus[id] = menu }
+            case .chips(let elements):
+                for case let menu as UIMenu in elements { if let id = menu.accessibilityIdentifier { menus[id] = menu } }
+            case .action: break
+            }
+        }
+        for (id, button) in menuButtons {
+            guard let menu = menus[id] else { continue }
+            let fresh = dismissing(menu)
+            button.menu = fresh
+            // Only the menu that is open, never a submenu the user went into since.
+            button.contextMenuInteraction?.updateVisibleMenu { visible in
+                visible.title == fresh.title ? fresh : visible
+            }
+        }
     }
 
     override func viewDidLoad() {
@@ -254,8 +287,8 @@ final class PageSheetController: UIViewController {
         let model = build()
         UIView.performWithoutAnimation {
             stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            menuButtons = [:]
             if let address = model.address { stack.addArrangedSubview(addressRow(address)) }
-            onChips = model.onChips
             handsOver = model.handsOver
             if !model.tiles.isEmpty { stack.addArrangedSubview(tilesRow(model.tiles)) }
             for row in model.rows { stack.addArrangedSubview(view(for: row)) }
@@ -391,10 +424,11 @@ final class PageSheetController: UIViewController {
             button.showsMenuAsPrimaryAction = true
             button.accessibilityIdentifier = menu.accessibilityIdentifier
             button.accessibilityLabel = [menu.title, menu.subtitle].compactMap { $0 }.joined(separator: ", ")
+            if let id = menu.accessibilityIdentifier { menuButtons[id] = button }
             return button
         case .chips(let actions):
             let card = Self.card()
-            let chips = actions.map { chip($0, on: onChips) }
+            let chips = actions.map { chip($0) }
             let row = UIStackView(arrangedSubviews: chips)
             row.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(row)
@@ -418,45 +452,6 @@ final class PageSheetController: UIViewController {
                 row.distribution = .fillEqually
             }
             card.maximumContentSizeCategory = Self.gridLimit
-            return card
-        case .stepper(let actions):
-            let card = Self.card()
-            let row = UIStackView(arrangedSubviews: actions.map { action in
-                let button = UIButton(configuration: .plain(), primaryAction: perform(action, dismisses: false))
-                if action.image == nil {
-                    button.configuration?.attributedTitle = AttributedString(action.title, attributes: AttributeContainer([
-                        .font: UIFont.monospacedDigitSystemFont(ofSize: Self.gridFont(.body).pointSize, weight: .medium),
-                    ]))
-                } else {
-                    button.configuration?.image = action.image
-                    // A grid's size, as the address row's buttons: the glyphs stay with the row.
-                    button.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-                        font: Self.gridFont(.body), scale: .large
-                    )
-                    button.accessibilityLabel = action.title
-                    Self.showLarge(button, title: action.title, image: action.image)
-                }
-                button.configuration?.baseForegroundColor = Palette.ink
-                if action.image == nil {
-                    // The percent always reads in ink: at 100% it has nothing to reset, so it takes
-                    // no tap and reads as text, never dimmed to near nothing.
-                    button.isUserInteractionEnabled = !action.attributes.contains(.disabled)
-                    if action.attributes.contains(.disabled) { button.accessibilityTraits = .staticText }
-                } else {
-                    button.isEnabled = !action.attributes.contains(.disabled)
-                }
-                Self.identify(button, as: action)
-                return button
-            })
-            row.distribution = .fillEqually
-            row.translatesAutoresizingMaskIntoConstraints = false
-            card.addSubview(row)
-            Self.pin(row, in: card, inset: 0)
-            card.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
-            card.maximumContentSizeCategory = Self.gridLimit
-            // VoiceOver hears "Zoom" entering the row, then Zoom Out, the percent and Zoom In.
-            card.accessibilityContainerType = .semanticGroup
-            card.accessibilityLabel = String(localized: "Zoom")
             return card
         }
     }
@@ -503,16 +498,16 @@ final class PageSheetController: UIViewController {
         return button
     }
 
-    /// A small captioned button inside a card (History, Favorites, Settings; the tabs' places).
-    private func chip(_ element: UIMenuElement, on onChips: Set<String> = []) -> UIButton {
+    /// A small captioned button inside a card (Favorite, Read Later; History, Settings).
+    private func chip(_ element: UIMenuElement) -> UIButton {
         var configuration = UIButton.Configuration.plain()
         configuration.image = element.image
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
         configuration.imagePlacement = .top
         configuration.imagePadding = Spacing.xs
-        // Kept (a favorite, saved for later): in the accent, as the tiles show a mode that is on.
+        // Kept (a favorite, saved for later) or shown (the side pane): in the accent, as the tiles
+        // show a mode that is on.
         let isOn = (element as? UIAction)?.state == .on
-            || (element as? UIMenu).map { menu in menu.accessibilityIdentifier.map(onChips.contains) ?? false } == true
         configuration.baseForegroundColor = isOn ? Palette.accentOnPaper : Palette.ink
         configuration.attributedTitle = AttributedString(Self.caption(element.title), attributes: AttributeContainer([
             .font: Self.gridFont(.footnote),
@@ -537,7 +532,7 @@ final class PageSheetController: UIViewController {
             button.showsMenuAsPrimaryAction = true
             button.accessibilityIdentifier = menu.accessibilityIdentifier
             button.accessibilityLabel = [menu.title, menu.subtitle].compactMap { $0 }.joined(separator: ", ")
-            if isOn { button.accessibilityTraits.insert(.selected) }
+            if let id = menu.accessibilityIdentifier { menuButtons[id] = button }
         } else if let action = element as? UIAction {
             button.addAction(perform(action, dismisses: true), for: .primaryActionTriggered)
             Self.identify(button, as: action)
@@ -561,6 +556,8 @@ final class PageSheetController: UIViewController {
             button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
         ])
         button.setContentHuggingPriority(.required, for: .horizontal)
+        // Icon only, in a grid capped at the default text size: a long press shows it large.
+        Self.showLarge(button, title: action.title, image: action.image)
         return button
     }
 
@@ -610,8 +607,7 @@ final class PageSheetController: UIViewController {
         ])
     }
 
-    /// The largest text size of the sheet's fixed grids (the address row, the tiles, the chips and
-    /// the zoom row): three or four cells share the width, so as the text grew their captions were
+    /// The largest text size of the sheet's fixed grids (the address row, the tiles and the chips): three or four cells share the width, so as the text grew their captions were
     /// cut ("Summar…" at Extra Large on the narrowest iPhone, "Rea…" and "Su…" at the accessibility
     /// sizes) and the address row's buttons ran into each other. They keep the default size, as a
     /// tab bar's items do, and a long press shows a cell large (the large content viewer); the
@@ -636,12 +632,13 @@ final class PageSheetController: UIViewController {
         let captions = [
             "Find on Page": String(localized: "Find"), "Translate Page": String(localized: "Translate"),
             "Show Original": String(localized: "Translated"), "Show Reader": String(localized: "Reader"),
-            "Hide Reader": String(localized: "Reader"),
-            "New Private Tab": String(localized: "Private Tab"), "Reopen Closed Tab": String(localized: "Reopen Tab"),
-            "Archived Tabs": String(localized: "Archive"), "Add to Favorites": String(localized: "Favorite"),
+            "Hide Reader": String(localized: "Reader"), "Add to Favorites": String(localized: "Favorite"),
             "Remove from Favorites": String(localized: "Favorite"),
             "Remove from Reading List": String(localized: "Saved"), "Summarize Page": String(localized: "Summarize"),
-            "Hide Distracting Items": String(localized: "Hide Items"), "Hidden Items": String(localized: "Hidden"),
+            "Send in Plain": String(localized: "Send"), "Site Comments": String(localized: "Comments"),
+            "Open in Other Pane": String(localized: "Other Pane"), "Swap Panes": String(localized: "Swap"),
+            "Show Side Pane": String(localized: "Side Pane"), "Hide Side Pane": String(localized: "Side Pane"),
+            "Other Windows": String(localized: "Windows"),
         ]
         return captions[title] ?? title
     }

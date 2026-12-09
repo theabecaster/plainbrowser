@@ -166,8 +166,9 @@ final class PageFeatureTests: XCTestCase {
         attachEveryScreen("p3-pdf-share")
     }
 
-    /// The page menu fits the screen without scrolling on its tallest page: a readerable article
-    /// in a language the user doesn't read, with a closed tab to reopen (the tabs items as a row).
+    /// The page menu fits the screen without scrolling on its tallest everyday page: a readerable
+    /// article in a language the user doesn't read, with a closed tab (which no longer adds a row:
+    /// Reopen Closed Tab lives with the tabs).
     func testPageMenuFitsTheScreen() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
@@ -184,7 +185,7 @@ final class PageFeatureTests: XCTestCase {
         pause(2)
         openPageMenu(app)
         let ids = ["pageSheet.address", "menu.copyLink", "menu.reload", "menu.find", "menu.reader", "menu.translate",
-                   "menu.share", "menu.zoomIn", "menu.favorite", "menu.readLater", "menu.siteSettings", "more.newPrivateTab", "more.reopenClosedTab",
+                   "menu.share", "menu.favorite", "menu.readLater", "menu.siteSettings",
                    "menu.history", "menu.readingList", "menu.editFavorites", "menu.settings"]
         for id in ids {
             XCTAssertTrue(app.buttons[id].waitFor(timeout: 3), "\(id) is in the page sheet")
@@ -199,6 +200,56 @@ final class PageFeatureTests: XCTestCase {
             XCTAssertTrue(item.isHittable, "\(id) shows without scrolling")
             XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(item.frame), "\(id) is on screen: \(item.frame) in \(window)")
         }
+    }
+
+    /// Zoom is Site Settings' first row: a step keeps the menu open and shows the new size, and
+    /// the next opening of the sheet shows it too (docs/decisions.md, "The page sheet, simplified").
+    func testZoomInSiteSettingsStaysOpenAndShowsTheSize() throws {
+        let app = try launch()
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.openSiteSettings()
+        let zoomIn = app.buttons["menu.zoomIn"]
+        XCTAssertTrue(zoomIn.waitFor(timeout: 3), "Zoom is in Site Settings")
+        let percent = app.buttons["menu.zoomReset"]
+        XCTAssertEqual(percent.label, "Zoom, 100%")
+        zoomIn.tap()
+        let grown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '110%'"), object: percent)
+        XCTAssertEqual(fastWait(for: [grown], timeout: 3), .completed, "the menu shows the new size in place")
+        XCTAssertTrue(zoomIn.exists && zoomIn.isHittable, "the menu stayed open")
+        percent.tap()
+        let reset = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Zoom, 100%'"), object: percent)
+        XCTAssertEqual(fastWait(for: [reset], timeout: 3), .completed, "the percent resets to 100%")
+        closeMenu(app)
+        if app.otherElements["pageSheet"].exists { closeMenu(app) }
+    }
+
+    /// The tabs' items live with the tabs: More has none of New Private Tab, Reopen Closed Tab or
+    /// Archived Tabs, even with a closed tab and an archive; the tabs menu has them. On the phone
+    /// bar, which has no "+", New Tab leads the places.
+    func testPageSheetLeavesTheTabItemsToTheTabs() throws {
+        let app = try launch(["-PlainSeedArchive"])
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.pickInTabsMenu("menu.newTab")
+        app.go(to: server.address("/b"), heading: "Page B")
+        app.pickInTabsMenu("menu.closeTab")
+        app.waitForPage("Page A")
+        openPageMenu(app)
+        let sheet = app.otherElements["pageSheet"]
+        for id in ["menu.newPrivateTab", "menu.reopenClosedTab", "menu.archivedTabs",
+                   "more.newPrivateTab", "more.reopenClosedTab", "more.archivedTabs", "menu.zoomIn", "menu.hideItems"] {
+            XCTAssertFalse(sheet.buttons[id].exists, "\(id) is not on the page sheet's face")
+        }
+        let newTab = sheet.buttons["more.newTab"]
+        if newTab.exists {
+            XCTAssertLessThan(newTab.frame.minX, sheet.buttons["menu.history"].frame.minX, "New Tab leads the places")
+            XCTAssertEqual(newTab.frame.midY, sheet.buttons["menu.history"].frame.midY, accuracy: 2, "in the places' row")
+        }
+        closeMenu(app)
+        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        for id in ["menu.newPrivateTab", "menu.reopenClosedTab", "menu.archivedTabs"] {
+            XCTAssertTrue(app.buttons[id].waitFor(timeout: 3), "\(id) is in the tabs menu")
+        }
+        closeMenu(app)
     }
 
     private func openShareSheet(_ app: XCUIApplication) {

@@ -380,10 +380,13 @@ final class PrivateModeTests: XCTestCase {
             ("+ long press", {
                 app.tapNewTabOfOtherKind(toPrivate: true)
             }),
-            ("More", {
-                app.buttons["more"].firstMatch.tap()
-                XCTAssertTrue(app.buttons["more.newPrivateTab"].waitFor(timeout: 3))
-                app.buttons["more.newPrivateTab"].tap()
+            // The switcher's Private side and its "+" (New Private Tab left the page sheet).
+            ("switcher", {
+                app.buttons["tabs"].firstMatch.tap()
+                XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3))
+                app.buttons["galleryPrivate"].tap()
+                XCTAssertTrue(app.buttons["galleryNewTab"].waitFor(timeout: 3))
+                app.buttons["galleryNewTab"].tap()
             }),
         ]
         // ⇧⌘N where the simulator's typed keys reach the app (not the Duo's inner screen, where

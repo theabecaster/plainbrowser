@@ -13493,3 +13493,58 @@ Fixed values: `FixedChoices.shareSaveTempLife` (1 hour), `FixedChoices.shareSave
 (none), `ShareChoices.savedHoldMs` (1.5 s). Signpost `share.save`. Tests: `ShareSavesTests`
 (round trip, duplicates and re-import, pruning, old records, sync outbox, a save written while
 Plain runs) and `ShareSheetTests`.
+
+## The page sheet, simplified (2026-12-09, more-menu)
+
+Owner, 2026-12-09: "I think the menu when I press the three dots is getting a bit complicated;
+find ways to simplify it without getting rid of features; needs to be checked and fixed in all
+screens and phones we support", and "if something is redundant or makes more sense somewhere
+else move it". Research and captures: `build/more-menu-proof/` (design.md, research.md, the
+before and after contact sheets, counts.md).
+
+- **Problem:** More (the page sheet, Plain's own sheet, not a UIMenu) had grown to up to twelve
+  blocks in five styles: the address row, tiles, a Send in Plain row, the keep chips (Favorite,
+  Read Later, Hide Items, Site Settings), the zoom stepper, a Site Comments row, Save PDF, the
+  pane rows, Downloads, Other Windows, the tab chips (New Tab, New Private Tab, Reopen Tab,
+  Archive) and the places. On an ordinary page in a production build (Messages wired, so Site
+  Comments shows) a phone showed seven blocks, signed in on an article eight, and Listen to Page
+  (in flight) would make nine.
+- **Chosen:** one order on every screen and state, each block only where something in it
+  applies, never moved (state rules §4, "The sheet's rules"): address row; tiles (unchanged);
+  **page chips** (Favorite, Read Later, Send, Comments: Send in Plain and Site Comments leave
+  their full rows); **page rows** (Listen to Page's slot, Site Settings, Save PDF to Files);
+  **window chips** on wide screens (Other Pane or Swap and Close Pane, Side Pane, Other Windows:
+  three rows become one card); Leave Private (private tabs); Downloads; **places** (New Tab where
+  the bar has no "+", History, Reading List, Favorites, Settings).
+  - **Site Settings holds everything Plain remembers per site.** Zoom moves in as its first row
+    (`preferredElementSize = .medium`, `.keepsMenuPresented`; the sheet redraws the open menu
+    with `updateVisibleMenu`, so the percent changes in place) and Hide Distracting Items /
+    Hidden Items move in from the keep row. Zoom and hidden items are per-site memory like Desktop
+    Site, blocking, cookie banners and Page Appearance; Orion's website menu and Arc's page panel
+    put the zoom percent with the site's toggles, Safari keeps per-site choices in Website
+    Settings. One more tap for Zoom and Hide Items; ⌘+ ⌘− ⌘0 are unchanged.
+  - **New Private Tab, Reopen Closed Tab and Archived Tabs leave the sheet** for the tabs they
+    act on: the tabs menu (long press), the switcher (its Private side and "+", its More menu,
+    its archive notice) and the start screen's shortcuts, which are the visible way when nothing
+    is open; Reopen also the close toast and ⌘⇧T. Safari 27 (Tabs long press), Orion (+ long
+    press) and Arc keep these out of the page menu too. One more tap from a page (Tabs, then the
+    switcher's item) or one long press. This reverses "in More's top section, one visible tap
+    away" (owner, 2026-11-26); the rule's purpose, never only behind a long press, still holds
+    through the switcher. Leave Private stays (owner D2 = B: the way out where the strip and the
+    sidebar have none), as a row so the places keep one row on the SE. New Tab stays on the
+    phone, whose bar has no "+".
+- **Kept as it was:** the address row, the tiles and their four-tile rule, the hand-over of Hide
+  Items' pick bar, every accessibility identifier of an item that stayed (Send in Plain, Site
+  Comments, Site Settings, the zoom items, the pane items keep theirs), the keyboard shortcuts.
+- **Listen to Page (in flight):** its slot is the first page row, above Site Settings; a row,
+  not a tile (rule 5: a tile only for something used more than Find, Reader or Share), shown
+  only on a page with readable text, its controls in the same row while it plays.
+- **Accessibility:** the address row's icons (Back, Forward, Copy Link, Reload) now show in the
+  large content viewer on a long press at the accessibility sizes, as the tiles and chips did.
+  VoiceOver keeps the full names ("Send in Plain", "Site Comments", "Hide Side Pane").
+- **Changed identifiers** (other lanes' UI tests): `more.newPrivateTab`, `more.reopenClosedTab`
+  and `more.archivedTabs` are gone (use the tabs menu's `menu.newPrivateTab`,
+  `menu.reopenClosedTab`, `menu.archivedTabs`, helper `XCUIApplication.pickInTabsMenu`);
+  `menu.zoomIn`, `menu.zoomOut`, `menu.zoomReset`, `menu.hideItems`, `menu.hiddenItems` and
+  `menu.showHiddenItems` are inside Site Settings (helper `openSiteSettings()`); the percent's
+  label is "Zoom, 100%" as before. `PageSheetModel.Row.stepper` and `onChips` are gone.

@@ -356,9 +356,9 @@ final class PillReloadCaptureTests: XCTestCase {
         shot("11-long-host")
 
         // Private.
-        if more.waitFor(timeout: 2) {
-            more.tap()
-            let privateTab = app.buttons["more.newPrivateTab"]
+        if app.buttons["tabs"].firstMatch.waitFor(timeout: 2) {
+            app.buttons["tabs"].firstMatch.press(forDuration: 1)
+            let privateTab = app.buttons["menu.newPrivateTab"]
             if privateTab.waitFor(timeout: 3) {
                 privateTab.tap()
                 open(app, server.address("/a"))

@@ -305,14 +305,17 @@ final class CaptureTests: XCTestCase {
         cards.firstMatch.tap()
         pause(1.5)
 
-        // The page menu with the zoom row, after one step in.
+        // The page menu, then Site Settings with its zoom row, after one step in.
         app.buttons["more"].tap()
         pause(1)
         attachEveryScreen("t8-page-menu")
+        app.openSiteSettings()
         app.buttons["menu.zoomIn"].tap()
         pause(1)
         attachEveryScreen("t8b-page-menu-zoomed")
         app.tapOutsideOverlay()
+        pause(1)
+        if app.otherElements["pageSheet"].exists { app.tapOutsideOverlay() }
         pause(1)
 
         // A download: the toast, then the Downloads sheet. While reading, the inner screen's bar
@@ -927,8 +930,8 @@ final class CaptureTests: XCTestCase {
         let done = app.buttons["Done"].firstMatch
         if done.exists { done.tap() } else { app.swipeDown(velocity: .fast) }
         pause(1.5)
-        app.buttons["more"].tap()
-        let archive = app.buttons["more.archivedTabs"]
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        let archive = app.buttons["menu.archivedTabs"]
         if archive.waitFor(timeout: 3) {
             archive.tap()
             pause(1.5)
@@ -993,8 +996,8 @@ final class CaptureTests: XCTestCase {
         options.iterationCount = 5
         options.invocationOptions = [.manuallyStart, .manuallyStop]
         measure(metrics: [load, XCTClockMetric()], options: options) {
-            app.buttons["more"].tap()
-            let item = app.buttons["more.archivedTabs"]
+            app.buttons["tabs"].firstMatch.press(forDuration: 1)
+            let item = app.buttons["menu.archivedTabs"]
             XCTAssertTrue(item.waitFor(timeout: 3))
             startMeasuring()
             item.tap()
@@ -1019,8 +1022,7 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
-        app.buttons["more"].tap()
-        app.buttons["more.archivedTabs"].tap()
+        app.pickInTabsMenu("menu.archivedTabs")
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(list.waitFor(timeout: 5))
         XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitFor(timeout: 5))
@@ -1046,10 +1048,7 @@ final class CaptureTests: XCTestCase {
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 20))
         pause(1)
-        app.buttons["more"].tap()
-        let item = app.buttons["more.archivedTabs"]
-        XCTAssertTrue(item.waitFor(timeout: 3))
-        item.tap()
+        app.pickInTabsMenu("menu.archivedTabs")
         XCTAssertTrue(app.otherElements["archiveSheet"].waitFor(timeout: 3))
     }
 
@@ -1516,11 +1515,7 @@ extension CaptureTests {
         attachMainScreen("pv-1-regular")
 
         // Private: a short host, a long one, a page that is not secure with a long host.
-        let more = app.buttons["more"].firstMatch
-        more.tap()
-        let privateTab = app.buttons["more.newPrivateTab"]
-        XCTAssertTrue(privateTab.waitFor(timeout: 3))
-        privateTab.tap()
+        app.pickInTabsMenu("menu.newPrivateTab")
         privateBarType(app, Self.apple)
         pause(5)
         attachMainScreen("pv-2-private")

@@ -2068,50 +2068,25 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         #endif
     }
 
-    /// The sheet's content: every item follows docs/state-rules.md §4 through ControlRules, built
-    /// from the same actions the page menu had.
+    /// The sheet's content (docs/state-rules.md §4, docs/decisions.md "The page sheet, simplified"):
+    /// one order on every screen and in every state, each block only where it applies, never
+    /// moved: the address row, the tiles, the page's chips, the page's rows (Listen to Page, Site
+    /// Settings, Save PDF to Files), the window's chips (wide screens), Leave Private, Downloads,
+    /// and the places. Every item follows its ControlRules rule.
     func pageSheetModel(marks: PageMarks?) -> PageSheetModel {
         let rules = currentRules()
         var model = PageSheetModel()
-        let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in
-            self?.showHistory()
-        }
-        history.accessibilityIdentifier = "menu.history"
-        let readingList = readingListMenuItem()
-        let settings = UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
-            self?.showSettings()
-        }
-        settings.accessibilityIdentifier = "menu.settings"
-        // "Favorites": the sheet opens them (clarity audit 7); editing is inside it.
-        let favorites = UIAction(title: "Favorites", image: UIImage(systemName: "star.square.on.square")) { [weak self] _ in
-            self?.showFavoritesEditor()
-        }
-        favorites.accessibilityIdentifier = "menu.editFavorites"
-        if !sheets.isReady {
-            // The database is still opening (the first moments after launch).
-            for item in [history, readingList, favorites, settings] { item.attributes = .disabled }
-        }
-        let tabItems = tabItemsForMore(rules).compactMap { $0 as? UIAction }
-        let downloads: [PageSheetModel.Row] = downloadsMenuItems().compactMap { element in
-            if let action = element as? UIAction { return .action(action) }
-            if let menu = element as? UIMenu { return .menu(menu) }
-            return nil
-        }
-        // The app's places close the sheet, under the tabs' places and the other windows.
-        var tail: [PageSheetModel.Row] = downloads
-        for case let inline as UIMenu in otherWindowsMenu() {
-            for case let windows as UIMenu in inline.children { tail.append(.menu(windows)) }
-        }
-        let tabPlaces = newTabItemForMore(rules) + tabItems
-        if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
-        // Messages is the bar's own button now (owner, 2026-12-07: "take messages out from in the
-        // three dots menu").
-        tail.append(.chips([history, readingList, favorites, settings]))
+        // The bottom of the sheet, on every page and on the start screen alike.
+        var tail: [PageSheetModel.Row] = []
+        if let windowChips = windowChipsRow(for: rules.shareAndCopy ? currentTab : nil, rules: rules) { tail.append(windowChips) }
+        // The way out of private browsing, on every private tab (owner D2 = B): a row of its
+        // own, so the places keep one row on the narrowest phone.
+        if !rules.moreNewTabOpensPrivate { tail.append(.action(leavePrivateAction())) }
+        tail += downloadsMenuItems().compactMap { ($0 as? UIAction).map { .action($0) } }
+        tail.append(.chips(newTabItemForMore(rules) + placesForMore()))
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {
-            // An empty pane of a split can still be swapped or closed, and the side pane opened.
-            let paneItems = paneMenuItems(for: nil, rules: rules) + sidePaneMenuItems(rules)
-            model.rows = paneItems.compactMap { ($0 as? UIAction).map { .action($0) } } + tail
+            model.rows = tail
             return model
         }
 
@@ -2180,9 +2155,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         share.accessibilityIdentifier = "menu.share"
         model.tiles = Array(tiles.prefix(3)) + [share]
 
-        // Keeping the page: Favorite, Read Later and Site Settings, one captioned row (the
-        // reading list lane's measured layout), so the sheet fits the Duo's outer screen.
-        var keep: [UIMenuElement] = []
+        // The page's chips: what people do with this page besides the tiles. Favorite and Read
+        // Later (in the accent once kept), Send (Send in Plain) and Comments (Site Comments),
+        // each only where it applies.
+        var chips: [UIMenuElement] = []
         if rules.favorite, let isFavorite = marks?.isFavorite {
             let title = tab.title
             let favorite = UIAction(
@@ -2194,54 +2170,94 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             favorite.accessibilityIdentifier = "menu.favorite"
             // On: the sheet shows the filled star in the accent; a tap removes it.
             if isFavorite { favorite.state = .on }
-            keep.append(favorite)
+            chips.append(favorite)
         }
         if rules.readLater, let isSaved = marks?.isSaved {
-            keep.append(readLaterMenuItem(for: tab, url: url, isSaved: isSaved))
+            chips.append(readLaterMenuItem(for: tab, url: url, isSaved: isSaved))
         }
-        // Hide Distracting Items, beside the site's other remembered choices.
-        let hidden = hiddenItemsMenuItems(for: tab, rules: rules)
-        keep += hidden
-        if rules.showHiddenItems { model.onChips.insert("menu.hiddenItems") }
+        if let send = sendInPlainMenuItem(rules) { chips.append(send) }
+        if let comments = siteCommentsMenuItem(for: tab, rules: rules) { chips.append(comments) }
+        var rows: [PageSheetModel.Row] = []
+        switch chips.count {
+        case 0: break
+        case 1: if let action = chips[0] as? UIAction { rows.append(.action(action)) }
+        default: rows.append(.chips(chips))
+        }
+
+        // The page's rows. Listen to Page goes first here, above Site Settings, when it lands
+        // (docs/state-rules.md §4: shown only on a page with readable text).
+        if let site = siteSettingsMenu(for: tab, url: url, rules: rules) { rows.append(.menu(site)) }
+        if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
         // The pick bar rises as the sheet goes down: one hand-over, the chrome never back between.
         model.handsOver.insert("menu.hideItems")
-        var siteItems = siteMenuItems(
-            for: tab, url: url, desktop: rules.desktopSite, blocking: rules.blockingToggle, darkPages: rules.pageAppearanceMenu
-        )
-        // The permissions the site asked for, with what iOS allows (Off in Settings).
-        if !siteItems.isEmpty { siteItems += sitePermissionMenuItems(for: tab) }
-        if siteItems.count > 1, let host = url.host() {
-            // Desktop Site, blocking, cookie banners and dark pages: set once per site, then remembered.
-            let site = UIMenu(
-                title: "Site Settings", subtitle: Self.siteName(host), image: UIImage(systemName: "slider.horizontal.3"),
-                children: siteItems
-            )
-            site.accessibilityIdentifier = "menu.siteSettings"
-            keep.append(site)
-        } else {
-            keep += siteItems
-        }
-        var rows: [PageSheetModel.Row] = []
-        // Send in Plain: the page to a conversation, above what keeps the page.
-        if let send = sendInPlainMenuItem(rules) { rows.append(.action(send)) }
-        switch keep.count {
-        case 0: break
-        case 1:
-            if let menu = keep[0] as? UIMenu {
-                rows.append(.menu(menu))
-            } else if let action = keep[0] as? UIAction {
-                rows.append(.action(action))
-            }
-        default: rows.append(.chips(keep))
-        }
-        if rules.zoom { rows.append(.stepper(zoomActions(for: tab))) }
-        // Site Comments, right after Zoom (`SiteComments/`).
-        if let row = siteCommentsRow(for: tab, rules: rules) { rows.append(row) }
-        if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
-        let paneItems = paneMenuItems(for: tab, rules: rules) + sidePaneMenuItems(rules)
-        rows += paneItems.compactMap { ($0 as? UIAction).map { .action($0) } }
         model.rows = rows + tail
         return model
+    }
+
+    /// History, Reading List, Favorites and Settings: the app's places, the sheet's last row on
+    /// every screen. They dim only while the database opens (the first moments after launch).
+    private func placesForMore() -> [UIAction] {
+        let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in
+            self?.showHistory()
+        }
+        history.accessibilityIdentifier = "menu.history"
+        let readingList = readingListMenuItem()
+        // "Favorites": the sheet opens them (clarity audit 7); editing is inside it.
+        let favorites = UIAction(title: "Favorites", image: UIImage(systemName: "star.square.on.square")) { [weak self] _ in
+            self?.showFavoritesEditor()
+        }
+        favorites.accessibilityIdentifier = "menu.editFavorites"
+        let settings = UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+            self?.showSettings()
+        }
+        settings.accessibilityIdentifier = "menu.settings"
+        let places = [history, readingList, favorites, settings]
+        if !sheets.isReady { for item in places { item.attributes = .disabled } }
+        return places
+    }
+
+    /// Site Settings: everything Plain remembers for this site, in one menu row under the site's
+    /// name. Zoom first (it keeps the menu open and shows the new size), then Hide Distracting
+    /// Items, then Desktop Site, blocking, cookie banners and Page Appearance, then the
+    /// permissions the site asked for. Nil when none of them applies.
+    private func siteSettingsMenu(for tab: Tab, url: URL, rules: ControlRules) -> UIMenu? {
+        var sections: [UIMenuElement] = []
+        if rules.zoom {
+            sections.append(UIMenu(options: .displayInline, preferredElementSize: .medium, children: zoomActions(for: tab)))
+        }
+        let hidden = hiddenItemsMenuItems(for: tab, rules: rules)
+        if !hidden.isEmpty { sections.append(UIMenu(options: .displayInline, children: hidden)) }
+        let site = siteMenuItems(
+            for: tab, url: url, desktop: rules.desktopSite, blocking: rules.blockingToggle, darkPages: rules.pageAppearanceMenu
+        )
+        if !site.isEmpty {
+            sections.append(UIMenu(options: .displayInline, children: site))
+            // The permissions the site asked for, with what iOS allows (Off in Settings).
+            let permissions = sitePermissionMenuItems(for: tab)
+            if !permissions.isEmpty { sections.append(UIMenu(options: .displayInline, children: permissions)) }
+        }
+        guard !sections.isEmpty else { return nil }
+        let menu = UIMenu(
+            title: "Site Settings", subtitle: url.host().map(Self.siteName), image: UIImage(systemName: "slider.horizontal.3"),
+            children: sections
+        )
+        menu.accessibilityIdentifier = "menu.siteSettings"
+        return menu
+    }
+
+    /// The window's chips, on the screens that have them (the Duo's inner screen, an iPad): Open
+    /// in Other Pane, or Swap Panes and Close Pane while a split shows; Show or Hide Side Pane;
+    /// Other Windows. An empty pane of a split can still be swapped or closed.
+    private func windowChipsRow(for tab: Tab?, rules: ControlRules) -> PageSheetModel.Row? {
+        var chips: [UIMenuElement] = paneMenuItems(for: tab, rules: rules) + sidePaneMenuItems(rules)
+        for case let inline as UIMenu in otherWindowsMenu() { chips += inline.children }
+        switch chips.count {
+        case 0: return nil
+        case 1:
+            if let menu = chips[0] as? UIMenu { return .menu(menu) }
+            return (chips[0] as? UIAction).map { .action($0) }
+        default: return .chips(chips)
+        }
     }
 
     /// A site's name as the pill shows it: the host without `www.`.

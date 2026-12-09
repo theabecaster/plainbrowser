@@ -27,9 +27,6 @@ struct SidePaneHeaderPlacement: Equatable {
         /// The top bar is over the column (the pane with the whole width, or the divider dragged
         /// past the page's minimum): the header under its row.
         case underBar
-
-        /// The status items sit over the column, beside or above the header.
-        var isBesideStatusItems: Bool { self == .statusLine || self == .buttonsOnStatusLine || self == .underStatusItems }
     }
 
     var arrangement: Arrangement

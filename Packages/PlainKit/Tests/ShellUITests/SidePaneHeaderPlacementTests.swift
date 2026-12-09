@@ -106,7 +106,6 @@ struct SidePaneHeaderPlacementTests {
         let placement = Self.place(bar, column: full, barOver: true)
         #expect(placement.arrangement == .underBar)
         #expect(placement.top == bar.rowBottom + TopChromeGeometry.gap)
-        #expect(!placement.arrangement.isBesideStatusItems)
     }
 
     @Test func itemsAtTheColumnsLeadingEndDropTheHeaderUnderThem() throws {
@@ -116,6 +115,5 @@ struct SidePaneHeaderPlacementTests {
         let column = CGRect(x: 600, y: 0, width: 351, height: 669)
         let placement = Self.place(bar, column: column, rightToLeft: true)
         #expect(placement.arrangement == .underStatusItems)
-        #expect(placement.arrangement.isBesideStatusItems)
     }
 }

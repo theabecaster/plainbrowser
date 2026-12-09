@@ -220,7 +220,7 @@ extension BrowserViewController {
             controller.setLeadingInset(acrossFold)
             let placement = sidePaneHeaderPlacement(column: column, layout: layout, pane: controller)
             controller.setHeaderPlacement(placement)
-            setSidePaneHoldsStatusItems(sidePaneUI.isRequested && placement.arrangement.isBesideStatusItems)
+            setSidePaneHoldsStatusItems(sidePaneUI.isRequested && sidePaneCoversStatusItems(column))
         }
         // The hairline shows wherever the pane's paper meets the page.
         controller.setSeparatorHidden(false)
@@ -250,9 +250,18 @@ extension BrowserViewController {
         )
     }
 
+    /// The status items' corner lies over `column` (on screen): the pane's opaque paper is under
+    /// them, whatever its header does (beside them, under them, or under the bar's row while the
+    /// pane has the whole width: the pane sits over the bar's band, under its controls).
+    func sidePaneCoversStatusItems(_ column: CGRect) -> Bool {
+        guard let corner = makeTopGeometry(stripHeight: 0).corner else { return false }
+        let shown = sidePaneScreenRect(column)
+        return corner.maxX > shown.minX && corner.minX < shown.maxX
+    }
+
     /// The clock and battery over the pane's paper take the system's style (dark on Paper in light
     /// mode), even over a private start screen's tab, whose light style would vanish on it.
-    private func setSidePaneHoldsStatusItems(_ holds: Bool) {
+    func setSidePaneHoldsStatusItems(_ holds: Bool) {
         guard sidePaneUI.holdsStatusItems != holds else { return }
         sidePaneUI.holdsStatusItems = holds
         setNeedsStatusBarAppearanceUpdate()

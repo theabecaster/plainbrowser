@@ -304,6 +304,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             // buttons; beside the status items it takes their row once the column holds it there
             // (the content holds its top, so only the header moves; a no-op otherwise).
             if let pane { pane.setHeaderPlacement(browser.sidePaneHeaderPlacement(column: column, layout: layout, pane: pane), animated: true) }
+            browser.setSidePaneHoldsStatusItems(browser.sidePaneCoversStatusItems(column))
         }
         setArmed(close: closeArmed, takeOver: takeOverArmed)
         #if DEBUG

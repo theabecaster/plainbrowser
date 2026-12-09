@@ -600,7 +600,7 @@ extension MessagesEngine {
                         )
                         : nil,
                     notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
-                    editCount: editCount, editHistory: edits[rowID] ?? [],
+                    editCount: editCount, editHistory: (edits[rowID] ?? []).map { CountdownBody.display($0, line: countdowns[rowID]?.line) },
                     canEdit: isMe && (kind == .text || ((kind == .media || kind == .file) && !(body ?? "").isEmpty))
                         && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,

@@ -58,9 +58,11 @@ logs) tail -n "${2:-50}" "$LOG" ;;
 restart) launchctl kickstart -k "$DOMAIN/$LABEL" && echo "restarted" ;;
 new-device)
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-  "$BIN" $(printf '%s' "$ARGS" | sed 's/<[^>]*>//g') -new-device
+  ok=0
+  "$BIN" $(printf '%s' "$ARGS" | sed 's/<[^>]*>//g') -new-device || ok=1
   launchctl bootstrap "$DOMAIN" "$PLIST"
-  echo "started; it signs in as a new device" ;;
+  if [ "$ok" = 0 ]; then echo "started; it signs in as a new device"
+  else echo "the session could not be reset (see above); started again as it was" >&2; exit 1; fi ;;
 health)
   # The bot rewrites <state>/<name>.heartbeat.json every minute (stream.go). It holds
   # no message content, keys or codes, so it is printed whole.

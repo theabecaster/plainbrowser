@@ -36,6 +36,7 @@ type fakeServer struct {
 	// queueStatus, when set, answers GET /v1/queue with this status.
 	queueStatus int
 	queueCalls  []int64 // the after of each GET /v1/queue
+	ackAhead    bool    // GET /v1/events answers 400 ack_ahead (a restore)
 	cursors     []string
 	conns       []func(w *sse, after int64)
 	connAt      []time.Time
@@ -121,6 +122,11 @@ func newFakeServer(t *testing.T) *fakeServer {
 			script = fs.conns[min(n, len(fs.conns))-1]
 		}
 		fs.mu.Unlock()
+		if fs.ackAhead {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":"ack_ahead"}`)
+			return
+		}
 		if script == nil {
 			http.Error(w, `{"error":"unavailable"}`, http.StatusServiceUnavailable)
 			return
@@ -506,5 +512,19 @@ func TestNoAckPastSavedCursor(t *testing.T) {
 	}
 	if _, _, acked := fs.snapshot(); acked != 3 {
 		t.Fatalf("acked %d, want 3", acked)
+	}
+}
+
+// ack_ahead (the server's queue is behind the cursor: a database restore)
+// stops the friend: no more reads or acknowledgements until new-device.
+func TestAckAheadHalts(t *testing.T) {
+	fs := newFakeServer(t)
+	fs.ackAhead = true
+	startFriend(t, fs, func(tm *timing) { tm.fallback = 30 * time.Millisecond })
+	eventually(t, "the refused connect", func() bool { _, c, _ := fs.snapshot(); return len(c) == 1 })
+	time.Sleep(200 * time.Millisecond)
+	calls, cursors, _ := fs.snapshot()
+	if len(calls) != 1 || len(cursors) != 1 {
+		t.Errorf("after ack_ahead: %d queue reads, %d connects; want 1, 1", len(calls), len(cursors))
 	}
 }

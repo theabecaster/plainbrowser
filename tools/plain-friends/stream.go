@@ -85,7 +85,11 @@ type receiver struct {
 	lastErrAt      time.Time
 	lastLogged     string
 	lastLoggedAt   time.Time
-	state          string
+	// halted: the server's queue is behind the cursor (a database restore).
+	// The friend stops reading and acknowledging until an operator runs
+	// new-device: an acknowledgement could delete renumbered rows unread.
+	halted bool
+	state  string
 }
 
 // streamHTTP has no overall timeout: a stream lasts up to 14 minutes, and
@@ -103,6 +107,12 @@ func (f *Friend) serve(ctx context.Context) error {
 	defer f.endStream()
 	lastTopUp := time.Now()
 	for ctx.Err() == nil {
+		if r.halted {
+			f.endStream()
+			r.state = "stopped: database restore, run new-device"
+			f.nap(ctx, f.tm.heartbeat)
+			continue
+		}
 		now := time.Now()
 		if r.needCatchUp && !now.Before(r.catchUpAt) {
 			r.state = "catching up"
@@ -393,12 +403,7 @@ func (f *Friend) streamEnded(ctx context.Context) error {
 		return err
 	}
 	if api.Code(err) == "ack_ahead" {
-		// The server's queue is behind the cursor: a database restore. The
-		// bot does not recover by itself; an operator moves it to a new
-		// device (docs/app-review-guide.md). Until then, retry slowly.
-		f.failed("stream", fmt.Errorf("%w: the server's queue is behind row %d (a database restore?); "+
-			"run launchagent.sh new-device (docs/app-review-guide.md)", err, f.st.LastQ))
-		f.retry(f.tm.revokedWait)
+		f.halt(err)
 		return nil
 	}
 	var e *api.Error
@@ -488,6 +493,15 @@ func (f *Friend) skipExpired(through int64) {
 var saveFailed = exitOnSaveFailure
 
 func exitOnSaveFailure(f *Friend, err error) {
+	// Replies already due for acknowledged messages go out first: after the
+	// restart nothing would bring them back.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, j := range f.jobs {
+		if err := j.fn(ctx); err != nil {
+			f.logf("%s: %v", j.do, err)
+		}
+	}
 	f.logf("FATAL: cannot save the state, so the bot stops (exit 1) and the LaunchAgent starts it "+
 		"again in 30 s, until the disk is fixed: %v (docs/app-review-guide.md, \"Keeping Plain Team up\")", err)
 	os.Exit(1)
@@ -540,6 +554,15 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 	return stop
 }
 
+// halt stops receiving after the server's queue fell behind the cursor:
+// a database restore. The bot does not recover by itself; an operator
+// moves it to a new device (docs/app-review-guide.md).
+func (f *Friend) halt(err error) {
+	f.rx.halted = true
+	f.failed("queue", fmt.Errorf("%w: the server's queue is behind row %d (a database restore?); "+
+		"stopped; run launchagent.sh new-device (docs/app-review-guide.md)", err, f.st.LastQ))
+}
+
 // ackPending acknowledges through the cursor if the server has not
 // answered an acknowledgement that far (a lost answer goes again).
 func (f *Friend) ackPending(ctx context.Context) error {
@@ -547,6 +570,9 @@ func (f *Friend) ackPending(ctx context.Context) error {
 		return nil
 	}
 	if err := f.c.Ack(ctx, f.st.LastQ); err != nil {
+		if api.Code(err) == "ack_ahead" {
+			f.halt(err)
+		}
 		return err
 	}
 	f.rx.acked = f.st.LastQ

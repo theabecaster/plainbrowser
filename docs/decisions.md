@@ -14318,8 +14318,9 @@ receives the way the app does (`docs/messages-api.md` §6, client rules), in `st
   device (with its 1 s to 5 min backoff). If the queue still answers, the stream is tried again
   after 5 minutes and the safety poll covers the gap.
 - **A database restore is an operator step**, not handled by the bot (lead, 2026-12-09). A
-  cursor above the server's queue (`ack_ahead` on connect) is logged with the fix and retried
-  every 5 minutes; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
+  cursor above the server's queue (`ack_ahead` on a connect or an acknowledgement) stops the
+  friend, which then sends nothing to the queue, since a later acknowledgement could delete
+  renumbered rows unread; `launchagent.sh new-device` (the binary's `-new-device`) forgets the session so
   the next start enrolls a new device, whose queue starts at row 1.
 - **Observable:** `<state>/<name>.heartbeat.json`, rewritten every minute: state, connected
   since, last row, last error, requests in the last hour; no content or secrets.

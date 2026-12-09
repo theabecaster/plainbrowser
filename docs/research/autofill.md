@@ -164,6 +164,10 @@ Plain reads it as the frame goes away, which WebKit does not always deliver).
   access group: new items and a replaced card are in the app's own group (`<team>.<bundle id>`),
   and an address and a card written the old way (no group: the shared one) are listed where they
   are and move only when saved (docs/decisions.md, "AutoFill: the app's own Keychain group").
+  A person checks the ask itself: launch Plain Dev with `-PlainAutoFillKeychainProbe`, tap "Fill
+  test card", approve; the button must read "old card: read with ask ok, now in app". The report
+  also says whether the phone lists guarded items by attributes with the ask switched off
+  (`guarded listing:`); on the owner's Touch ID phone the fill path showed it refuses.
 - **Not checked on hardware, needs a person holding the phone:** the Face ID sheet itself between
   the tap and the fill (whether the page keeps its focused frame while the sheet is up; the
   engine holds the form either way), Scan Card on a real card (test numbers only), and the

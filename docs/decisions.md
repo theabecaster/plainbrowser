@@ -14002,6 +14002,27 @@ but behind `.userPresence`: reading it shows the Face ID sheet, from whichever p
     listing); a failed new-card save leaves no card; after one listing every listed card fills with
     one ask, its summary matches its number, and no number in any group is left without a summary.
     The edit fixtures change the number and the expiry, so the summary check is not vacuous.
+- **Nothing guarded is ever listed (2026-12-09, from the owner's Touch ID phone).** cfaf9dd34
+  filled no older-build card on hardware: before the asking read, `card(_:reason:)` listed the
+  card's number by attributes with the ask switched off, and the phone refused that listing
+  (`errSecInteractionNotAllowed`), so the fill failed with no prompt. The simulator and the
+  in-memory Keychain had listed it. Now:
+  - A fill tries, in order, the card's own item in the app's group, a cut-short replacement,
+    then an earlier build's copy in any group; each try is a read that asks only if the item is
+    there (a missing item answers "not found" without an ask), so the person is asked once. The
+    read returns the item's group, which is where it is moved from.
+  - A save learns that the card already has its own item from the add itself (a duplicate), and
+    deletes an earlier build's copy by naming the shared group (`PlainKeychainGroup`).
+  - The number sweep still lists by attributes with the ask switched off; where a phone refuses,
+    it deletes nothing, and a number without a summary still never fills. The probe reports which
+    (`guarded listing: ok` or `refused`).
+  - The in-memory Keychain now refuses a guarded attribute listing with the ask switched off, as
+    the phone did; four tests fail on cfaf9dd34 with exactly the phone's error and pass now.
+  - Wording: only a failed ask says "Couldn't confirm it's you" (no method named, right with Face
+    ID, Touch ID, Optic ID or the passcode); any other failure says "Couldn't fill this card. Try
+    again." (Settings: "Couldn't open this card. Try again."). No AutoFill string names a
+    biometric; the private lock's button already names the device's own (`biometryType`), and
+    `NSFaceIDUsageDescription` is shown only on Face ID devices.
 - **Unchanged:** the security code is never stored, cards stay behind `.userPresence` and
   `WhenPasscodeSetThisDeviceOnly`, addresses still sync, isolated test runs never touch the
   Keychain.

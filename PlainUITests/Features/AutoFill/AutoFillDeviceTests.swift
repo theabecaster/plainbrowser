@@ -5,6 +5,9 @@ import XCTest
 /// card (4242…) in the real Keychain, shows that it is listed but cannot be read while nobody
 /// answers the system's ask, and removes it. With no passcode on the phone it shows that a card
 /// is refused. Nothing of the phone's settings or the owner's data is touched.
+/// The ask itself needs a person: launch Plain Dev with `-PlainAutoFillKeychainProbe` and tap
+/// "Fill test card" under the report; after Face ID, Touch ID or the passcode the button reads
+/// "old card: read with ask ok, now in app" (docs/research/autofill.md, "Device checks").
 @MainActor
 final class AutoFillDeviceTests: XCTestCase {
     func testTheKeychainGuardsACardOnHardware() throws {
@@ -32,6 +35,9 @@ final class AutoFillDeviceTests: XCTestCase {
             // Only the app's own Keychain group, never the one the extensions share
             // (docs/decisions.md, "AutoFill: the app's own Keychain group").
             XCTAssertTrue(report.contains("card in: app, summary in: app"), report)
+            // Reported, not judged: whether this phone lists guarded items by attributes with the
+            // ask switched off. The fill never depends on it; the number sweep does.
+            XCTAssertTrue(report.contains("guarded listing: "), report)
             // Replacing a card keeps one item there, with no ask.
             XCTAssertTrue(report.contains("card saved again: app, second gone"), report)
             // An earlier build's card stays where it was (nothing moves at launch) and is listed;

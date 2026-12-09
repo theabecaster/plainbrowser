@@ -151,7 +151,7 @@ extension BrowserViewController {
         sidePaneUI.controller?.pageDidChange()
     }
 
-    /// The page menu's item: Show or Hide Side Pane where the pane can show.
+    /// The page sheet's window chip: Show or Hide Side Pane where the pane can show.
     func sidePaneMenuItems(_ rules: ControlRules) -> [UIMenuElement] {
         switch rules.sidePane {
         case .hidden:
@@ -167,6 +167,8 @@ extension BrowserViewController {
                 self?.closeSidePane(animated: true)
             }
             hide.accessibilityIdentifier = "menu.sidePane"
+            // On: the page sheet's Side Pane chip shows in the accent while the pane is open.
+            hide.state = .on
             return [hide]
         }
     }

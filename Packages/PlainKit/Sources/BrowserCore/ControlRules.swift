@@ -587,20 +587,16 @@ public struct ControlRules: Sendable, Equatable {
     // visible tap away; the long press on the tabs slot is a shortcut, never the only way (owner,
     // 2026-11-26).
 
-    /// Whether More's first item opens a private tab. Always shown. In private (any private tab,
-    /// a page too, or an empty pane in a private window) it reads Leave Private: the way out
-    /// where every private tab can reach it, the strip and the sidebar having none (owner D2 = B,
-    /// 2026-11-30; until then only on an empty private tab). New Private Tab stays in the tabs
-    /// menu, the page sheet's New Tab chip, the "+" and the private list's "+".
+    /// Whether the start screen's first shortcut opens a private tab (Private Tab) rather than
+    /// leaving private (Leave Private). In private (any private tab, a page too, or an empty pane
+    /// in a private window) the page sheet has Leave Private too: the way out where every private
+    /// tab can reach it, the strip and the sidebar having none (owner D2 = B, 2026-11-30).
     public var moreNewTabOpensPrivate: Bool { !state.isPrivate }
 
-    /// New Tab among the page sheet's tab chips, first: where the bar has no "+" (the phone bar),
+    /// New Tab, first among the page sheet's places: where the bar has no "+" (the phone bar),
     /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
     /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
     public var moreNewTab: Bool { usesPhoneBar && !standsForNoTab }
-
-    public var moreReopenClosedTab: Bool { offersTabUndo }
-    public var moreArchivedTabs: Bool { state.hasArchived }
 
     // MARK: The search field (§6)
 
